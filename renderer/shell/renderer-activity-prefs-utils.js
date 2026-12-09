@@ -173,7 +173,6 @@
         reasoning_effort: preferences.reasoningEffort,
         plan_mode: preferences.planMode,
         context_preferences: {
-          history_scope: preferences.contextPreferences.historyScope,
           include_personality: preferences.contextPreferences.includePersonality,
           include_memory: preferences.contextPreferences.includeMemory,
           memory_opt_out: preferences.contextPreferences.memoryOptOut === true,
@@ -240,6 +239,35 @@
       }
     }
 
+    /* A notice's one optional action: a plain link button after the status row, run through the id the
+     * owner registered (renderer-composer-v2-status). Notices without an action render exactly as before. */
+    const noticeActionHosts = new WeakSet();
+
+    function noticeActionHtml(action) {
+      const inventoryApi = globalThis.inventory;
+      if (!action || typeof inventoryApi?.actionButton !== 'function') return '';
+      return inventoryApi.actionButton({
+        id: 'composer-notice-action',
+        label: action.label,
+        className: 'cloud-models-link',
+        plain: true,
+        dataset: { 'notice-action': action.actionId },
+      });
+    }
+
+    function bindNoticeAction(node) {
+      if (!node || typeof node.addEventListener !== 'function' || noticeActionHosts.has(node)) return;
+      noticeActionHosts.add(node);
+      node.addEventListener('click', (event) => {
+        const button = event.target && typeof event.target.closest === 'function'
+          ? event.target.closest('[data-notice-action]') : null;
+        if (!button || !node.contains(button)) return;
+        const runner = globalThis.rendererComposerV2Status
+          || (typeof require === 'function' ? require('../chat/renderer-composer-v2-status') : null);
+        runner?.runComposerNoticeAction?.(button.dataset.noticeAction);
+      });
+    }
+
     /* No argument: pane 0's #composerStatusNotice (a notice another pane owns
      * renders nothing here). A target `{ node, sessionId }` renders the notice
      * keyed to that pane's session into the pane's own node (split view W3-1). */
@@ -260,6 +288,7 @@
       composerStatusNotice.classList.toggle('hidden', !message);
       if (!message) {
         composerStatusNotice.innerHTML = '';
+        composerStatusNotice.classList.toggle('composer-status-notice--action', false);
       } else {
         const statusRow = getStatusRowRenderer();
         const fromActivity = Boolean(snapshot);
@@ -269,6 +298,7 @@
         const spinner = fromActivity
           ? snapshot?.state === 'pending'
           : state.ui.composerStatusNoticeSpinner === true;
+        const action = fromActivity || !statusRow ? null : (state.ui.composerStatusNoticeAction || null); // normalized when set
         composerStatusNotice.innerHTML = statusRow
           ? statusRow({
             tone,
@@ -277,8 +307,10 @@
             badgeText,
             spinner,
             compact: true,
-          })
+          }) + noticeActionHtml(action)
           : message;
+        composerStatusNotice.classList.toggle('composer-status-notice--action', Boolean(action));
+        if (action) bindNoticeAction(composerStatusNotice);
         const row = composerStatusNotice.querySelector('.inv-status-row');
         if (row) {
           applyActivityAttributes(row, snapshot, { setAriaBusy: true });
@@ -296,18 +328,25 @@
       const tone = String(state.ui.composerStatusNoticeTone || 'default');
       const badgeText = String(state.ui.composerStatusNoticeBadgeText || '');
       const spinner = state.ui.composerStatusNoticeSpinner === true;
-      const signature = message ? [message, tone, badgeText, spinner].join('\u0000') : '';
+      const action = message ? (state.ui.composerStatusNoticeAction || null) : null;
+      const signature = message
+        ? [message, tone, badgeText, spinner, action ? action.actionId + '\u0001' + action.label : ''].join('\u0000')
+        : '';
       if (paneNoticeSignatures.get(node) === signature) return;
       paneNoticeSignatures.set(node, signature);
       node.classList.toggle('hidden', !message);
       applyActivityAttributes(node, null, { setAriaBusy: true });
       if (!message) {
         node.innerHTML = '';
+        node.classList.toggle('composer-status-notice--action', false);
         return;
       }
       const statusRow = getStatusRowRenderer();
-      if (statusRow) node.innerHTML = statusRow({ tone, label: '', message, badgeText, spinner, compact: true });
-      else node.textContent = message;
+      node.classList.toggle('composer-status-notice--action', Boolean(action) && Boolean(statusRow));
+      if (statusRow) {
+        node.innerHTML = statusRow({ tone, label: '', message, badgeText, spinner, compact: true }) + noticeActionHtml(action);
+        if (action) bindNoticeAction(node);
+      } else node.textContent = message;
     }
 
     function syncComposerActivityNotice() {

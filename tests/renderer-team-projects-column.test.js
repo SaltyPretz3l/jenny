@@ -8,8 +8,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { P1, P2, P3, S1, S2, OTHER, project, listAnswer, rulesAnswer, openProjects, projectRow, region, flush, memberTeam } = require('./helpers/team-project-renderer-host');
+const { P1, P2, P3, S1, S2, S3, OTHER, project, listAnswer, rulesAnswer, openProjects: openHarness, projectRow, region, flush, memberTeam } = require('./helpers/team-project-renderer-host');
 const { shell, heldAnswers, chatPush, chatChannel } = require('./helpers/team-settings-harness');
+const prefs = require('../renderer/team/renderer-team-list-prefs');
+const { escapeHtml } = require('../renderer/shared/string-utils');
+
+// The list's folds are kept per team in the page's localStorage and held for the run: each case starts from none.
+const openProjects = async (options) => { prefs.reset(); return openHarness(options); };
 
 const sectionOrder = (h) => [...h.view.q('[data-team-region="lists"]').children].map((el) => el.className.split(' ')[0]);
 const kids = (h, id) => h.view.q(`[data-team-project="${id}"]`);
@@ -19,7 +24,7 @@ test('a writer: Projects sits between direct messages and the people; the first 
   const { h } = await openProjects();
   t.after(h.restore);
   const order = sectionOrder(h);
-  assert.ok(order.indexOf('team-projects') > order.indexOf('team-channels') && order.indexOf('team-projects') < order.indexOf('team-people'), order.join(','));
+  assert.ok(order.indexOf('team-projects') > order.indexOf('team-channels') && order.indexOf('team-projects') < order.indexOf('team-aside'), order.join(','));
   assert.ok(h.view.q('.team-projects [data-team-tab-action="project-new"]'), 'a member may create a project');
   assert.equal(h.view.q('.team-projects [data-team-tab-action="project-new"]').getAttribute('title'), 'New project');
   assert.equal(kids(h, P1).dataset.open, 'true', 'the first project is open');
@@ -62,10 +67,33 @@ test('running and the approval count come from the activity push, in words and a
   assert.equal(label(row()), 'Palette loader cleanup, running');
   push({ kind: 'activity', session_id: S1, running: true, approvals: 2 });
   assert.equal(label(row()), 'Palette loader cleanup, running, 2 approvals waiting');
-  assert.equal(row().querySelector('.team-count').textContent, '2');
+  assert.equal(row().querySelector('.team-wait').textContent, '2');
+  assert.equal(row().querySelectorAll('.team-wait .status-dot--pending').length, 1, 'row 221 C8: the pending dot and the number');
+  assert.equal(row().querySelector('.team-count'), null, 'approvals that wait are never the unread pill');
   push({ kind: 'activity', session_id: S1, running: false, approvals: 0 });
   assert.equal(label(row()), 'Palette loader cleanup');
-  assert.equal(row().querySelector('.team-count'), null);
+  assert.equal(row().querySelector('.team-wait'), null);
+});
+
+test('a folded project carries what its rows would show: the channel\'s unread, a running turn, approvals waiting', async (t) => {
+  const { h, push } = await openProjects();
+  t.after(h.restore);
+  push({ kind: 'activity', session_id: S1, running: true, approvals: 2 });
+  push({ kind: 'activity', session_id: S2, running: false, approvals: 1 });
+  chatPush(h, { type: 'channels', channels: [chatChannel(), chatChannel({ channel_id: 'chan_' + P1, kind: 'project', unread: 4, mention: true })] });
+  await flush();
+  assert.equal(label(projectRow(h, P1)), 'jenny-site', 'open: its rows say it');
+  assert.equal(projectRow(h, P1).querySelector('.team-count, .team-wait, .status-dot'), null);
+  h.view.q(`[data-team-tab-action="project-fold"][data-project-id="${P1}"]`).click();
+  assert.equal(label(projectRow(h, P1)), 'jenny-site, 4 unread in its channel, running, 3 approvals waiting');
+  assert.deepEqual([...projectRow(h, P1).querySelectorAll('.team-count')].map((el) => [el.textContent, el.dataset.mention || '']), [['4', 'true']], 'only the unread is a pill');
+  assert.equal(projectRow(h, P1).querySelector('.team-wait').textContent, '3', 'the approvals sum is the waiting mark');
+  assert.ok(projectRow(h, P1).querySelector('.status-dot--active'));
+  push({ kind: 'activity', session_id: S1, running: false, approvals: 0 });
+  push({ kind: 'activity', session_id: S2, running: false, approvals: 0 });
+  chatPush(h, { type: 'channels', channels: [chatChannel(), chatChannel({ channel_id: 'chan_' + P1, kind: 'project' })] });
+  await flush();
+  assert.equal(label(projectRow(h, P1)), 'jenny-site', 'nothing waits: the folded row is quiet again');
 });
 
 test('an admin\'s waiting requests: read once per admin project, kept by the push, on the row and in the Team tab number', async (t) => {
@@ -96,7 +124,7 @@ test('the tab number\'s label: any mix reads as one sentence, the landed labels 
   assert.equal(badgeLabel(1, 2, 1, 1), 'Team: 1 channel mentions you, 1 unread conversation, 1 always-allow request waits for you, 2 people want to join');
 });
 
-test('create in place: the plus opens a field, Enter creates, the new project opens on its empty page', async (t) => {
+test('create in place: the plus opens a field, Enter creates, the new project opens on its empty Home', async (t) => {
   const { h, push } = await openProjects({ answers: { projectCreate: (p) => ({ ok: true, project_id: P3, name: p.name, channel: true }) } });
   t.after(h.restore);
   h.view.q('[data-team-tab-action="project-new"]').click();
@@ -111,8 +139,8 @@ test('create in place: the plus opens a field, Enter creates, the new project op
   assert.ok(region(h), 'the page frame is shown before the list names it');
   push({ kind: 'projects', ...listAnswer({ projects: [project(P3, 'docs-rewrite', 'admin'), ...listAnswer().projects] }) });
   await flush();
-  assert.match(region(h).textContent, /A new project starts empty/);
-  assert.match(region(h).textContent, /No files yet\./);
+  assert.match(region(h).textContent, /No open chats\. Start one with New Project Chat\./);
+  assert.ok(region(h).querySelector('[data-team-project-section="home-chats"]'), 'Home is the first view');
   assert.equal(h.view.q('.team-head__name').textContent, 'docs-rewrite');
 });
 
@@ -147,7 +175,7 @@ test('the team owner not in a project: a muted row with its tooltip, and Add mys
   assert.deepEqual(h.sent('projectJoin').map((c) => c.payload), [{ team_id: OTHER, project_id: P3, role: 'admin' }]);
   push({ kind: 'projects', ...listAnswer({ projects: [...listAnswer().projects, project(P3, 'release-notes', 'admin')] }) });
   await flush();
-  assert.ok(region(h).querySelector('[data-team-project-section="members"]'), 'the member page follows');
+  assert.ok(region(h).querySelector('[data-team-project-section="home-chats"]'), 'the project page follows, on Home');
 });
 
 test('hostile names: markup, bidi controls and 500 characters are drawn as cleaned, cut text', async (t) => {
@@ -376,7 +404,7 @@ test('row 175 F9: the counts main seeded from the host list show at the first dr
 });
 
 // C20 (Download on a new project) and C23 (one conversation create out at a time, both buttons greyed meanwhile).
-test('a new project: Upload is offered, Download is greyed with its reason; New conversation is pressed once and both of its buttons are disabled while it is out', async (t) => {
+test('a new project: Upload files offers a folder, Download a copy is greyed with its reason; New conversation is pressed once and both of its buttons are disabled while it is out', async (t) => {
   const NEW = 'sess_' + 'n'.repeat(32);
   const gate = heldAnswers();
   const { h, push } = await openProjects({ answers: { projectCreate: (p) => ({ ok: true, project_id: P3, name: p.name, channel: true }), conversationCreate: gate.answer,
@@ -391,9 +419,9 @@ test('a new project: Upload is offered, Download is greyed with its reason; New 
   await flush();
   push({ kind: 'projects', ...listAnswer({ projects: [project(P3, 'docs-rewrite', 'admin'), ...listAnswer().projects] }) });
   await flush();
-  const download = region(h).querySelector('[data-project-action="download"]');
-  assert.deepEqual([download.disabled, download.title], [true, 'Nothing to download yet.']);
-  assert.equal(region(h).querySelector('[data-project-action="upload"]').disabled, false);
+  region(h).querySelector('[data-project-action="upload-menu"]').click();
+  const [, folder, , download] = [...h.window.document.querySelectorAll('.inv-context-menu-item')]; // row 225: Import a folder… sits third
+  assert.deepEqual([folder.disabled, download.disabled, download.textContent.includes('Nothing to download yet.')], [false, true, true]);
   const start = () => region(h).querySelector('[data-project-action="conv-new"]');
   const rowButtons = () => [...h.view.q('[data-team-region="lists"]').querySelectorAll('[data-team-tab-action="conv-new"]')];
   assert.ok(rowButtons().length > 0 && rowButtons().every((b) => !b.disabled));
@@ -410,4 +438,144 @@ test('a new project: Upload is offered, Download is greyed with its reason; New 
   await flush();
   assert.ok(rowButtons().every((b) => !b.disabled), 'the column buttons are back');
   assert.equal(h.sent('conversationCreate').length, 1);
+});
+
+// ------------------------------------------------------------------ row 221 wave 3: the list's Projects section
+
+const dom = (h, html) => { const el = h.window.document.createElement('div'); el.innerHTML = html; return el; };
+// The column's view model for `memberTeam()` (or `team`) from a state; the chat rows are `channels`.
+function view({ projects = listAnswer().projects, conversations = listAnswer().conversations, activity = {}, channels = [], team = memberTeam(), unjoined = [], error = '' } = {}) {
+  const column = require('../renderer/team/renderer-team-project-column');
+  return { column, pv: column.columnView({ team, state: { projects: error ? undefined : projects, conversations, activity, requests: {}, unjoined, error: error || undefined }, channelRows: channels, errorText: () => error }) };
+}
+const helpers = (extra = {}) => ({ channelRow: (channel, o) => `<button data-team-channel="${channel.channel_id}" data-meta="${escapeHtml(o.meta || '')}" aria-label="${escapeHtml(o.title)}">${escapeHtml(o.name)}</button>`, ...extra });
+const channelOf = (id, over = {}) => chatChannel({ channel_id: 'chan_' + id, kind: 'project', ...over });
+const WAITING = { [S1]: { approvals: 2, running: false }, [S2]: { approvals: 1, running: false }, [S3]: { approvals: 4, running: true } };
+
+test('row 221 C3: a conversation row keeps the glyph\'s empty slot; New conversation puts its plus in the slot, not in its name', async (t) => {
+  const { h } = await openProjects();
+  t.after(h.restore);
+  for (const link of h.view.qa('[data-team-tab-action="conv-open"]')) {
+    const glyph = link.querySelector('.team-row__glyph');
+    assert.ok(glyph, 'the slot is there');
+    assert.equal(glyph.textContent, '');
+    assert.equal(glyph.getAttribute('aria-hidden'), 'true');
+    assert.ok(glyph.nextElementSibling.classList.contains('team-row__name'), 'before the name');
+  }
+  const add = h.view.q('[data-team-tab-action="conv-new"]');
+  assert.equal(add.querySelector('.team-row__glyph').textContent, '+');
+  assert.equal(add.querySelector('.team-row__name').textContent, 'New conversation');
+  assert.equal(label(add), 'New conversation in jenny-site');
+});
+
+test('row 221 C7: a project folded or opened by the member is kept per team and per member, and survives a reload; nothing kept: the first is open', async (t) => {
+  const { h, push } = await openProjects();
+  t.after(h.restore);
+  assert.deepEqual([kids(h, P1).dataset.open, kids(h, P2).dataset.open], ['true', 'false'], 'nothing kept');
+  h.view.q(`[data-team-tab-action="project-fold"][data-project-id="${P2}"]`).click();
+  h.view.q(`[data-team-tab-action="project-fold"][data-project-id="${P1}"]`).click();
+  prefs.reset(); // the app starts again: what it reads is what storage holds
+  push({ kind: 'projects', ...listAnswer() });
+  await flush();
+  assert.deepEqual([kids(h, P1).dataset.open, kids(h, P2).dataset.open], ['false', 'true'], 'after a reload');
+  assert.equal(prefs.projectOpen(OTHER, 'member_dot|' + P2), true, 'kept in the team\'s record');
+  const { column } = view();
+  const open = (team) => dom(h, column.sectionHtml(view({ team }).pv, helpers())).querySelector(`[data-team-project="${P2}"]`).dataset.open;
+  assert.equal(open(memberTeam()), 'true');
+  assert.equal(open(memberTeam({ team_id: 'team_other_AAAAAAAAAAAA' })), 'false', 'another team has its own');
+  assert.equal(open(memberTeam({ member_id: 'member_lena' })), 'false', 'another member has their own');
+});
+
+test('row 221 C7: pruneFolds drops the fold of a project that is gone, and only that member\'s', async (t) => {
+  const { h } = await openProjects();
+  t.after(h.restore);
+  const { column } = view();
+  column.toggle('team_a', 'member_a', P2, 1);
+  column.toggle('team_a', 'member_a', P1, 0);
+  column.toggle('team_a', 'member_b', P2, 1);
+  column.pruneFolds('team_a', 'member_a', [P1]);
+  assert.equal(prefs.projectOpen('team_a', 'member_a|' + P1), false);
+  assert.equal(prefs.projectOpen('team_a', 'member_a|' + P2), undefined, 'gone with its project');
+  assert.equal(prefs.projectOpen('team_a', 'member_b|' + P2), true, 'another member\'s fold stays');
+});
+
+test('row 221 C5: the Projects heading folds the section: folded, the heading alone with what waits inside; unfolded, no marks', async (t) => {
+  const { h } = await openProjects();
+  t.after(h.restore);
+  const { column, pv } = view({ activity: WAITING, channels: [channelOf(P1, { unread: 4, mention: true }), channelOf(P2, { unread: 150, unread_capped: true })] });
+  const folded = dom(h, column.sectionHtml(pv, helpers({ folded: true })));
+  const head = folded.querySelector('h3[data-team-section="projects"]');
+  const fold = head.querySelector('button.team-label-fold');
+  assert.equal(fold.getAttribute('aria-expanded'), 'false');
+  assert.equal(fold.dataset.section, 'projects');
+  assert.equal(fold.dataset.teamTabAction, 'section-fold');
+  assert.equal(head.querySelector('.team-wait').textContent, '7', 'every listed conversation of the joined projects');
+  assert.equal(head.querySelectorAll('.team-wait .status-dot--pending').length, 1);
+  assert.equal(head.querySelector('.team-count').textContent, '99+');
+  assert.equal(head.querySelector('.team-count').dataset.mention, 'true');
+  assert.equal(fold.getAttribute('aria-label'), 'Unfold Projects, 7 approvals waiting, more than 99 unread');
+  assert.ok(head.querySelector('[data-team-tab-action="project-new"]'), 'the plus stays on the folded heading');
+  assert.equal(folded.querySelector('[data-team-projects]').dataset.folded, 'true');
+  assert.equal(folded.querySelector('.team-proj, .team-row, .team-col-empty'), null, 'no rows are drawn');
+  const open = dom(h, column.sectionHtml(pv, helpers({ folded: false })));
+  assert.equal(open.querySelector('button.team-label-fold').getAttribute('aria-expanded'), 'true');
+  assert.equal(open.querySelector('h3 .team-wait, h3 .team-count'), null, 'unfolded: the rows say it');
+  assert.equal(open.querySelectorAll('.team-proj').length, 2);
+  assert.equal(open.querySelector('[data-team-projects]').dataset.folded, undefined);
+  assert.ok(open.querySelector('h3 [data-team-tab-action="project-new"]'));
+});
+
+test('row 221 C5: an open create field or a load error shows the section though it is folded', async (t) => {
+  const { h } = await openProjects();
+  t.after(h.restore);
+  const { column } = view();
+  column.openCreate(OTHER);
+  t.after(() => column.closeCreate(OTHER));
+  const creating = dom(h, column.sectionHtml(view().pv, helpers({ folded: true })));
+  assert.ok(creating.querySelector('#teamProjectNewName'), 'the field is shown');
+  assert.equal(creating.querySelector('button.team-label-fold').getAttribute('aria-expanded'), 'true');
+  column.closeCreate(OTHER);
+  const failed = dom(h, column.sectionHtml(view({ error: 'Could not load projects.' }).pv, helpers({ folded: true })));
+  assert.match(failed.textContent, /Could not load projects\./);
+  assert.equal(failed.querySelector('button.team-label-fold').getAttribute('aria-expanded'), 'true');
+});
+
+test('row 221 C5: waitingIn sums the approvals over the joined projects\' listed conversations; jumpEntries lists the projects, the channels the chat rows hold and the conversations as plain rows', async (t) => {
+  const { h } = await openProjects();
+  t.after(h.restore);
+  const { column, pv } = view({ activity: { ...WAITING, sess_zzzz: { approvals: 9, running: false } }, channels: [channelOf(P1, { unread: 4, mention: true })],
+    team: memberTeam({ role: 'owner' }), unjoined: [{ project_id: P3, name: 'release-notes' }] });
+  const unloaded = column.columnView({ team: memberTeam(), state: null });
+  assert.deepEqual([column.waitingIn(pv), column.waitingIn(view().pv), column.waitingIn(null), column.waitingIn(unloaded)], [7, 0, 0, 0], 'a conversation that is not listed does not count');
+  const entries = column.jumpEntries(pv, helpers());
+  assert.deepEqual(entries.map((e) => e.name), ['jenny-site', '#jenny-site', 'Palette loader cleanup', 'Blog post draft', 'palette-tools', 'Contrast checker'], 'the list\'s order; unjoined left out; no row for a channel the chat rows lack');
+  const rows = entries.map((e) => dom(h, e.html())); // a row is drawn when asked for
+  const projectRow1 = rows[0].querySelector('[data-team-tab-action="project-open"]');
+  assert.equal(projectRow1.dataset.projectId, P1);
+  assert.equal(projectRow1.querySelector('.team-row__meta').textContent, 'Project');
+  assert.equal(projectRow1.getAttribute('aria-current'), 'false');
+  assert.equal(rows[1].querySelector('[data-team-channel]').dataset.meta, 'jenny-site', 'the channel row carries the project\'s name');
+  const conv = rows[2].querySelector('[data-team-tab-action="conv-open"]');
+  assert.equal(conv.dataset.sessionId, S1);
+  assert.ok(conv.querySelector('.team-row__glyph'));
+  assert.equal(conv.querySelector('.team-row__meta').textContent, 'jenny-site');
+  assert.equal(conv.querySelector('.team-row__meta').getAttribute('dir'), 'auto');
+  assert.equal(conv.getAttribute('aria-current'), 'false');
+  assert.equal(conv.getAttribute('aria-label'), 'Palette loader cleanup, jenny-site', 'the name and where it lives, no waiting words');
+  for (const row of rows) assert.equal(row.querySelector('.team-count, .team-wait, .status-dot, .team-proj__chev, .team-row__menu, [data-team-tab-action="project-fold"], [data-team-tab-action="conv-menu"]'), null);
+  assert.deepEqual([column.jumpEntries(null, helpers()), column.jumpEntries(unloaded, helpers())], [[], []]);
+});
+
+test('row 221 C5: jumpEntries draws names as escaped, cut text', async (t) => {
+  const { h } = await openProjects();
+  t.after(h.restore);
+  const evil = '<img src=x onerror=alert(1)>';
+  const { column, pv } = view({ projects: [project(P1, evil, 'admin')], conversations: [{ session_id: S1, project_id: P1, title: evil + 'x'.repeat(200) }], channels: [channelOf(P1)] });
+  const entries = column.jumpEntries(pv, helpers());
+  for (const entry of entries) {
+    assert.equal(dom(h, entry.html()).querySelector('img, [onerror], [src]'), null, 'no element or attribute from a name');
+    assert.ok(dom(h, entry.html()).textContent.includes('<img src=x'), 'drawn as text');
+  }
+  assert.ok(Array.from(entries[2].name).length <= 80, 'the name matched against is the cut one');
+  assert.equal(dom(h, entries[2].html()).querySelector('.team-row__name').getAttribute('dir'), 'auto');
 });

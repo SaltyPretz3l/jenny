@@ -52,6 +52,7 @@ const { ensureSessionTurnActorRegistry } = require('./session-turn-actor');
 const { admitReportReservation } = require('./session-report-admission');
 const { isProposeRunMode } = require('./propose-mode');
 const { prepareManagedCheckpointHistory } = require('./managed-sidecar-continuation');
+const { teamSpeakersFor } = require('./team-speakers');
 // The turn's stages beyond orchestration: request shaping/sending, the failure
 // path and the telemetry around them.
 const {
@@ -87,7 +88,7 @@ async function startManagedSidecarChatStream(service, {
   sessionHandoffPreparation = null, sessionHandoff = null, applicationTurn = '',
 }) {
   const {
-    exchangeTitle, existingSession, imageAttachments, normalizedAttachments,
+    audioAttachments, exchangeTitle, existingSession, imageAttachments, normalizedAttachments,
     requestedSessionId, resolvedSessionId, sessionStartDate, textAttachments, transcriptPrompt,
   } = prepareManagedSession(service, {
     sessionId, prompt, visiblePrompt, attachments, normalizedInteractiveResponse, normalizedPreferences,
@@ -260,7 +261,8 @@ async function startManagedSidecarChatStream(service, {
       // normalized snapshot safely serves every post-persist history consumer.
       const sessionSummary = service.sessionStore.getSession(resolvedSessionId);
       const sessionMessages = [...(sessionSummary?.messages || [])];
-      const checkpointHistory = prepareManagedCheckpointHistory(service, runtimeContinuation);
+      const checkpointHistory = prepareManagedCheckpointHistory(service, runtimeContinuation, {
+        speakers: teamSpeakersFor(service, sessionSummary?.project_id) });
       let canonicalSessionMessages = checkpointHistory?.canonicalHistoryMessages || sessionMessages
         .filter((message) => String(message?.id || '').trim() !== userMessageId);
       const transcriptQueryMessages = canonicalSessionMessages;
@@ -366,11 +368,16 @@ async function startManagedSidecarChatStream(service, {
       const contextPreferences = normalizedDebugOptions?.lean_context
         ? buildLeanContextPreferences()
         : storedContextPreferences;
-      if (checkpointHistory) contextPreferences.history_scope = checkpointHistory.historySelector.history_scope;
+      // History is never narrowed by a preference. A resumed checkpoint keeps the scope its send
+      // recorded and the lean debug option sends the current turn only; every other turn is whole.
+      const recordedScope = checkpointHistory?.historySelector.history_scope;
+      const narrowedHistory = checkpointHistory
+        ? (recordedScope === 'session' ? null : recordedScope)
+        : (normalizedDebugOptions?.lean_context ? 'fresh' : null);
 
       const turnHistoryInput = {
         sessionId: resolvedSessionId, userMessageId, sessionSummary, checkpointHistory, prompt, textAttachments, skillInvocation,
-        imagePromptPin, contextPreferences,
+        imagePromptPin, narrowedHistory,
       };
       let wireKinds = wireContextKinds(service.sidecarClient);
       let { compactedHistory, preparedHistoryMessages, preparedMessages } = deriveManagedTurnHistory(service, {
@@ -426,6 +433,7 @@ async function startManagedSidecarChatStream(service, {
         model,
         engineType,
         contextPreferences,
+        narrowedHistory,
         sessionSummary,
         sessionMessages: canonicalSessionMessages,
         prompt: transcriptPrompt,
@@ -478,14 +486,14 @@ async function startManagedSidecarChatStream(service, {
       const sidecarRequestStartedAt = emitManagedTurnPreSendTelemetry(service, {
         recordTimingMarker, resolvedSessionId, streamId, requestTraceId, canonicalSessionMessages,
         effectiveMode, engineType, model, contextPreferences, contextAssemblyBreakdown, preparedMessages,
-        textAttachments, imageAttachments, requestToolPreferences, normalizedDebugOptions,
+        textAttachments, imageAttachments, audioAttachments, requestToolPreferences, normalizedDebugOptions,
         sessionTimingStartedAt, contextAssemblyStartedAt, contextAssemblyCompletedAt, promptContributions,
       });
       const chatSendParams = buildManagedChatSendParams(service, {
         resolvedSessionId, requestId, turnId, requestTraceId, promotionLogger, lockdownRequest,
         sessionSummary, sessionMessages, normalizedPreferences, toolContext, safetyPolicy, activeTurnLease,
         sessionStartDate, effectiveMode, normalizedInteractiveResponse, preparedMessages, canonicalSessionMessages,
-        exchangeTitle, requestedModel, requestedEngine, imageAttachments, memoryPolicy, contextBlocks,
+        exchangeTitle, requestedModel, requestedEngine, imageAttachments, audioAttachments, memoryPolicy, contextBlocks,
         requestToolPreferences, sessionHandoffPreparation, requestApprovalMode, engineType, normalizedDebugOptions,
         skillInvocation, executionAuthority,
       });
@@ -493,7 +501,7 @@ async function startManagedSidecarChatStream(service, {
         controller, runtime, runtimeContinuation, runtimeOperationGateway, runtimeBudgetRequired,
         runtimeAssertCurrent, runtimeOnInferenceSettlement, turnEventCollector, chatSendParams,
         executionAuthority, checkpointHistory, canonicalSessionMessages, compactedHistory, preparedHistoryMessages,
-        contextPreferences, sessionSummary, prompt, textAttachments, skillInvocation, imagePromptPin, wireKinds,
+        narrowedHistory, sessionSummary, prompt, textAttachments, skillInvocation, imagePromptPin, wireKinds,
         resolvedSessionId, streamId, requestId, requestTraceId, userMessageId, toolContext, normalizedPreferences,
         streamWatchdog, activeTurnLease, engineType, author,
       });

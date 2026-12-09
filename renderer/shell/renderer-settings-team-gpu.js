@@ -148,7 +148,11 @@
     if (!models.length || !sharing.engine) return '';
     const engine = ENGINE_NAMES[sharing.engine] || jt('settings.team.gpu.engineLocal', 'your local server');
     const pc = team.label || jt('settings.team.devices.here', 'this PC');
-    const text = jt('settings.team.gpu.offers', 'Offers {models}, the models running in {engine} on {pc}.', { models: SLOT, engine, pc });
+    // Ollama's share set is the models the sharer chose, loaded or not (services/team/node/share-set.js): the line must
+    // not call them running. Every other engine offers what it has loaded.
+    const text = sharing.engine === 'Ollama'
+      ? jt('settings.team.gpu.offersOnDemand', 'Offers {models} from {engine} on {pc}. {engine} loads a model when a request needs it.', { models: SLOT, engine, pc })
+      : jt('settings.team.gpu.offers', 'Offers {models}, the models running in {engine} on {pc}.', { models: SLOT, engine, pc });
     const at = text.indexOf(SLOT);
     const html = at < 0 ? escapeHtml(text) : escapeHtml(text.slice(0, at)) + modelList(models) + escapeHtml(text.slice(at + SLOT.length));
     return '<p class="team-share-offers">' + html + '</p>';

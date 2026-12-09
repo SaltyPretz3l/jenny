@@ -21,7 +21,50 @@
       || entries.find((entry) => entryId(entry).toLowerCase() === id.toLowerCase());
   }
 
-  function resolveActiveModelVision(state, runtimePreferences) {
+  // Status evidence for one ability. Vision keeps every reported source; audio
+  // and video have no heuristic, so only a server answer (true, or false from
+  // server_props) is evidence and anything else (e.g. "unsupported") is unknown.
+  function statusAbility(entry, ability, modelLabel) {
+    if (!entry || typeof entry !== 'object' || typeof entry.available !== 'boolean') return null;
+    const source = String(entry.source || '').trim().toLowerCase();
+    if (ability !== 'vision' && !entry.available && source !== 'server_props') return unknownVision(modelLabel);
+    return { supported: entry.available, source: source || 'status', modelLabel };
+  }
+
+  // A pending model (nothing loaded yet): only the catalog's explicit "no" is known.
+  function pendingAbility(state, preferred, backendModel, ability, modelLabel) {
+    const pending = preferred || backendModel;
+    return pending && findCatalogEntry(state, pending)?.capabilities?.[ability] === false
+      ? { supported: false, source: 'catalog', modelLabel }
+      : unknownVision(modelLabel);
+  }
+
+  function loadedAbility(state, ability, modelLabel) {
+    const fromStatus = statusAbility(state?.status?.local_runtime?.capabilities?.[ability], ability, modelLabel);
+    if (fromStatus) return fromStatus;
+    const legacy = ability === 'vision' ? state?.status?.active_model_capabilities?.vision : undefined;
+    return typeof legacy === 'boolean'
+      ? { supported: legacy, source: 'status', modelLabel }
+      : unknownVision(modelLabel);
+  }
+
+  function catalogAbility(state, preferred, ability, modelLabel) {
+    const catalogEntry = findCatalogEntry(state, preferred);
+    if (typeof catalogEntry?.capabilities?.[ability] === 'boolean') {
+      return { supported: catalogEntry.capabilities[ability], source: 'catalog', modelLabel };
+    }
+    // Catalog rows only stamp vision when a probe/family/name matched (see
+    // sidecar catalog.py _entry_supports_vision); a row with capabilities but
+    // no vision flag is a soft "probably not" — warn, never block. Audio and
+    // video have no such heuristic: an absent key is unknown.
+    if (ability === 'vision' && catalogEntry?.capabilities && typeof catalogEntry.capabilities === 'object') {
+      return { supported: false, source: 'catalog_absent', modelLabel };
+    }
+    return unknownVision(modelLabel);
+  }
+
+  // ability: 'vision' | 'audio' | 'video'. Returns { supported: true|false|null, source, modelLabel }.
+  function resolveActiveModelAbility(state, runtimePreferences, ability) {
     try {
       const preferred = String(runtimePreferences?.preferredModel || '').trim();
       const backendModel = String(state?.status?.model || '').trim();
@@ -29,51 +72,77 @@
       if (preferred === '' || preferred === backendModel) {
         // No model resolved or loaded yet: the send itself triggers the lazy
         // load, so there is nothing to judge — fail open (sidecar stays the authority).
-        // Only the catalog's explicit "no vision" is known before the load;
+        // Only the catalog's explicit "no" is known before the load;
         // without it the image was sent and refused after the fact (gate
         // 2026-10-14 F10).
         if (!backendModel || state?.status?.local_runtime?.model?.loaded === false) {
-          const pending = preferred || backendModel;
-          return pending && findCatalogEntry(state, pending)?.capabilities?.vision === false
-            ? { supported: false, source: 'catalog', modelLabel }
-            : unknownVision(modelLabel);
+          return pendingAbility(state, preferred, backendModel, ability, modelLabel);
         }
-        const statusVision = state?.status?.local_runtime?.capabilities?.vision;
-        if (statusVision && typeof statusVision === 'object' && typeof statusVision.available === 'boolean') {
-          return {
-            supported: statusVision.available,
-            source: String(statusVision.source || '').trim().toLowerCase() || 'status',
-            modelLabel,
-          };
-        }
-        const legacyVision = state?.status?.active_model_capabilities?.vision;
-        if (typeof legacyVision === 'boolean') {
-          return { supported: legacyVision, source: 'status', modelLabel };
-        }
-        return unknownVision(modelLabel);
+        return loadedAbility(state, ability, modelLabel);
       }
-
-      const catalogEntry = findCatalogEntry(state, preferred);
-      if (typeof catalogEntry?.capabilities?.vision === 'boolean') {
-        return { supported: catalogEntry.capabilities.vision, source: 'catalog', modelLabel };
-      }
-      // Catalog rows only stamp vision when a probe/family/name matched (see
-      // sidecar catalog.py _entry_supports_vision); a row with capabilities but
-      // no vision flag is a soft "probably not" — warn, never block.
-      if (catalogEntry?.capabilities && typeof catalogEntry.capabilities === 'object') {
-        return { supported: false, source: 'catalog_absent', modelLabel };
-      }
-      return unknownVision(modelLabel);
+      return catalogAbility(state, preferred, ability, modelLabel);
     } catch (_error) {
       return unknownVision();
     }
   }
 
-  function noGate(vision = unknownVision(), imageCount = 0) {
-    return { blocked: false, notice: '', tone: '', sendReason: '', imageCount, vision };
+  function resolveActiveModelVision(state, runtimePreferences) {
+    return resolveActiveModelAbility(state, runtimePreferences, 'vision');
+  }
+
+  function noGate(vision = unknownVision(), imageCount = 0, audio = unknownVision(), video = unknownVision()) {
+    return { blocked: false, notice: '', tone: '', sendReason: '', imageCount, vision, audio, video };
+  }
+
+  function countKind(queued, kind) {
+    return (Array.isArray(queued) ? queued : []).filter((entry) => String(entry?.kind || '').trim() === kind).length;
+  }
+
+  function blockedGate(notice, sendReason, base) {
+    return { ...base, blocked: true, notice, tone: 'warning', sendReason };
+  }
+
+  // Images first: the cap, then known-no-vision (blocks) and heuristic-no-vision (warns).
+  function evaluateImageGate(base, maxImages) {
+    const { imageCount, vision } = base;
+    if (imageCount > maxImages) {
+      const excess = imageCount - maxImages;
+      return blockedGate(
+        jt('composer.visionGate.tooManyImages', 'Up to {max} images per message. Remove {excess} to send.', { max: maxImages, excess }),
+        jtn('composer.visionGate.removeImagesToSend', excess, { count: excess }, 'Remove {count} image to send.', 'Remove {count} images to send.'),
+        base,
+      );
+    }
+    if (imageCount === 0 || vision.supported !== false || HEURISTIC_VISION_SOURCES.has(vision.source)) return null;
+    return blockedGate(
+      jt('composer.visionGate.cannotSeeImages', "{model} can't see images. Switch to a vision model or remove the image.", { model: vision.modelLabel }),
+      jt('composer.visionGate.removeOrChooseVisionModel', 'Remove the image or choose a vision model to send.'),
+      base,
+    );
+  }
+
+  // Audio and video block only on positive evidence; unknown and heuristic never block.
+  function evaluateMediaGate(base, audioCount, videoCount) {
+    const { audio, vision } = base;
+    if (audioCount > 0 && audio.supported === false) {
+      return blockedGate(
+        jt('composer.mediaGate.cannotHear', "{model} can't listen to audio. Switch to a model that can or remove the clip.", { model: audio.modelLabel }),
+        jt('composer.mediaGate.removeAudioToSend', 'Remove the audio clip or choose a model that can listen to send.'),
+        base,
+      );
+    }
+    if (videoCount > 0 && vision.supported === false && !HEURISTIC_VISION_SOURCES.has(vision.source)) {
+      return blockedGate(
+        jt('composer.mediaGate.cannotSeeVideo', "{model} can't see video stills. Switch to a vision model or remove the video.", { model: vision.modelLabel }),
+        jt('composer.mediaGate.removeVideoToSend', 'Remove the video or choose a vision model to send.'),
+        base,
+      );
+    }
+    return null;
   }
 
   // `queued` (split view W2-2b): the queue being sent (a pane's own); default the live one.
+  // A video needs vision (stills); its own native `video` ability is resolved for later slices and does not gate yet.
   function evaluateComposerVisionGate({
     state,
     runtimePreferences,
@@ -82,41 +151,22 @@
   } = {}) {
     try {
       const vision = resolveActiveModelVision(state, runtimePreferences);
-      const imageCount = (Array.isArray(queued) ? queued : [])
-        .filter((entry) => String(entry?.kind || '').trim() === 'image').length;
-      if (imageCount === 0) return noGate(vision);
-      if (imageCount > maxImages) {
-        const excess = imageCount - maxImages;
+      const audio = resolveActiveModelAbility(state, runtimePreferences, 'audio');
+      const video = resolveActiveModelAbility(state, runtimePreferences, 'video');
+      const imageCount = countKind(queued, 'image');
+      const base = { ...noGate(vision, imageCount, audio, video) };
+      const blockedImages = evaluateImageGate(base, maxImages);
+      if (blockedImages) return blockedImages;
+      const blockedMedia = evaluateMediaGate(base, countKind(queued, 'audio'), countKind(queued, 'video'));
+      if (blockedMedia) return blockedMedia;
+      if (imageCount > 0 && vision.supported === false) {
         return {
-          blocked: true,
-          notice: jt('composer.visionGate.tooManyImages', 'Up to {max} images per message. Remove {excess} to send.', { max: maxImages, excess }),
+          ...base,
+          notice: jt('composer.visionGate.mayNotSupportImages', '{model} may not support images. If the reply fails, switch to a vision model.', { model: vision.modelLabel }),
           tone: 'warning',
-          sendReason: jtn('composer.visionGate.removeImagesToSend', excess, { count: excess }, 'Remove {count} image to send.', 'Remove {count} images to send.'),
-          imageCount,
-          vision,
         };
       }
-      if (vision.supported === false) {
-        if (HEURISTIC_VISION_SOURCES.has(vision.source)) {
-          return {
-            blocked: false,
-            notice: jt('composer.visionGate.mayNotSupportImages', '{model} may not support images. If the reply fails, switch to a vision model.', { model: vision.modelLabel }),
-            tone: 'warning',
-            sendReason: '',
-            imageCount,
-            vision,
-          };
-        }
-        return {
-          blocked: true,
-          notice: jt('composer.visionGate.cannotSeeImages', "{model} can't see images. Switch to a vision model or remove the image.", { model: vision.modelLabel }),
-          tone: 'warning',
-          sendReason: jt('composer.visionGate.removeOrChooseVisionModel', 'Remove the image or choose a vision model to send.'),
-          imageCount,
-          vision,
-        };
-      }
-      return noGate(vision, imageCount);
+      return base;
     } catch (_error) {
       return noGate();
     }
@@ -153,6 +203,7 @@
     MAX_IMAGE_ATTACHMENTS,
     HEURISTIC_VISION_SOURCES,
     resolveActiveModelVision,
+    resolveActiveModelAbility,
     evaluateComposerVisionGate,
     syncComposerVisionGate,
   };

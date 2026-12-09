@@ -10,9 +10,13 @@ const {
 } = require('./backend/generated-chat-lifecycle-contract');
 const { normalizeText } = require('./shared/normalize');
 const { boundInferencePerformance } = require('./performance/performance-contract');
-const { createUsageRollupStore } = require('./usage-rollup');
+const { createUsageRollupStore, localDateKey } = require('./usage-rollup');
+const { CACHE_COUNTER_FIELDS, estimateTurnCostUsd } = require('./backend/api-provider-spend');
 
-const USAGE_HISTORY_SCHEMA_VERSION = 2;
+// 3 (row 166 P2c) adds the prompt-cache counters and the 'estimated' cost source.
+// A version-2 file loads with the counters at 0 and its stored cost fields kept, and
+// is rewritten at version 3 by the load repair.
+const USAGE_HISTORY_SCHEMA_VERSION = 3;
 const USAGE_HISTORY_FILE = 'usage-history.json';
 const LEGACY_COST_FILE = 'cost-tracker.json';
 const DEFAULT_MAX_TURNS = 500;
@@ -21,9 +25,12 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_ID_CHARS = 160;
 const MAX_MODEL_CHARS = 200;
 const MAX_PROVIDER_CHARS = 80;
+const MAX_PRICE_LOG_MODEL_CHARS = 80;
 const MAX_OUTCOME_DETAIL_CHARS = 120;
 const MAX_PROVIDER_COST_USD = 1_000_000_000;
 const MAX_TOKEN_COUNT = 1_000_000_000;
+const COST_DECIMALS = 1e6;
+const SPEND_DAYS = 7;
 const MAX_DURATION_MS = 7 * DAY_MS;
 const LOCAL_ZERO_PROVIDERS = new Set([
   'ollama',
@@ -89,19 +96,29 @@ function emptyOutcomes() {
   return outcomes;
 }
 
-function resolveCost(usage, provider) {
+function isCostNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+// `estimateCost` is passed only for a live turn: loading a stored row never re-prices it.
+function resolveCost(usage, provider, estimateCost = null) {
   if (LOCAL_ZERO_PROVIDERS.has(provider)) {
     return { cost_source: 'local_zero', cost_usd: 0 };
   }
   const requestedSource = boundedText(usage?.cost_source, 32).toLowerCase();
-  if (requestedSource === 'provider') {
-    const numeric = usage?.cost_usd;
-    if (typeof numeric === 'number' && Number.isFinite(numeric) && numeric >= 0) {
-      return {
-        cost_source: 'provider',
-        cost_usd: Math.min(numeric, MAX_PROVIDER_COST_USD),
-      };
-    }
+  const numeric = usage?.cost_usd;
+  if (requestedSource === 'provider' && isCostNumber(numeric)) {
+    return {
+      cost_source: 'provider',
+      cost_usd: Math.min(numeric, MAX_PROVIDER_COST_USD),
+    };
+  }
+  if (requestedSource === 'estimated' && !estimateCost && isCostNumber(numeric)) {
+    return { cost_source: 'estimated', cost_usd: Math.min(numeric, MAX_PROVIDER_COST_USD) };
+  }
+  const estimated = estimateCost ? estimateCost() : null;
+  if (isCostNumber(estimated)) {
+    return { cost_source: 'estimated', cost_usd: estimated };
   }
   return { cost_source: 'unavailable', cost_usd: null };
 }
@@ -116,12 +133,20 @@ function buildRecordId(_sessionId, streamId, requestId) {
   return '';
 }
 
+// rebuildChatDoneUsage (chat-stream-usage.js) lifts these to the usage's top level.
+function cacheCounters(source) {
+  const counters = {};
+  for (const field of CACHE_COUNTER_FIELDS) counters[field] = nonNegativeInt(source[field]);
+  return counters;
+}
+
 function inferencePerformanceField(value) {
   const bounded = value === undefined || value === null ? null : boundInferencePerformance(value);
   return bounded ? { inference_performance: bounded } : {};
 }
 
-function normalizeTurnRow(value, { nowIso = '', requireTimestamp = true } = {}) {
+// `priceCost({ model, ...counters })` prices a live turn (null = no price); omit it to load a stored row.
+function normalizeTurnRow(value, { nowIso = '', requireTimestamp = true, priceCost = null } = {}) {
   const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   const sessionId = boundedText(source.session_id || source.sessionId, MAX_ID_CHARS);
   const streamId = boundedText(source.stream_id || source.streamId, MAX_ID_CHARS);
@@ -132,10 +157,16 @@ function normalizeTurnRow(value, { nowIso = '', requireTimestamp = true } = {}) 
     return null;
   }
   const provider = boundedText(source.provider, MAX_PROVIDER_CHARS).toLowerCase();
-  const cost = resolveCost(source, provider);
+  const model = boundedText(source.model || 'unknown', MAX_MODEL_CHARS) || 'unknown';
   const inputTokens = nonNegativeInt(source.input_tokens);
   const outputTokens = nonNegativeInt(source.output_tokens);
   const reportedTotal = nonNegativeInt(source.total_tokens);
+  const cache = cacheCounters(source);
+  const cost = resolveCost(
+    source,
+    provider,
+    priceCost ? () => priceCost({ model, input_tokens: inputTokens, output_tokens: outputTokens, ...cache }) : null
+  );
   return {
     record_id: recordId,
     recorded_at: recordedAt,
@@ -143,7 +174,7 @@ function normalizeTurnRow(value, { nowIso = '', requireTimestamp = true } = {}) 
     stream_id: streamId,
     request_id: requestId,
     trace_id: boundedText(source.trace_id || source.traceId, MAX_ID_CHARS),
-    model: boundedText(source.model || 'unknown', MAX_MODEL_CHARS) || 'unknown',
+    model,
     provider,
     terminal_type: boundedText(source.terminal_type || source.terminalType || 'complete', 40),
     outcome: normalizeOutcome(source.outcome),
@@ -154,6 +185,7 @@ function normalizeTurnRow(value, { nowIso = '', requireTimestamp = true } = {}) 
     input_tokens: inputTokens,
     output_tokens: outputTokens,
     total_tokens: Math.max(reportedTotal, inputTokens + outputTokens),
+    ...cache,
     generation_tokens: nonNegativeInt(source.generation_tokens ?? source.generationTokens),
     generation_duration_ms: nonNegativeNumber(
       source.generation_duration_ms ?? source.generationDurationMs
@@ -194,6 +226,18 @@ function pruneRows(rows, { nowMs, maxAgeMs, maxTurns }) {
   return [...byId.values()].sort(compareRows).slice(-maxTurns);
 }
 
+// A row is a cloud turn when it ran on an `api-provider/<instance>/<model>` id, or on a named
+// provider that is not one of the local engines above. A row with no provider is not cloud.
+function isCloudRow(row) {
+  const provider = boundedText(row?.provider, MAX_PROVIDER_CHARS).toLowerCase();
+  return String(row?.model || '').startsWith('api-provider/')
+    || (provider !== '' && !LOCAL_ZERO_PROVIDERS.has(provider));
+}
+
+function roundCost(value) {
+  return Math.round(value * COST_DECIMALS) / COST_DECIMALS;
+}
+
 function emptyTotals() {
   return {
     turn_count: 0,
@@ -206,10 +250,13 @@ function emptyTotals() {
     duration_ms: 0,
     outcomes: emptyOutcomes(),
     provider_cost_usd: 0,
+    estimated_cost_usd: 0,
     cost_coverage: {
       local_zero_turns: 0,
       provider_reported_turns: 0,
       unavailable_turns: 0,
+      estimated_cost_turns: 0,
+      cloud_unpriced_turns: 0,
     },
     models: {},
   };
@@ -266,7 +313,7 @@ function buildTotals(rows) {
     const generationDurationMs = nonNegativeNumber(row?.generation_duration_ms);
     const durationMs = nonNegativeNumber(row?.duration_ms);
     const model = boundedText(row?.model || 'unknown', MAX_MODEL_CHARS) || 'unknown';
-    const costSource = ['local_zero', 'provider', 'unavailable'].includes(row?.cost_source)
+    const costSource = ['local_zero', 'provider', 'estimated', 'unavailable'].includes(row?.cost_source)
       ? row.cost_source
       : 'unavailable';
     totals.turn_count += 1;
@@ -278,10 +325,20 @@ function buildTotals(rows) {
     totals.estimated_turns += row?.estimated === true ? 1 : 0;
     totals.duration_ms += durationMs;
     totals.outcomes[normalizeOutcome(row?.outcome)] += 1;
-    const coverageKey = costSource === 'provider'
-      ? 'provider_reported_turns'
-      : `${costSource}_turns`;
+    // An estimated row is counted only under estimated_cost_turns; it is no longer "unavailable".
+    const coverageKey = {
+      provider: 'provider_reported_turns',
+      estimated: 'estimated_cost_turns',
+    }[costSource] || `${costSource}_turns`;
     totals.cost_coverage[coverageKey] += 1;
+    if (costSource === 'unavailable' && isCloudRow(row)) {
+      totals.cost_coverage.cloud_unpriced_turns += 1;
+    }
+    const estimatedCost = costSource === 'estimated' ? Number(row?.cost_usd) : 0;
+    const rowEstimatedCost = Number.isFinite(estimatedCost) && estimatedCost > 0
+      ? Math.min(estimatedCost, MAX_PROVIDER_COST_USD)
+      : 0;
+    totals.estimated_cost_usd += rowEstimatedCost;
     if (costSource === 'provider') {
       const providerCost = Number(row?.cost_usd);
       totals.provider_cost_usd += Number.isFinite(providerCost) && providerCost > 0
@@ -302,6 +359,8 @@ function buildTotals(rows) {
         estimated_turns: 0,
         duration_ms: 0,
         outcomes: emptyOutcomes(),
+        estimated_cost_usd: 0,
+        cloud: false, // a model any row ran on in the cloud: Usage tells a local dash from an unpriced one
       };
       Object.defineProperty(totals.models, model, {
         value: bucket,
@@ -319,15 +378,44 @@ function buildTotals(rows) {
     bucket.estimated_turns += row?.estimated === true ? 1 : 0;
     bucket.duration_ms += durationMs;
     bucket.outcomes[normalizeOutcome(row?.outcome)] += 1;
+    bucket.estimated_cost_usd += rowEstimatedCost;
+    bucket.cloud = bucket.cloud || isCloudRow(row);
     const modelRows = rowsByModel.get(model) || [];
     modelRows.push(row);
     rowsByModel.set(model, modelRows);
   }
+  totals.estimated_cost_usd = roundCost(totals.estimated_cost_usd);
   totals.speed = buildSpeed(rows);
   for (const [model, modelRows] of rowsByModel) {
+    totals.models[model].estimated_cost_usd = roundCost(totals.models[model].estimated_cost_usd);
     totals.models[model].speed = buildSpeed(modelRows);
   }
   return totals;
+}
+
+// Local calendar day keys, today first. Built from calendar dates, never `now - n * 86400000`,
+// so a 23- or 25-hour day around a DST change cannot repeat or skip a date.
+function recentLocalDayKeys(nowMs, count = SPEND_DAYS) {
+  const now = new Date(nowMs);
+  const keys = [];
+  for (let back = 0; back < count; back += 1) {
+    keys.push(localDateKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - back)));
+  }
+  return keys;
+}
+
+// `cloud_turns` = that day's turns on models that carry an estimated cost that day.
+function buildSpendByDay(keys, rollupDays) {
+  return keys.map((date) => {
+    const day = rollupDays && Object.prototype.hasOwnProperty.call(rollupDays, date) ? rollupDays[date] : null;
+    let cloudTurns = 0;
+    for (const entry of Object.values(day?.models || {})) {
+      if (Number(entry?.estimated_cost_usd) > 0) {
+        cloudTurns += nonNegativeInt(entry.turns);
+      }
+    }
+    return { date, cloud_turns: cloudTurns, estimated_cost_usd: roundCost(Number(day?.estimated_cost_usd) || 0) };
+  });
 }
 
 // Snapshot and export rows leave the per-row inference summaries on disk: they are
@@ -350,6 +438,7 @@ class UsageHistoryService extends EventEmitter {
     store = null,
     fsImpl = fs,
     rollupStore = null,
+    priceForModel = null,
   } = {}) {
     super();
     this._logger = typeof logger === 'function' ? logger : null;
@@ -364,6 +453,8 @@ class UsageHistoryService extends EventEmitter {
     this._rows = [];
     this._lastRecordError = null;
     this._readOnlyReason = '';
+    this._priceCost = typeof priceForModel === 'function' ? this._buildPriceCost(priceForModel) : null;
+    this._priceLookupWarned = false;
     this._load();
     // Durable daily aggregate (usage-rollup.js): seeded from the retained rows on first run.
     this._rollup = rollupStore || createUsageRollupStore({ userDataPath, logger: this._logger, now: this._now });
@@ -372,6 +463,25 @@ class UsageHistoryService extends EventEmitter {
     } catch (error) {
       this._log('WARN', 'usage_history.rollup_load_failed', { errorCode: boundedText(error?.code, 40) });
     }
+  }
+
+  // Prices a live turn from the catalog; a failing lookup leaves the cost unavailable and is warned once.
+  _buildPriceCost(priceForModel) {
+    return ({ model, ...counters }) => {
+      try {
+        const prices = priceForModel(model);
+        return prices ? estimateTurnCostUsd(counters, prices) : null;
+      } catch (error) {
+        if (!this._priceLookupWarned) {
+          this._priceLookupWarned = true;
+          this._log('WARN', 'usage_history.price_lookup_failed', {
+            model: boundedText(model, MAX_PRICE_LOG_MODEL_CHARS),
+            errorCode: boundedText(error?.code, 40),
+          });
+        }
+        return null;
+      }
+    };
   }
 
   _log(level, event, details = {}) {
@@ -501,6 +611,8 @@ class UsageHistoryService extends EventEmitter {
     const nowIso = new Date(this._now()).toISOString();
     const row = normalizeTurnRow({
       ...usage,
+      // A live usage block never claims an estimate: only this service prices a turn.
+      ...(usage.cost_source === 'estimated' ? { cost_source: 'unavailable', cost_usd: null } : {}),
       session_id: sessionId,
       stream_id: metadata.streamId || metadata.stream_id,
       request_id: metadata.requestId || metadata.request_id,
@@ -512,7 +624,7 @@ class UsageHistoryService extends EventEmitter {
       duration_ms: metadata.durationMs ?? metadata.duration_ms,
       model: usage.model || metadata.model,
       recorded_at: nowIso,
-    }, { nowIso });
+    }, { nowIso, priceCost: this._priceCost });
     if (!row) {
       this._log('WARN', 'usage_history.record_rejected', { reason: 'missing_stable_identity' });
       return { recorded: false, reason: 'missing_stable_identity' };
@@ -527,7 +639,47 @@ class UsageHistoryService extends EventEmitter {
       this._log('WARN', 'usage_history.rollup_apply_failed', { errorCode: boundedText(error?.code, 40) });
     }
     this.emit('updated', { sessionId: row.session_id, recordId: row.record_id });
+    this._emitTurnRecorded(row, previous, metadata);
     return { recorded: true, durable: result.durable };
+  }
+
+  // Feeds the credit tally. A listener that throws must never fail the recording.
+  _emitTurnRecorded(row, previous, metadata) {
+    const spend = (entry) => (entry?.cost_source === 'estimated' && isCostNumber(entry.cost_usd) ? entry.cost_usd : 0);
+    try {
+      this.emit('turn-recorded', {
+        model: row.model,
+        costDeltaUsd: Math.max(0, roundCost(spend(row) - spend(previous))),
+        errorCode: boundedText(metadata?.errorCode || metadata?.error_code, 40),
+        recordedAt: row.recorded_at,
+      });
+    } catch (error) {
+      this._log('WARN', 'usage_history.turn_recorded_listener_failed', { errorCode: boundedText(error?.code, 40) });
+    }
+  }
+
+  // True when retention has dropped turns that predate the chat's first retained turn: the
+  // chat's own first retained row is the oldest retained row overall, and the durable rollup
+  // saw a turn earlier than that row. A chat that started after the oldest retained row is
+  // not flagged. Conservative limits: a chat reset can also read as dropped, and a chat
+  // whose own early turns were dropped while an older chat's rows remain is not flagged.
+  _sessionWindowLimited(retainedRows, sessionRows) {
+    if (!sessionRows.length || retainedRows[0] !== sessionRows[0]) {
+      return false;
+    }
+    const first = Date.parse(this._rollup.peekDays?.([])?.first_recorded_at || '');
+    return Number.isFinite(first) && first < Date.parse(retainedRows[0].recorded_at);
+  }
+
+  _spendByDay(nowMs) {
+    const keys = recentLocalDayKeys(nowMs);
+    let days = {};
+    try {
+      days = this._rollup.peekDays?.(keys)?.days || {};
+    } catch (error) {
+      this._log('WARN', 'usage_history.spend_by_day_failed', { errorCode: boundedText(error?.code, 40) });
+    }
+    return buildSpendByDay(keys, days);
   }
 
   reportRecordFailure({ sessionId, error } = {}) {
@@ -571,7 +723,9 @@ class UsageHistoryService extends EventEmitter {
       session_id: normalizedSessionId,
       today: buildTotals(todayRows),
       session: buildTotals(sessionRows),
+      session_window_limited: this._sessionWindowLimited(retainedRows, sessionRows),
       cumulative: buildTotals(retainedRows),
+      spend_by_day: this._spendByDay(now.getTime()),
       recent_turns: cloneRows(retainedRows.slice(-recentLimit).reverse()),
       last_record_error: this._lastRecordError,
     };
@@ -633,6 +787,21 @@ class UsageHistoryService extends EventEmitter {
   getRecentTurnUsage({ sessionId = '', limit = 50 } = {}) {
     const snapshot = this.getSnapshot({ sessionId, limit });
     return snapshot.recent_turns;
+  }
+
+  // Latest persisted turn performance record for a chat (used to hydrate the
+  // Session panel's Performance section on reopen/restart).
+  getLatestSessionInferencePerformance(sessionId) {
+    const normalized = boundedText(sessionId, MAX_ID_CHARS);
+    if (!normalized) return null;
+    const rows = this._retainedRows();
+    for (let i = rows.length - 1; i >= 0; i -= 1) {
+      const row = rows[i];
+      if (row.session_id === normalized && Array.isArray(row.inference_performance?.summaries) && row.inference_performance.summaries.length) {
+        return structuredClone(row.inference_performance);
+      }
+    }
+    return null;
   }
 
   getRollupSnapshot() {

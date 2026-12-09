@@ -1,7 +1,9 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { previewContext } = require('../services/backend/context-preview');
+const fs = require('node:fs');
+const path = require('node:path');
+const { previewContext, nextTurnContextSummary } = require('../services/backend/context-preview');
 
 function fixture() {
   const calls = [];
@@ -36,6 +38,24 @@ test('preview captures session authority, sends prepared history and closes tran
   assert.deepEqual(calls[0].params.messages, []);
   assert.equal(calls.at(-1), 'closed');
   assert.ok(result.sampled_at);
+});
+
+test('row 206 C24: the preview carries the memory policy chat.send builds, and the nested breakdown reaches the caller unchanged', async () => {
+  const { service, calls, session } = fixture();
+  service.configService = { getState: () => ({ memory: { useInChats: true } }) };
+  const detail = { version: 1, categories: [{ key: 'messages', tokens: 40 }, { key: 'memory', tokens: 2, items: [{ id: '7', tokens: 2 }] }], not_loaded_tools: { tokens: 0, items: [] } };
+  service.sidecarClient.request = async (method, params) => {
+    calls.push({ method, params });
+    return { status: 'estimated', used_tokens: 42, breakdown: { messages: 40 }, breakdown_detail: detail, auto_compact_ratio: 0.85 };
+  };
+  const result = await previewContext(service, 's1');
+  assert.deepEqual(calls[0].params.memory_policy, { enabled: true, project_id: 'project_general', capture: 'auto', recall: true, policy_epoch: 0 });
+  assert.deepEqual(result.breakdown_detail, detail);
+  assert.equal(result.auto_compact_ratio, 0.85);
+  session.context_preferences = { include_memory: false };
+  session.updated_at = 'memory-off';
+  await previewContext(service, 's1');
+  assert.equal(calls.filter((call) => call.method === 'context.preview').at(-1).params.memory_policy.recall, false, 'the chat’s own memory switch, as chat.send reads it');
 });
 
 test('preview failure and changed authority fail closed and release the binding', async () => {
@@ -111,4 +131,38 @@ test('row 69: the primary chat preview mirrors session_role and the profile over
   await previewContext(service, 's1');
   assert.equal(Object.hasOwn(previews().at(-1).params, 'session_role'), false);
   assert.equal(previews().at(-1).params.context_blocks.some((block) => block.kind === 'profile_overview'), false);
+});
+
+test('row 230 R4: the IPC reply is the shared preview alone; the retired History-scope summary fields and module are gone', async () => {
+  const { service } = fixture();
+  service.sessionStore.getSession = () => assert.fail('the summary must not settle or write session state');
+  const reply = await nextTurnContextSummary(service, 's1');
+  assert.deepEqual(Object.keys(reply), ['preview']);
+  assert.equal(reply.preview.status, 'estimated');
+  assert.equal(reply.preview.used_tokens, 42);
+  assert.deepEqual(await nextTurnContextSummary({ sessionStore: { peekSession: () => null } }, 'missing'),
+    { preview: { status: 'unavailable', reason: 'session_not_found' } }, 'fails closed in the same shape');
+  assert.equal(fs.existsSync(path.join(__dirname, '..', 'services', 'backend', 'next-turn-context-summary.js')), false);
+});
+
+test('row 230 audit M6: Compact now reads the next request overhead from the preview, null when unavailable', async () => {
+  const { nextRequestOverheadTokens } = require('../services/backend/context-preview');
+  const { service } = fixture();
+  service.sidecarClient.request = async () => ({ status: 'estimated', used_tokens: 15000, breakdown: { messages: 6000, tools: 6000 } });
+  assert.equal(await nextRequestOverheadTokens(service, 's1'), 9000);
+  service.sidecarClient.request = async () => ({ status: 'unavailable', reason: 'preview_unavailable' });
+  service.sessionStore.peekSession = () => ({ messages: [], updated_at: 'changed' });
+  assert.equal(await nextRequestOverheadTokens(service, 's1'), null);
+});
+
+test('row 230 audit L4: a saved compaction or a moved trim mark changes the preview key', () => {
+  const { previewInputsKey } = require('../services/backend/context-preview');
+  const service = {};
+  const session = { project_id: 'p', updated_at: 'same', messages: [], run_mode: 'ask' };
+  const before = previewInputsKey(service, session);
+  session.compaction_snapshot = { created_at: '2026-12-09T10:00:00.000Z' };
+  const afterSnapshot = previewInputsKey(service, session);
+  assert.notEqual(afterSnapshot, before);
+  session.context_usage = { tool_trim_mark: 'call_7' };
+  assert.notEqual(previewInputsKey(service, session), afterSnapshot);
 });

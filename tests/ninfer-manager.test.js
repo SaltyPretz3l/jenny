@@ -108,9 +108,11 @@ function makeHarness({
 function makeLlama({ state = 'ready', stopError = '' } = {}) {
   const llama = {
     calls: [],
+    stopOptions: [],
     state,
     getStatus: () => ({ state: llama.state, alias: 'gemma4:12b', lastError: '' }),
-    async stop() {
+    async stop(options) {
+      llama.stopOptions.push(options);
       llama.calls.push('stop');
       llama.state = 'stopped';
       return { state: 'stopped', lastError: stopError };
@@ -214,13 +216,15 @@ test('a spec that changes the context or MTP replaces the server; operations ser
   let release;
   lifecycle.pending = new Promise((resolve) => { release = resolve; });
   const relaunch = manager.ensureRunning({ contextSize: 32768, mtp: false, vision: false });
-  const stopDuring = manager.stop();
+  // Queued behind the relaunch: it sees the new spec is already running and starts nothing.
+  const sameSpec = manager.ensureRunning({ contextSize: 32768, mtp: false, vision: false });
   release();
   const relaunched = await relaunch;
   assert.equal(relaunched.state, 'ready');
   assert.equal(relaunched.contextSize, 32768);
   assert.equal(relaunched.mtp, false);
-  const stopped = await stopDuring;
+  assert.equal((await sameSpec).pid, relaunched.pid);
+  const stopped = await manager.stop();
   assert.equal(stopped.state, 'stopped');
   // The watchdog stands down before its server is killed, never after.
   assert.deepEqual(calls, [
@@ -229,6 +233,23 @@ test('a spec that changes the context or MTP replaces the server; operations ser
     'start:qwen3.8-27b-nvfp4:32768:nomtp', 'watchdog:start',
     'watchdog:stop', `stop:${firstPid + 1}`,
   ]);
+});
+
+test('a stop asked while a relaunch waits its turn wins: the new server never starts', async () => {
+  const { manager, calls, lifecycle } = makeHarness();
+  await manager.ensureRunning({ artifactId: ARTIFACT.id });
+  const firstPid = lifecycle.lastHandle.pid;
+  let release;
+  const busy = manager.ensureRunning({ contextSize: 32768, mtp: false, vision: false });
+  lifecycle.pending = new Promise((resolve) => { release = resolve; });
+  const queued = manager.ensureRunning({ contextSize: 16384, mtp: false, vision: false });
+  const stopDuring = manager.stop();
+  release();
+  await busy;
+  await queued;
+  assert.equal((await stopDuring).state, 'stopped');
+  assert.equal(calls.filter((entry) => entry.startsWith('start:')).length, 1, 'no server started after the stop was asked');
+  assert.ok(calls.includes(`stop:${firstPid}`));
 });
 
 test('a launch failure records the reason and the pinned-memory size for the C9 copy', async () => {
@@ -448,4 +469,11 @@ test('a saved pending Tune change takes effect on the next ordinary start or res
       { contextSize: 131072, mtp: false, vision: false }, message);
     assert.equal(h.launches.at(-1).modelId, ARTIFACT.model_id, action + ' keeps the last artifact');
   }
+});
+
+test('the llama-server stop a NInfer launch makes is marked as an engine switch', async () => {
+  const llama = makeLlama();
+  const { manager } = makeHarness({ llama });
+  assert.equal((await manager.ensureRunning({ artifactId: ARTIFACT.id })).state, 'ready');
+  assert.deepEqual(llama.stopOptions, [{ stoppedBy: 'engine_switch' }]);
 });

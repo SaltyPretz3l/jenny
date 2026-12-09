@@ -9,8 +9,9 @@
 
 const fs = require('node:fs');
 
-const { loadHostConfig } = require('../config');
+const { DEFAULT_PYTHON, loadHostConfig } = require('../config');
 const { FileSecretStore, TEAM_HOST_SECRET_FILES } = require('../file-secret-store');
+const { lockPythonUsable } = require('../../services/host/profile-ownership');
 const { PUBLIC_KEY_BYTES, decodeBase64url } = require('./ids');
 const { isReadyMarkerLive } = require('./ready-marker');
 const { probeBridgeVersion, resolveBridgeBinary } = require('./transport/bridge-binary');
@@ -59,7 +60,7 @@ async function bridgeRow({ resolveBinary, probeBridge }) {
 
 async function runTeamDoctor({
   configPath, output = process.stdout, loadConfig = loadHostConfig, resolveBinary = resolveBridgeBinary,
-  probeBridge = probeBridgeVersion, isLive = isReadyMarkerLive,
+  probeBridge = probeBridgeVersion, isLive = isReadyMarkerLive, pythonUsable = lockPythonUsable, platform = process.platform,
 } = {}) {
   let config;
   try { config = loadConfig(configPath); } catch (error) {
@@ -76,12 +77,19 @@ async function runTeamDoctor({
   say(`Host key file: ${key.text}`);
   const root = projectsRootRow(config.team.projectsRoot ?? null);
   say(`Projects root: ${root.text}`);
+  // The interpreter the profile lock helper would run (the config's, else the default); never printed.
+  // A Windows host locks its profile with a named pipe and needs none, so it has no Python row.
+  let python = true;
+  if (platform !== 'win32') {
+    python = pythonUsable(config.pythonExecutable || DEFAULT_PYTHON) === true;
+    say(`Python: ${python ? 'present' : 'missing'}`);
+  }
   const bridge = await bridgeRow({ resolveBinary, probeBridge });
   say(`Team bridge: ${bridge.text}`);
   let live;
   try { live = isLive({ userDataPath: config.userDataPath }) === true; } catch { live = false; }
   say(`Team server: ${live ? 'running and ready' : 'not running, or not ready yet'}`);
-  return key.ok && root.ok && bridge.ok ? { ok: true } : { ok: false, reason: 'team_check_failed' };
+  return key.ok && root.ok && python && bridge.ok ? { ok: true } : { ok: false, reason: 'team_check_failed' };
 }
 
 module.exports = { runTeamDoctor };

@@ -1,4 +1,5 @@
 'use strict';
+const { isRecord: isPlainObject } = require('./value-utils');
 
 // Pure aggregation behind the Home "Usage" widget (row 98, slice S2). Turns the
 // durable daily rollup (services/usage-rollup.js, `getRollupSnapshot()`) into
@@ -86,10 +87,6 @@ function num(value) {
 
 function count(value) {
   return Math.trunc(num(value));
-}
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 function round(value, places) {

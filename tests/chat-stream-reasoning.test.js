@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const {
   appendPersistedReasoningEntry,
   buildPromptWithAttachments,
+  buildPreparedContextHistory,
   buildPreparedMessages,
   extractProviderReasoningDelta,
   mergeReasoningEntries,
@@ -405,18 +406,27 @@ test('buildPreparedMessages reconstructs full question batches for outbound cont
   ]);
 });
 
-test('selectContextHistoryMessages omits prior transcript when history scope is fresh', () => {
+// Row 230 R2: the History scope setting is retired; a stored value never narrows a send. Only the
+// send's own frame-budget fallback (`historyScopeFallback`) narrows what the model is given.
+test('buildPreparedContextHistory carries the whole history whatever a stored history_scope says', () => {
+  const rows = Array.from({ length: 16 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `Row ${i}` }));
+  for (const stale of ['fresh', 'recent', 'session', 'galaxy']) {
+    assert.deepEqual(buildPreparedContextHistory(rows, { history_scope: stale }), rows, `${stale} is ignored`);
+  }
+  const prepared = buildPreparedMessages(rows, 'Next', { contextPreferences: { history_scope: 'fresh' } });
+  assert.equal(prepared.length, rows.length + 1);
+});
+
+test('selectContextHistoryMessages omits prior transcript for the fresh frame-budget fallback', () => {
   const selected = selectContextHistoryMessages([
     { role: 'user', content: 'First prompt' },
     { role: 'assistant', content: 'First reply' },
-  ], {
-    history_scope: 'fresh',
-  });
+  ], 'fresh');
 
   assert.deepEqual(selected, []);
 });
 
-test('selectContextHistoryMessages keeps the last six user-anchored turn groups for recent mode', () => {
+test('selectContextHistoryMessages keeps the last six user-anchored turn groups for the recent fallback', () => {
   const messages = [];
   for (let index = 1; index <= 8; index += 1) {
     messages.push({ role: 'user', content: `Question ${index}` });
@@ -435,9 +445,7 @@ test('selectContextHistoryMessages keeps the last six user-anchored turn groups 
     });
   }
 
-  const selected = selectContextHistoryMessages(messages, {
-    history_scope: 'recent',
-  });
+  const selected = selectContextHistoryMessages(messages, 'recent');
 
   assert.equal(selected.length, 24);
   assert.equal(selected[0].content, 'Question 3');
@@ -445,7 +453,7 @@ test('selectContextHistoryMessages keeps the last six user-anchored turn groups 
   assert.equal(selected.some((message) => message.content === 'Question 2'), false);
 });
 
-test('buildPreparedMessages still excludes non-semantic local-only kinds after recent context selection', () => {
+test('buildPreparedMessages still excludes non-semantic local-only kinds after the recent fallback selection', () => {
   const prepared = buildPreparedMessages(
     [
       { role: 'user', content: 'First prompt' },
@@ -495,11 +503,7 @@ test('buildPreparedMessages still excludes non-semantic local-only kinds after r
       { role: 'assistant', content: 'Second reply' },
     ],
     'Follow-up question',
-    {
-      contextPreferences: {
-        history_scope: 'recent',
-      },
-    }
+    { historyScopeFallback: 'recent' }
   );
 
   assert.deepEqual(prepared, [

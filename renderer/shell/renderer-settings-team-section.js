@@ -14,12 +14,12 @@
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('./renderer-settings-team-strings'), require('./renderer-settings-team-view'),
       require('./renderer-settings-team-owner-view'), require('../team/renderer-team-store'), require('./renderer-settings-team-gpu'),
-      require('./renderer-settings-team-network'), require('./renderer-settings-team-lifecycle'), require('./renderer-settings-team-models'), require('../team/renderer-team-server'), require('./renderer-settings-team-files'));
+      require('./renderer-settings-team-network'), require('./renderer-settings-team-lifecycle'), require('./renderer-settings-team-models'), require('../team/renderer-team-server'), require('./renderer-settings-team-files'), require('./renderer-settings-team-pairing'));
     return;
   }
   root.rendererSettingsTeamSection = factory(root.rendererSettingsTeamStrings, root.rendererSettingsTeamView, root.rendererSettingsTeamOwnerView,
-    root.rendererTeamStore, root.rendererSettingsTeamGpu, root.rendererSettingsTeamNetwork, root.rendererSettingsTeamLifecycle, root.rendererSettingsTeamModels, root.rendererTeamServer, root.rendererSettingsTeamFiles);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (words, view, ownerView, teamStore, gpu, network, lifecycle, models, serverRows, files) {
+    root.rendererTeamStore, root.rendererSettingsTeamGpu, root.rendererSettingsTeamNetwork, root.rendererSettingsTeamLifecycle, root.rendererSettingsTeamModels, root.rendererTeamServer, root.rendererSettingsTeamFiles, root.rendererSettingsTeamPairing);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (words, view, ownerView, teamStore, gpu, network, lifecycle, models, serverRows, files, pairing) {
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
@@ -34,7 +34,7 @@
   }
   function freshLive() {
     return { busy: new Set(), folds: new Set(), forced: new Set(), confirm: '', reveal: null, copied: false, errors: {}, readErrors: {}, readSeen: {},
-      drafts: freshDrafts(), activity: { expanded: false, pages: [], nextCursor: null } };
+      drafts: freshDrafts(), kept: null, activity: { expanded: false, pages: [], nextCursor: null } };
   }
 
   // Module state for the one Settings page. The container, listeners and timer stay outside `live`.
@@ -81,6 +81,20 @@
     return { displayName: source.display_name || '', label: source.label || (mine && mine.label) || '' };
   }
 
+  // The names typed for a Deploy, Join or Get back in outlive a failed attempt and a restart. Names only.
+  const KEPT_NAMES_KEY = 'jenny.team.keptNames';
+  function keptNames() {
+    if (live.kept) return live.kept;
+    let value;
+    try { value = JSON.parse(window.localStorage.getItem(KEPT_NAMES_KEY) || 'null'); } catch (_error) { value = null; }
+    live.kept = { displayName: okText(value?.displayName) ? value.displayName : '', label: okText(value?.label) ? value.label : '' };
+    return live.kept;
+  }
+  function keepNames(who) {
+    live.kept = { displayName: who.display_name, label: who.label };
+    try { window.localStorage.setItem(KEPT_NAMES_KEY, JSON.stringify(live.kept)); } catch (_error) { /* this page only */ }
+  }
+
   // Anyone other than this person who is in the hosted team right now (Stop asks first then).
   function othersActive() {
     const hosted = store().hostedTeam();
@@ -98,6 +112,7 @@
     const revokedHostedId = hosted && hosted.state === 'revoked' ? hosted.team_id : '';
     const reuse = reusedNames();
     const draft = live.drafts;
+    const kept = reuse.displayName || reuse.label ? reuse : keptNames(); // kept names only when no team supplies either
     // The Remove confirm of a needs_repair row lasts only while that row still needs repair.
     if (live.confirm.startsWith('remove-team:')
       && !teams.some((team) => live.confirm === 'remove-team:' + team.team_id && team.state === 'needs_repair')) live.confirm = '';
@@ -109,7 +124,7 @@
       joined: teams.filter((team) => team.state === 'needs_repair' || team.team_id === revokedHostedId || !(host && host.deployed && team.team_id === host.team_id)),
       teamCount: teams.length, maxTeams: teamStore.MAX_TEAMS, maxMembers: teamStore.MAX_MEMBERS,
       needNames: !(reuse.displayName && reuse.label),
-      names: { displayName: draft.displayName ?? reuse.displayName, label: draft.label ?? reuse.label },
+      names: { displayName: draft.displayName ?? (reuse.displayName || kept.displayName), label: draft.label ?? (reuse.label || kept.label) },
       showHost: Boolean(host && !host.deployed && !ACTIVE_HOST.has(host.state)),
       stoppedHere: Boolean(host && host.deployed && !hosting),
       reclaim: Boolean(host && host.state === 'running' && host.team_id && (!hosted || revokedHostedId)),
@@ -119,7 +134,7 @@
       isBusy: (key) => live.busy.has(key),
       leaveExport: exporter() && exporter().state().origin === 'leave' ? exporter().state() : null, exportBusy: Boolean(exporter() && exporter().running()),
       exportLineText: globalThis.rendererTeamExport ? globalThis.rendererTeamExport.lineText : null,
-      memberRow: network.memberRow, codeEntry: network.codeEntry, inviteLine: network.inviteLine(host),
+      memberRow: network.memberRow, codeEntry: network.codeEntry, inviteLine: network.inviteLine(host), pair: pairing,
     };
   }
 
@@ -176,15 +191,17 @@
     gpu.after(gpuContext);
     models.after(gpuContext);
     server.ensure(render);
-    if (html === lastHtml) return;
-    const doc = target.ownerDocument;
-    const refocus = view.keepFocus(target);
-    // A secret field's text (a password, the relay token, a pasted code) is kept by the field only, across the rewrite.
-    const secrets = Array.from(target.querySelectorAll('[data-team-secret]'), (el) => [el.id, el.value]).filter((pair) => pair[1]);
-    target.innerHTML = html;
-    for (const [id, value] of secrets) { const el = doc.getElementById(id); if (el) el.value = value; }
-    lastHtml = html;
-    refocus();
+    if (html !== lastHtml) {
+      const doc = target.ownerDocument;
+      const refocus = view.keepFocus(target);
+      // A secret field's text (a password, the relay token, a pasted code) is kept by the field only, across the rewrite.
+      const secrets = Array.from(target.querySelectorAll('[data-team-secret]'), (el) => [el.id, el.value]).filter((pair) => pair[1]);
+      target.innerHTML = html;
+      for (const [id, value] of secrets) { const el = doc.getElementById(id); if (el) el.value = value; }
+      lastHtml = html;
+      refocus();
+    }
+    pairing.after(gpuContext); // a code to fetch, the countdown's timer: after the page is written
   }
 
   // ----------------------------------------------------------------- reads
@@ -264,7 +281,9 @@
       render();
       return null;
     }
-    return { display_name: vm.names.displayName.trim(), label: vm.names.label.trim() };
+    const who = { display_name: vm.names.displayName.trim(), label: vm.names.label.trim() };
+    keepNames(who);
+    return who;
   }
 
   function applyOwnerOutcome(s, answer, group) {
@@ -287,16 +306,19 @@
   }
 
   async function join() {
-    const invite = String(live.drafts.invite || '').trim();
-    if (!invite || invite.length > 512) { live.errors.join = words.errorText({ reason: 'team_invite_malformed' }); render(); return; }
+    const sent = pairing.joinArg(live.drafts.invite); // `{ invite }` or `{ code }` (row 218), else why not
+    if (sent.reason) { live.errors.join = words.errorText(sent); render(); return; }
     const who = names('join');
     if (!who) return;
     const s = live;
-    const answer = await run('join', 'join', () => call('join', { invite, display_name: who.display_name, label: who.label }));
+    const answer = await run('join', 'join', () => call('join', { ...sent, display_name: who.display_name, label: who.label }));
     if (!answer) return;
     s.drafts.invite = '';
     await refreshAll();
-    // Joining ends in the Team tab (membership spec M15): the shell opens it once the tab exists.
+    // Joining ends in the Team tab (membership spec M15): the shell opens it once the tab exists, on the team just
+    // joined (row 218, finding 9: without the request the tab chose this PC's own stopped server).
+    const teamId = answer.team && answer.team.team_id;
+    if (teamId) store().preferTeam?.(teamId);
     if (alive(s)) globalThis.rendererTopNavShellController?.openTeamView?.({ wait: true });
   }
 
@@ -407,7 +429,7 @@
 
   // What the GPU groups (renderer-settings-team-gpu.js) may use of this page.
   const gpuContext = {
-    data, call, run, hostedTeam: () => store().hostedTeam(), confirm: () => live.confirm,
+    data, call, run, hostedTeam: () => store().hostedTeam(), confirm: () => live.confirm, body, drafts: () => live.drafts, reveal: () => live.reveal,
     setConfirm: (value) => { live.confirm = value; },
     render: (force = false) => { if (force) lastHtml = null; render(); },
     // Slice 5-6 (network and lifecycle): a secret is read from its field when used, never kept in `live`.
@@ -424,10 +446,12 @@
     if (id) { if (el.open) live.folds.add(id); else live.folds.delete(id); }
   }
 
+  function onFile(event) { pairing.onFile(event, gpuContext); } // a picture pasted or dropped on Join a team
+
   function onClick(event) {
     const jump = event.target.closest && event.target.closest('[data-team-jump]');
     if (jump) { event.preventDefault(); const opened = view.revealGroup(body(), jump.getAttribute('data-team-jump')); if (opened) live.folds.add(opened); return; }
-    if (gpu.onClick(event, gpuContext) || models.onClick(event, gpuContext) || files.onClick(event, gpuContext) || network.onClick(event, gpuContext) || lifecycle.onClick(event, gpuContext)) return;
+    if (gpu.onClick(event, gpuContext) || models.onClick(event, gpuContext) || files.onClick(event, gpuContext) || network.onClick(event, gpuContext) || lifecycle.onClick(event, gpuContext) || pairing.onClick(event, gpuContext)) return;
     const segment = event.target.closest && event.target.closest('[data-inv-segmented="teamInviteRole"] [data-value]');
     if (segment) { live.drafts.inviteRole = segment.getAttribute('data-value') === 'read_only' ? 'read_only' : 'member'; render(); return; }
     const button = event.target.closest && event.target.closest('[data-team-action]');
@@ -507,6 +531,7 @@
 
   function onInput(event) {
     if (network.onInput(event, gpuContext) || lifecycle.onInput(event, gpuContext) || server.onInput(event, { render })) return;
+    pairing.onInput(event, gpuContext); // groups a typed code first, so the draft below takes the grouped text
     const field = DRAFT_FIELDS[event.target && event.target.id];
     if (field) live.drafts[field] = String(event.target.value || '');
   }
@@ -533,7 +558,7 @@
     if (container) leaveTeamSection();
     container = next;
     lastHtml = null;
-    for (const [type, handler, capture] of [['click', onClick], ['input', onInput], ['change', onChange], ['keydown', onKeydown], ['toggle', onToggle, true]]) {
+    for (const [type, handler, capture] of [['click', onClick], ['input', onInput], ['change', onChange], ['keydown', onKeydown], ['toggle', onToggle, true], ['paste', onFile], ['dragover', onFile], ['drop', onFile]]) {
       container.addEventListener(type, handler, capture === true);
       removeListeners.push(() => next.removeEventListener(type, handler, capture === true));
     }
@@ -559,6 +584,7 @@
     network.reset();
     lifecycle.reset();
     server.reset();
+    pairing.reset();
     const target = body();
     if (target) target.innerHTML = '';
     live = freshLive();

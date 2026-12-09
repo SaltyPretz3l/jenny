@@ -2,6 +2,7 @@
 
 const { HOST_ERROR_CODES } = require('../services/backend/error-codes');
 const { RULE_TOOL_NAMES } = require('./team/project-rules-match');
+const { REASON_WORD } = require('./team/reason-word');
 
 const Ajv = require('ajv');
 
@@ -36,6 +37,13 @@ const boardBatch = object({ batch_id: { type: 'string', maxLength: 200, pattern:
 const teamCount = { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
 // A conversation message id as the session store keeps it (printable, no space).
 const messageRef = { type: 'string', minLength: 1, maxLength: 256, pattern: '^[!-~]+$' };
+// Row 223 C3: a shared queue entry's id (server/team/collab-schemas.js `newCollabId('q_')`).
+const queueId = { type: 'string', pattern: '^q_[0-9A-HJKMNP-TV-Z]{26}$' };
+// Row 223 Phase 2: a side-thread's root row and kind, and a reply id (server/team/collab-schemas.js).
+const threadRoot = { type: 'string', pattern: '^[!-~]{1,512}$' }; // as wide as an approval id
+const threadRootKind = { enum: ['message', 'turn', 'plan', 'approval'] };
+const threadReplyId = { type: 'string', pattern: '^thr_[0-9A-HJKMNP-TV-Z]{26}$' };
+const memberMentions = { type: 'array', maxItems: 16, uniqueItems: true, items: { type: 'string', pattern: '^member_[A-Za-z0-9_-]{1,64}$' } };
 // Row 151 slices T4 and T5: a card, a pointer and a proposal on a team board.
 const boardRef = { project_id: projectId, board_id: boardId };
 const boardKeys = ['project_id', 'board_id'];
@@ -60,12 +68,17 @@ const channelTopic = { type: 'string', maxLength: 1000 };
 // search module checks the same bound and alphabet when it decodes one.
 const CHAT_CURSOR_MAX_CHARS = 512;
 const CHAT_CURSOR_PATTERN = '^[A-Za-z0-9_-]+$';
+// Refs schema 2 (row 223 Phase 7): a conversation may name one message; a board (and one card) and a decision join.
+const decisionId = { type: 'string', pattern: '^dec_[0-9A-HJKMNP-TV-Z]{26}$' };
 const chatRef = { anyOf: [
-  object({ kind: { const: 'conversation' }, session_id: id }, ['kind', 'session_id']),
+  object({ kind: { const: 'conversation' }, session_id: id, message_id: id }, ['kind', 'session_id']),
+  object({ kind: { const: 'board' }, project_id: projectId, board_id: boardId, card_id: boardCardId }, ['kind', 'project_id', 'board_id']),
+  object({ kind: { const: 'decision' }, project_id: projectId, decision_id: decisionId }, ['kind', 'project_id', 'decision_id']),
   object({ kind: { const: 'file' }, project_id: projectId, path: { ...text(1024), minLength: 1 },
     line: { anyOf: [positiveRevision, { type: 'null' }] } }, ['kind', 'project_id', 'path', 'line']),
   object({ kind: { const: 'message' }, channel_id: channelId, message_id: id }, ['kind', 'channel_id', 'message_id']),
 ] };
+const chatRefs = { type: 'array', maxItems: 8, items: chatRef };
 // Slice 4c host (node protocol spec N6): a node's register. The bounds agree with the
 // scheduler's planRegister and normalizeModels, which stay the authority (a model's
 // `name` becomes its id; duplicate names are refused there).
@@ -101,6 +114,15 @@ const modelManifest = {
     note: modelText(8192) }, ['licence', 'source_url', 'note']),
 };
 const modelTransfer = object({ transfer_id: modelTransferId }, ['transfer_id']);
+// Row 223 Phase 4: a decision's id, title, body and source (collab-schemas.js re-checks every one on the host).
+const decisionTitle = { type: 'string', minLength: 1, maxLength: 240 };
+const decisionBody = { type: 'string', maxLength: 2000 };
+const decisionSource = { anyOf: [
+  object({ kind: { const: 'message' }, channel_id: channelId, message_id: id }, ['kind', 'channel_id', 'message_id']),
+  object({ kind: { const: 'turn' }, session_id: id, message_id: id }, ['kind', 'session_id', 'message_id']),
+] };
+const decisionChange = object({ project_id: projectId, expected_rev: teamCount, decision_id: decisionId },
+  ['project_id', 'expected_rev', 'decision_id']);
 // Every reason a model operation or part route answers (the relay's and the routes'), closed: no free text.
 const TEAM_MODEL_REASONS = Object.freeze(['team_model_manifest_invalid', 'team_model_name_invalid',
   'team_model_request_invalid', 'team_not_found', 'role_forbidden', 'member_pending', 'member_revoked',
@@ -202,6 +224,8 @@ const PARAM_SCHEMAS = Object.freeze({
     stream_id: id, approval_id: text(512), decision_revision: id,
     approved: { type: 'boolean' }, always: { enum: ['rule', 'ask'] },
     plan_decision: { enum: ['approved', 'accepted', 'rejected'] }, feedback: text(800),
+    // Row 223 Phase 5: "Deny with guidance" (UTF-16 units here; the handler counts at most 800 code points).
+    guidance: { type: 'string', minLength: 1, maxLength: 1600 },
   }, ['stream_id', 'approval_id', 'decision_revision', 'approved']),
   'questions.answer': object({
     stream_id: id, question_ref: { ...id, maxLength: 512 },
@@ -254,7 +278,7 @@ const PARAM_SCHEMAS = Object.freeze({
   // count (2,000), every path, size and hash. A manifest page names the manifest and a cursor.
   'team.project.upload.begin': object({ project_id: projectId, folder_name: { type: 'string', minLength: 1, maxLength: 255 },
     files: { type: 'array', minItems: 1, items: object({ path: { type: 'string', minLength: 1, maxLength: 512 },
-      size: teamCount, sha256: { type: 'string', pattern: '^[a-f0-9]{64}$' } }, ['path', 'size', 'sha256']) } },
+      size: teamCount, sha256: { type: 'string', pattern: '^[a-f0-9]{64}$' } }, ['path', 'size', 'sha256']) }, merge: { type: 'boolean' } }, // row 225: the folder may already be there; files go in only at names it does not hold
   ['project_id', 'folder_name', 'files']),
   'team.project.upload.status': object({ project_id: projectId, upload_id: id }, ['project_id', 'upload_id']),
   'team.project.upload.commit': object({ project_id: projectId, upload_id: id }, ['project_id', 'upload_id']),
@@ -274,10 +298,46 @@ const PARAM_SCHEMAS = Object.freeze({
     prompt: { ...text(100_000), minLength: 1 } }, ['project_id', 'session_id', 'message_id', 'prompt']),
   'team.project.branch': object({ project_id: projectId, session_id: id, message_id: messageRef },
     ['project_id', 'session_id', 'message_id']),
-  'team.project.ask': object({ project_id: projectId, session_id: id, member_id: id, approval_id: text(512) },
-    ['project_id', 'session_id', 'member_id']),
-  'team.project.hand_driver': object({ project_id: projectId, session_id: id, member_id: id },
-    ['project_id', 'session_id', 'member_id']),
+  // Row 223 Phase 5: `note` (at most 200 code points; 400 UTF-16 units here) rides with the ask, and `tag_approval` ties it
+  // to the waiting approval.
+  'team.project.ask': object({ project_id: projectId, session_id: id, member_id: id, approval_id: text(512),
+    note: text(400), tag_approval: { type: 'boolean' } }, ['project_id', 'session_id', 'member_id']),
+  // Row 223 Phase 1 (server/team/conversation-messages.js): a human message in a project conversation, its edit, delete
+  // and reactions, and the typing hint. The envelope's `session_id` names the conversation too. `text` is counted in
+  // code points (the handler trims it and checks it again); a mention names a member (those who cannot read the
+  // conversation are dropped); `client_message_id` makes a retried post write once.
+  'team.project.message.post': object({ project_id: projectId, session_id: id, text: { type: 'string', minLength: 1, maxLength: 16_000 },
+    mentions: memberMentions,
+    client_message_id: { type: 'string', pattern: '^[A-Za-z0-9_-]{8,64}$' }, refs: chatRefs }, ['project_id', 'session_id', 'text']),
+  'team.project.message.edit': object({ project_id: projectId, session_id: id, message_id: messageRef,
+    text: { type: 'string', minLength: 1, maxLength: 16_000 } }, ['project_id', 'session_id', 'message_id', 'text']),
+  'team.project.message.delete': object({ project_id: projectId, session_id: id, message_id: messageRef },
+    ['project_id', 'session_id', 'message_id']),
+  'team.project.message.react': object({ project_id: projectId, session_id: id, message_id: messageRef,
+    key: { type: 'string', minLength: 1, maxLength: 32 }, on: { type: 'boolean' } },
+  ['project_id', 'session_id', 'message_id', 'key', 'on']),
+  'team.project.typing': object({ project_id: projectId, session_id: id }, ['project_id', 'session_id']),
+  // Row 223 C3 (server/team/shared-turn-queue.js): an ask waiting in the shared Next up queue, edited by its author,
+  // removed or moved by its author or a project admin. `prompt` is counted in code points by the handler.
+  'team.project.queue.edit': object({ project_id: projectId, session_id: id, queue_id: queueId,
+    prompt: { type: 'string', minLength: 1, maxLength: 16_000 } }, ['project_id', 'session_id', 'queue_id', 'prompt']),
+  'team.project.queue.remove': object({ project_id: projectId, session_id: id, queue_id: queueId },
+    ['project_id', 'session_id', 'queue_id']),
+  'team.project.queue.reorder': object({ project_id: projectId, session_id: id, queue_id: queueId,
+    position: { type: 'integer', minimum: 1, maximum: 8 } }, ['project_id', 'session_id', 'queue_id', 'position']),
+  // Row 223 Phase 2 (server/team/conversation-threads.js): side-threads on a project conversation's rows, off Jenny's
+  // context. The root names a row (a message or prompt id, a turn id, a plan row id, an approval id); the handler
+  // checks it is in the conversation. Reply text and `mentions` are checked by the handler, as a message's are.
+  'team.project.thread.read': object({ project_id: projectId, session_id: id, root_id: threadRoot }, ['project_id', 'session_id']),
+  'team.project.thread.post': object({ project_id: projectId, session_id: id, root_id: threadRoot, root_kind: threadRootKind,
+    mentions: memberMentions, attachment_ids: { type: 'array', minItems: 1, maxItems: 4, uniqueItems: true, items: id }, text: { type: 'string', minLength: 1, maxLength: 32_000 } }, ['project_id', 'session_id', 'root_id', 'root_kind', 'text']),
+  'team.project.thread.edit': object({ project_id: projectId, session_id: id, root_id: threadRoot, reply_id: threadReplyId,
+    text: { type: 'string', minLength: 1, maxLength: 32_000 } }, ['project_id', 'session_id', 'root_id', 'reply_id', 'text']),
+  'team.project.thread.delete': object({ project_id: projectId, session_id: id, root_id: threadRoot, reply_id: threadReplyId },
+    ['project_id', 'session_id', 'root_id', 'reply_id']),
+  'team.project.thread.react': object({ project_id: projectId, session_id: id, root_id: threadRoot, reply_id: threadReplyId,
+    key: { type: 'string', minLength: 1, maxLength: 32 }, on: { type: 'boolean' } },
+  ['project_id', 'session_id', 'root_id', 'reply_id', 'key', 'on']),
   // Slice 3-12: a project's "Always allowed" rules (team-project-rules.js re-checks the folder and the reason).
   'team.project.rules.list': object({ project_id: projectId }, ['project_id']),
   'team.project.rules.add': object({ project_id: projectId, tool_name: ruleTool, folder: ruleFolder },
@@ -296,6 +356,11 @@ const PARAM_SCHEMAS = Object.freeze({
   'team.board.apply': object({ project_id: projectId, board_id: boardId, batch: boardBatch },
     ['project_id', 'board_id', 'batch']),
   'team.board.delete': object({ project_id: projectId, board_id: boardId }, ['project_id', 'board_id']),
+  // Row 223 Phase 7 (board-card-add.js): one message becomes one card; the host reads the message itself.
+  'team.board.card_add': object({ project_id: projectId, board_id: boardId, source: { anyOf: [
+    object({ kind: { const: 'message' }, channel_id: channelId, message_id: id }, ['kind', 'channel_id', 'message_id']),
+    object({ kind: { const: 'conversation' }, session_id: id, message_id: id }, ['kind', 'session_id', 'message_id']),
+  ] } }, ['project_id', 'board_id', 'source']),
   'team.board.restore': object({ project_id: projectId, board_id: boardId }, ['project_id', 'board_id']),
   // Row 151 slice T3: the batches after a rev, in the host's order.
   'team.board.sync': object({ project_id: projectId, board_id: boardId, after_rev: teamCount },
@@ -324,7 +389,7 @@ const PARAM_SCHEMAS = Object.freeze({
   'team.chat.thread': object({ channel_id: channelId, root_id: id, after_seq: teamCount, limit: chatLimit(100) },
     ['channel_id', 'root_id', 'limit']),
   'team.chat.post': object({ channel_id: channelId, text: chatText, thread_root_id: id,
-    refs: { type: 'array', maxItems: 8, items: chatRef },
+    refs: chatRefs,
     attachment_ids: { type: 'array', maxItems: 8, uniqueItems: true,
       items: { type: 'string', pattern: '^att_[0-9A-HJKMNP-TV-Z]{26}$' } } }, ['channel_id', 'text']),
   'team.chat.edit': object({ channel_id: channelId, message_id: id, text: chatText, expected_rev: positiveRevision },
@@ -342,6 +407,12 @@ const PARAM_SCHEMAS = Object.freeze({
     limit: chatLimit(50) },
   ['query', 'limit']),
   'team.chat.typing': object({ channel_id: channelId, thread_root_id: id }, ['channel_id']),
+  // Row 223 Phase 7 (unified-search.js): channels, Project Chats, decisions and briefs, file names. `before` is the
+  // opaque cursor of an earlier answer; the search module validates it in full.
+  'team.search': object({ query: { type: 'string', minLength: 1, maxLength: 200 }, project_id: projectId,
+    kinds: { type: 'array', minItems: 1, maxItems: 4, uniqueItems: true, items: { enum: ['messages', 'chats', 'decisions', 'files'] } },
+    before: { type: 'string', minLength: 1, maxLength: CHAT_CURSOR_MAX_CHARS, pattern: CHAT_CURSOR_PATTERN },
+    limit: chatLimit(50) }, ['query', 'limit']),
   // Slice 2b-1. The emoji is checked against the host allowlist (team-chat-emoji.js), not here.
   'team.chat.react': object({ channel_id: channelId, message_id: id, emoji: { type: 'string', minLength: 1, maxLength: 16 },
     on: { type: 'boolean' } }, ['channel_id', 'message_id', 'emoji', 'on']),
@@ -359,6 +430,74 @@ const PARAM_SCHEMAS = Object.freeze({
     expected_rev: teamCount }, ['channel_id', 'expected_rev']), anyOf: [{ required: ['name'] }, { required: ['topic'] }] },
   'team.chat.channel_archive': object({ channel_id: channelId, on: { type: 'boolean' } }, ['channel_id', 'on']),
   'team.chat.channel_delete': object({ channel_id: channelId }, ['channel_id']),
+  // Row 223 Phase 3: a project's sub-channel (team-chat-channel-ops.js), a channel thread promoted into a new project
+  // conversation (channel-promote.js; `note` is the thread reply that links it, in the asker's own words), and the
+  // project settings Phase 3 needs for the milestone pulse (project-settings.js; Phase 5 adds the other fields).
+  'team.chat.psub_create': object({ project_id: projectId, name: channelName, topic: channelTopic }, ['project_id', 'name']),
+  'team.chat.promote_to_conversation': object({ channel_id: channelId, root_id: id, project_id: projectId,
+    title: { type: 'string', minLength: 1, maxLength: 200 }, note: { type: 'string', minLength: 1, maxLength: 2000 } },
+  ['channel_id', 'root_id', 'project_id', 'title', 'note']),
+  'team.project.settings.get': object({ project_id: projectId }, ['project_id']),
+  // Row 223 Phase 5 widens it to the review policy: at least one of the five settings rides with the two required keys.
+  'team.project.settings.set': { ...object({ project_id: projectId, expected_rev: teamCount,
+    pulse: object({ enabled: { type: 'boolean' }, events: { type: 'array', maxItems: 4, uniqueItems: true,
+      items: { enum: ['plan', 'upload', 'conversation', 'approval'] } } }, ['enabled', 'events']),
+    review_mode: { enum: ['any_writer', 'second_eyes'] },
+    protected_paths: { type: 'array', maxItems: 32, items: { type: 'string', minLength: 1, maxLength: 512 } },
+    approval_ttl_ms: { type: 'integer', minimum: 600_000, maximum: 604_800_000 },
+    default_model: { anyOf: [{ type: 'null' }, { type: 'string', minLength: 1, maxLength: 200 }] }, carried_names: { type: 'array', maxItems: 2, uniqueItems: true, items: { enum: ['.github', '.vscode'] } } }, // carried_names: row 225 wave 4
+  ['project_id', 'expected_rev']), minProperties: 3 },
+  // Row 223 Phase 5: resume a waiting approval; the conversation is the envelope's `session_id`, as in `approval.resolve`.
+  'team.project.approval.resume': object({ approval_id: { ...text(512), minLength: 1 }, decision_revision: id },
+    ['approval_id', 'decision_revision']),
+  // Row 223 Phase 4: the shared project brain (project-brain.js; text bounds in UTF-16 units here, code points on the
+  // host) and Catch me up (channel-jenny.js `recap`, `cancelRecap`; a conversation's names the envelope's conversation).
+  'team.project.brief.get': object({ project_id: projectId }, ['project_id']),
+  'team.project.decisions.list': object({ project_id: projectId }, ['project_id']),
+  'team.project.brief.set': object({ project_id: projectId, expected_rev: teamCount,
+    text: { type: 'string', maxLength: 24000 }, include_jenny_md: { type: 'boolean' } },
+  ['project_id', 'expected_rev', 'text', 'include_jenny_md']),
+  'team.project.decisions.add': object({ project_id: projectId, expected_rev: teamCount, title: decisionTitle,
+    body: decisionBody, source_ref: decisionSource }, ['project_id', 'expected_rev', 'title', 'body']),
+  'team.project.decisions.update': { ...object({ project_id: projectId, expected_rev: teamCount, decision_id: decisionId,
+    title: decisionTitle, body: decisionBody }, ['project_id', 'expected_rev', 'decision_id']),
+  anyOf: [{ required: ['title'] }, { required: ['body'] }] },
+  'team.project.decisions.archive': decisionChange,
+  'team.project.decisions.delete': decisionChange,
+  'team.project.decisions.restore': decisionChange,
+  'team.project.catch_up': object({ project_id: projectId, session_id: id }, ['project_id', 'session_id']), 'team.project.catch_up_cancel': object({ project_id: projectId, session_id: id, catch_up_id: { type: 'string', pattern: '^cu_[A-Za-z0-9_-]{16}$' } }, ['project_id', 'session_id', 'catch_up_id']),
+  // Row 223 Phase 7 (conversation-lifecycle.js): a project conversation's status and pin, one of the two at least.
+  'team.project.conversation.status': { ...object({ project_id: projectId, session_id: id,
+    status: { enum: ['active', 'needs_review', 'resolved'] }, pinned: { type: 'boolean' } }, ['project_id', 'session_id']),
+  anyOf: [{ required: ['status'] }, { required: ['pinned'] }] },
+  // Row 223 Phase 6 (project-changes.js): the project's Changes (one conversation's or the whole project's, a page before
+  // `before`, or one change with its diff), a revert, and one text file written from the Files pane (512 KiB of UTF-8
+  // on the host; `expected_sha256` null: the file must not exist).
+  'team.project.changes.list': { ...object({ project_id: projectId, scope: { enum: ['session', 'project'] }, session_id: id,
+    snapshot_id: id, before: id }, ['project_id', 'scope']),
+  if: { properties: { scope: { const: 'session' } } }, then: { required: ['session_id'] } },
+  'team.project.changes.revert': object({ project_id: projectId, snapshot_id: id }, ['project_id', 'snapshot_id']),
+  'team.project.files.write': object({ project_id: projectId, path: { type: 'string', minLength: 1, maxLength: 512 },
+    text: { type: 'string', maxLength: 524288 },
+    expected_sha256: { anyOf: [{ type: 'null' }, { type: 'string', pattern: '^[a-f0-9]{64}$' }] } },
+  ['project_id', 'path', 'text', 'expected_sha256']),
+  'team.chat.catch_up': object({ channel_id: channelId, root_id: id }, ['channel_id']),
+  'team.chat.catch_up_cancel': object({ channel_id: channelId, catch_up_id: { type: 'string', pattern: '^cu_[A-Za-z0-9_-]{16}$' } }, ['channel_id', 'catch_up_id']),
+  // Row 226: a channel's own Jenny settings (services/host/team-chat-jenny-prefs.js), at least one of the three.
+  'team.chat.jenny_prefs': { ...object({ channel_id: channelId, model: { anyOf: [{ type: 'null' }, printable(256)] },
+    reasoning_effort: { anyOf: [{ type: 'null' }, { enum: ['default', 'low', 'medium', 'high'] }] }, read_files: { type: 'boolean' } },
+  ['channel_id']), minProperties: 2 },
+  // Row 226: a channel's daily brief (server/team/channel-briefs.js holds the per-kind rules: covers, chats, projects).
+  'team.chat.brief_get': object({ channel_id: channelId }, ['channel_id']),
+  'team.chat.brief_set': object({ channel_id: channelId, expected_rev: teamCount, on: { type: 'boolean' },
+    time: { type: 'string', pattern: '^(?:[01][0-9]|2[0-3]):[0-5][0-9]$' }, days: { enum: ['weekdays', 'every'] },
+    covers: object({ channels: { type: 'boolean' }, decisions: { type: 'boolean' },
+      chats: { anyOf: [{ type: 'null' }, { const: 'all' }, { type: 'array', maxItems: 20, uniqueItems: true, items: id }] },
+      projects: { type: 'array', maxItems: 16, uniqueItems: true, items: projectId } }, ['channels', 'chats', 'decisions', 'projects']),
+    model: { anyOf: [{ type: 'null' }, printable(256)] }, first_idle: { type: 'boolean' },
+    runs_on: { anyOf: [{ type: 'null' }, { type: 'string', pattern: '^member_[A-Za-z0-9_-]{1,64}$' }] } },
+  ['channel_id', 'expected_rev', 'on', 'time', 'days', 'covers', 'model', 'runs_on', 'first_idle']),
+  'team.chat.brief_run': object({ channel_id: channelId }, ['channel_id']),
   'team.presence.set': object({ state: { enum: ['active', 'idle'] } }, ['state']),
   // Slice 4c host: sharing a GPU. No operation takes a node id: the node is the caller's device.
   'team.node.register': object({
@@ -422,21 +561,26 @@ const WITHOUT_SESSION = new Set([
   'team.chat.edit', 'team.chat.delete', 'team.chat.mark_read', 'team.chat.set_notify', 'team.chat.follow',
   'team.chat.search', 'team.chat.typing', 'team.presence.set', 'team.chat.react', 'team.chat.pin', 'team.chat.edits',
   'team.chat.pins', 'team.chat.dm_open', 'team.chat.channel_create', 'team.chat.channel_update',
-  'team.chat.channel_archive', 'team.chat.channel_delete', 'team.project.create', 'team.project.rename', 'team.project.members.list',
+  'team.chat.channel_archive', 'team.chat.channel_delete', 'team.chat.psub_create', 'team.chat.promote_to_conversation',
+  'team.project.settings.get', 'team.project.settings.set', 'team.project.brief.get', 'team.project.decisions.list',
+  'team.project.brief.set', 'team.project.decisions.add', 'team.project.decisions.update', 'team.project.decisions.archive',
+  'team.project.decisions.delete', 'team.project.decisions.restore', 'team.chat.catch_up', 'team.chat.catch_up_cancel', 'team.chat.jenny_prefs', 'team.chat.brief_get', 'team.chat.brief_set',
+  'team.chat.brief_run', 'team.project.create', 'team.project.rename', 'team.project.members.list',
   'team.project.members.add', 'team.project.members.setRole', 'team.project.members.remove', 'team.project.leave',
   'team.project.unjoined', 'team.project.join', 'team.project.delete', 'team.project.audit.read', 'team.node.register',
   'team.node.claim', 'team.node.fail', 'team.node.pause', 'team.node.unregister', 'team.node.list', 'team.pool.usage',
   'team.pool.model.set',
   'team.project.upload.begin', 'team.project.upload.status', 'team.project.upload.commit', 'team.project.upload.discard',
   'team.project.download.manifest', 'team.project.files.list', 'team.project.files.read',
-  'team.project.regenerate', 'team.project.edit_resend', 'team.project.branch', 'team.project.ask', 'team.project.hand_driver',
+  'team.project.changes.list', 'team.project.changes.revert', 'team.project.files.write',
+  'team.project.regenerate', 'team.project.edit_resend', 'team.project.branch', 'team.project.ask',
   'team.model.offer', 'team.model.withdraw', 'team.model.offers', 'team.model.offer.read', 'team.model.accept',
   'team.model.decline', 'team.model.pause', 'team.model.resume', 'team.model.cancel', 'team.model.complete',
   'team.project.rules.list', 'team.project.rules.add', 'team.project.rules.answer', 'team.project.rules.remove',
   'team.board.list', 'team.board.trash', 'team.board.create', 'team.board.rename', 'team.board.apply',
   'team.board.delete', 'team.board.restore', 'team.board.sync', 'team.board.view', 'team.board.leave', 'team.board.cursor',
   'team.board.lock', 'team.board.unlock', 'team.board.proposal.list', 'team.board.proposal.accept',
-  'team.board.proposal.reject', 'team.board.revert', 'team.board.history',
+  'team.board.proposal.reject', 'team.board.revert', 'team.board.history', 'team.board.card_add', 'team.search',
 ]);
 
 function validateCommand(value) {
@@ -448,20 +592,25 @@ function validateCommand(value) {
   return { ok: true, value };
 }
 
+// One operation's parameters checked against its schema alone (a host port that runs an operation on a member's behalf without the wire still takes what the wire would).
+function validParams(operation, params) {
+  const validate = validators.get(operation);
+  return Boolean(validate && validate(params));
+}
+
 function hostFailure(kind, reason, requestId = '', retryable = false) {
   return {
     ok: false,
     error: {
       code: ERROR_CODES[kind] || ERROR_CODES.unavailable,
-      reason: /^[a-z][a-z0-9_]{0,79}$/.test(reason) ? reason : 'host_unavailable',
+      reason: REASON_WORD.test(reason) ? reason : 'host_unavailable',
       retryable: retryable === true,
-      ...(typeof requestId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(requestId)
-        ? { request_id: requestId } : {}),
+      ...(typeof requestId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(requestId) ? { request_id: requestId } : {}),
     },
   };
 }
 
 module.exports = {
   API_VERSION, CHAT_CURSOR_MAX_CHARS, CHAT_CURSOR_PATTERN, EXECUTION_POLICY_VERSION, ERROR_CODES, PARAM_SCHEMAS,
-  TEAM_MODEL_REASONS, validateCommand, hostFailure,
+  TEAM_MODEL_REASONS, validParams, validateCommand, hostFailure,
 };

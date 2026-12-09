@@ -50,7 +50,8 @@ for (const status of ['unavailable', 'basic_text']) {
 test('the real SecureStore on basic_text refuses Deploy the same way', async (t) => {
   const { SecureStore } = require('../services/backend/secure-store');
   const userDataPath = tempProfile(t, 'jenny-host-deploy-');
-  const secureStore = new SecureStore({ filePath: path.join(userDataPath, 'credentials.json'), isSafeStorageReady: () => true,
+  // Pinned to Windows: on Linux a basic_text store names its keyring (row 217, `team_keyring_missing`; tests/team-host-key-store.test.js).
+  const secureStore = new SecureStore({ filePath: path.join(userDataPath, 'credentials.json'), isSafeStorageReady: () => true, platform: 'win32',
     safeStorage: { isEncryptionAvailable: () => true, encryptString: (s) => Buffer.from(s), decryptString: (b) => b.toString(),
       getSelectedStorageBackend: () => 'basic_text' } });
   const { controller, fake } = controllerFor(t, { userDataPath, secureStore, script: healthyHostScript({ teamId: 't' }) });
@@ -85,7 +86,7 @@ test('first Deploy: real-path config with no secret, --config and --team-init, s
   assert.deepEqual(fs.readdirSync(config.secrets_dir), [], 'the secrets directory stays empty');
   const projects = fs.realpathSync.native(path.join(root, 'projects'));
   // Slice 4a-5 (E65): Deploy turns the GPU pool on; the owner's own Jenny shares into it like any member.
-  assert.deepEqual(config.team, { name: 'Studio', key_source: 'parent_channel', direct_port: DIRECT_PORT, projects_root: projects,
+  assert.deepEqual(config.team, { name: 'Studio', key_source: 'parent_channel', direct_port: DIRECT_PORT, projects_root: projects, pairing: true,
     pool: { context_length: POOL_CONTEXT_AUTO } });
   assert.equal(fs.lstatSync(path.join(root, 'trash')).isDirectory(), true, 'the trash folder is made too');
   assert.equal(loadHostConfig(configPath).team.projectsRoot, projects, 'the written root passes the desktop rule');

@@ -38,6 +38,12 @@
 .team-results__note:empty { display: none; }
 .team-results__note b { display: block; color: var(--text-secondary); font-weight: 600; }
 .team-results__more { margin: var(--space-2) var(--space-6); align-self: flex-start; }
+/* "Jump to" above the message results (row 221, D4 A): the list's own rows, the word that says where each lives at the row's end. */
+.team-results .team-panel__label { margin-block-start: var(--space-4); }
+.team-goto { display: flex; flex-direction: column; }
+.team-goto .team-row { padding-inline: var(--space-4); margin-inline: var(--space-2); inline-size: auto; }
+.team-goto .team-row__name { flex: 1 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.team-goto .team-row__meta { flex: none; margin-inline-start: auto; padding-inline-start: var(--space-3); color: var(--text-muted); font-size: var(--font-size-caption); white-space: nowrap; }
 
 /* ---- a jump: the target row tinted for 2.4 s (a steady faint tint with reduced motion); a message-link chip ---- */
 .team-msg[data-jumped="true"] { animation: team-jumped 2.4s ease-out 1; }
@@ -179,6 +185,11 @@
 .team-composer__input::placeholder { color: var(--text-muted); }
 .team-composer__bar { display: flex; align-items: center; gap: 2px; padding-block: 2px 6px; padding-inline: 6px; }
 .team-composer__hint { margin-inline-start: auto; padding-inline-end: 8px; font-size: var(--font-size-caption); color: var(--text-muted); }
+/* Row 226: a channel's bar takes the Project Chat's Tools chip, model pill and Ask Jenny (their classes, team-projects.css): the hint keeps the free space between the two. */
+.team-composer__slot { display: contents; }
+.team-composer__bar .team-conv-ctl { position: relative; flex: none; }
+.team-composer__bar .team-conv-ctl--model { margin-inline-start: auto; }
+.team-composer__bar:has(.team-composer__slot) .team-composer__hint { flex: 1; min-inline-size: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .team-composer--closed { padding-block-start: 12px; border: 0; border-block-start: 1px solid var(--line); border-radius: 0; background: transparent; font-size: var(--font-size-footnote); color: var(--text-muted); }
 
 /* the mention list, above the composer */
@@ -227,7 +238,7 @@
 
 /* Under 980px the thread floats over the channel, at the inline end, with a shadow. */
 @container teamview (max-width: 980px) {
-  .team-shell[data-thread="side"] { grid-template-columns: 288px minmax(0, 1fr); }
+  .team-shell[data-thread="side"] { grid-template-columns: var(--team-list-w) minmax(0, 1fr); }
   .team-thread { position: absolute; inset-block: 0; inset-inline-end: 0; z-index: 4; width: min(380px, 100%); box-shadow: var(--shadow-soft); }
 }
 
@@ -406,7 +417,13 @@ button.team-msg__edited:disabled, button.team-seen:disabled { cursor: default; t
 .team-peek:empty { cursor: default; }
 
 /* The preview column: the thread's slot, wider; a thread it covers is hidden, not closed. */
-.team-shell[data-preview="side"] { grid-template-columns: 288px minmax(0, 1fr) clamp(380px, 44%, 640px); }
+/* Its width is its own until its edge is dragged (row 221: `--team-side-w`, shared with the work panel), never past 70%,
+   and never so wide beside the list that the conversation has under 320px. */
+.team-shell[data-preview="side"] { --team-side: max(260px, min(var(--team-side-w, clamp(380px, 44%, 640px)), 70%, 100% - var(--team-list-w) - 320px)); grid-template-columns: var(--team-list-w) minmax(0, 1fr) var(--team-side); }
+@container teamview (width > 980px) {
+  .team-shell[data-list="hidden"][data-preview="side"] { grid-template-columns: minmax(0, 1fr) var(--team-side); }
+  .team-shell[data-preview="side"] > .team-rail-grip[data-side="end"] { display: block; }
+}
 .team-thread[hidden], .team-preview[hidden] { display: none; }
 .team-preview { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; border-inline-start: 1px solid var(--line); background: var(--bg-base); }
 .team-preview__head { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-1) var(--space-4); padding: var(--space-6) var(--space-6) var(--space-5) var(--space-10); border-bottom: 1px solid var(--line); }
@@ -428,8 +445,12 @@ button.team-msg__edited:disabled, button.team-seen:disabled { cursor: default; t
 .team-preview .artifact-file-preview-row { gap: var(--space-4); }
 /* Under 980px it floats over the channel like a thread; after the rules above, which it must override. */
 @container teamview (max-width: 980px) {
-  .team-shell[data-preview="side"] { grid-template-columns: 288px minmax(0, 1fr); }
+  .team-shell[data-preview="side"] { grid-template-columns: var(--team-list-w) minmax(0, 1fr); }
   .team-preview { position: absolute; inset-block: 0; inset-inline-end: 0; z-index: 4; width: min(560px, 100%); box-shadow: var(--shadow-soft); }
+}
+/* A hidden list between 720 and 980px: the thread or Files floats, and the conversation keeps the whole width (row 221). */
+@container teamview (720px < width <= 980px) {
+  .team-shell[data-list="hidden"][data-thread="side"], .team-shell[data-list="hidden"][data-preview="side"] { grid-template-columns: minmax(0, 1fr); }
 }
 /* The preview's text can be selected and copied; the line numbers cannot, so a copy carries the file only. */
 .team-preview__body { -webkit-user-select: text; user-select: text; }
@@ -497,3 +518,83 @@ button.team-msg__edited:disabled, button.team-seen:disabled { cursor: default; t
 .team-delete__note { margin: 0; font-size: var(--font-size-footnote); color: var(--text-muted); }
 .team-delete__note[role="alert"] { margin-block-start: var(--space-3); color: var(--text-danger-emphasis); }
 .inv-context-menu.team-channel-menu { min-width: 280px; max-width: 320px; }
+
+/* Row 223 Phase 3: @Jenny in a channel. The scope line above the box while the draft asks her: the composer's hint voice. */
+.team-composer__scope { margin: 0 0 6px; font-size: var(--font-size-footnote); color: var(--text-secondary); }
+/* @Jenny greyed for someone who may not ask: the entry stays, with its reason as the note. */
+.team-menu .team-row--link[aria-disabled="true"] { color: var(--text-muted); cursor: default; }
+.team-menu .team-row--link[aria-disabled="true"] .team-row__note { white-space: normal; }
+/* Her reply's one quiet line reuses .team-turn-line; it only needs room above it. */
+.team-jenny-foot { margin-block-start: 4px; }
+/* Her answer on its way, last in the thread: the reply in progress takes a message's grid, the live line sits in the log. */
+.team-jenny-live { padding: 2px 18px; }
+.team-jenny-live__row { display: grid; grid-template-columns: 30px minmax(0, 1fr); column-gap: 12px; margin-top: 9px; }
+.team-jenny-live__text { white-space: pre-wrap; }
+/* Continue in Project Chat: one field and two buttons under the reply, no box of its own. */
+.team-promote { display: grid; gap: var(--space-3); max-width: 440px; margin-block-start: var(--space-4); }
+.team-promote .team-newchan__bar { display: flex; gap: var(--space-3); }
+.team-promote__error { margin: 0; font-size: var(--font-size-footnote); color: var(--text-danger-emphasis); }
+/* A milestone is a centred note in the day divider's voice: no avatar, never unread. */
+.team-pulse { display: flex; justify-content: center; align-items: baseline; gap: 8px; margin: 6px 18px; font-size: var(--font-size-caption); color: var(--text-muted); text-align: center; }
+.team-pulse a { color: var(--text-link); text-decoration: none; }
+.team-pulse a:hover { text-decoration: underline; }
+.team-pulse strong { font-weight: 500; color: var(--text-secondary); }
+.team-pulse time { font-variant-numeric: tabular-nums; }
+/* Catch me up (row 223 Phase 4): the private recap's line and card stand just above the box, in a slot of their own (an empty one takes no room). */
+[data-team-recap], [data-conv-box="recap"] { flex: none; min-inline-size: 0; }
+[data-team-recap]:empty, [data-conv-box="recap"]:empty { display: none; }
+[data-team-recap] { margin-inline: 18px; }
+.team-thread [data-team-recap] { margin-inline: 14px; }
+[data-conv-box="recap"] { max-inline-size: 860px; margin-inline: auto; box-sizing: border-box; padding-inline: var(--space-5); }
+.team-head__actions [data-catch-up] span { white-space: nowrap; }
+/* The recap card: one soft tray, the four headings in the markdown voice, a quiet foot. */
+.team-recap { margin-block: var(--space-3); padding: var(--space-4) var(--space-5); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--bg-surface); }
+/* Title and buttons on one line; the privacy note on its own line under them, at any width. */
+.team-recap__head { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-4); }
+.team-recap__title { font-weight: 600; white-space: nowrap; }
+.team-recap__note { order: 3; flex-basis: 100%; font-size: var(--font-size-footnote); color: var(--text-secondary); }
+.team-recap__acts { display: flex; gap: var(--space-2); margin-inline-start: auto; }
+.team-recap__body :is(h1, h2, h3, h4, h5, h6) { margin: var(--space-4) 0 var(--space-1); font-size: var(--font-size-footnote); font-weight: 600; color: var(--text-secondary); text-transform: none; }
+.team-recap__body ul { margin: 0; padding-inline-start: 1.2em; }
+.team-recap__body p { margin: 0; }
+.team-recap__foot { margin: var(--space-3) 0 0; font-size: var(--font-size-footnote); color: var(--text-muted); }
+
+/* Row 223 Phase 7: the search results' kinds row (the inventory segmented control). */
+.team-results__kinds { margin: 0 0 var(--space-3); }
+
+/* The reference list and "Pin to board": the composer's own .team-menu with quiet group labels. */
+.team-menu__group { padding: 6px 8px 2px; font-size: var(--font-size-caption); color: var(--text-muted); }
+.team-menu--refs { inset-block-end: calc(100% + 6px); inset-inline-start: 0; min-inline-size: 320px; max-inline-size: min(440px, 100%); }
+.team-menu--refs .team-row__note { margin-inline-start: auto; color: var(--text-muted); font-size: var(--font-size-footnote); white-space: nowrap; }
+
+/* Picked references: chips above the text, in the staged-files row. */
+.team-refs { display: flex; flex-wrap: wrap; gap: var(--space-2); padding-block: 8px 0; padding-inline: 8px; }
+.team-ref { display: inline-flex; align-items: center; gap: 6px; max-inline-size: 100%; padding: 2px 4px 2px 8px; border: 1px solid var(--line); border-radius: var(--radius-pill, 999px); font-size: var(--font-size-footnote); }
+.team-ref__kind { color: var(--text-muted); }
+.team-ref__name { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.team-ref .team-icon-btn { inline-size: 18px; block-size: 18px; }
+.team-ref .team-icon-btn svg { inline-size: 10px; block-size: 10px; }
+/* The same chip in a sent message is a link. */
+.team-msg .team-ref { cursor: pointer; padding-inline-end: 8px; }
+.team-msg .team-refs { padding: 4px 0 0; }
+/* Row 223 Phase 7 (C13, C14): the line over a Project Chat's box while it looks for a message, and the name field inside a menu. */
+.team-landing { display: flex; align-items: center; gap: var(--space-3); margin: 0; }
+.team-landing[hidden] { display: none; }
+.team-landing__text { flex: 1; min-inline-size: 0; }
+.team-menu__edit { padding: 4px 8px; }
+/* Row 223 L27: guidance of a deny kept under the box while a draft is in it. */
+.team-kept-guidance { display: flex; flex-direction: column; gap: var(--space-2); }
+.team-kept-guidance__acts { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+.team-ref[aria-disabled="true"] { color: var(--text-muted); cursor: default; }
+/* Row 223 L73 (thread marks, owner picks D1 A, D2 A, D3 A): a thread with replies not read on this PC names the count; inside
+   it one quiet line sits above the first new reply. */
+.team-thread-link--new { color: var(--text-primary); }
+.team-thread__new-line { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) 14px; font-size: var(--font-size-caption); color: var(--text-link); }
+.team-thread__new-line::after { content: ''; flex: 1; border-block-start: 1px solid var(--line); }
+.team-main[data-brief] > :is(.team-timeline, .team-composer-root) { display: none; }
+.team-brief__title { margin: 0; font-size: var(--font-size-heading); font-weight: 600; }
+.team-brief__pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-6); align-items: end; }
+.team-brief__group { display: grid; gap: var(--space-3); min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.team-brief__why { margin-block: 0; margin-inline-start: 26px; font-size: var(--font-size-caption); color: var(--text-muted); }
+.team-brief-root [data-error="true"] { color: var(--text-danger-emphasis); }
+.team-brief__group .inv-checkbox:has(input:disabled) .inv-checkbox__label, .team-thread-link:disabled { color: var(--text-muted); }

@@ -4,18 +4,14 @@ from __future__ import annotations
 
 import json
 import logging
-import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections import OrderedDict
-from dataclasses import dataclass
 from typing import Any, cast
 
 from sidecar.ai.error_codes import (
     CMP_TOOL_EXECUTION_FAILED,
-    CMP_WEB_CONTENT_TOO_LARGE,
     CMP_WEB_FETCH_FAILED,
     CMP_WEB_INVALID_QUERY,
     CMP_WEB_INVALID_URL,
@@ -33,19 +29,19 @@ from sidecar.ai.tools.builtins.web_ddg import (
     build_provider_dispatch,
     normalize_provider_keys,
 )
-from sidecar.ai.tools.builtins.web_extract import (
-    convert_html_to_markdown,
-    decode_text_body,
-    is_html_content_type,
-    is_text_content_type,
-    sniff_untyped_body,
+from sidecar.ai.tools.builtins.web_fetch_cache import (
+    _CachedFetchEntry,
+    _FetchResponseCache,
+    build_cached_fetch_entry,
+    coerce_content_mode,
+    configure_main_content,
+    mode_cache_key,
 )
 from sidecar.ai.tools.builtins.web_http import (
     HostResolutionError,
     RedirectBlockedError,
     RedirectPolicyBlockedError,
     RedirectTargetInvalidError,
-    UrlReadResult,
     ValidatedUrl,
     WebRateLimiter,
     _remaining_seconds,
@@ -54,7 +50,7 @@ from sidecar.ai.tools.builtins.web_http import (
     validate_public_url,
 )
 from sidecar.ai.tools.contracts import ToolExecutionFailure, ToolHandlerResult
-from sidecar.ai.tools.sanitization import sanitize_tool_output, truncate_text
+from sidecar.ai.tools.sanitization import truncate_text
 
 logger = logging.getLogger(__name__)
 
@@ -89,77 +85,6 @@ _provider_keys: dict[str, str] = {}
 _provider_dispatch: dict[str, WebSearchProvider] = {}
 
 
-@dataclass(frozen=True)
-class _CachedFetchEntry:
-    requested_url: str
-    final_url: str
-    redirect_chain: tuple[str, ...]
-    status_code: int
-    content_type: str
-    content_format: str
-    content: str
-    truncated: bool
-    size_bytes: int
-
-
-class _FetchResponseCache:
-    def __init__(self, *, ttl_seconds: int, max_bytes: int) -> None:
-        self._ttl_seconds = max(1, int(ttl_seconds))
-        self._max_bytes = max(1024, int(max_bytes))
-        self._entries: OrderedDict[str, tuple[float, _CachedFetchEntry]] = OrderedDict()
-        self._size_bytes = 0
-        self._lock = threading.Lock()
-
-    def get(self, key: str) -> _CachedFetchEntry | None:
-        token = str(key or "").strip()
-        if not token:
-            return None
-        with self._lock:
-            return self._get_locked(token)
-
-    def set(self, key: str, entry: _CachedFetchEntry) -> None:
-        token = str(key or "").strip()
-        if not token:
-            return
-        with self._lock:
-            existing = self._entries.pop(token, None)
-            if existing is not None:
-                self._size_bytes = max(0, self._size_bytes - existing[1].size_bytes)
-            self._entries[token] = (time.monotonic() + self._ttl_seconds, entry)
-            self._entries.move_to_end(token)
-            self._size_bytes += entry.size_bytes
-            self._evict_if_needed_locked()
-
-    def clear(self) -> None:
-        with self._lock:
-            self._entries.clear()
-            self._size_bytes = 0
-
-    def _get_locked(self, token: str) -> _CachedFetchEntry | None:
-        entry = self._entries.get(token)
-        if entry is None:
-            return None
-        expires_at, payload = entry
-        if expires_at <= time.monotonic():
-            self._entries.pop(token, None)
-            self._size_bytes = max(0, self._size_bytes - payload.size_bytes)
-            return None
-        self._entries.move_to_end(token)
-        return payload
-
-    def _evict_if_needed_locked(self) -> None:
-        while self._entries:
-            oldest_key, (expires_at, payload) = next(iter(self._entries.items()))
-            if expires_at <= time.monotonic():
-                self._entries.pop(oldest_key, None)
-                self._size_bytes = max(0, self._size_bytes - payload.size_bytes)
-                continue
-            if self._size_bytes <= self._max_bytes:
-                return
-            self._entries.popitem(last=False)
-            self._size_bytes = max(0, self._size_bytes - payload.size_bytes)
-
-
 _fetch_cache = _FetchResponseCache(
     ttl_seconds=_FETCH_CACHE_TTL_SECONDS,
     max_bytes=_FETCH_CACHE_MAX_BYTES,
@@ -175,6 +100,7 @@ def configure_web_tools(config: Any) -> None:
         return
 
     previous_allow_private = _allow_private_addresses
+    main_content_changed = configure_main_content(config)
     if isinstance(config, dict):
         rate = config.get("tools_web_rate_limit_per_min", 30)
         _allow_private_addresses = bool(config.get("tools_web_allow_private_addresses", False))
@@ -201,6 +127,8 @@ def configure_web_tools(config: Any) -> None:
         # Entries are served before URL validation, so a flag flip must not let a
         # private-address entry outlive the setting that allowed it.
         _fetch_cache.clear()
+    if main_content_changed:
+        _fetch_cache.clear()  # the two settings convert a page differently
 
 
 def _check_rate_limit() -> None:
@@ -259,65 +187,8 @@ def _fetch_cache_key(raw_url: str) -> str:
         return ""
 
 
-def _build_cached_fetch_entry(validated: ValidatedUrl, result: UrlReadResult) -> _CachedFetchEntry:
-    if result.was_truncated and not result.payload:
-        raise ToolExecutionFailure(
-            code=CMP_WEB_CONTENT_TOO_LARGE,
-            message="Fetched content exceeded the configured size limit.",
-            retryable=False,
-        )
-
-    content_type = str(result.content_type or "").strip()
-    if content_type:
-        if not is_text_content_type(content_type):
-            mime = content_type.split(";", 1)[0].strip()
-            raise ToolExecutionFailure(
-                code=CMP_WEB_FETCH_FAILED,
-                message=f"Unsupported content type: {mime}",
-                retryable=False,
-            )
-        is_html = is_html_content_type(content_type)
-    else:
-        # No Content-Type: sniff instead of trusting the body as plain text.
-        sniffed = sniff_untyped_body(result.payload)
-        if sniffed == "binary":
-            raise ToolExecutionFailure(
-                code=CMP_WEB_FETCH_FAILED,
-                message="Unsupported content: no Content-Type header and the body looks binary.",
-                retryable=False,
-            )
-        is_html = sniffed == "html"
-
-    body = decode_text_body(result.payload, content_type)
-    content_format = "text"
-    html_truncated = False
-    if is_html:
-        body, html_truncated = convert_html_to_markdown(body)
-        content_format = "markdown"
-
-    # sanitize_tool_output strips control characters itself; cut first so its
-    # passes never run over a ~1 MB body that is about to be capped.
-    body = sanitize_tool_output(
-        body[:_FETCH_SANITIZE_INPUT_CHARS],
-        max_chars=_FETCH_CACHED_CONTENT_CHARS,
-        tool_name="fetch_url",
-    )
-    payload_size = len(body.encode("utf-8")) + len(result.final_url.encode("utf-8"))
-    return _CachedFetchEntry(
-        requested_url=validated.url,
-        final_url=result.final_url,
-        redirect_chain=result.redirect_chain,
-        status_code=result.status_code,
-        content_type=content_type,
-        content_format=content_format,
-        content=body,
-        truncated=result.was_truncated or html_truncated,
-        size_bytes=payload_size,
-    )
-
-
 def _load_fetch_entry(
-    validated: ValidatedUrl, *, timeout_s: float, deadline: float
+    validated: ValidatedUrl, *, timeout_s: float, deadline: float, content_mode: str = "main"
 ) -> tuple[_CachedFetchEntry, bool]:
     # The cache is consulted by `fetch_url_tool` before validation, so a hit never
     # reaches here; this only fills it.
@@ -328,8 +199,14 @@ def _load_fetch_entry(
         allow_private=_allow_private_addresses,
         deadline=deadline,
     )
-    entry = _build_cached_fetch_entry(validated, result)
-    _fetch_cache.set(validated.url, entry)
+    entry = build_cached_fetch_entry(
+        validated,
+        result,
+        content_mode=content_mode,
+        max_chars=_FETCH_CACHED_CONTENT_CHARS,
+        sanitize_input_chars=_FETCH_SANITIZE_INPUT_CHARS,
+    )
+    _fetch_cache.set(mode_cache_key(validated.url, content_mode), entry)
     return entry, False
 
 
@@ -425,7 +302,9 @@ def _search_failure(query: str, provider: str, error: str, error_code: str) -> T
 
 
 
-def _fetch_entry_uncached(url: str, *, timeout_s: int, deadline: float) -> _CachedFetchEntry:
+def _fetch_entry_uncached(
+    url: str, *, timeout_s: int, deadline: float, content_mode: str
+) -> _CachedFetchEntry:
     """Validate *url*, fetch it and cache the result (the cache-miss path)."""
     try:
         validated = validate_public_url(
@@ -457,7 +336,10 @@ def _fetch_entry_uncached(url: str, *, timeout_s: int, deadline: float) -> _Cach
 
     try:
         entry, _ = _load_fetch_entry(
-            validated, timeout_s=_remaining_seconds(deadline), deadline=deadline
+            validated,
+            timeout_s=_remaining_seconds(deadline),
+            deadline=deadline,
+            content_mode=content_mode,
         )
     # A redirect hop that lands on a rejected address is the same policy block as
     # the first-hop check above — never a retryable fetch failure. These two arms
@@ -529,14 +411,17 @@ def fetch_url_tool(arguments: dict[str, object], workspace: object) -> ToolHandl
     requested = _coerce_int_argument(arguments, "max_chars", _MAX_FETCH_CONTENT_CHARS)
     max_chars = _safe_fetch_content_limit(requested)
     offset = max(0, _coerce_int_argument(arguments, "offset", 0))
+    content_mode = coerce_content_mode(arguments.get("content"))
 
-    cached_entry = _fetch_cache.get(_fetch_cache_key(url))
+    cached_entry = _fetch_cache.get(mode_cache_key(_fetch_cache_key(url), content_mode))
     if cached_entry is not None:
         # Served before DNS validation: only validated URLs are ever cached and the
         # cache is cleared when the allow-private flag changes.
         entry, cache_hit = cached_entry, True
     else:
-        entry = _fetch_entry_uncached(url, timeout_s=timeout_s, deadline=deadline)
+        entry = _fetch_entry_uncached(
+            url, timeout_s=timeout_s, deadline=deadline, content_mode=content_mode
+        )
         cache_hit = False
 
     # The entry was sanitized when it was built; only clip it to this call's cap.
@@ -564,6 +449,7 @@ def fetch_url_tool(arguments: dict[str, object], workspace: object) -> ToolHandl
         "redirect_chain": list(entry.redirect_chain),
         "cache_hit": cache_hit,
         "content_format": entry.content_format,
+        **({"extraction": dict(entry.extraction)} if entry.extraction is not None else {}),
         "max_chars": max_chars,
         "timeout_s": timeout_s,
         "truncated": truncated,

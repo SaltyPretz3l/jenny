@@ -13,7 +13,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { HOST_ERROR_CODES } = require('../services/backend/error-codes');
 const { createDiskAdmission, rewriteHeadroom, DELETE_RESERVE_BYTES } = require('./resource-limits');
-const { loadHostConfig } = require('./config');
+const { DEFAULT_PYTHON, TEAM_PYTHON_MISSING, loadHostConfig } = require('./config');
 const { acquireProfileAsync } = require('../services/host/profile-ownership');
 const { createHostedBackend } = require('../services/host/service-composition');
 const { FileSecretStore } = require('./file-secret-store');
@@ -25,7 +25,6 @@ const { createArtifactCommands } = require('../services/host/artifact-commands')
 const { createAssetRoutes } = require('./asset-routes');
 const { createArtifactRoutes } = require('./artifact-routes');
 
-const DEFAULT_PYTHON = '/opt/jenny-venv/bin/python';
 const APP_ROOT = path.resolve(__dirname, '..');
 const PACKAGED_ROOT_NAME = 'app.asar';
 
@@ -72,7 +71,8 @@ function assertProfileMode(config) {
 async function acquireConfiguredProfile(configPath, { acquireProfileImpl = acquireProfileAsync, onLost } = {}) {
   const before = loadHostConfig(configPath);
   const lock = await acquireProfileImpl({ userDataPath: before.userDataPath,
-    pythonExecutable: before.pythonExecutable || DEFAULT_PYTHON, onLost });
+    pythonExecutable: before.pythonExecutable || DEFAULT_PYTHON, onLost,
+    ...(before.team ? { pythonMissingReason: TEAM_PYTHON_MISSING } : {}) });
   try {
     // Setup may have committed while startup was between its first read and
     // profile acquisition. Never combine that old endpoint with a new key.
@@ -122,7 +122,7 @@ function createHostCore({
   config, launch = sidecarLaunchOptions({ config }), pythonExecutable = launch.pythonExecutable, clients, leases,
   executionBroker = null, authorize, guardRequired = false, maxEventClients, sessionScope = null,
   logger = log, createBackend = createHostedBackend, teamCommands, turnRoute = null, modelCredential = null,
-  teamApprovals = null, makeDiskAdmission = createDiskAdmission,
+  teamApprovals = null, makeDiskAdmission = createDiskAdmission, teamCollab = null,
 }) {
   // Only an omitted `authorize` is the single-owner host (the router refuses any other non-function too).
   if ((guardRequired || authorize !== undefined) && typeof authorize !== 'function') {
@@ -193,7 +193,10 @@ function createHostCore({
       receipts: new CommandReceipts({ filePath: receiptsPath, logger }),
       bootEpoch, eventStream: events, resolveAttachments: assets.resolveAttachments, canAdmit, canAdmitDeletion,
       ...(authorize === undefined ? {} : { authorize }), ...(teamCommands ? { teamCommands } : {}),
-      ...(teamApprovals ? { approvals: teamApprovals } : {}) });
+      ...(teamApprovals ? { approvals: teamApprovals } : {}), ...(teamCollab ? { teamCollab } : {}),
+      // Row 223 Phase 2: a team host's side-threads, `<profile>/team-conv-threads`.
+      ...(authorize === undefined ? {} : { threadStore: require('./team/conversation-threads-store')
+        .createConversationThreadStore({ userDataPath: config.userDataPath, logger }) }) });
     return {
       composition, bootEpoch, events, router, assets,
       assetRoutes: async (context) => await assetRoutes(context) || await artifactRoutes(context),

@@ -91,6 +91,8 @@ function buildApiProviderSidecarConfig(service, engineType, modelId) {
     api_provider_descriptor: buildProviderDescriptor(selection.instance),
     api_provider_model_limits: resolveSelectionLimits(selection),
     api_provider_subagent_models: buildSubagentModels(selection.instance),
+    // Row 166 P2a: normalized to '5m' or '1h' by the instance store.
+    api_provider_cache_ttl: selection.instance.cacheTtl,
   };
 }
 

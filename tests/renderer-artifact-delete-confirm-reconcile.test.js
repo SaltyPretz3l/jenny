@@ -10,6 +10,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+// Row 204 (D5): a side panel left open is saved with Chat's drawer open on it; the panel prefs alone open nothing.
+const seedDrawerOnArtifacts = (win) => win.localStorage.setItem('jenny.chat.layout.v2', JSON.stringify({ v: 2, profile: 'chat', rightDrawer: { open: true, activeView: 'artifacts' } }));
 const {
   loadRendererApp,
   waitForUi,
@@ -101,6 +103,7 @@ function makeApp({ shellOverrides = {}, ...rest } = {}) {
 test('Delete toolbar button requires confirm; Cancel leaves the artifact intact and untouched on disk', async () => {
   const { app, deleteCalls, sessionId } = await makeApp({
     artifactReviewPreferences: { enabled: true, collapsed: false, width: 460 },
+    beforeRendererBoot: seedDrawerOnArtifacts,
     shellOverrides: {
       features: { state: { featureFlags: {} } },
     },
@@ -146,6 +149,7 @@ test('Delete toolbar button requires confirm; Cancel leaves the artifact intact 
 test('Confirming Delete removes the artifact, updates the catalog, and moves selection to the remaining artifact', async () => {
   const { app, deleteCalls, sessionId } = await makeApp({
     artifactReviewPreferences: { enabled: true, collapsed: false, width: 460 },
+    beforeRendererBoot: seedDrawerOnArtifacts,
     shellOverrides: {
       features: { state: { featureFlags: {} } },
     },
@@ -197,6 +201,7 @@ test('Confirming Delete removes the artifact, updates the catalog, and moves sel
 test('Split review panel (Artifact Panel V2): confirming Delete on the only artifact reconciles to the empty state, not a stuck loading body', async () => {
   const { app, sessionId } = await makeApp({
     artifactReviewPreferences: { enabled: true, collapsed: false, width: 460 },
+    beforeRendererBoot: seedDrawerOnArtifacts,
     shellOverrides: {
       features: { state: { featureFlags: { workspace_artifact_panel: true } } },
     },
@@ -253,6 +258,7 @@ test('Split review panel (Artifact Panel V2): confirming Delete on the only arti
 test('Confirm delete names A; if selection moves to B before Confirm is clicked, A is deleted and B is left untouched', async () => {
   const { app, deleteCalls, sessionId } = await makeApp({
     artifactReviewPreferences: { enabled: true, collapsed: false, width: 460 },
+    beforeRendererBoot: seedDrawerOnArtifacts,
     shellOverrides: {
       features: { state: { featureFlags: {} } },
     },

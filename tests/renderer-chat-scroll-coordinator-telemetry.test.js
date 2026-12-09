@@ -216,6 +216,7 @@ test('an unattributed non-user jump beyond the threshold emits the flicker signa
 
   harness.advance(1200);
   harness.scrollContainer.scrollTop = 250; // 150 px unattributed jump
+  harness.scrollContainer.clientHeight = 550; // the viewport grew in this frame (a clamp)
   harness.runFrame();
   const jumps = harness.jumps();
   assert.equal(jumps.length, 1);
@@ -224,7 +225,10 @@ test('an unattributed non-user jump beyond the threshold emits the flicker signa
   assert.equal(jumps[0].details.toTop, 250);
   assert.equal(jumps[0].details.delta, -150);
   assert.equal(jumps[0].details.scrollHeight, 2400);
-  assert.equal(jumps[0].details.clientHeight, 400);
+  assert.equal(jumps[0].details.clientHeight, 550);
+  // The frame before, so the log says which side changed (2026-12-07: a 359 px clamp read as a mystery).
+  assert.equal(jumps[0].details.fromScrollHeight, 2400);
+  assert.equal(jumps[0].details.fromClientHeight, 400);
   assert.equal(jumps[0].details.jumpPx, 150);
   assert.equal(jumps[0].details.direction, 'up');
   assert.equal(jumps[0].details.reason, 'marker_absent');

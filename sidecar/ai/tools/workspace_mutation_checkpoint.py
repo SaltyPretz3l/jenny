@@ -7,12 +7,12 @@ from __future__ import annotations
 
 import copy
 import hashlib
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Mapping
 
 from filelock import Timeout
 
+from sidecar.ai.memory.datetime_utils import utc_now_iso_ms
 from sidecar.ai.tools.workspace_mutation_journal_contract import (
     canonical_json_bytes,
     workspace_identity,
@@ -130,7 +130,7 @@ def _consume_binding(record: dict[str, Any], *, action: str, binding: Any) -> No
     elif action == "release":
         record["state"] = "interrupted"
         record["termination_reason"] = "turn_cancelled"
-        now = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        now = utc_now_iso_ms()
         record["wall_time"].update(updated_at=now, terminal_at=now)
 
 

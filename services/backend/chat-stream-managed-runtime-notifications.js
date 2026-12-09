@@ -336,8 +336,10 @@ function handleNotification(ctx, notification, {
     return;
   }
   if (notification.method === 'context.compacted') {
-    const summaryPersisted = persistAutomaticCompactionSnapshot(ctx, params);
-    stageMidTurnCompactionCandidate(ctx, params);
+    // A mid-turn summary is saved as soon as its covered tool result is stored;
+    // otherwise the next terminal retries it.
+    const summaryPersisted = persistAutomaticCompactionSnapshot(ctx, params)
+      || (stageMidTurnCompactionCandidate(ctx, params) && commitMidTurnCompactionSnapshot(ctx));
     const contextCompaction = {
       strategy: String(params.strategy || 'micro'),
       tokensBefore: Number(params.tokens_before || 0) || 0,
@@ -350,8 +352,9 @@ function handleNotification(ctx, notification, {
       droppedBytes: Math.max(0, Number(params.dropped_bytes || 0) || 0),
       summarySourceDroppedMessages: Math.max(0, Number(params.summary_source_dropped_messages || 0) || 0),
       summaryPersisted,
-      summaryExcerpt: String(params.summary_message?.content || '')
-        .replace(/\s+/g, ' ').trim().slice(0, 1200),
+      targetMet: params.target_met !== false,
+      // The saved summary text, line breaks kept for the divider's tray (row 230 C9).
+      summaryExcerpt: String(params.summary_message?.content || '').trim().slice(0, 8000),
     };
     const { phase: compactionPhase, ...wireFields } = contextCompaction;
     emitChatStream({
@@ -400,6 +403,8 @@ function handleNotification(ctx, notification, {
       ingestPlanUsage(ctx, usage.plan_usage, 'chat_done');
     }
     settleUnfinishedToolRows('chat_done');
+    // A stopped or failed long task keeps its summary too: commit before the stop-reason check.
+    commitMidTurnCompactionSnapshot(ctx);
     if (!isSuccessfulStopReason(params.stop_reason)) {
       ctx.sidecarDoneTerminalError = recordSidecarErrorFromParams(params, {
         stopReason: params.stop_reason,
@@ -417,7 +422,6 @@ function handleNotification(ctx, notification, {
         'chat_done'
       );
     }
-    commitMidTurnCompactionSnapshot(ctx);
     ctx.streamSawDone = true;
     if (ctx.streamSawText && !ctx.streamSawBatch && !ctx.visibleCompletionPromise) {
       beginVisibleCompletionFinalization();
@@ -427,6 +431,7 @@ function handleNotification(ctx, notification, {
   if (notification.method === 'chat.error') {
     recordSidecarErrorFromParams(params);
     ingestPlanUsage(ctx, params.plan_usage, 'chat_error');
+    commitMidTurnCompactionSnapshot(ctx);
   }
   if (notification.method === 'runtime.gap_candidate') {
     try {

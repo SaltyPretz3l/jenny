@@ -11,6 +11,7 @@
  * logs carry event names and generic reasons only, never an address or page text.
  */
 
+const { createCueDirector } = require('./action-cues');
 const { createConsentGate, refusalMessage } = require('./consent-gate');
 const { createChordForwarder } = require('./input-watch');
 const { createPageActions, createReaderBridge } = require('./page-actions');
@@ -24,7 +25,8 @@ const { createUserControls } = require('./user-controls');
 const { createUserHold } = require('./user-hold');
 const { createPanelSeat } = require('./panel-seat');
 const {
-  CLOSED_STATE, KNOWN_ACTIONS, MAX_TARGET_CHARS, MESSAGES, NOTES, linkAbort, noop, runAdBlockAction, targetOf, createEntryLookup,
+  CLOSED_STATE, KNOWN_ACTIONS, MAX_TARGET_CHARS, MESSAGES, NOTES, linkAbort, noop, overrideResult: overrideFor, runAdBlockAction, stepLimitFailure: countStep, targetOf,
+  createEntryLookup,
 } = require('./service-support');
 
 const KNOWN_ACTION_SET = new Set(KNOWN_ACTIONS);
@@ -36,7 +38,7 @@ const USER_BROWSING_MS = 15000; // long enough for a clicked link to finish redi
 
 function createBrowserUseService({
   createView, sessionFromPartition, getMainWindow, getReservedPorts, getRunningTurnId, sendBridgeEvent, logger,
-  canOpenByHand, showMenu, writeClipboard, revealFile, adBlocker = null, isAppMuted = () => false, onChatSound = noop,
+  canOpenByHand, showMenu, writeClipboard, revealFile, adBlocker = null, isAppMuted = () => false, onChatSound = noop, getActionCues = null, persistActionCues = null,
   now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, randomToken,
   inactivityMs = 600000, maxPages = 2, maxStepsPerTurn = 30, holdIdleMs = 1800000,
 }) {
@@ -54,6 +56,13 @@ function createBrowserUseService({
   const reservedPorts = () => {
     try { return getReservedPorts?.() ?? FIXED_PORTS; } catch (_error) { return FIXED_PORTS; }
   };
+  const readerFor = ({ host }) => createReaderBridge({
+    webContents: host.actionContents, buildReaderCall, worldId: READER_WORLD_ID, getGeneration: host.getGeneration,
+  });
+  const cues = createCueDirector({
+    getEnabled: getActionCues, persistEnabled: persistActionCues, runningTurn: (sessionId) => runningTurn(sessionId), readerFor,
+    isCurrent: (entry) => entries.get(entry.sessionId) === entry, setTimer, clearTimer, logger: log,
+  });
 
   // ---- state pushes and notes ----
 
@@ -62,7 +71,7 @@ function createBrowserUseService({
     return {
       open: true, mode: entry.mode, ...entry.host.info(), busy: current !== null,
       action: current?.action || '', target: current?.target || '', asking: current?.asking === true, waiting: entry.waiting,
-      crashed: entry.crashed, user_touched: entry.userTouched, stopped_short: entry.stoppedShort, closed_reason: '',
+      crashed: entry.crashed, user_touched: entry.userTouched, stopped_short: entry.stoppedShort, action_cues: cues.enabled(), closed_reason: '',
     };
   }
 
@@ -134,6 +143,7 @@ function createBrowserUseService({
 
   function enterUserMode(entry, reason) {
     if (entries.get(entry.sessionId) !== entry || entry.mode === 'user') return;
+    cues.clear(entry, true); // never under the user's own mouse
     // Between tasks the page is simply the user's: nothing is taken over, so nothing can wait on it later.
     if (reason !== 'panel' && !isWorkingOnPage(entry)) {
       entry.userBrowsingUntil = now() + USER_BROWSING_MS;
@@ -208,6 +218,7 @@ function createBrowserUseService({
   function removeEntry(entry, note, reason) {
     if (entries.get(entry.sessionId) === entry) entries.delete(entry.sessionId);
     clearEntryTimer(entry);
+    cues.stopWatch(entry);
     if (note) rememberNote(entry.sessionId, note);
     if (entry.current) {
       entry.current.reason = reason;
@@ -227,6 +238,7 @@ function createBrowserUseService({
     entry.mode = 'model';
     entry.userBrowsingUntil = 0;
     entry.crashed = true;
+    cues.forget(entry);
     try {
       entry.host = buildHost(entry, keptSettings);
       controls.dress(entry);
@@ -264,24 +276,15 @@ function createBrowserUseService({
 
   // ---- running a step ----
 
-  function overrideResult(reason, sessionId, result) {
-    const wait = result?.humanWaitMs > 0 ? { humanWaitMs: result.humanWaitMs } : {};
-    switch (reason) {
-      case 'crash': return { ...fail('page_crashed', MESSAGES.crashed), ...wait };
-      case 'dispose': return { ...fail('unavailable', MESSAGES.unavailable), ...wait };
-      default: {
-        const note = notes.get(sessionId) || NOTES.userClosed;
-        return { ...fail(note.status, note.message), ...wait };
-      }
-    }
-  }
+  const overrideResult = (reason, sessionId, result) => overrideFor(reason, notes.get(sessionId), result);
 
   // The status line says when a step is waiting on the user rather than on the page.
-  function watchAsk(entry, current, authorize) {
+  function watchAsk(entry, current, authorize, stepCues, host) {
     if (typeof authorize !== 'function') return authorize;
     const setAsking = (asking) => {
       current.asking = asking;
       notify(entry);
+      stepCues.asking(asking, host);
     };
     return async (...args) => {
       setAsking(true);
@@ -295,19 +298,17 @@ function createBrowserUseService({
 
   async function invokeAction(entry, input, ctx, signal) {
     const { host, current } = entry;
-    const reader = createReaderBridge({
-      webContents: host.actionContents, buildReaderCall, worldId: READER_WORLD_ID, getGeneration: host.getGeneration,
-    });
+    const reader = readerFor(entry);
     const settler = createSettler({ webContents: host.actionContents, reader });
-    const gate = entry.consent.forCall({
-      authorize: watchAsk(entry, current, ctx.authorize), callId: ctx.callId, toolInput: input, signal, userText: ctx.userText,
-    });
+    const stepCues = cues.forStep(entry, reader);
+    const asked = watchAsk(entry, current, ctx.authorize, stepCues, input.action === 'navigate' ? current.target : '');
+    const gate = entry.consent.forCall({ authorize: asked, callId: ctx.callId, toolInput: input, signal, userText: ctx.userText });
     const onTarget = (facts) => {
       current.target = String(facts?.name ?? '').slice(0, MAX_TARGET_CHARS);
       notify(entry);
     };
     const actions = createPageActions({
-      webContents: host.actionContents, reader, gate, settler, logger: actionLogger, onTarget, armView: host.armView, getSound: host.sound,
+      webContents: host.actionContents, reader, gate, settler, logger: actionLogger, onTarget, armView: host.armView, getSound: host.sound, cues: stepCues,
     });
     if (!Object.hasOwn(actions, input.action)) return fail('invalid_arguments', MESSAGES.unknownAction);
     return actions[input.action](input, { signal });
@@ -341,6 +342,7 @@ function createBrowserUseService({
       entry.lastActiveAt = now();
       armTimer(entry);
       notify(entry);
+      cues.afterStep(entry);
     }
     return heldByUser ? resumeAfterUser(entry, ctx, result?.humanWaitMs) : result;
   }
@@ -390,18 +392,7 @@ function createBrowserUseService({
   }
 
   // Past the paused check every call is a step: a model stuck in a loop hits the limit.
-  function stepLimitFailure(entry, ctx) {
-    const turn = ctx.turnId || ctx.callId;
-    if (turn !== entry.turnKey) {
-      entry.turnKey = turn;
-      entry.steps = 0;
-    }
-    if (entry.steps >= maxStepsPerTurn) {
-      return fail('step_limit', `You have used all ${maxStepsPerTurn} browser steps for this turn. Stop here and tell the user where you got to.`);
-    }
-    entry.steps += 1;
-    return null;
-  }
+  const stepLimitFailure = (entry, ctx) => countStep(entry, ctx, maxStepsPerTurn);
 
   async function runLocked(input, ctx) {
     if (disposed) return fail('unavailable', MESSAGES.unavailable);
@@ -577,10 +568,19 @@ function createBrowserUseService({
   });
   const setAdBlock = (sessionId, enabled) => withEntry(sessionId, (entry) => ({ ok: true, changed: entry.host.setAdBlock(enabled, 'user') }));
   const applyAppMute = () => { for (const entry of entries.values()) entry.host.applyMute(); };
+  // The switch is app-wide: every open page follows it at once, and the panels hear of it.
+  const setActionCues = (_sessionId, enabled) => {
+    const on = cues.setEnabled(enabled);
+    for (const entry of entries.values()) {
+      if (!on) cues.clear(entry, true);
+      notify(entry);
+    }
+    return { ok: true, enabled: on };
+  };
 
   return {
     execute, getState, ...seat, ownsContents, capture, takeOver, handBack, waitedOnUser, close, closeFinished, dispose,
-    toggleSound, setAdBlock, applyAppMute,
+    toggleSound, setAdBlock, setActionCues, applyAppMute,
     navigate: controls.navigate,
     zoom: controls.zoom,
     find: controls.find,
@@ -588,7 +588,10 @@ function createBrowserUseService({
     siteInfo: controls.siteInfo,
     removeSite: controls.removeSite,
     revealDownload: controls.revealDownload,
-    configure: controls.configure,
+    configure: (sessionId, fields) => {
+      cues.configure(fields);
+      return controls.configure(sessionId, fields);
+    },
   };
 }
 

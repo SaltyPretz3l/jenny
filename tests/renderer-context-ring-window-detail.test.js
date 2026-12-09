@@ -30,8 +30,8 @@ function renderRing(dom, sessionId) {
   return host.querySelector('#composerContextRing');
 }
 
-test('ring tooltip names the full window when the target is the auto-compact threshold', (t) => {
-  // Owner gate 2026-09-20: "the meter said the window was only 38K".
+test('ring tooltip measures against the full window, never the auto-compact threshold', (t) => {
+  // Owner gate 2026-09-20: "the meter said the window was only 38K". Row 206 C25: 100% is the window.
   withInventory(t);
   const dom = new JSDOM('<body></body>');
   contextUsageUtils.updateUsage('ring-window', {
@@ -46,7 +46,8 @@ test('ring tooltip names the full window when the target is the auto-compact thr
   });
   const ring = renderRing(dom, 'ring-window');
   const title = ring.getAttribute('title');
-  assert.match(title, /12\.0k of 38\.0k tokens before auto-compact/);
+  assert.doesNotMatch(title, /38\.0k/);
+  assert.match(title, /Context: 18%/);
   assert.match(title, /12\.0k of 65\.5k token context window/);
-  assert.match(ring.getAttribute('aria-label'), /12\.0k \/ 38\.0k/);
+  assert.match(ring.getAttribute('aria-label'), /12\.0k \/ 65\.5k/);
 });

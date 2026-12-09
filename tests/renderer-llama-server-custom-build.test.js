@@ -28,7 +28,7 @@ function llamaServerLine(facet) {
     { runtime: { lifecycle: { available: true, state: 'ready', phase: 'ready' }, llama_server: facet } },
     {}
   );
-  const match = /llama-server · <em>([^<]*)<\/em>/.exec(html);
+  const match = /llama-server · ([^<]*)<\/div>/.exec(html);
   return match ? match[1] : null;
 }
 
@@ -237,7 +237,7 @@ test('a failed Use keeps its message and offers the builds main named, in order'
   h.actions.handleUse(TAG);
   await settle();
   assert.equal(h.note(), BUNDLED_CANT_READ);
-  assert.deepEqual(h.calls.options, [{ modelTag: TAG }]);
+  assert.deepEqual(h.calls.options, [{ modelTag: TAG, afterFailedLoad: true }]);
   assert.deepEqual(h.labels(), ['Use build 12098', 'Use build 11950']);
   assert.equal(h.rows.querySelectorAll('.model-card-note-actions').length, 1);
 });
@@ -346,7 +346,8 @@ test('Get build in the row shows its progress in the note area and polls once a 
   await settle();
   h.click(h.button('get-build')[0]);
   await settle();
-  assert.deepEqual(h.calls.start, { architecture: 'lfm3' });
+  // Row 205 D2: the row names the model whose load failed; main works out the build.
+  assert.deepEqual(h.calls.start, { architecture: 'lfm3', modelTag: TAG, afterFailedLoad: true });
   assert.equal(h.rows.querySelector('[data-runtime-build-progress]').textContent, 'Getting build 12098 · 0 KB of ?');
   h.timers.filter(Boolean).forEach((tick) => tick());
   await settle();

@@ -23,6 +23,7 @@ const {
   resolveContained,
   synthesizeAdditionDiff,
 } = require('../services/workspace-git-change-summary');
+const { readLineRange } = require('../services/workspace-file-lines');
 const { cleanupTrackedResources, createTrackedTempDir } = require('./helpers/resource-cleanup');
 const { fileSymlinkSkip, linkDirectory } = require('./helpers/platform-skips');
 
@@ -188,21 +189,38 @@ test('getChangeDiff returns tracked, deleted, renamed, untracked and binary diff
   assert.deepEqual([modified.ok, modified.change, modified.binary, modified.truncated], [true, 'modified', false, false]);
   assert.match(modified.diff, /^-two$/mu);
   assert.match(modified.diff, /^\+TWO$/mu);
+  // Row 206 C29: the two files' line counts and the working-tree file's fingerprint, null when unknown.
+  const facts = (result) => [result.old_line_count, result.new_line_count, typeof result.fingerprint === 'string' && /^[0-9a-f]{64}$/u.test(result.fingerprint)];
+  assert.deepEqual(facts(modified), [3, 3, true]);
 
   const deleted = await call('gone.txt');
   assert.equal(deleted.change, 'deleted');
   assert.match(deleted.diff, /^-bye$/mu);
+  assert.deepEqual([deleted.old_line_count, deleted.new_line_count, deleted.fingerprint], [null, null, null], 'no working-tree file, no lines to open');
 
   const renamed = await call('new-name.txt');
   assert.equal(renamed.change, 'renamed');
   assert.match(renamed.diff, /rename from old-name\.txt/u);
+  assert.deepEqual(facts(renamed), [4, 4, true], 'a rename with no hunk: both files have the same lines');
 
   const untracked = await call('new text.txt');
   assert.equal(untracked.change, 'untracked');
   assert.match(untracked.diff, /@@ -0,0 \+1,2 @@\n\+hello\n\+world\n$/u);
+  assert.deepEqual(facts(untracked), [0, 2, true]);
 
   const binary = await call('blob.bin');
   assert.deepEqual([binary.ok, binary.binary, binary.diff], [true, true, '']);
+  assert.deepEqual([binary.old_line_count, binary.new_line_count, binary.fingerprint], [null, null, null]);
+
+  // The fingerprint a diff carries is the one the range read accepts, until the file changes.
+  const resolved = await resolveContained(root, 'README.md');
+  const range = await readLineRange(resolved, { startLine: 1, lineCount: 400, fingerprint: modified.fingerprint });
+  assert.deepEqual([range.ok, range.lines, range.total_lines], [true, ['one', 'TWO', 'three'], 3]);
+  await fs.appendFile(path.join(root, 'README.md'), 'four\n', 'utf8');
+  assert.equal((await readLineRange(resolved, { startLine: 1, lineCount: 400, fingerprint: modified.fingerprint })).reason, 'file_changed');
+  const grown = await call('README.md');
+  assert.deepEqual(facts(grown), [3, 4, true]);
+  assert.notEqual(grown.fingerprint, modified.fingerprint);
 
   // A literal path: the bracket name addresses only itself (tracked-side check).
   await git(root, ['add', 'a[1].txt', 'a1.txt']);

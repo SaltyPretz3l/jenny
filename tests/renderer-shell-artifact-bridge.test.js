@@ -201,3 +201,37 @@ describe('renderer-shell-artifact-bridge owner line (row 59 checkpoint 2)', () =
     assert.equal(ownerBridge(['sess_a']).bridge.sidePanel.claim('sess_a'), false);
   });
 });
+
+// External review of e52ad957c.
+describe("renderer-shell-artifact-bridge: new artifacts for the Chat rail’s Artifacts dot", () => {
+  function countingBridge() {
+    const events = [];
+    class CustomEvent { constructor(type, init) { this.type = type; this.detail = init && init.detail; } }
+    const windowRef = { localStorage: { getItem: () => null }, CustomEvent, dispatchEvent: (event) => { events.push([event.type, event.detail.sessionId]); } };
+    const bridge = createShellArtifactBridge({
+      state: { ui: {}, artifacts: {}, messagesBySession: new Map() }, windowRef, constants: { ARTIFACT_REVIEW_STORAGE_KEY: STORAGE_KEY },
+      buildArtifactsFromMessages: (messages) => messages.filter((message) => message.artifact).map((message) => ({ id: message.artifact })),
+    });
+    return { bridge, events };
+  }
+
+  test("a draft chat’s count moves with it when it is promoted, so its first artifact is news", () => {
+    const { bridge, events } = countingBridge();
+    bridge.invalidateSessionArtifacts('draft-1', [{ role: 'user' }]);
+    bridge.rekeySessionArtifacts('draft-1', 'real-1');
+    bridge.invalidateSessionArtifacts('real-1', [{ role: 'user' }, { role: 'assistant', artifact: 'a1' }]);
+    assert.deepEqual(events, [['jenny:artifacts-arrived', 'real-1']]);
+  });
+
+  test("an invalidation without messages keeps the count; a chat’s first list and a reset are not news", () => {
+    const { bridge, events } = countingBridge();
+    bridge.invalidateSessionArtifacts('s1', [{ artifact: 'a1' }]);
+    assert.deepEqual(events, [], 'the first list of a chat is not news');
+    bridge.invalidateSessionArtifacts('s1', { preserveLoaded: true });
+    bridge.invalidateSessionArtifacts('s1', [{ artifact: 'a1' }, { artifact: 'a2' }]);
+    assert.deepEqual(events, [['jenny:artifacts-arrived', 's1']]);
+    bridge.resetArtifactsState();
+    bridge.invalidateSessionArtifacts('s1', [{ artifact: 'a1' }, { artifact: 'a2' }, { artifact: 'a3' }]);
+    assert.equal(events.length, 1, 'after a reset the next list is a first list again');
+  });
+});

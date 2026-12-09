@@ -38,15 +38,11 @@ _CANNED_SUMMARY = "<summary>\n" + "\n".join(
     f"{index}. **{name}** — kept."
     for index, name in enumerate(
         (
-            "Intent Summary",
-            "Key Technical Concepts",
-            "Relevant Files & Code",
-            "Errors & Debugging",
-            "Problem-Solving Approaches",
-            "User Messages",
-            "Pending Tasks",
-            "Current Work",
-            "Next Step",
+            "Goal & Constraints",
+            "Current State & Decisions",
+            "Files & Code",
+            "Errors & Attempts",
+            "Pending & Next Step",
         ),
         start=1,
     )

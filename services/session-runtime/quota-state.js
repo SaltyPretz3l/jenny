@@ -1,6 +1,7 @@
 'use strict';
 
 const { stableJson } = require('./contracts');
+const { MAX_CONTINUATION_TURN_EVENTS } = require('./continuation-events');
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 const TOOL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/u;
 const SHA = /^[a-f0-9]{64}$/u;
@@ -39,7 +40,7 @@ function normalizeQuotaState(value) {
     || !Array.isArray(value.admissions) || value.admissions.length > 2000) fail();
   integer(value.session_baseline, 0, Number.MAX_SAFE_INTEGER);
   exact(value.policy, ['web_per_turn', 'code_per_turn', 'session_calls', 'cooldown_ms']);
-  for (const [key, max] of Object.entries({ web_per_turn: 100, code_per_turn: 100, session_calls: 2000, cooldown_ms: 604800000 })) {
+  for (const [key, max] of Object.entries({ web_per_turn: 500, code_per_turn: 500, session_calls: 100000, cooldown_ms: 604800000 })) {
     integer(value.policy[key], key === 'cooldown_ms' ? 0 : 1, max);
   }
   const admissions = Array.from(value.admissions, item => {
@@ -66,7 +67,7 @@ function normalizeQuotaState(value) {
 // Project accounting facts only; canonical selection and the decision/journal
 // owners independently prove effects, including any completed mutation.
 function quotaEffects(events) {
-  if (!Array.isArray(events) || events.length > 4096) fail();
+  if (!Array.isArray(events) || events.length > MAX_CONTINUATION_TURN_EVENTS) fail();
   const effects = events.filter(event => event.kind === 'tool_result').map(event => {
     const effect = { call_id: event.tool_call_id, tool_id: event.payload?.tool_name,
       success: event.payload?.success };

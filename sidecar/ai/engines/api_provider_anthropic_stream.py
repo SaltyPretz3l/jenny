@@ -9,17 +9,18 @@ never echoed: an in-band error surfaces only its charset-gated type.
 from __future__ import annotations
 
 import json
-import math
 from collections.abc import Callable, Generator, Iterator
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from typing import Any
 
-from sidecar.ai.engines.api_provider_http import raise_for_provider_status
+# OutputFit is re-exported for api_provider_anthropic, which is at its import fan-out cap.
+from sidecar.ai.engines.api_provider_http import OutputFit, raise_for_provider_status
 from sidecar.ai.engines.http_utils import raise_if_cancelled as _raise_if_cancelled
 from sidecar.ai.engines.http_utils import register_cancel_callback
 from sidecar.ai.engines.provider_http import ProviderHttpError, ProviderHttpService
 from sidecar.ai.error_codes import (
+    CMP_CLOUD_CREDIT_LOW,
     CMP_CLOUD_HTTP_ERROR,
     CMP_CLOUD_NETWORK_ERROR,
     CMP_CLOUD_RATE_LIMITED,
@@ -50,6 +51,12 @@ _USAGE_KEYS = (
     "cache_read_input_tokens",
     "output_tokens",
 )
+# Row 166 P2c: the cache-write split by lifetime (a 1-hour write costs 2x input, 5 minutes
+# 1.25x), flattened from the ``cache_creation`` object.
+_CACHE_WRITE_SPLIT = (
+    ("ephemeral_5m_input_tokens", "cache_creation_5m_input_tokens"),
+    ("ephemeral_1h_input_tokens", "cache_creation_1h_input_tokens"),
+)
 # Stop reasons that mean the reply was cut short by a token limit.
 _LENGTH_STOP_REASONS = frozenset({"max_tokens", "model_context_window_exceeded"})
 _MAX_INPUT_TRANSFORMATIONS = 256
@@ -61,7 +68,7 @@ _ERROR_TYPES = {
     "rate_limit_error": (True, "rate_limit", CMP_CLOUD_RATE_LIMITED),
     "authentication_error": (False, "invalid_api_key", CMP_CLOUD_HTTP_ERROR),
     "permission_error": (False, "client_error", CMP_CLOUD_HTTP_ERROR),
-    "billing_error": (False, "credit_balance_low", CMP_CLOUD_HTTP_ERROR),
+    "billing_error": (False, "credit_balance_low", CMP_CLOUD_CREDIT_LOW),
 }
 
 
@@ -204,6 +211,12 @@ class MessageFolder:
             value = _count(usage.get(key))
             if value is not None:
                 self._usage[key] = value
+        split = usage.get("cache_creation")
+        if isinstance(split, dict):
+            for wire_key, key in _CACHE_WRITE_SPLIT:
+                value = _count(split.get(wire_key))
+                if value is not None:
+                    self._usage[key] = value
 
     def _on_message_start(self, event: dict[str, Any]) -> tuple[StreamChunk, ...]:
         message = event.get("message")
@@ -480,83 +493,6 @@ def run_messages_stream(  # noqa: PLR0913 - transport and diagnostic callback co
         raise GenerationError(f"{label} streaming failed: {type(error).__name__}") from error
 
 
-# -- the reply fitted to the room its prompt leaves (row 183 W1) ------------------------------
-#
-# The Messages API refuses a request whose prompt plus ``max_tokens`` is over the window. With
-# the reply fitted here, budgeting holds back only the answer floor and the compaction trigger
-# can sit near 90% of the window. A misjudged fit costs one refused request: api_provider_http
-# keeps the error's three numbers and routing/retry.py resends with ``max_tokens`` lowered to the
-# room they show. A refused request runs nothing, so erring high is cheaper than truncating the
-# reply. The prompt is counted at chars/4 over the request and scaled by the provider-to-estimate
-# ratio of the last answered request on the engine.
-
-_CHARS_PER_TOKEN = 4
-# Claude's tokenizer and the request framing put a provider count above chars/4; a cold
-# request assumes this much until the first answer teaches the real ratio.
-COLD_SCALE = 1.5
-_SCALE_BAND = (1.0, 4.0)
-# Headroom for the estimate's error: the learned ratio comes from the last request, whose mix
-# of prose, code and JSON differs. At least this much, or a fiftieth of the prompt.
-MARGIN_TOKENS = 2_048
-_MARGIN_SHARE = 50
-# A reply is never fitted below this; the provider retry or the overflow compaction takes over.
-MIN_REPLY_TOKENS = 4_096
-# An image block is billed at roughly this many tokens; its base64 says nothing useful.
-_IMAGE_TOKENS = 1_600
-
-
-def estimate_payload_tokens(payload: Any) -> int:
-    """chars/4 over every string in the request, with a flat charge per image block."""
-    chars = 0
-    images = 0
-    stack = [payload]
-    while stack:
-        item = stack.pop()
-        if isinstance(item, str):
-            chars += len(item)
-        elif isinstance(item, dict):
-            if item.get("type") == "image":
-                images += 1
-                continue
-            stack.extend(item.values())
-        elif isinstance(item, (list, tuple)):
-            stack.extend(item)
-    return chars // _CHARS_PER_TOKEN + images * _IMAGE_TOKENS
-
-
-class OutputFit:
-    """Per-engine fit state: the last request's estimate and the learned ratio."""
-
-    def __init__(self) -> None:
-        self.scale: float | None = None
-        self._pending_estimate = 0
-
-    def fit(self, payload: dict[str, Any], window: int | None) -> int:
-        """Clamp ``payload['max_tokens']`` to the room the prompt leaves; return the value sent."""
-        requested = int(payload.get("max_tokens") or 0)
-        estimate = estimate_payload_tokens({k: v for k, v in payload.items() if k != "max_tokens"})
-        self._pending_estimate = estimate
-        if not window or window <= 0 or requested <= 0:
-            return requested
-        prompt = math.ceil(estimate * (self.scale or COLD_SCALE))
-        room = int(window) - prompt - max(MARGIN_TOKENS, prompt // _MARGIN_SHARE)
-        fitted = min(requested, max(room, MIN_REPLY_TOKENS))
-        payload["max_tokens"] = fitted
-        return fitted
-
-    def learn(self, provider_prompt_tokens: Any) -> None:
-        """Take the provider's whole-prompt count for the request just fitted."""
-        estimate, self._pending_estimate = self._pending_estimate, 0
-        try:
-            provider = int(provider_prompt_tokens or 0)
-        except (TypeError, ValueError):
-            return
-        if provider <= 0 or estimate <= 0:
-            return
-        low, high = _SCALE_BAND
-        self.scale = min(max(provider / estimate, low), high)
-
-
 __all__ = [
     "PROVIDER_LABEL",
     "AnthropicHttpService",
@@ -564,6 +500,5 @@ __all__ = [
     "MessageFolder",
     "OutputFit",
     "check_cancelled",
-    "estimate_payload_tokens",
     "run_messages_stream",
 ]

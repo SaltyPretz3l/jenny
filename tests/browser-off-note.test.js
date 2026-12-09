@@ -34,6 +34,7 @@ test('no note where the model already has the browser or turning it on would not
 function computerService({ flag = true, available = true, safetyMode = 'normal', overrides = {}, sandbox = false, platform = 'win32' } = {}) {
   return {
     platform,
+    computerHelperInstalled: () => true, // the gate's helper check; CI has no staged helper binary
     featureFlags: { tools_computer_use_enabled: flag },
     toolExecutor: available ? { computerUse: {} } : {},
     configService: { getChatUiState: () => ({ safetyMode }), getState: () => ({ commandSandbox: { enabled: sandbox } }) },

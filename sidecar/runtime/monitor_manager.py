@@ -392,12 +392,6 @@ class MonitorManager(_MonitorStreamingMixin, _MonitorPollingMixin):
             self._prune_terminal_status_dirs()
         return recovered
 
-    def has_active_monitors(self) -> bool:
-        """Return whether this process currently owns any live monitor."""
-
-        with self._active_lock:
-            return bool(self._active)
-
     def close(self) -> None:
         with self._active_lock:
             self._closed = True

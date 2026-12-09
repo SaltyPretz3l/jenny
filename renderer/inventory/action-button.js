@@ -81,6 +81,7 @@
    * @param {string} [opts.ariaHaspopup] - aria-haspopup token (true|menu|listbox|tree|grid|dialog)
    * @param {string} [opts.title] - Optional title attribute
    * @param {string} [opts.ariaDescription] - Optional aria-description (why a control is disabled, for example)
+   * @param {boolean} [opts.ariaBusy] - aria-busy="true" while the action it starts is running
    * @param {Object<string,string>} [opts.dataset] - Extra data-* attrs (key must match /^[a-z][a-z0-9-]*$/)
    * @param {string} [opts.className] - Extra class names
    * @param {boolean} [opts.plain] - Emit ONLY the caller className (no .btn/variant/size classes).
@@ -129,6 +130,7 @@
     var ariaHaspopup = ALLOWED_HASPOPUP[String(o.ariaHaspopup || '')] ? String(o.ariaHaspopup) : '';
     var ariaPressed = ariaBoolean(o.ariaPressed);
     var ariaSelected = ariaBoolean(o.ariaSelected);
+    var ariaBusy = ariaBoolean(o.ariaBusy);
     var role = sanitizeToken(o.role, '');
     var tabIndex = Number.isInteger(o.tabIndex) ? o.tabIndex : null;
     var content = typeof o.trustedHtml === 'string' ? o.trustedHtml : escapeHtml(label);
@@ -145,6 +147,7 @@
       + (o.ariaControls ? ' aria-controls="' + escapeHtml(o.ariaControls) + '"' : '')
       + (ariaPressed ? ' aria-pressed="' + ariaPressed + '"' : '')
       + (ariaSelected ? ' aria-selected="' + ariaSelected + '"' : '')
+      + (ariaBusy === 'true' ? ' aria-busy="true"' : '')
       + (o.title ? ' title="' + escapeHtml(o.title) + '"' : '')
       + (o.ariaDescription ? ' aria-description="' + escapeHtml(o.ariaDescription) + '"' : '')
       + (typeof o.style === 'string' && o.style ? ' style="' + escapeHtml(o.style) + '"' : '')

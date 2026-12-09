@@ -73,7 +73,7 @@ test('context compaction entries are bounded and cloned into assistant fields', 
     droppedBytes: Infinity,
     summarySourceDroppedMessages: 5.7,
     summaryPersisted: 'yes',
-    summaryExcerpt: ` ${' excerpt '.repeat(200)} `,
+    summaryExcerpt: ` ${' excerpt '.repeat(1000)} `,
     occurredAt: '2026-09-21T12:00:00.000Z',
   });
 
@@ -88,7 +88,7 @@ test('context compaction entries are bounded and cloned into assistant fields', 
   assert.equal(stored.droppedBytes, 0);
   assert.equal(stored.summarySourceDroppedMessages, 5);
   assert.equal(stored.summaryPersisted, true);
-  assert.equal(stored.summaryExcerpt.length, 1200);
+  assert.equal(stored.summaryExcerpt.length, 8000);
   assert.equal(stored.occurredAt, '2026-09-21T12:00:00.000Z');
 
   const fields = collector.buildAssistantMessageFields();

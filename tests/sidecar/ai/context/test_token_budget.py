@@ -10,11 +10,9 @@ from sidecar.ai.context.token_budget import (
     CharEstimationBackend,
     TokenBudget,
     apply_budget_check,
-    build_tool_schema_budget_plan,
     check_budget,
     estimate_messages_tokens,
     resolve_auto_compact_ratio,
-    tool_schema_cap_for_budget_level,
 )
 
 # -- CharEstimationBackend ---------------------------------------------------
@@ -85,18 +83,21 @@ class TestTokenBudget:
 
     def test_warning_threshold(self) -> None:
         budget = TokenBudget(context_window=200_000, max_output_tokens=16_384)
-        effective = budget.effective_context(0)  # 183_616
-        assert budget.warning_threshold(0) == int(effective * 0.80)
+        # floor = max(16_384 reply, 8_192 summary); trigger = min(0.9*200_000, 200_000-16_384) = 180_000
+        assert budget.trigger() == 180_000
+        # warning = the 0.80/0.90 share of the trigger = 160_000
+        assert budget.warning_threshold(0) == 160_000
 
     def test_auto_compact_threshold(self) -> None:
         budget = TokenBudget(context_window=200_000, max_output_tokens=16_384)
-        effective = budget.effective_context(0)
-        assert budget.auto_compact_threshold(0) == int(effective * 0.90)
+        # one formula: no tools -> the whole trigger, min(180_000, 200_000-16_384) = 180_000
+        assert budget.auto_compact_threshold(0) == budget.trigger() == 180_000
 
     def test_error_threshold(self) -> None:
         budget = TokenBudget(context_window=200_000, max_output_tokens=16_384)
-        effective = budget.effective_context(0)
-        assert budget.error_threshold(0) == int(effective * 0.95)
+        # not fitted: the whole reply floor stays free, error line = 200_000 - 16_384 = 183_616
+        assert budget.error_line() == 183_616
+        assert budget.error_threshold(0) == 183_616
 
     @pytest.mark.parametrize(
         ("context_window", "num_tools", "effective_context", "hard_prompt_limit"),
@@ -173,7 +174,12 @@ class TestEffectiveContextSmallWindows:
         assert budget.output_reservation_tokens == 49_152
         # 65_536 - max(16_384 capped output, 8_192 summary) - 15 * 500
         assert budget.effective_context(num_tools=15) == 41_652
-        assert budget.auto_compact_threshold(num_tools=15) == 37_486
+        # floor = max(16_384 output, 8_192 + 1_200 summary request) = 16_384; the error line is
+        # 65_536 - 16_384 = 49_152 and the trigger sits one below it:
+        # min(0.9*65_536=58_982, 49_152, 49_152 - 1) = 49_151; less 15 * 500 of tool schemas
+        assert budget.error_line() == 49_152
+        assert budget.trigger() == 49_151
+        assert budget.auto_compact_threshold(num_tools=15) == 49_151 - 7_500 == 41_651
 
 
 # -- estimate_messages_tokens ------------------------------------------------
@@ -262,56 +268,6 @@ class TestCheckBudget:
         budget = self._budget()
         status = check_budget(999_999, budget, num_tools=0)
         assert status.utilization_pct <= 1.0
-
-
-# -- tool schema budget pressure --------------------------------------------
-
-
-class TestToolSchemaBudgetPressure:
-    def test_inactive_for_ok_and_unknown_levels(self) -> None:
-        assert tool_schema_cap_for_budget_level("ok") is None
-        assert tool_schema_cap_for_budget_level("nonsense") is None
-
-        plan = build_tool_schema_budget_plan(
-            [f"tool_{index}" for index in range(20)],
-            level="ok",
-        )
-
-        assert plan.active is False
-        assert plan.cap is None
-        assert plan.filtered_names == frozenset()
-        assert len(plan.kept_names) == 20
-
-    def test_conservative_caps_match_pressure_levels(self) -> None:
-        assert tool_schema_cap_for_budget_level("warning") == 12
-        assert tool_schema_cap_for_budget_level("auto_compact") == 8
-        assert tool_schema_cap_for_budget_level("error") == 5
-
-    def test_filters_after_cap_using_preferred_order(self) -> None:
-        plan = build_tool_schema_budget_plan(
-            [f"tool_{index}" for index in range(15)],
-            level="warning",
-            preferred_names=("tool_14", "tool_13"),
-        )
-
-        assert plan.active is True
-        assert plan.cap == 12
-        assert plan.kept_names[:2] == ("tool_14", "tool_13")
-        assert len(plan.kept_names) == 12
-        assert "tool_12" in plan.filtered_names
-
-    def test_mandatory_names_can_exceed_cap(self) -> None:
-        mandatory = tuple(f"tool_{index}" for index in range(7))
-
-        plan = build_tool_schema_budget_plan(
-            [*mandatory, "optional"],
-            level="error",
-            mandatory_names=mandatory,
-        )
-
-        assert plan.cap == 5
-        assert plan.kept_names == mandatory
-        assert plan.filtered_names == frozenset({"optional"})
 
 
 # -- BudgetTracker -----------------------------------------------------------

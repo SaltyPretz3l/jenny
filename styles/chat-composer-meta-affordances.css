@@ -73,11 +73,6 @@
   font-size: var(--font-size-caption);
 }
 
-.inv-context-details-popover .inv-context-details-scope {
-  margin-top: var(--space-2);
-  color: var(--text-muted);
-}
-
 .inv-context-details-actions {
   display: flex;
   align-items: center;
@@ -96,4 +91,22 @@
 .inv-context-details-actions .btn {
   flex: none;
   white-space: nowrap;
+}
+
+/* Row 230 C6: where the Session column cannot be shown (a docked pane), the ring opens three lines: the percent with its
+ * amount, the bar with its tick, and where this chat compacts beside Compact now. The same popover, narrower. */
+.inv-context-details-popover.inv-context-glance {
+  width: min(280px, calc(100vw - 32px));
+}
+
+.inv-context-glance .inv-context-details-head {
+  flex-wrap: wrap;
+}
+
+.inv-context-glance .inv-context-details-note {
+  white-space: nowrap;
+}
+
+.inv-context-glance .session-context-meter {
+  margin-block: var(--space-3) 0;
 }

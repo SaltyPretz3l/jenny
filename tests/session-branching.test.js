@@ -435,3 +435,23 @@ it('row 69: the primary Jenny chat cannot be branched', () => {
   assert.equal(forkSession(store, 'primary', 'msg_1'), null, 'a branch would copy a cross-project transcript into General');
   assert.ok(forkSession(store, 'plain', 'msg_1'), 'ordinary chats still branch');
 });
+
+// Row 186 audit F3: a branch copies messages only, so the record of how a request ended does not come with
+// it and nothing in the branch can answer one. The copy shows it cancelled; the source chat is untouched.
+it('records a request still pending in the copied messages as cancelled', () => {
+  const pending = {
+    id: 'msg_2', role: 'assistant', kind: 'tool_use', content: '',
+    tool_call: { call_id: 'call_1', tool_name: 'write_file', parent_stream_id: 'stream_1', status: 'pending_approval', approval_state: 'pending' },
+  };
+  const store = createMockSessionStore({
+    sess_1: {
+      id: 'sess_1', title: 'Original', linked_session_ids: [],
+      messages: [{ id: 'msg_1', role: 'user', content: 'Write it' }, pending, { id: 'msg_3', role: 'user', content: 'Next' }],
+    },
+  });
+  const branch = forkSession(store, 'sess_1', 'msg_3');
+  assert.ok(branch);
+  const copied = store.getSession(branch.id).messages.find((message) => message.kind === 'tool_use');
+  assert.deepEqual([copied.tool_call.status, copied.tool_call.approval_state], ['cancelled', 'cancelled']);
+  assert.equal(store.getSession('sess_1').messages[1].tool_call.status, 'pending_approval');
+});

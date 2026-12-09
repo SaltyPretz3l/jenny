@@ -1,0 +1,21 @@
+{
+  "description": "Magazine article served behind a long consent dialog (role=dialog, ARIA roles instead of landmark tags, no main or article element) with intro text, toggles and a 40-vendor list placed before the masthead; the dialog text is far longer than a typical banner and comes first in the markup.",
+  "expect": "main",
+  "article": true,
+  "keep": [
+    "At twenty to ten on a wet Monday evening, the quay at Corran is almost empty.",
+    "The idea is almost embarrassingly simple.",
+    "The second is the island itself, where the population has crept back above two thousand for the first time since the nineties",
+    "Breakfast is included in every fare, and is served from half past four",
+    "Proposed weekly timetable for the Skerrin night ferry",
+    "Changing that, said one teacher who has commuted across the Sound for eleven years, will take more than a timetable."
+  ],
+  "drop": [
+    "We and our 40 partners store and access information on your device, such as cookies and device identifiers,",
+    "Lets our partners build a profile of your interests and show you adverts based on it.",
+    "Our editors choose the six stories worth your Saturday, delivered before breakfast and free to read.",
+    "A visit to the only station on the island that still has a person living in it.",
+    "Copyright 2026 The Meridian Review Publishing Limited. All rights reserved. Registered office in Edinburgh.",
+    "Brightwell Ferries: book a cabin on the morning crossing and save a quarter."
+  ]
+}

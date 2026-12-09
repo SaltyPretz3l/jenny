@@ -222,9 +222,19 @@ def test_cloud_engine_passes_output_that_fits_the_shell_cap_whole(tmp_path: Path
         assert "lines omitted" in distill_command_output(
             stdout=long_log, stderr="", command="pytest", store=store, source="run_command"
         ).stdout
+        # A local engine has a small floor: a short log passes whole, a longer one is cut.
         distill.configure_distill({"engine_type": "ollama", "tools_distill_enabled": True})
-        assert "lines omitted" in distill_command_output(
+        assert len(PYTEST_LOG) < distill.LOCAL_MIN_DISTILL_CHARS
+        rows = _row_count(store)
+        assert distill_command_output(
             stdout=PYTEST_LOG, stderr="", command="pytest", store=store, source="run_command"
+        ).stdout == PYTEST_LOG
+        assert _row_count(store) == rows
+        local_log = PYTEST_LOG.replace(
+            "collected 40 items\n", "collected 40 items\n" + "x" * distill.LOCAL_MIN_DISTILL_CHARS + "\n"
+        )
+        assert "lines omitted" in distill_command_output(
+            stdout=local_log, stderr="", command="pytest", store=store, source="run_command"
         ).stdout
     finally:
         distill.configure_distill(None)

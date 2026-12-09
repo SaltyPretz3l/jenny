@@ -14,10 +14,17 @@
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, Object.assign({ count }, params || {})); };
   const CODE_PATTERN = /^(CMP-[A-Z]+-\d{4}|invalid_request)$/;
+  const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils) || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  // A key sentence is built with KEY_MARK where the key goes; `keyed` escapes it and puts the key there, in bold.
+  const KEY_MARK = '\u0001';
+  const keyed = (sentence, key) => escapeHtml(sentence).replace(KEY_MARK, () => '<b class="team-key">' + escapeHtml(key) + '</b>');
 
   // reason -> sentence. Grouped by who answers: the host, main, or the server this PC runs.
   const countOf = (error) => (error && Number.isSafeInteger(error.count) ? error.count : 0);
+  // The team chat and project room reasons live in renderer-settings-team-reasons.js (this file's size cap).
+  const teamReasons = (globalThis.rendererSettingsTeamReasons || (typeof require === 'function' ? require('./renderer-settings-team-reasons') : null)).reasons(jt);
   const REASONS = {
+    ...teamReasons,
     team_name_invalid: () => jt('settings.team.reason.nameInvalid', 'Use 1 to 40 characters with no hidden characters.'),
     team_display_name_invalid: () => jt('settings.team.reason.nameInvalid', 'Use 1 to 40 characters with no hidden characters.'),
     team_display_name_taken: () => jt('settings.team.reason.nameTaken', 'That name is already taken in this team. Try another.'),
@@ -51,6 +58,16 @@
     team_device_limit: () => jt('settings.team.reason.deviceLimit', 'That person already has three devices. Remove one first.'),
     team_invite_limit: () => jt('settings.team.reason.inviteLimit', 'There are eight unused invites. Revoke one first.'),
     team_rate_limit: () => jt('settings.team.reason.rateLimit', 'Too many changes in a minute. Wait a moment and try again.'),
+    // Row 218, a pairing code. `error.host` marks the owner's page, which says "Send an invite", not "Ask for an invite".
+    team_pair_code_invalid: () => jt('settings.team.reason.pairCodeInvalid', 'One of the digits is wrong. Check the code with them.'),
+    team_pair_no_network: (error) => (error && error.host ? jt('settings.team.reason.pairNoNetworkHost', 'This PC is not on a local network a code can reach. Send an invite instead.') : jt('settings.team.reason.pairNoNetwork', 'This PC is not on a local network a code can reach. Ask for an invite instead.')),
+    team_pair_not_found: () => jt('settings.team.reason.pairNotFound', 'Jenny found no team for that code on this network. Check the digits, or ask for an invite instead.'),
+    team_pair_used: () => jt('settings.team.reason.pairUsed', 'That code was already used. Ask them for a new one.'),
+    team_pair_failed: (error) => (error && error.host ? jt('settings.team.reason.pairFailedHost', 'Pairing did not start. Send an invite instead.') : jt('settings.team.reason.pairFailed', 'Pairing did not work. Ask for an invite instead.')),
+    team_pair_port_busy: () => jt('settings.team.reason.pairPortBusy', 'Another program is using the pairing port (41701). Send an invite instead.'),
+    team_pair_busy: () => jt('settings.team.reason.pairBusy', 'A pairing is already in progress. Try again in a moment.'),
+    team_pair_unavailable: () => jt('settings.team.reason.pairUnavailable', 'Pairing is not available on this PC. Send an invite instead.'),
+    team_host_not_running: () => jt('settings.team.reason.hostNotRunning', 'The server is not running. Start it to show a code.'),
     team_request_invalid: () => jt('settings.team.reason.requestInvalid', 'Jenny could not send that request. Check the fields and try again.'),
     team_join_in_progress: () => jt('settings.team.reason.joinBusy', 'Another join is still running. Wait for it to finish.'),
     team_already_joined: () => jt('settings.team.reason.alreadyJoined', 'This Jenny is already in that team.'),
@@ -61,6 +78,8 @@
     team_connection_stopped: () => jt('settings.team.reason.connectionStopped', 'The connection to that team was closed.'),
     team_device_key_unavailable: () => jt('settings.team.reason.storage', 'Jenny cannot use this PC’s secure storage right now.'),
     team_host_key_unavailable: () => jt('settings.team.reason.storage', 'Jenny cannot use this PC’s secure storage right now.'),
+    team_keyring_missing: () => jt('settings.team.reason.keyringMissing', 'This PC has no keyring Jenny can use. Install and start one (GNOME Keyring or KWallet), then restart Jenny.'),
+    team_keyring_locked: () => jt('settings.team.reason.keyringLocked', 'Jenny cannot open this PC’s keyring. Unlock it when it asks. If there is none, install and start one (GNOME Keyring or KWallet). Then restart Jenny.'),
     team_device_key_invalid: () => jt('settings.team.reason.deviceKey', 'This device’s key for the team is missing or damaged.'),
     team_device_key_missing: () => jt('settings.team.reason.deviceKey', 'This device’s key for the team is missing or damaged.'),
     team_host_key_invalid: () => jt('settings.team.reason.hostKey', 'The team server’s saved key is damaged.'),
@@ -136,18 +155,8 @@
     team_client_schema_unsupported: () => jt('settings.team.reason.clientNewer', 'This team was saved by a newer Jenny. Update Jenny to use it, or remove it from this PC.'),
     team_client_invalid: () => jt('settings.team.reason.clientInvalid', 'The saved file for this team cannot be read.'),
     team_client_missing: () => jt('settings.team.reason.clientMissing', 'The saved file for this team is missing.'),
-    // Team chat (TEAM_CHAT_SPEC, 2a-4b and 2a-4c as built), said in the Team tab.
-    team_chat_rate_limit: () => jt('settings.team.reason.chatRateLimit', 'The team server is busy. Jenny will send this again shortly.'),
-    disk_pressure: () => jt('settings.team.reason.diskPressure', 'The team server is low on disk space. Jenny will send this again once there is room.'),
-    team_chat_not_found: () => jt('settings.team.code.chatNotFound', 'That conversation is not available.'),
-    team_not_connected: () => jt('settings.team.reason.notConnected', 'This Jenny is not connected to the team right now.'),
-    team_chat_answer_invalid: () => jt('settings.team.reason.chatAnswerInvalid', 'The team server sent an answer Jenny could not read. Try again.'),
     team_answer_invalid: () => REASONS.team_chat_answer_invalid(),
-    team_chat_open_failed: () => jt('settings.team.reason.chatOpenFailed', 'Jenny could not open this channel. Try again.'),
     // Shared projects and their conversations (slice 3-9, TEAM_PROJECTS_SPEC "3-9 as built").
-    control_lease_unavailable: () => jt('settings.team.reason.leaseUnavailable', 'Someone else is driving this conversation. Wait for them to finish, or take over.'),
-    control_turn_active: () => jt('settings.team.reason.turnActive', 'Another person’s turn is still running. You can take over when it ends.'),
-    control_lease_required: () => jt('settings.team.reason.leaseRequired', 'You are no longer driving this conversation. Send again to drive it.'),
     revision_conflict: () => jt('settings.team.reason.revisionConflict', 'This conversation changed meanwhile. Try again.'),
     approval_not_viewing: () => jt('settings.team.reason.notViewing', 'Only someone who can write in this project and is viewing this conversation can answer.'),
     approval_prompter_unknown: () => jt('settings.team.reason.prompterUnknown', 'Nobody is known to have asked for this approval, so it cannot be answered here.'),
@@ -171,15 +180,25 @@
     team_envelope_invalid: () => REASONS.team_request_invalid(),
     approval_unattended: () => jt('settings.team.reason.approvalUnattended', 'An approval is waiting, and nobody who can answer it is viewing the conversation.'),
     backend_unavailable: () => jt('settings.team.reason.backendUnavailable', 'The team’s host cannot do that right now. Try again in a moment.'),
-    control_generation_required: () => REASONS.control_lease_required(),
     // Project file transfers (slice 3-9 commit 3).
     team_transfer_busy: () => jt('settings.team.reason.transferBusy', 'Another upload or download for this team is still running. Wait for it to finish, or cancel it.'),
+    team_storage_disk_small: () => jt('settings.team.reason.storageDiskSmall', 'This PC’s drive has less free space than Large lets projects hold (64 GB). Free some space, or stay on Standard.'),
+    team_update_wait: () => jt('settings.team.reason.updateWait', 'Jenny can compare with the team once a minute. Try again in a moment.'),
+    team_link_missing: () => jt('settings.team.reason.linkMissing', 'This project is not linked to a folder on this PC. Import a folder first.'),
+    team_link_folder_missing: () => jt('settings.team.reason.linkFolderMissing', 'The linked folder is no longer there, or it was renamed. Unlink it, then import the folder again.'),
+    team_link_unavailable: () => jt('settings.team.reason.linkUnavailable', 'Jenny could not change what this PC remembers about that folder.'),
+    team_update_listing_capped: () => jt('settings.team.reason.updateCapped', 'This project has more files than Jenny can compare in one go.'),
+    team_import_expired: () => jt('settings.team.reason.importExpired', 'That preview is too old. Choose Import a folder again.'),
+    team_import_file_limit: () => jt('settings.team.reason.importFileLimit', 'That folder has more files than a project on this team holds.'),
+    team_import_size_limit: () => jt('settings.team.reason.importSizeLimit', 'That folder is larger than a project on this team holds.'),
     team_upload_empty: () => jt('settings.team.reason.uploadEmpty', 'That folder has no files to upload.'),
     team_upload_changed: () => jt('settings.team.reason.uploadChanged', 'A file in the folder changed while it was being uploaded, so the upload stopped. Try again.'),
     team_upload_file_limit: () => jt('settings.team.reason.uploadFileLimit', 'One upload can be at most 2,000 files: upload it in parts.'),
     team_upload_size_limit: () => jt('settings.team.reason.uploadSizeLimit', 'One upload can be at most 512 MB, and one file 64 MB: upload it in parts, or leave out large files.'),
     team_upload_manifest_invalid: () => jt('settings.team.reason.uploadNameClash', 'Two files in that folder would get the same name on the team’s host. Rename one and try again.'),
-    team_project_path_invalid: () => jt('settings.team.reason.projectPathInvalid', 'A file or folder name cannot be used on the team’s host. Rename it and try again.'),
+    team_project_path_invalid: (error) => (error && typeof error.name === 'string' && error.name.trim()
+      ? jt('settings.team.reason.projectPathSensitive', 'A team never copies a folder named {name}. Pick the folder that holds it, and it is left out.', { name: error.name.replace(/\s+/gu, ' ').trim().slice(0, 64) })
+      : jt('settings.team.reason.projectPathInvalid', 'A file or folder name cannot be used on the team’s host. Rename it and try again.')),
     team_upload_unreadable: () => jt('settings.team.reason.uploadUnreadable', 'Jenny could not read that folder.'),
     team_download_changed: () => jt('settings.team.reason.downloadChanged', 'A file on the team’s host changed during the download, so it stopped. Try again.'),
     team_download_folder_not_empty: () => jt('settings.team.reason.downloadNotEmpty', 'Pick an empty folder to download into.'),
@@ -197,7 +216,6 @@
     team_branch_refused: () => jt('settings.team.reason.branchRefused', 'The team’s host could not branch from that message.'),
     session_capacity: () => jt('settings.team.reason.sessionCapacity', 'The team’s host holds as many conversations as it can. Delete one first.'),
     team_member_unavailable: () => jt('settings.team.reason.memberUnavailable', 'That member is not in this project any more.'),
-    team_hand_refused: () => jt('settings.team.reason.handRefused', 'That member is no longer viewing this conversation or cannot write in it.'),
     plan_decision_invalid: () => jt('settings.team.reason.planDecisionInvalid', 'That plan is no longer waiting for a decision.'),
     team_redo_attachments: () => jt('settings.team.reason.redoAttachments', 'A question with attachments cannot be redone here. Branch from it instead.'),
     application_turn_retry_refused: () => jt('settings.team.reason.turnRetryRefused', 'That turn cannot be redone now. Reload the conversation and try again.'),
@@ -215,6 +233,7 @@
     model_source_changed: () => jt('settings.models.share.changed', 'This file changed while it was being sent, so sending stopped. Offer it again to send the new file.'),
     model_root_invalid: () => jt('settings.team.reason.modelRootInvalid', 'That folder changed since you opened the offer. Open it again and pick a folder.'),
     model_not_receiving: () => jt('settings.team.reason.modelNotReceiving', 'Nothing is being received for that offer.'),
+    model_offer_ended: () => jt('settings.team.reason.modelOfferEnded', 'That offer has ended.'),
     model_destination_invalid: () => jt('settings.team.reason.modelDestinationInvalid', 'Jenny cannot save a model in that folder. Pick another one.'),
     model_exists: () => jt('settings.team.reason.modelExists', 'A file with the same name is already in that folder. Jenny never overwrites a model.'),
     model_no_space: () => jt('settings.team.reason.modelNoSpace', 'There is not enough free space in that folder. Free some space, then try again.'),
@@ -263,7 +282,7 @@
     team_attachment_not_saved: () => jt('settings.team.reason.attachmentNotSaved', 'That file is no longer where Jenny saved it.'),
     team_upload_stale: () => jt('settings.team.reason.uploadStale', 'The upload got out of step with the team’s host. Start it again.'),
     team_upload_limit: () => jt('settings.team.reason.uploadLimit', 'The team’s host is busy with your other transfers. Try again in a moment.'),
-    team_project_quota: () => jt('settings.team.reason.projectQuota', 'This project can hold at most 2 GB and 10,000 files. Delete some files first.'),
+    team_project_quota: () => jt('settings.team.reason.projectQuota', 'This project is full. Delete some files first, or the team’s owner can change Project storage in Settings > Team.'),
     team_upload_hash_mismatch: () => jt('settings.team.reason.uploadHashMismatch', 'A file arrived different from what was sent, so the upload stopped. Try again.'),
     team_upload_staging_failed: () => jt('settings.team.reason.uploadStagingFailed', 'The team’s host could not store the upload. Try again later.'),
     team_upload_target_exists: () => jt('settings.team.reason.uploadTargetExists', 'This project already has a folder with that name. Rename your folder and try again.'),
@@ -285,19 +304,6 @@
     team_rule_tool_invalid: () => jt('settings.team.reason.ruleToolInvalid', 'Only edit_file and write_file can be always allowed.'),
     team_rule_no_project: () => jt('settings.team.reason.ruleNoProject', 'This conversation is not in a shared project, so it has no rules.'),
     team_audit_unavailable: () => jt('settings.team.reason.auditUnavailable', 'The team’s host cannot write its activity log right now, so nothing was changed.'),
-    // Team chat writes (slice 2a-5b): said in the composer's hint, the edit box or a row's foot.
-    team_chat_stale: () => jt('settings.team.reason.chatStale', 'Someone changed this message first.'),
-    team_chat_request_too_large: () => jt('settings.team.reason.chatTooLarge', 'This message is too long to send. Shorten it and try again.'),
-    team_chat_draft_limit: () => jt('settings.team.reason.chatDraftLimit', 'Jenny cannot keep more drafts. This text stays here but is not saved as a draft.'),
-    team_chat_outbox_full: () => jt('settings.team.reason.chatOutboxFull', 'Too many messages are waiting to send. Wait for them, or delete ones that failed.'),
-    team_chat_outbox_expired: () => jt('settings.team.reason.chatOutboxExpired', 'This waited too long to send. Send it again.'),
-    team_chat_archived: () => jt('settings.team.reason.chatArchived', 'This channel is archived.'),
-    // Slice 2b-2: the host's three refusals of a reaction or a pin, in plain words (they were the generic sentence).
-    team_chat_reaction_limit: () => jt('team.react.limitRefused', 'This message already has 20 different reactions, the most it can have.'),
-    team_chat_pin_limit: () => jt('team.pin.limitRefused', 'This channel already has 50 pinned messages, the most it can have. Unpin one first.'),
-    team_chat_emoji_invalid: () => jt('team.react.emojiInvalid', 'This team does not accept that reaction.'),
-    // A direct conversation the host refused to open (slice 2d): said in the New message view.
-    team_chat_dm_members_invalid: () => jt('team.dm.membersInvalid', 'Someone you picked is no longer on the team. Pick again.'),
     team_force_local: () => forceLocalText(),
   };
 
@@ -396,12 +402,17 @@
     return value.toUpperCase().match(/.{1,4}/g).join(' ');
   }
 
-  // The joiner's own device key while they wait to be let in; '' when it is unknown or they are in.
-  function ownKeyText(team) {
+  // The joiner's own device key while they wait to be let in; '' when it is unknown or they are in. `mark` (KEY_MARK)
+  // stands in for the key where the caller will put it in bold (`keyed`).
+  function ownKeyText(team, mark) {
     const waiting = Boolean(team) && (team.member_state === 'pending' || team.state === 'pending');
     const key = waiting ? formatFingerprint(team.device_fingerprint) : '';
-    return key ? jt('settings.team.joined.ownKey', 'Your key: {key}. The owner sees the same characters before letting you in.', { key }) : '';
+    return key ? jt('settings.team.joined.ownKey', 'Read this key to the owner: {key}. They let you in only if it matches what they see.', { key: mark || key }) : '';
   }
+
+  // The owner's admit card (Settings and the Team tab): "key 7F3A 91C2 05" and what to ask the person to read out.
+  const keyOf = (fingerprint) => jt('settings.team.people.keyOf', 'key {key}', { key: formatFingerprint(fingerprint) });
+  const admitHint = (name, fingerprint) => jt('settings.team.people.hint', 'Ask {name} to read you the key on their screen. Admit only if it is {key}.', { name, key: formatFingerprint(fingerprint) });
 
   // One formatter per locale and options (a language or 12/24-hour change makes a new one).
   const timeFormats = new Map();
@@ -454,10 +465,17 @@
       case 'member_profile_changed': return jt('settings.team.activity.profileChanged', '{actor} changed their name or PC name.', params);
       case 'audit_log_reset': return jt('settings.team.activity.auditLogReset', 'The audit log could not be read and was set aside. A new log starts here.', params);
       case 'invite_name_taken': return jt('settings.team.activity.inviteNameTaken', 'A join was refused because the name was already taken', params);
+      case 'pair_opened': return jt('settings.team.activity.pairOpened', '{actor} showed a pairing code.', params);
+      case 'pair_used': return jt('settings.team.activity.pairUsed', 'A pairing code was used to ask to join.');
+      case 'pair_refused': return jt('settings.team.activity.pairRefused', 'PCs without the code tried to connect during a pairing.');
       // Row 173: a custom channel archived, brought back or deleted; `name` is the channel's (null when it was not clean text).
       case 'chat_channel_archived': return jt('settings.team.activity.channelArchived', '{actor} archived #{channel}', { actor, channel: entry.name || '?' });
       case 'chat_channel_unarchived': return jt('settings.team.activity.channelUnarchived', '{actor} brought back #{channel}', { actor, channel: entry.name || '?' });
       case 'chat_channel_deleted': return jt('settings.team.activity.channelDeleted', '{actor} deleted #{channel}', { actor, channel: entry.name || '?' });
+      // Row 226: a channel's daily brief set, run or paused (the entry's detail holds counts and a result word only).
+      case 'channel_brief_set': return jt('settings.team.activity.briefSet', '{actor} set up or changed a daily brief', params);
+      case 'channel_brief_run': return jt('settings.team.activity.briefRun', 'A daily brief set up by {actor} ran', params);
+      case 'channel_brief_paused': return jt('settings.team.activity.briefPaused', 'A daily brief set up by {actor} was paused', params);
       default: return jt('settings.team.activity.other', '{actor} changed the team', params);
     }
   }
@@ -566,5 +584,5 @@
     } catch (_error) { return ''; }
   }
 
-  return { tag, sizeText, dateText, modelWords, errorText, exportLeftOutText, forceLocalText, markErrorText, uploadErrorText, uploadRetry, repairText, connectionText, revokedText, roleText, teamName, formatFingerprint, ownKeyText, formatTime, deviceCount, activityText, _reasons: Object.keys(REASONS) };
+  return { tag, sizeText, dateText, modelWords, errorText, exportLeftOutText, forceLocalText, markErrorText, uploadErrorText, uploadRetry, repairText, connectionText, revokedText, roleText, teamName, formatFingerprint, ownKeyText, keyOf, admitHint, keyed, KEY_MARK, formatTime, deviceCount, activityText, _reasons: Object.keys(REASONS) };
 });

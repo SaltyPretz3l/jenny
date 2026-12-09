@@ -14,7 +14,8 @@ const schedulesOff = (context) => {
   const flags = context?.backendService?.featureFlags;
   return flags?.primary_scheduled_checks === false || flags?.primary_chat === false;
 };
-const result = (value) => jsonToolResult(NAME, 'Scheduled checks: list', value);
+// Row 215: the count rides in the metadata for the transcript row's header.
+const result = (value) => jsonToolResult(NAME, 'Scheduled checks: list', value, { check_count: Array.isArray(value.checks) ? value.checks.length : 0 });
 const refused = (reason) => result({ ok: false, reason });
 
 module.exports = {

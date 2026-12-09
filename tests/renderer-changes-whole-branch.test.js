@@ -1,6 +1,6 @@
 'use strict';
 
-// Slice 6 of the chat session bar: the Changes page's Whole branch tab, the summary line under the scope row,
+// Slice 6 of the chat session bar: the Changes page's Whole branch choice, the summary (row 206: the scope menu's hover),
 // and the Working tree line about files this chat did not change. The bridge fake answers in the real envelope
 // ({ ok, state, reason, sampled_at, data }); a branch read is the one that carries `scope: 'branch'`.
 
@@ -71,14 +71,17 @@ function harness(options = {}) {
   const root = document.getElementById('root');
   page.mount(root);
   const click = (el) => el.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+  // Row 206: the scope choices live in the header row's menu (a second click on the button closes it).
+  const menuButton = () => root.querySelector('[data-changes-scope-menu]');
+  const menuItems = () => Array.from(document.querySelectorAll('.inv-context-menu-item'));
   return {
     dom, root, page, calls, state, timers,
     emit: () => changed({ schema_version: 1, session_id: 'sess_owner', revision: 9 }),
-    tabs: () => Array.from(root.querySelectorAll('.inv-segmented-option')).map((el) => el.getAttribute('data-value')),
-    pick: (value) => click(root.querySelector(`.inv-segmented-option[data-value="${value}"]`)),
+    tabs: () => { click(menuButton()); const values = menuItems().map((el) => el.getAttribute('data-value')); click(menuButton()); return values; },
+    pick: (value) => { click(menuButton()); click(menuItems().find((el) => el.getAttribute('data-value') === value)); },
     row: (path) => Array.from(root.querySelectorAll('.file-diff')).find((el) => el.getAttribute('data-diff-id') === `wt:${path}`),
     rows: () => Array.from(root.querySelectorAll('.file-diff')).map((el) => el.getAttribute('data-diff-id').slice(3)),
-    summary: () => root.querySelector('.changes-wt-summary-text')?.textContent || '',
+    summary: () => root.querySelector('[data-changes-scope-menu]')?.getAttribute('title') || '',
     counts: () => root.querySelector('.changes-wt-summary-counts')?.textContent || '',
     notFromChat: () => root.querySelector('[data-changes-wt-not-chat]')?.textContent || '',
     click,
@@ -193,7 +196,7 @@ test('switching tabs repaints in the same frame from what is loaded', async () =
   await flush();
   h.pick('working_tree');
   assert.deepEqual(h.rows(), ['src/shared.js', 'src/only-working.js'], 'no wait for a reload');
-  assert.equal(h.root.querySelector('.inv-segmented-option[aria-checked="true"]').getAttribute('data-value'), 'working_tree');
+  assert.equal(h.root.querySelector('[data-changes-scope-menu]').getAttribute('data-changes-scope-menu'), 'working_tree');
   h.pick('branch');
   assert.deepEqual(h.rows(), ['src/shared.js', 'src/only-branch.js', 'docs/plan.md']);
   assert.match(h.row('src/shared.js').textContent, /BRANCH-LINE/);
@@ -216,7 +219,7 @@ test('the summary line: Working tree, Whole branch with its plural-aware commits
   await flush();
   assert.equal(h.summary(), 'Uncommitted in this folder');
   assert.equal(h.counts(), '2 files +12 −3');
-  assert.ok(h.root.querySelector('.changes-wt-scope .changes-wt-summary-row'), 'sits under the scope row');
+  assert.ok(h.root.querySelector('.changes-wt-scope .changes-wt-summary-counts'), 'sits in the one header row');
   h.pick('branch');
   assert.equal(h.summary(), '3 commits since main, plus uncommitted work');
   assert.equal(h.counts(), '3 files +40 −7');

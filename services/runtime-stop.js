@@ -16,10 +16,12 @@ async function stopRuntimeWithDependencies({
 } = {}) {
   if (signal?.aborted) return;
   try {
-    if (
-      shellConfigService
-      && typeof shellConfigService.flushPendingWorkspaceWrite === 'function'
-    ) {
+    // The async flush rides out a lock an outside program holds on the config
+    // file; the sync one is the fallback for a service without it.
+    if (typeof shellConfigService?.flushPendingWorkspaceWriteAsync === 'function') {
+      await shellConfigService.flushPendingWorkspaceWriteAsync({ signal });
+      if (signal?.aborted) return;
+    } else if (typeof shellConfigService?.flushPendingWorkspaceWrite === 'function') {
       shellConfigService.flushPendingWorkspaceWrite();
     }
     if (unattendedGuard) {

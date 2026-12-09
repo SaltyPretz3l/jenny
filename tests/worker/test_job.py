@@ -1,10 +1,11 @@
+import base64
 import os
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from server.worker import job
-from server.worker.job import JobResult, _job_entry_code, run_command
+from server.worker.job import OUTPUT_LIMIT, JobResult, OutputBuffer, _job_entry_code, run_command
 
 
 class JobTests(unittest.TestCase):
@@ -27,6 +28,35 @@ class JobTests(unittest.TestCase):
             )
             self.assertEqual(result.status, "completed")
             self.assertEqual(result.stdout, "hello")
+
+    def test_job_environment_keeps_the_fixed_base_and_refuses_shell_and_loader_names(self):
+        base = job._job_environment()
+        self.assertEqual(sorted(base), ["HOME", "LANG", "LC_ALL", "PATH"])
+        env = job._job_environment({
+            "APP_ENV": "dev", "PATH": "/evil", "HOME": "/root", "LD_PRELOAD": "x.so",
+            "BASH_ENV": "/x", "ENV": "/x", "IFS": ",", "JENNY_TOKEN": "t",
+            "BASH_FUNC_ls%%": "() { :; }", "BAD NAME": "1",
+            "NUL": "a\x00b", "NUMBER": 7,
+        })
+        self.assertEqual(env, {**base, "APP_ENV": "dev"})
+        many = job._job_environment(
+            {f"V{index}": "1" for index in range(job.MAX_JOB_ENV_VARS + 10)})
+        self.assertEqual(len(many), job.MAX_JOB_ENV_VARS + len(base))
+
+    def test_run_command_hands_the_extra_variables_to_the_job_process_only(self):
+        seen = {}
+
+        def popen(argv, **kwargs):
+            seen["argv"], seen["env"] = argv, kwargs["env"]
+            raise OSError("stop here")
+
+        with patch.object(job.os, "name", "posix"):
+            result = run_command("true", ".", timeout_seconds=1, popen=popen,
+                                 extra_env={"APP_ENV": "dev", "PATH": "/evil"})
+        self.assertEqual(result.reason, "start_failed")
+        self.assertEqual(seen["env"]["APP_ENV"], "dev")
+        self.assertEqual(seen["env"]["PATH"], job._job_environment()["PATH"])
+        self.assertFalse(any("dev" == part for part in seen["argv"]))
 
     def test_result_record_is_wire_ready(self):
         result = JobResult("cancelled", None, "", "", False, "cancelled")
@@ -81,6 +111,98 @@ class JobTests(unittest.TestCase):
         snapshot, _, _, execve = self._job_entry("live")
         snapshot.assert_not_called()
         execve.assert_not_called()
+
+    def _drain(self, buffer):
+        chunks, cursor = [], 0
+        while True:
+            page = buffer.pull(cursor)
+            chunks += [(c["seq"], c["stream"], base64.b64decode(c["data_b64"]))
+                       for c in page["chunks"]]
+            if not page["chunks"]:
+                return chunks, page
+            cursor = page["next_seq"]
+
+    def test_output_buffer_never_holds_more_than_the_result_keeps(self):
+        buffer = OutputBuffer("job", limit=1000)
+        for index in range(30):
+            buffer.append("stdout" if index % 2 else "stderr", b"x" * 100)
+        chunks, _ = self._drain(buffer)
+        self.assertEqual(sum(len(data) for _, _, data in chunks), 1000)
+        self.assertEqual([seq for seq, _, _ in chunks], list(range(1, len(chunks) + 1)))
+        full = OutputBuffer("job")
+        for _ in range(8):
+            full.append("stdout", b"y" * 65536)
+        self.assertEqual(sum(len(data) for _, _, data in self._drain(full)[0]), OUTPUT_LIMIT)
+
+    def test_output_buffer_merges_only_unpulled_tail_chunks(self):
+        buffer = OutputBuffer("job")
+        buffer.append("stdout", b"ab")
+        buffer.append("stdout", b"cd")
+        buffer.append("stderr", b"ef")
+        first = buffer.pull(0)
+        self.assertEqual([(c["seq"], base64.b64decode(c["data_b64"])) for c in first["chunks"]],
+                         [(1, b"abcd"), (2, b"ef")])
+        buffer.append("stderr", b"gh")  # the tail was handed out, so it must stay unchanged
+        later = buffer.pull(first["next_seq"])
+        self.assertEqual([(c["seq"], base64.b64decode(c["data_b64"])) for c in later["chunks"]],
+                         [(3, b"gh")])
+        buffer.append("stderr", b"i")  # the served tail is closed, so this starts chunk 4
+        buffer.append("stderr", b"k")  # unpulled tail: merges
+        buffer.append("stderr", b"j" * 65536)  # would pass 64 KiB: new chunk, none oversized
+        chunks, _ = self._drain(buffer)
+        self.assertEqual([seq for seq, _, _ in chunks], [1, 2, 3, 4, 5])
+        self.assertEqual([chunks[2][2], chunks[3][2]], [b"gh", b"ik"])
+        self.assertTrue(all(len(data) <= 64 * 1024 for _, _, data in chunks))
+
+    def test_output_buffer_pull_pages_and_done_flag(self):
+        buffer = OutputBuffer("job")
+        self.assertEqual(buffer.pull(0), {"job_id": "job", "chunks": [], "next_seq": 0,
+                                          "done": False})
+        for stream in ("stdout", "stderr", "stdout"):
+            buffer.append(stream, b"z" * 40000)
+        page = buffer.pull(0)
+        self.assertEqual([c["seq"] for c in page["chunks"]], [1])  # 2 * 40000 > 64 KiB
+        buffer.finish()
+        buffer.append("stdout", b"late")  # nothing is appended after the job finished
+        self.assertFalse(buffer.pull(0)["done"])
+        self.assertFalse(buffer.pull(1)["done"])
+        self.assertEqual(buffer.pull(1)["chunks"][0]["seq"], 2)
+        done = buffer.pull(2)
+        self.assertEqual((done["next_seq"], done["done"]), (3, True))
+        self.assertEqual(buffer.pull(9), {"job_id": "job", "chunks": [], "next_seq": 9,
+                                          "done": True})
+
+    @unittest.skipUnless(os.name == "posix", "the selector loop needs POSIX pipes")
+    def test_run_command_reports_exactly_the_bytes_it_kept(self):
+        class FakeProcess:
+            def __init__(self, out_r, err_r):
+                self.stdout = os.fdopen(out_r, "rb", buffering=0)
+                self.stderr = os.fdopen(err_r, "rb", buffering=0)
+
+            def poll(self):
+                return 0
+
+        def fake_popen(argv, **_kwargs):
+            os.write(int(argv[-2]), b"ready")
+            out_r, out_w = os.pipe()
+            err_r, err_w = os.pipe()
+            os.write(out_w, b"a" * 100)
+            os.write(err_w, b"b" * 100)
+            os.close(out_w)
+            os.close(err_w)
+            return FakeProcess(out_r, err_r)
+
+        seen = {"stdout": b"", "stderr": b""}
+
+        def collect(stream, data):
+            seen[stream] += data
+
+        result = run_command("true", ".", timeout_seconds=2, output_limit=150,
+                             popen=fake_popen, on_output=collect)
+        self.assertEqual(result.status, "output_limit")
+        self.assertEqual(seen["stdout"], result.stdout.encode())
+        self.assertEqual(seen["stderr"], result.stderr.encode())
+        self.assertEqual(len(seen["stdout"]) + len(seen["stderr"]), 150)
 
 
 if __name__ == "__main__":

@@ -62,7 +62,7 @@ async function publishedCrashFixture(t) {
   sessionStore.createSessionWithId(sessionId, { title: 'Checkpoint crash' });
   const historySelector = captureRuntimeContinuationHistory({
     canonicalSessionMessages: sessionStore.getSessionMessages(sessionId),
-    contextPreferences: { history_scope: 'session' }, frameOutcome: { fitsBudget: true },
+    frameOutcome: { fitsBudget: true },
     compactedHistory: { applied: false }, sessionSummary: sessionStore.getSession(sessionId),
   });
   const actorRegistry = new SessionTurnActorRegistry({ createId: () => 'stream_1' });

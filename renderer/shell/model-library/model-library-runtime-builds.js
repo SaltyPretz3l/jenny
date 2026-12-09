@@ -215,11 +215,14 @@
       });
     }
 
-    function start(architecture, build) {
+    // failedTag: the model whose load just failed, when the offer came from that failure (row 205 D2).
+    function start(architecture, build, failedTag) {
       if (disposed || isRunning(state)) return Promise.resolve(null);
       var mine = ++token;
       set({ phase: 'starting', build: build, step: 'downloading', received: 0, total: 0 });
-      return invoke(windowRef, 'runtimeDownloadStart', { architecture: String(architecture || '') }).then(function (result) {
+      var payload = { architecture: String(architecture || '') };
+      if (failedTag) { payload.modelTag = String(failedTag); payload.afterFailedLoad = true; }
+      return invoke(windowRef, 'runtimeDownloadStart', payload).then(function (result) {
         if (disposed || mine !== token) return null;
         if (!result || result.ok !== true) {
           set({ phase: 'refused', build: build, message: refusalText(result) });
@@ -361,7 +364,7 @@
     // Asks main for the builds worth offering; base is the failure text the buttons sit under.
     function load(tag, base) {
       var mine = token;
-      return invoke(windowRef, 'runtimeOptions', { modelTag: tag }).then(function (answer) {
+      return invoke(windowRef, 'runtimeOptions', { modelTag: tag, afterFailedLoad: true }).then(function (answer) {
         if (disposed || mine !== token) return;
         var read = readOptions(answer);
         if (!read) return;
@@ -474,7 +477,7 @@
       var action = control.getAttribute('data-runtime-build-action');
       if (action === 'use') use(control.getAttribute('data-runtime-build-id') || '');
       else if (action === 'add-folder') addFolder();
-      else if (action === 'get-build' && state.offer && state.architecture) void download.start(state.architecture, state.offer.build);
+      else if (action === 'get-build' && state.offer && state.architecture) void download.start(state.architecture, state.offer.build, state.tag);
       else if (action === 'cancel-download') void download.cancel();
       return true;
     }

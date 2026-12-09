@@ -23,16 +23,21 @@ function fakeService({ preferredLocalModel = 'qwen3.8-27b-nvfp4', currentModel =
   };
 }
 
-test('Default resolves to the Settings default the backend can route, not the loaded model', () => {
+test('Default resolves to the model loaded on this PC, whatever the Settings default (owner 2026-12-04)', () => {
   const service = fakeService({ hints: { 'qwen3.8-27b-nvfp4': 'openai-compatible', 'ornith15:9b-q6-256k': 'ollama' } });
-  assert.equal(resolveDefaultChatModel(service), 'qwen3.8-27b-nvfp4');
+  assert.equal(resolveDefaultChatModel(service), 'ornith15:9b-q6-256k');
+  assert.equal(resolveDefaultChatModel(fakeService({ preferredLocalModel: '' })), 'ornith15:9b-q6-256k', 'no Settings default');
+  assert.equal(resolveDefaultChatModel(fakeService({ preferredLocalModel: 'ornith15:9b-q6-256k' })), 'ornith15:9b-q6-256k', 'the loaded model needs no catalog hint');
+  const mock = fakeService({ currentModel: 'mock-v1', hints: { 'qwen3.8-27b-nvfp4': 'openai-compatible' } });
+  mock.currentEngineType = 'mock';
+  assert.equal(resolveDefaultChatModel(mock), 'qwen3.8-27b-nvfp4', 'the mock fallback is not a loaded model');
 });
 
-test('Default falls back to the loaded model when the Settings default is unknown or unset', () => {
-  assert.equal(resolveDefaultChatModel(fakeService({ hints: { 'ornith15:9b-q6-256k': 'ollama' } })), '');
-  assert.equal(resolveDefaultChatModel(fakeService({ preferredLocalModel: '' })), '');
-  const loaded = fakeService({ preferredLocalModel: 'ornith15:9b-q6-256k' });
-  assert.equal(resolveDefaultChatModel(loaded), 'ornith15:9b-q6-256k', 'the loaded model needs no catalog hint');
+test('nothing loaded: Default resolves to the Settings default the backend can route, else the loaded-model fallback', () => {
+  const idle = fakeService({ currentModel: '', hints: { 'qwen3.8-27b-nvfp4': 'openai-compatible' } });
+  assert.equal(resolveDefaultChatModel(idle), 'qwen3.8-27b-nvfp4');
+  assert.equal(resolveDefaultChatModel(fakeService({ currentModel: '' })), '', 'an unroutable Settings default');
+  assert.equal(resolveDefaultChatModel(fakeService({ currentModel: '', preferredLocalModel: '' })), '');
 });
 
 test('cloud engine current, Default chat resolves to the Settings default; a managed NInfer default routes while Ollama runs', () => {
@@ -40,7 +45,7 @@ test('cloud engine current, Default chat resolves to the Settings default; a man
   cloud.currentEngineType = 'chatgpt';
   cloud.currentModel = 'gpt-5.1';
   assert.equal(resolveDefaultChatModel(cloud), 'qwen3.8-27b-nvfp4', 'row 194: a Default chat reaches the cloud only when a cloud model was picked for it');
-  const ninfer = fakeService();
+  const ninfer = fakeService({ currentModel: '' });
   ninfer.ninferRuntime = { artifacts: { artifacts: [{ id: 'qwen3.8-27b-nvfp4', model_id: 'qwen3.8-27b-nvfp4' }] } };
   ninfer.options = { getNinferManager: () => ({}) };
   assert.equal(resolveDefaultChatModel(ninfer), 'qwen3.8-27b-nvfp4', 'the Ollama catalog does not list NInfer models');
@@ -59,7 +64,7 @@ test('no default under a cloud engine: a Default chat takes the built-in default
   assert.equal(resolveDefaultChatModel(cloud()), 'ornith-1.5-9b');
   assert.equal(defaultChatLocalFallback(cloud()), 'ornith-1.5-9b', 'the model list carries the same route for the pill');
   assert.equal(resolveDefaultChatModel(cloud({ servable: false })), '', 'nothing on this PC can serve it: the loaded cloud model stays');
-  assert.equal(resolveDefaultChatModel(cloud({ engine: 'ollama' })), '', 'a local engine keeps its loaded model');
+  assert.equal(resolveDefaultChatModel(cloud({ engine: 'ollama' })), 'gpt-6', 'a local engine keeps its loaded model');
   const team = cloud({ saved: 'team/team_alpha1/qwen3:8b' });
   team.featureFlags = { team: true };
   assert.equal(resolveDefaultChatModel(team), 'ornith-1.5-9b', 'a saved team id reads as unset');
@@ -77,7 +82,7 @@ test('hosted servers keep their pinned model', () => {
 });
 
 test('a Default turn pins its route to the Settings default but keeps the persisted pick empty', async () => {
-  const service = fakeService({ hints: { 'qwen3.8-27b-nvfp4': 'openai-compatible' } });
+  const service = fakeService({ currentModel: '', hints: { 'qwen3.8-27b-nvfp4': 'openai-compatible' } });
   const prepared = await prepareLocalEngineChatRequest(service, {
     sessionId: 'sess_a', prompt: 'hi', preferredModel: '', contextPreferences: {},
   });
@@ -88,6 +93,12 @@ test('a Default turn pins its route to the Settings default but keeps the persis
     sessionId: 'sess_a', prompt: 'hi', preferredModel: 'ornith15:9b-q6-256k', contextPreferences: {},
   });
   assert.equal(explicit.runtimePreferredModel, 'ornith15:9b-q6-256k');
+
+  const loaded = await prepareLocalEngineChatRequest(fakeService({ hints: { 'qwen3.8-27b-nvfp4': 'openai-compatible' } }), {
+    sessionId: 'sess_a', prompt: 'hi', preferredModel: '', contextPreferences: {},
+  });
+  assert.equal(loaded.runtimePreferredModel, 'ornith15:9b-q6-256k', 'a loaded local model carries the Default turn; nothing is swapped');
+  assert.equal(loaded.normalizedPreferences.preferred_model, '');
 });
 
 test('a lazy load refused as busy waits for the running flight once and retries', async () => {
@@ -108,6 +119,30 @@ test('a lazy load refused as busy waits for the running flight once and retries'
   releaseFlight();
   assert.equal(await resolving, 'ornith15:9b-q6-256k');
   assert.equal(loads, 2);
+});
+
+// Row 224 C11.3: the load settles the canonical id; the spelling the chat asked for must not overwrite it.
+test('a completed load keeps the model id it settled; only a load that settled none takes the request\'s', async () => {
+  const settled = {
+    currentModel: 'old:latest',
+    _emitServiceLog() {},
+    async loadModel() { settled.currentModel = 'hf.co/ornith-ai/Ornith-1.5-9B-GGUF:Q4_K_M'; },
+  };
+  assert.equal(await resolveModel(settled, 'ornith:9b', 'ollama'), 'ornith:9b', 'the turn still runs on what it asked for');
+  assert.equal(settled.currentModel, 'hf.co/ornith-ai/Ornith-1.5-9B-GGUF:Q4_K_M');
+  // The next turn asks by the same spelling: the model is loaded, so nothing reloads.
+  settled.loadModel = async () => { throw new Error('reloaded a loaded model'); };
+  assert.equal(await resolveModel(settled, 'ornith:9b', 'ollama'), 'ornith:9b');
+  // Another model took its place since: the same spelling loads again.
+  settled.currentModel = 'other:latest';
+  await assert.rejects(resolveModel(settled, 'ornith:9b', 'ollama'), /reloaded a loaded model/);
+
+  const unsettled = { currentModel: 'old:latest', _emitServiceLog() {}, async loadModel() {} };
+  await resolveModel(unsettled, 'ornith:9b', 'ollama');
+  assert.equal(unsettled.currentModel, 'old:latest', 'a stale id is not rewritten either');
+  const empty = { currentModel: '', _emitServiceLog() {}, async loadModel() {} };
+  await resolveModel(empty, 'ornith:9b', 'ollama');
+  assert.equal(empty.currentModel, 'ornith:9b');
 });
 
 // 2026-10-27 live incident: a spawned child on the alias `ornith15:9b` (installed: ornith15:9b-q6-256k)

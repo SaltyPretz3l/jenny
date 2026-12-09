@@ -16,9 +16,11 @@ function makeLower(kind, { state = 'ready', stopError = '', unconfirmed = false 
     kind,
     state,
     calls: [],
+    stopOptions: [],
     getStatus: () => ({ state: lower.state, lastError: '' }),
     cleanupUnconfirmed: () => unconfirmed,
-    async stop() {
+    async stop(options) {
+      lower.stopOptions.push(options);
       lower.calls.push('stop');
       lower.state = 'stopped';
       return { state: 'stopped', lastError: stopError };
@@ -87,6 +89,7 @@ function makeHarness({ settings = {}, lowers = null, planOverrides = {}, planErr
   const localEngines = { startupModelLoad: true, strata: { slots: 4, kv: 'k8v8', vision: true, drafting: 'off', ...settings } };
   const runtime = {
     enabled: true,
+    getState: () => ({ model: { id: 'inkling-2-mini-sq-20', displayName: 'Inkling 2 Mini', aliases: ['inkling-2-mini'] } }),
     async plan({ settings: effective, onPhase }) {
       plans.push(effective);
       calls.push('plan');
@@ -290,4 +293,18 @@ test('the launch reads `starting` while a lower-ranked manager is still stopping
   assert.deepEqual(h.calls, []);
   release();
   assert.equal((await launch).state, 'ready');
+});
+
+test('the lower stops a Strata launch makes are marked as an engine switch', async () => {
+  const h = makeHarness();
+  assert.equal((await h.manager.ensureRunning(null)).state, 'ready');
+  assert.deepEqual(h.lowerPairs.map(([, lower]) => lower.stopOptions), [[{ stoppedBy: 'engine_switch' }], [{ stoppedBy: 'engine_switch' }]]);
+});
+
+test('the first starting status already names the model', async () => {
+  const pushed = [];
+  const h = makeHarness({ onStateChange: (status) => pushed.push({ state: status.state, alias: status.alias, displayName: status.displayName }) });
+  await h.manager.ensureRunning(null);
+  assert.deepEqual(pushed[0], { state: 'starting', alias: 'inkling-2-mini-sq-20', displayName: 'Inkling 2 Mini' });
+  assert.ok(pushed.every((entry) => entry.alias === 'inkling-2-mini-sq-20'), 'no push drops the name');
 });

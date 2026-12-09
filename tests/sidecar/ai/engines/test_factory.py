@@ -32,6 +32,7 @@ def test_create_engine_ollama_success(monkeypatch) -> None:
     class _StubOllama:
         host: str | None = None
         request_timeout_seconds: int = 0
+        allow_auto_pull: bool = False
         configured_context_length: int | None = None
         profile_max_output_tokens: int | None = None
         profile_thinking_headroom: int | None = None
@@ -49,6 +50,7 @@ def test_create_engine_ollama_success(monkeypatch) -> None:
             api_url="http://localhost:11434",
             context_length=32768,
             ollama_request_timeout_seconds=480,
+            ollama_allow_auto_pull=True,
         )
     )
 
@@ -57,6 +59,7 @@ def test_create_engine_ollama_success(monkeypatch) -> None:
     assert isinstance(selection.engine, _StubOllama)
     assert selection.engine.host == "http://localhost:11434"
     assert selection.engine.request_timeout_seconds == 480
+    assert selection.engine.allow_auto_pull is True
     assert selection.engine.configured_context_length == 32768
     assert selection.engine.loaded_model == "llama3.2"
     assert selection.fallback_from is None
@@ -92,6 +95,7 @@ def test_create_engine_ollama_blank_model_stays_unloaded(monkeypatch) -> None:
     class _StubOllama:
         host: str | None = None
         request_timeout_seconds: int = 0
+        allow_auto_pull: bool = False
         configured_context_length: int | None = None
         profile_max_output_tokens: int | None = None
         profile_thinking_headroom: int | None = None

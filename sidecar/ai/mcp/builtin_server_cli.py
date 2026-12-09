@@ -56,9 +56,6 @@ def default_builtin_tool_config() -> dict[str, Any]:
         "tools_rich_files_enabled": False,
         "tools_knowledge_enabled": False,
         "knowledge_roots": (),
-        "tools_lsp_enabled": False,
-        "tools_lsp_command_typescript": None,
-        "tools_lsp_command_python": None,
         "tools_load_skill_enabled": True,
         "skills_bundled_root": None,
         "skills_bundled_enabled": True,
@@ -141,9 +138,6 @@ def builtin_tool_config(
         "tools_rich_files_enabled": _parse_bool_arg(args.rich_files_enabled),
         "tools_knowledge_enabled": _parse_bool_arg(args.knowledge_enabled),
         "knowledge_roots": knowledge_roots,
-        "tools_lsp_enabled": _parse_bool_arg(args.lsp_enabled),
-        "tools_lsp_command_typescript": str(args.lsp_command_typescript).strip() or None,
-        "tools_lsp_command_python": str(args.lsp_command_python).strip() or None,
         "tools_load_skill_enabled": _parse_bool_arg(args.load_skill_enabled),
         "skills_bundled_root": str(args.skills_bundled_root).strip() or None,
         "skills_bundled_enabled": _parse_bool_arg(args.skills_bundled_enabled),
@@ -296,13 +290,6 @@ def build_argument_parser() -> argparse.ArgumentParser:
     parser.add_argument("--rich-files-enabled", dest="rich_files_enabled", default="0")
     _add_knowledge_arguments(parser)
     parser.add_argument("--distill-enabled", dest="distill_enabled", default="1")
-    parser.add_argument("--lsp-enabled", dest="lsp_enabled", default="0")
-    parser.add_argument(
-        "--lsp-command-typescript",
-        dest="lsp_command_typescript",
-        default="",
-    )
-    parser.add_argument("--lsp-command-python", dest="lsp_command_python", default="")
     parser.add_argument("--load-skill-enabled", dest="load_skill_enabled", default="1")
     # Skill scope roots are paths, not secrets, so argv delivery matches
     # --workspace-root / --knowledge-root; the tool re-validates every read

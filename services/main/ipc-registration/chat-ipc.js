@@ -135,6 +135,8 @@ function registerChatStreamIpcHandlers(ipcMainLike, {
   isChildPath,
   log,
   ipcAuthorization,
+  isMediaAttachmentsEnabled,
+  getMediaWorker,
 }) {
   registerIpcInvokeHandlers(ipcMainLike, {
     'chat.startStream': (_, payload) => backendService.startChatStream(
@@ -166,7 +168,8 @@ function registerChatStreamIpcHandlers(ipcMainLike, {
       intent: options?.intent === 'orient' ? 'orient' : undefined,
     }),
     ...createAttachmentIpcHandlers({ backendService, shellConfigService, dialog, getMainWindow,
-      prepareAttachmentEntries, attachmentAssetStore, processRef, isChildPath, log }),
+      prepareAttachmentEntries, attachmentAssetStore, processRef, isChildPath, log,
+      isMediaAttachmentsEnabled, getMediaWorker }),
   }, ipcAuthorization);
 }
 

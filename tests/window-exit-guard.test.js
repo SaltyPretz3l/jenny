@@ -494,3 +494,65 @@ test('a reload while the acked prompt is up drops the pending entry so later clo
   assert.equal(await quit, false, 'a quit whose prompt was reloaded away keeps the app open');
   assert.equal(guard.isPreflightPending(), false);
 });
+
+// Row 229 R2.1: "keep running in the tray" turns a close into a hide.
+test('a close is hidden to the tray without a preflight while the tray callback answers true', () => {
+  const { win, state, fireClose } = createFakeWindow();
+  const timers = createManualTimers();
+  const hidden = [];
+  const guard = createWindowExitGuard({
+    log: () => {}, ...timers, hideInsteadOfClose: (target) => { hidden.push(target); return true; },
+  });
+  guard.attach(win);
+
+  assert.equal(fireClose().prevented, true);
+  assert.deepEqual(hidden, [win]);
+  assert.equal(state.sent.length, 0, 'nothing is destroyed, so no dirty prompt is asked');
+  assert.equal(guard.isPreflightPending(), false);
+
+  // The custom Close button authorizes a close first; that close is hidden too
+  // and the one-shot authorization does not survive to a later real close.
+  guard.authorizeNextClose();
+  win.close();
+  assert.equal(state.lastPrevented, true);
+  assert.equal(hidden.length, 2);
+});
+
+test('the tray callback answering false, throwing, or a quit leaves the normal close in place', () => {
+  for (const hideInsteadOfClose of [() => false, () => 'yes', () => { throw new Error('tray gone'); }]) {
+    const { win, state, fireClose } = createFakeWindow();
+    const guard = createWindowExitGuard({ log: () => {}, ...createManualTimers(), hideInsteadOfClose });
+    guard.attach(win);
+    assert.equal(fireClose().prevented, true);
+    assert.equal(state.sent.length, 1, 'the ordinary preflight runs');
+  }
+
+  let asked = 0;
+  const { win, state, fireClose } = createFakeWindow();
+  const guard = createWindowExitGuard({
+    log: () => {}, ...createManualTimers(),
+    getMainLifecycle: () => ({ isAppQuitting: () => true }),
+    hideInsteadOfClose: () => { asked += 1; return true; },
+  });
+  guard.attach(win);
+  assert.equal(fireClose().prevented, false, 'a real quit closes the window');
+  assert.equal(asked, 0, 'the tray is not consulted during a quit');
+  assert.equal(state.sent.length, 0);
+});
+
+test('a close already waiting on its preflight is not turned into a hide', () => {
+  let trayOn = false;
+  let asked = 0;
+  const { win, state, fireClose } = createFakeWindow();
+  const guard = createWindowExitGuard({
+    log: () => {}, ...createManualTimers(), hideInsteadOfClose: () => { asked += 1; return trayOn; },
+  });
+  guard.attach(win);
+  fireClose();
+  assert.equal(state.sent.length, 1);
+  trayOn = true;
+  asked = 0;
+  assert.equal(fireClose().prevented, true);
+  assert.equal(asked, 0, 'the pending preflight owns the decision');
+  assert.ok(guard.isPreflightPending());
+});

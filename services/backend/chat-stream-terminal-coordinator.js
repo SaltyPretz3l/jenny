@@ -11,12 +11,9 @@ const { normalizeTerminalMutations } = require('./chat-stream-terminal-tool-repa
 const { planTerminalToolRepairs } = require('./chat-terminal-tool-repair-planner');
 const { normalizeMessageFields } = require('./message-normalization');
 const { normalizeId } = require('../shared/normalize');
+const { isRecord } = require('../value-utils');
 
 const MAX_REPAIR_CLEANUP_ATTEMPTS = 3;
-
-function isRecord(value) {
-  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
-}
 
 function normalizeRepairMessage(value) {
   const message = normalizeMessageFields(value);

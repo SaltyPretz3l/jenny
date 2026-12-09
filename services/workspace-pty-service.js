@@ -29,12 +29,12 @@
 
 'use strict';
 
-const { sanitizeSpawnEnv } = require('./backend/sanitize-spawn-env');
 const { TERMINAL_ERROR_CODES } = require('./backend/error-codes');
 const { t } = require('./i18n-main');
 const { createTerminalOutputQueue } = require('./workspace-terminal-output-queue');
 const { createTerminalTail } = require('./workspace-terminal-tail');
 const { detectProfiles, defaultProfileId, spawnCandidates, resolveContainedCwd } = require('./workspace-pty-profiles');
+const { createExecContextResolver } = require('./workspace-exec-context');
 
 const MAX_CHUNK_BYTES = 64 * 1024; // per onData event (matches the run-task service)
 const MAX_WRITE_BYTES = 16 * 1024; // per write() call
@@ -80,6 +80,7 @@ class WorkspacePtyService {
     sendBridgeEvent,
     ptyModuleLoader = () => require('@lydell/node-pty'),
     env = process.env,
+    execContext = null,
     logger = null,
     scheduleOutputFlush,
     cancelOutputFlush,
@@ -97,7 +98,8 @@ class WorkspacePtyService {
     this._configService = configService;
     this._sendBridgeEvent = typeof sendBridgeEvent === 'function' ? sendBridgeEvent : () => {};
     this._ptyModuleLoader = typeof ptyModuleLoader === 'function' ? ptyModuleLoader : () => require('@lydell/node-pty');
-    this._env = env;
+    const usable = execContext && typeof execContext.resolve === 'function';
+    this._execContext = usable ? execContext : createExecContextResolver({ baseEnv: env });
     this._logger = typeof logger === 'function' ? logger : null;
     this._scheduleOutputFlush = scheduleOutputFlush;
     this._cancelOutputFlush = cancelOutputFlush;
@@ -359,13 +361,14 @@ class WorkspacePtyService {
 
     const safeCols = clampInt(cols, COLS_MIN, COLS_MAX, DEFAULT_COLS);
     const safeRows = clampInt(rows, ROWS_MIN, ROWS_MAX, DEFAULT_ROWS);
-    const spawnEnv = sanitizeSpawnEnv(this._env, { extraDeny: [/^JENNY_/i] });
-    const opts = { cols: safeCols, rows: safeRows, cwd, env: spawnEnv };
+    // Keyed by the workspace root, never the sub-folder; a start-folder spawn has no root.
+    const context = this._execContext.resolve({ root: atStartFolder ? null : root, purpose: 'terminal' });
+    const opts = { cols: safeCols, rows: safeRows, cwd: context.location === 'devcontainer' ? context.cwd : cwd, env: context.env };
 
     // 4. Shell candidates: the requested profile when detected, then the platform
     // default chain (win32 Windows PowerShell -> cmd; posix bash -i). PowerShell loads
     // the user's profile (owner pick O4) and keeps -NoLogo.
-    const candidates = spawnCandidates(this._profiles(), profileId, this._platform);
+    const candidates = spawnCandidates(this._profiles(), profileId, this._platform, context.location);
 
     let pty = null;
     let chosen = null;
@@ -373,7 +376,8 @@ class WorkspacePtyService {
     let lastError = null;
     for (const candidate of candidates) {
       try {
-        pty = ptyModule.spawn(candidate.file, candidate.args, opts);
+        const { file, args } = context.wrapSpawn(candidate.file, candidate.args, { cwd, term: true });
+        pty = ptyModule.spawn(file, args, opts);
         chosen = candidate.file;
         chosenProfileId = candidate.profileId;
         break;

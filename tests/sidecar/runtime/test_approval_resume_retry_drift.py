@@ -13,15 +13,22 @@ from typing import Any
 
 import pytest
 
+from sidecar.ai.config import RuntimeConfig
 from sidecar.runtime import chat as chat_hub
 from sidecar.runtime import chat_resume, chat_resume_prompt_states, chat_resume_snapshots
-from sidecar.runtime.approval_plan import build_message_history_hash
+from sidecar.runtime.approval_plan import (
+    build_message_history_hash,
+    describe_approval_plan_changes,
+)
 from sidecar.runtime.turn_retry import (
     InnerRetryableTurnError,
     append_retry_system_message,
     execute_with_inner_turn_retry,
 )
 from sidecar.runtime.turn_state import TURN_STATE_PREEMPTED
+
+# Captured at import: the live_context fixture stubs the module attribute.
+_REAL_RESUME_BUDGET = chat_resume._approval_resume_tool_budget
 
 REQUEST_MESSAGES = [
     {"role": "user", "content": "run the twenty tool replay"},
@@ -231,3 +238,71 @@ def test_drift_beyond_the_environment_keeps_the_retry_budget(
         if entry.get("event") == "sidecar.runtime.chat_send.approval_plan_drift"
     ]
     assert drift_logs[0]["data"]["mismatch_components"] == ["system_prompt", "tool_contract"]
+
+
+def _parked_plan(limit: int = 230, remaining: int = 200) -> Any:
+    # Parked before the budget raise: the plan froze the old default (200) plus the browser's 30.
+    plan = _plan()
+    plan.effective_args_fingerprint = "args"
+    plan.execution_context_fingerprint = "ctx"
+    plan.tool_call_limit = limit
+    plan.remaining_tool_calls = remaining
+    return plan
+
+
+@pytest.mark.parametrize(
+    ("tools", "expected_limit"),
+    [((), 500), (("browser",), 530), (("browser", "computer"), 590)],
+)
+def test_plan_parked_across_the_budget_raise_is_tool_budget_drift_and_ends_preempted(
+    live_context: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    tools: tuple[str, ...],
+    expected_limit: int,
+) -> None:
+    # The resume check recomputes the turn limit from today's settings, so a plan recorded with
+    # the old figure is drift: the limit is not silently adopted. After the inner retries it ends
+    # as the "Preempted" terminal state (subcode plan_drift); no CMP error code is raised.
+    monkeypatch.setattr(chat_resume, "_approval_resume_tool_budget", _REAL_RESUME_BUDGET)
+    monkeypatch.setattr(chat_hub, "describe_approval_plan_changes", describe_approval_plan_changes)
+    stack = live_context["brain"].stack
+    stack.config = RuntimeConfig(engine_type="mock", max_tokens=1024)
+    stack.router._assemble_tool_contract = lambda **_k: SimpleNamespace(
+        prompt_schemas=(),
+        status_entries=(),
+        executable_descriptor=lambda name: object() if name in tools else None,
+    )
+    live_context["plan"] = plan = _parked_plan()
+    assert _REAL_RESUME_BUDGET(plan, configured_limit=expected_limit) == (230, 200, False)
+
+    with pytest.raises(InnerRetryableTurnError) as exc_info:
+        _validate(live_context, None)
+
+    error = exc_info.value
+    assert error.reason == "Approval plan drifted before execution (tool_budget)."
+    assert error.diagnostic_components == ("tool_budget",)
+    assert error.retryable is True
+    assert error.retry_prompt.endswith("Approval change summary: Internal state changed: tool_budget.")
+
+    result, attempts = _run_resume_retry_loop(live_context)
+
+    assert attempts == 3
+    assert result.result["status"] == TURN_STATE_PREEMPTED
+    assert result.result["terminal_subcode"] == "plan_drift"
+    drift_logs = [
+        entry
+        for entry in live_context["logged"]
+        if entry.get("event") == "sidecar.runtime.chat_send.approval_plan_drift"
+    ]
+    assert drift_logs[0]["data"]["mismatch_components"] == ["tool_budget"]
+
+
+def test_plan_recorded_on_the_current_limit_still_resumes_after_the_raise(
+    live_context: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(chat_resume, "_approval_resume_tool_budget", _REAL_RESUME_BUDGET)
+    monkeypatch.setattr(chat_hub, "describe_approval_plan_changes", describe_approval_plan_changes)
+    live_context["brain"].stack.config = RuntimeConfig(engine_type="mock", max_tokens=1024)
+    live_context["plan"] = _parked_plan(limit=500, remaining=480)
+
+    _validate(live_context, None)  # no drift: the plan froze today's limit

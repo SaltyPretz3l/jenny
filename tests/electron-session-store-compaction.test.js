@@ -6,9 +6,12 @@
 // Contract pinned here:
 //   - compaction drops OLDEST whole turns (contiguous suffix of newest turns
 //     survives intact — no turn is ever bisected, whatever the cut point);
-//   - a single turn larger than the whole keep budget is dropped entirely
+//   - an OLDER turn larger than the remaining keep budget is dropped entirely
 //     (its messages fall back to message projection — full content, no
 //     canary), never retained as an accidental suffix;
+//   - the NEWEST turn always survives whole, even past the keep budget (a long
+//     agent turn can outgrow it alone; a saved, paused turn must keep its
+//     events to resume), and it does not re-compact on every later append;
 //   - the summary marker keeps a SYNTHETIC turn_id that collides with no real
 //     turn, so the marker itself cannot mark a dropped turn as event-covered;
 //   - re-compaction absorbs prior markers (exactly one marker, cumulative
@@ -193,8 +196,9 @@ test('no keep value can bisect a turn regardless of which event type sits at the
         `keep=${keep}: turn ${turnId} was bisected (${turnSlice.length} of 5 events)`
       );
     }
-    // Survivors are the newest contiguous suffix of turns that fits.
-    const expectedTurnCount = Math.floor(Math.min(keep, 10) / 5);
+    // Survivors are the newest contiguous suffix of turns that fits; the
+    // newest turn always survives whole.
+    const expectedTurnCount = Math.max(1, Math.floor(Math.min(keep, 10) / 5));
     assert.equal(
       byTurn.size,
       expectedTurnCount,
@@ -203,19 +207,57 @@ test('no keep value can bisect a turn regardless of which event type sits at the
   }
 });
 
-test('a single turn larger than the whole budget is dropped entirely, not retained as a suffix', () => {
-  const store = createStore({ maxEvents: 4, keep: 3 });
-  const created = store.createSession({ title: 'Oversized turn' });
+test('the newest turn survives whole even when it alone exceeds the budget', () => {
+  const logs = createLogCollector();
+  const store = createStore({ maxEvents: 4, keep: 3, logger: logs.logger });
+  const created = store.createSession({ title: 'Oversized newest turn' });
   store.appendTurnEvents(created.id, turnEvents('turn_huge'));
 
   const events = store.getSessionTurnEvents(created.id);
+  assert.equal(markerEvents(events).length, 0);
+  assert.deepEqual(
+    events.map((event) => event.kind),
+    ['user_prompt', 'reasoning', 'tool_use', 'tool_result', 'assistant_text_segment']
+  );
+  assert.equal(logs.entries.some((entry) => entry.event === 'session_store.turn_events_compacted'), false);
+});
+
+test('an oversized older turn is dropped entirely while the newest survives', () => {
+  const logs = createLogCollector();
+  const store = createStore({ maxEvents: 4, keep: 3, logger: logs.logger });
+  const created = store.createSession({ title: 'Oversized older turn' });
+  store.appendTurnEvents(created.id, turnEvents('turn_old'));
+  store.appendTurnEvents(created.id, turnEvents('turn_new'));
+
+  const events = store.getSessionTurnEvents(created.id);
   const realEvents = events.filter((event) => event.kind !== 'turn_events_compacted');
-  assert.equal(realEvents.length, 0, 'no accidental suffix of the oversized turn may survive');
+  assert.deepEqual([...groupByTurn(realEvents).keys()], ['turn_new']);
+  assert.equal(realEvents.length, 5, 'the newest turn is never bisected');
   const markers = markerEvents(events);
   assert.equal(markers.length, 1);
   assert.equal(markers[0].payload.compacted_count, 5);
   assert.equal(markers[0].payload.compacted_turn_count, 1);
-  assert.equal(markers[0].turn_id === 'turn_huge', false);
+  assert.equal(markers[0].turn_id === 'turn_old', false);
+
+  // Growing the oversized newest turn drops nothing more: the marker stays as it
+  // was and no further compaction is logged.
+  const compactions = logs.entries.filter((entry) => entry.event === 'session_store.turn_events_compacted').length;
+  store.appendTurnEvents(created.id, [{
+    event_id: 'turn_new:assistant_text_segment:5',
+    turn_id: 'turn_new',
+    kind: 'assistant_text_segment',
+    status: 'completed',
+    primary_message_id: 'assistant_turn_new',
+    source_message_ids: ['assistant_turn_new'],
+    payload: { text: 'more', segment_index: 1, segment_group_index: 0 },
+  }]);
+  const after = store.getSessionTurnEvents(created.id);
+  assert.deepEqual(markerEvents(after), markers);
+  assert.equal(after.filter((event) => event.turn_id === 'turn_new').length, 6);
+  assert.equal(
+    logs.entries.filter((entry) => entry.event === 'session_store.turn_events_compacted').length,
+    compactions
+  );
 });
 
 test('re-compaction absorbs the prior marker into one cumulative marker', () => {

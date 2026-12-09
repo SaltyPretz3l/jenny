@@ -193,6 +193,10 @@
         event.preventDefault();
         event.stopPropagation(); // the terminal itself would read it as NUL
         if (event.repeat) return;
+        // Row 204: open in the drawer but focused elsewhere, the chord brings the keyboard to it; from inside, it closes.
+        const term = panel.isOpen?.() === true && !closestOf(event.target, '.chat-terminal-panel')
+          ? documentRef?.querySelector?.('.chat-terminal-panel .xterm-helper-textarea') : null;
+        if (term && typeof term.focus === 'function') { term.focus(); return; }
         Promise.resolve(panel.toggle({})).catch(() => {});
         appendClientLog?.('INFO', 'shortcuts.terminal_toggle', { key: 'Ctrl+`' });
         return;

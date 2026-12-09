@@ -17,6 +17,14 @@ const RELAY = "import sys; sys.path.insert(0, '/app'); from server.worker.relay 
 // One container per run, removed once the successor incarnation reports: no readiness delay is
 // needed to keep Docker's restart backoff down (the hosted long-lived worker keeps its 10 s).
 const SUPERVISOR = "import sys; sys.path.insert(0, '/app'); from server.worker.supervisor import main; main(ready_delay=0.0)";
+// `docker info` names the daemon's kernel architecture (x86_64, aarch64); `docker image inspect`
+// names it the Go way (amd64, arm64). The worker image is built and run for the daemon's own
+// architecture from one pinned OCI index; any other architecture has no worker image.
+function workerPlatform(dockerArchitecture) {
+  if (dockerArchitecture === 'x86_64' || dockerArchitecture === 'amd64') return { platform: 'linux/amd64', architecture: 'amd64' };
+  if (dockerArchitecture === 'aarch64' || dockerArchitecture === 'arm64') return { platform: 'linux/arm64', architecture: 'arm64' };
+  return null;
+}
 function environment(env) {
   const result = {};
   for (const key of ['PATH', 'Path', 'SystemRoot', 'WINDIR', 'COMSPEC', 'PATHEXT', 'TEMP', 'TMP',
@@ -56,6 +64,7 @@ class DockerLauncher {
     this.command = platform !== 'win32' ? 'docker'
       : fs.existsSync(windowsDocker) ? windowsDocker : findOnPath('docker', { env, platform });
     this.endpoint = null;
+    this.target = null; // the worker platform of the daemon, set by detect()
     this.volumeName = 'jenny-command-' + ownerId;
     this.pendingCommands = new Set();
   }
@@ -109,15 +118,19 @@ class DockerLauncher {
     this.endpoint = endpoint;
     const info = JSON.parse((await this._run(['info', '--format', '{{json .}}'])).toString('utf8'));
     if (info.OSType !== 'linux' || info.CgroupVersion !== '2') throw sandboxError('docker_linux_cgroup_v2_required');
+    this.target = workerPlatform(info.Architecture);
+    if (!this.target) throw sandboxError('platform_unsupported');
     return { platform: this.platform, engine: 'linux', architecture: info.Architecture };
   }
   async build(contextDirectory, contextDigest) {
     if (!/^[a-f0-9]{64}$/u.test(contextDigest)) throw sandboxError('image_context_invalid');
+    const target = this.target;
+    if (!target) throw sandboxError('platform_unsupported');
     const tag = 'jenny-command-worker:' + contextDigest;
     const output = await this._run(['image', 'ls', '--no-trunc', '--format', '{{.ID}}', tag]);
     let imageId = output.toString('utf8').trim();
     if (!IMAGE.test(imageId)) {
-      await this._run(['build', '--platform', 'linux/amd64', '--label', 'com.jenny.command.context=' + contextDigest,
+      await this._run(['build', '--platform', target.platform, '--label', 'com.jenny.command.context=' + contextDigest,
         '--tag', tag, '--file', path.join(contextDirectory, 'Dockerfile.worker'), contextDirectory],
       { timeoutMs: 600000, maxBytes: 8 * 1024 * 1024 });
       imageId = JSON.parse((await this._run(['image', 'inspect', tag])).toString('utf8'))[0]?.Id;
@@ -125,7 +138,7 @@ class DockerLauncher {
     if (!IMAGE.test(imageId)) throw sandboxError('image_identity_invalid');
     const image = JSON.parse((await this._run(['image', 'inspect', imageId])).toString('utf8'))[0];
     if (image?.Config?.Labels?.['com.jenny.command.context'] !== contextDigest
-      || image.Os !== 'linux' || image.Architecture !== 'amd64') throw sandboxError('image_identity_invalid');
+      || image.Os !== 'linux' || image.Architecture !== target.architecture) throw sandboxError('image_identity_invalid');
     return imageId;
   }
   async ensureVolume() {
@@ -225,12 +238,13 @@ class DockerLauncher {
       || (mirror && (unsafe(mirror.outboxDirectory) || mirror.volume !== this.mirrorVolumeName(mirror.mirrorId)))) {
       throw sandboxError('docker_create_arguments_invalid');
     }
+    if (!this.target) throw sandboxError('platform_unsupported');
     const workspace = mirror
       ? ['--mount', 'type=volume,source=' + mirror.volume + ',target=/workspace',
         '--mount', 'type=bind,source=' + mirror.outboxDirectory + ',target=' + OUTBOX_TARGET]
       : ['--tmpfs', '/workspace:size=536870912,nr_inodes=16384,mode=0700,uid=10001,gid=10001,nosuid,nodev'];
     const name = 'jenny-command-' + this.ownerId + '-' + randomUUID();
-    const args = ['container', 'create', '--name', name, '--platform', 'linux/amd64',
+    const args = ['container', 'create', '--name', name, '--platform', this.target.platform,
       '--label', OWNER + '=' + this.ownerId, '--label', VERSION + '=' + VERSION_VALUE,
       '--user', '0:10003', '--restart', 'unless-stopped', '--network', 'none', '--ipc', 'private',
       '--read-only', '--cap-drop', 'ALL', '--cap-add', 'SETUID', '--cap-add', 'SETGID',
@@ -278,4 +292,4 @@ class DockerLauncher {
     return { cleanupConfirmed: true };
   }
 }
-module.exports = { DockerLauncher, localEndpoint, validBindSource, OWNER, VERSION, MIRROR, OUTBOX_TARGET, ID, IMAGE };
+module.exports = { DockerLauncher, workerPlatform, localEndpoint, validBindSource, OWNER, VERSION, MIRROR, OUTBOX_TARGET, ID, IMAGE };

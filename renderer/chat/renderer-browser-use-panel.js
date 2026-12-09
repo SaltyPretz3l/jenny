@@ -25,7 +25,8 @@
   const CHIP_ID = 'composerBrowserChip';
   const GLOBE_ICON = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><path d="M1.8 8h12.4M8 1.8c2 2 2.6 4 2.6 6.2s-.6 4.2-2.6 6.2c-2-2-2.6-4-2.6-6.2S6 3.8 8 1.8Z"/></svg>';
 
-  const { addressParts, pageMessage, problemText, statusFor, stepText } = statusModule;
+  const { addressParts, cueLabels, pageMessage, problemText, stageTone, statusFor, stepText } = statusModule;
+  const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
   const STEP_HOLD_RECHECK_MS = 700; // the turn's end has no event here, so held step text looks again
   const PROBLEM_MS = 6000;
   const CONTINUE_MESSAGE = () => jt('browserUse.continueMessage', "I'm done with the page. Please continue.");
@@ -84,6 +85,7 @@
     let problemTimer = 0;
     let configured = '';
     let panelObserver = null;
+    let motionQuery = null;
     let unsubscribe = null;
     let shownFor = '';
     let disposed = false;
@@ -128,7 +130,8 @@
 
     // ── what the panel shows ──
     function mountShell(host) {
-      shell = [...host.children].find((node) => node.classList.contains('bu-shell')) || null;
+      // The Live run panel mounts a `bu-shell lv-shell` into the same rail body: never take that one for ours.
+      shell = [...host.children].find((node) => node.classList.contains('bu-shell') && !node.classList.contains('lv-shell')) || null;
       if (shell) return;
       const lineButton = (action, label, shown = false) => inventoryButton()({
         plain: true, className: `composer-chat-link bu-line-action${shown ? '' : ' hidden'}`, label, dataset: { 'browser-use-action': action },
@@ -252,6 +255,13 @@
       action.classList.toggle('hidden', !message.action || !(page?.failed || lastUrls.has(panelSession())));
     }
 
+    // The frame round the page is always there; only its colour changes.
+    function setCueTone(stage, tone) {
+      if (!stage) return;
+      if (!tone) delete stage.dataset.cueTone;
+      else if (stage.dataset.cueTone !== tone) stage.dataset.cueTone = tone;
+    }
+
     function applyState() {
       if (!shell || !isShowing()) return;
       const sessionId = panelSession();
@@ -260,6 +270,7 @@
       syncLine(page, statusFor(page, view));
       syncMessage(page);
       shell.querySelector('.bu-load').classList.toggle('hidden', !(showsPage(page) && page.loading === true));
+      setCueTone(shell.querySelector('.bu-stage'), stageTone(page, view));
       bar.sync(page, lastUrls.get(sessionId));
       backButton?.classList.remove('hidden');
       windowRef.clearTimeout(holdTimer);
@@ -268,9 +279,10 @@
 
     function configure(sessionId) {
       const color = toHexColor(windowRef.getComputedStyle?.(panelEl)?.backgroundColor);
-      if (!color || color === configured) return;
-      configured = color;
-      void actOnPage('configure', sessionId, { background: color, labels: {
+      const reducedMotion = windowRef.matchMedia?.(REDUCED_MOTION)?.matches === true;
+      if (!color || `${color}|${reducedMotion}` === configured) return;
+      configured = `${color}|${reducedMotion}`;
+      void actOnPage('configure', sessionId, { background: color, reducedMotion, cueLabels: cueLabels(), labels: {
         back: jt('browserUse.bar.back', 'Back'), reload: jt('browserUse.bar.reload', 'Reload'), cut: jt('browserUse.menu.cut', 'Cut'), copy: jt('browserUse.menu.copy', 'Copy'),
         paste: jt('browserUse.menu.paste', 'Paste'), selectAll: jt('browserUse.menu.selectAll', 'Select all'), copyLink: jt('browserUse.menu.copyLink', 'Copy link address'), copyImage: jt('browserUse.menu.copyImage', 'Copy image'),
       } });
@@ -480,10 +492,18 @@
       }
     }
 
+    // Chat's drawer closed the Browser view (its header's Close): closed by hand, so nothing reopens it until the chip is used.
+    function handleViewClosed(event) {
+      if (!disposed && event?.detail?.view === 'browser' && inMode()) remember(closedByUser, panelSession(), true);
+    }
+
+    const onMotionChange = () => { if (!disposed && isShowing()) configure(panelSession()); };
+
     function bind() {
       if (disposed || !panelEl?.addEventListener || panelEl.dataset.browserUseBound) return;
       panelEl.dataset.browserUseBound = listenerToken;
       panelEl.addEventListener('click', handlePanelClick, true);
+      panelEl.addEventListener('jenny:drawer-view-closed', handleViewClosed);
       panelEl.addEventListener('keydown', actions.onKeydown, true);
       panelEl.addEventListener('input', actions.onInput, true);
       panelEl.addEventListener('focusout', actions.onFocusOut, true);
@@ -491,6 +511,9 @@
         panelObserver = new windowRef.MutationObserver(handlePanelChanged);
         panelObserver.observe(panelEl, { attributes: true, attributeFilter: ['data-artifact-review-mode', 'class'] });
       }
+      motionQuery = windowRef.matchMedia?.(REDUCED_MOTION) || null;
+      if (motionQuery?.addEventListener) motionQuery.addEventListener('change', onMotionChange);
+      else motionQuery?.addListener?.(onMotionChange);
       const subscribe = bridge()?.onChanged;
       if (typeof subscribe === 'function') {
         const off = subscribe.call(bridge(), handleChanged);
@@ -508,6 +531,9 @@
       unsubscribe = null;
       panelObserver?.disconnect();
       panelObserver = null;
+      if (motionQuery?.removeEventListener) motionQuery.removeEventListener('change', onMotionChange);
+      else motionQuery?.removeListener?.(onMotionChange);
+      motionQuery = null;
       chip?.removeEventListener('click', toggle);
       chip?.remove();
       chip = null;
@@ -516,6 +542,7 @@
       unmount();
       if (panelEl?.dataset?.browserUseBound === listenerToken) {
         panelEl.removeEventListener('click', handlePanelClick, true);
+        panelEl.removeEventListener('jenny:drawer-view-closed', handleViewClosed);
         panelEl.removeEventListener('keydown', actions.onKeydown, true);
         panelEl.removeEventListener('input', actions.onInput, true);
         panelEl.removeEventListener('focusout', actions.onFocusOut, true);

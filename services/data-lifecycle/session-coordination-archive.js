@@ -13,6 +13,7 @@ const { DATA_ERROR_CODES } = require('../backend/error-codes');
 const { normalizeCoordinationFields } = require('../backend/session-coordination-records');
 const { archiveError } = require('./archive-format');
 const { transformRestoredCoordination } = require('./coordination-restore-transform');
+const { isPlainObject } = require('../value-utils');
 
 const COORDINATION_LOGICAL_PATH = 'coordination/sessions.json';
 const COORDINATION_CATEGORY = 'chat_coordination';
@@ -26,11 +27,6 @@ const PAYLOAD_KEYS = ['captured_at', 'schema_version', 'sessions'];
 
 function corrupt(reason, message = 'Archived chat coordination is invalid.') {
   return archiveError(DATA_ERROR_CODES.ARCHIVE_CORRUPT, reason, message);
-}
-
-function isPlainObject(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  return [Object.prototype, null].includes(Object.getPrototypeOf(value));
 }
 
 // ---------- capture (export side) ----------

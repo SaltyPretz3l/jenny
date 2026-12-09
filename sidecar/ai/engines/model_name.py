@@ -98,11 +98,30 @@ def canonicalize_model_name(model_name: str) -> str:
     return _NON_ALNUM_RE.sub("-", base).strip("-")
 
 
-def is_qwen38_model(name: str | None) -> bool:
-    """Return whether ``name`` identifies a Qwen3.8 model variant."""
+_FAMILY_NAME_SEPARATORS = "-_. "
 
-    token = canonical_model_token(name)
-    return any(token.startswith(prefix) for prefix in QWEN38_MODEL_PREFIXES)
+
+def _names_family(token: str, prefixes: tuple[str, ...]) -> bool:
+    """Whether a family prefix starts ``token`` or follows a name separator in it."""
+
+    for prefix in prefixes:
+        at = token.find(prefix)
+        while at >= 0:
+            if at == 0 or token[at - 1] in _FAMILY_NAME_SEPARATORS:
+                return True
+            at = token.find(prefix, at + 1)
+    return False
+
+
+def is_qwen38_model(name: str | None) -> bool:
+    """Return whether ``name`` identifies a Qwen3.8 model variant.
+
+    A finetune puts its own name first (``Swift-1.5-Qwen3.8-27B-Q6_K_S``), so
+    the family may also follow a separator; ``MyQwen3.8-27B`` does not match.
+    Mirrored by ``supportsOllamaGradedThinking`` in reasoning-effort-profiles.js.
+    """
+
+    return _names_family(canonical_model_token(name), QWEN38_MODEL_PREFIXES)
 
 
 def is_bonsai2_model(name: str | None) -> bool:

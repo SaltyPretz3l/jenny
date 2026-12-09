@@ -27,13 +27,18 @@ const { fakeApplicationProjects, fakeChatStore, fakeRecordRemover } = require('.
 // Loaded when first used: team-client-host.js requires this file for createProjectParts.
 const clientHost = () => require('./team-client-host');
 
-// The 32 shared project methods (slice 3-9's 28, slice 3-10's four rule methods), in the descriptor order.
+// The 41 shared project methods (slice 3-9's 28, slice 3-10's four rule methods; row 223 drops the control lease and
+// adds the ten room methods).
 const PROJECT_METHODS = Object.freeze(['projectList', 'projectCreate', 'projectRename', 'projectDelete', 'projectMembers',
   'projectAddMember', 'projectSetMember', 'projectRemoveMember', 'projectLeave', 'projectUnjoined', 'projectJoin',
   'projectAudit', 'projectConversations', 'conversationCreate', 'conversationOpen', 'conversationClose', 'conversationCloseAll', 'conversationSend',
-  'conversationCancel', 'conversationRename', 'conversationDelete', 'conversationControl', 'conversationDecide',
-  'conversationAnswer', 'conversationDecline', 'uploadFolder', 'uploadCancel', 'downloadProject', 'downloadCancel',
-  'projectRules', 'projectRuleAdd', 'projectRuleRemove', 'projectRuleAnswer', 'conversationPreferences']);
+  'conversationCancel', 'conversationRename', 'conversationDelete', 'conversationDecide',
+  'conversationAnswer', 'conversationDecline', 'uploadFolder', 'importPlan', 'importStart', 'projectLink', 'projectUnlink', 'updatePlan', 'updateStart', 'uploadCancel', 'downloadProject', 'downloadCancel',
+  'projectRules', 'projectRuleAdd', 'projectRuleRemove', 'projectRuleAnswer', 'conversationPreferences',
+  'conversationMessagePost', 'conversationMessageEdit', 'conversationMessageDelete', 'conversationMessageReact',
+  'conversationTyping', 'conversationQueueEdit', 'conversationQueueRemove', 'conversationQueueReorder',
+  'conversationThreadRead', 'conversationThreadPost', 'conversationThreadEdit', 'conversationThreadDelete', 'conversationThreadReact',
+  'conversationAttach', 'conversationAttachCancel']);
 
 /**
  * `core()` answers the live host core (a restart replaces it), `leases()` its control leases. Answers what
@@ -99,8 +104,12 @@ async function createProjectParts(t, { fx, store, config, logger, core, leases, 
     // `partsInFlight`: part requests the host is still answering, so a test can let them finish before teardown.
     partHook: null,
     partsInFlight: 0,
+    // `singleHook(ctx)` (a test's): this host does not wire the collab host's single-file route, so a test that sends one
+    // file to `PUT .../files/single` answers it here; answering true means it handled the request.
+    singleHook: null,
     routes: (live) => async (ctx) => {
       if (await live.assetRoutes(ctx)) return true;
+      if (parts.singleHook && /\/files\/single$/u.test(ctx.pathname) && await parts.singleHook(ctx)) return true;
       if (!/\/(uploads|downloads)\//u.test(ctx.pathname)) return (await files.routes(ctx)) || boards.routes(ctx);
       parts.partsInFlight += 1;
       try {

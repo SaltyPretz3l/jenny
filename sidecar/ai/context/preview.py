@@ -16,9 +16,13 @@ from sidecar.ai.context.context_count import (
 )
 from sidecar.ai.context.history_reframe import reframe_tool_history_messages
 from sidecar.ai.context.messages import (
-    build_context_block_system_messages,
     compact_semantic_messages_with_report,
     resolve_personality_rendered,
+)
+from sidecar.ai.context.preview_breakdown import (
+    attribute_prompt_rows,
+    breakdown_detail_or_none,
+    preview_context_rows,
 )
 from sidecar.ai.context.prompt_modes import append_mode_runtime_overlays
 from sidecar.ai.context.runtime_overlays import (
@@ -30,9 +34,9 @@ from sidecar.ai.context.token_budget import (
     apply_budget_check,
     estimate_messages_tokens,
     estimate_tool_schema_tokens,
+    resolve_auto_compact_ratio,
     resolve_context_window_hint,
 )
-from sidecar.ai.context.turn_context import split_context_blocks
 from sidecar.ai.feature_flags import (
     FEATURE_CONTEXT_COMPACTION,
     FEATURE_PROMPT_CACHE,
@@ -41,15 +45,15 @@ from sidecar.ai.feature_flags import (
     is_feature_flag_enabled,
 )
 from sidecar.ai.routing.system_messages import build_request_system_messages
-from sidecar.ai.routing.tool_budget_filter import (
-    ToolBudgetFilterInput,
-    apply_budget_aware_tool_filter,
+from sidecar.ai.routing.turn_prompt import (
+    TurnPromptInput,
     build_system_prompt_for_statuses,
     build_turn_context_row_for_statuses,
     count_full_tool_schemas,
 )
 from sidecar.runtime.chat_decision_support import (
     ToolResolutionContext,
+    apply_request_tool_trim,
     build_search_index,
     compute_deferral_set,
     normalize_deferral_mode,
@@ -67,14 +71,15 @@ def _compact_at_tokens(  # noqa: PLR0913 - keyword-only scale inputs.
     *,
     token_scale: float | None = None,
     scale_source: str = "estimate",
-) -> int | None:
-    """Turn-boundary auto-compact point in whole-prompt units, or ``None``.
+) -> tuple[int, str] | None:
+    """New-turn auto-compact point in whole-prompt units and its reason, or ``None``.
 
-    The send compacts when system rows plus history reach the threshold of the
-    budget built below, the same way ``chat_decision`` builds it; that threshold
-    already sets the tool schemas aside, so adding them back puts it in the same
-    units as ``used_tokens``. ``token_scale`` carries the same count source the
-    send resolves, so the point is in the units of ``used_tokens``.
+    The reason names the term of the trigger formula that binds (``setting``, ``cost_cap``,
+    ``reply_reserve``; row 230 C9). A new turn compacts when system rows plus history reach
+    the new-turn threshold of the budget built below (row 230 O1), the same way
+    ``chat_decision`` builds it; that threshold already sets the tool schemas aside, so
+    adding them back puts it in the same units as ``used_tokens``. ``token_scale`` carries
+    the same count source the send resolves, so the point is in the units of ``used_tokens``.
     """
     config = kernel._config
     flags = config.feature_flags or {}
@@ -91,15 +96,17 @@ def _compact_at_tokens(  # noqa: PLR0913 - keyword-only scale inputs.
             kernel._engine,
             num_tools=num_tools,
             reasoning_effort=request.reasoning_effort,
-            tool_schema_tokens=estimate_tool_schema_tokens(tool_payload) if num_tools else None,
+            tool_payload=tool_payload,
             token_scale=token_scale,
             scale_source=scale_source,
         )
     # Engine metadata reads feed the budget; the estimate degrades, never fails.
     except (ArithmeticError, OSError, TypeError, ValueError):
         return None
-    threshold = budget.auto_compact_threshold(num_tools) if budget is not None else 0
-    return min(threshold + tool_tokens, capacity) if threshold > 0 else None
+    threshold = budget.new_turn_threshold(num_tools) if budget is not None else 0
+    if threshold <= 0 or budget is None:
+        return None
+    return min(threshold + tool_tokens, capacity), budget.trigger_reason()
 
 
 def preview_context(
@@ -111,6 +118,11 @@ def preview_context(
 ) -> dict[str, Any]:
     config = kernel._config
     canonical_history = history
+    # Row 230: count the stored cold-trim mark like the send does; the preview never moves it.
+    history, _mark = apply_request_tool_trim(
+        history, request=request, engine=kernel._engine,
+        feature_flags=config.feature_flags, move=False,
+    )
     history = compact_semantic_messages_with_report(
         reframe_tool_history_messages(history, config=config)
     ).messages
@@ -163,13 +175,10 @@ def preview_context(
     contract = kernel._assemble_tool_contract(
         request_context=request, resolution_context=resolution
     )
-    leading_blocks, trailing_blocks = split_context_blocks(config, request.context_blocks)
     personality_rendered = resolve_personality_rendered(config, request.context_blocks)
-    blocks = build_context_block_system_messages(
-        leading_blocks,
-        include_personality=personality_rendered,
-        agent_name=config.assistant_name,
-        ui_language=config.ui_language,
+    # Jenny's always-on memories are placed as a send would place them, never admitted.
+    blocks, trailing_blocks, always_on = preview_context_rows(
+        kernel, request, include_personality=personality_rendered
     )
     overlays: list[str] = []
     append_mode_runtime_overlays(overlays, request_context=request, config=config)
@@ -178,51 +187,32 @@ def preview_context(
             _render_model_identity_block(provider=config.engine_type, model=config.model)
         )
 
-    def environment_block(tool_schemas: list[Any]) -> str:
-        return _render_session_environment_block(
-            config=config,
-            context_builder=kernel._context_builder,
-            tool_schemas=tool_schemas,
-            session_id=None,
-            execution_context=request.execution_context,
-        )
-
-    environment_index = None
+    tool_payload = list(contract.prompt_schemas)
     if config.session_environment_overlay_enabled:
-        environment_index = len(overlays)
-        overlays.append(environment_block(list(contract.prompt_schemas)))
-    context = ToolBudgetFilterInput(
+        overlays.append(
+            _render_session_environment_block(
+                config=config,
+                context_builder=kernel._context_builder,
+                tool_schemas=tool_payload,
+                session_id=None,
+                execution_context=request.execution_context,
+            )
+        )
+    context = TurnPromptInput(
         kernel=kernel,
-        feature_flags=flags,
         request_context=request,
-        tool_resolution_context=resolution,
-        semantic_history=history,
-        runtime_overlay_messages=overlays,
-        context_block_messages=blocks,
         learned_lessons=[],
         prompt_cache_enabled=is_feature_flag_enabled(flags, FEATURE_PROMPT_CACHE),
         pinned_current_date=request.current_date or "",
         latest_user_content="",
-        request_id=request.request_id,
-        session_id=request.session_id,
-        tool_search_enabled=search,
         trailing_context_blocks=trailing_blocks,
     )
-    filtered = apply_budget_aware_tool_filter(
-        context,
-        tool_contract=contract,
-        tool_payload=list(contract.prompt_schemas),
-        tool_statuses=contract.status_entries,
-    )
-    if environment_index is not None:
-        overlays[environment_index] = environment_block(filtered.tool_payload)
-    prompt = filtered.system_prompt or build_system_prompt_for_statuses(
-        context, filtered.tool_statuses
-    )
+    tool_statuses = contract.status_entries
+    prompt = build_system_prompt_for_statuses(context, tool_statuses)
     messages = build_request_system_messages(
         kernel,
         base_system_prompt=str(prompt),
-        tool_statuses=filtered.tool_statuses,
+        tool_statuses=tool_statuses,
         context_block_messages=blocks,
         # Attribute prompt rows separately. Canonical placement copies history
         # dictionaries; identity cannot distinguish those copies from overlays.
@@ -230,14 +220,14 @@ def preview_context(
         history=(),
         runtime_system_messages=overlays,
         personality_rendered=personality_rendered,
-        turn_context_row=build_turn_context_row_for_statuses(context, filtered.tool_statuses),
+        turn_context_row=build_turn_context_row_for_statuses(context, tool_statuses),
         execution_context=request.execution_context,
     )
     counts = {
         key: 0 for key in ("messages", "system_prompt", "tools", "instructions", "skills", "other")
     }
     counts["messages"] = estimate_messages_tokens(history, backend)
-    counts["tools"] = estimate_tool_schema_tokens(filtered.tool_payload, backend)
+    counts["tools"] = estimate_tool_schema_tokens(tool_payload, backend)
     # The runtime drops section metadata when prompt caching is disabled.
     # Reuse the builder's structured projection solely to attribute counts;
     # the counted request above still uses the actual cache configuration.
@@ -245,37 +235,25 @@ def preview_context(
         prompt
         if hasattr(prompt, "sections")
         else build_system_prompt_for_statuses(
-            replace(context, prompt_cache_enabled=True), filtered.tool_statuses
+            replace(context, prompt_cache_enabled=True), tool_statuses
         )
     )
-    for section in getattr(attributed, "sections", ()):
-        key = (
-            "instructions"
-            if section.name in {"workspace_instructions", "workspace_manifest"}
-            else "system_prompt"
-        )
-        counts[key] += backend.count_tokens(section.content)
-    # Dynamic skill/personality rows are emitted by the same assembly as chat.send.
-    for row in messages[1:]:
-        content = str(row.get("content") or "")
-        key = (
-            "skills"
-            if "## Runtime Skills Overlay" in content or "## Available Skills" in content
-            else "other"
-        )
-        counts[key] += estimate_messages_tokens([row], backend)
+    instruction_sections, memory_tokens, skill_rows = attribute_prompt_rows(
+        counts, attributed, messages, backend
+    )
     total = estimate_messages_tokens(messages, backend) + counts["messages"] + counts["tools"]
     # Framing, cache boundaries and inter-section separators belong to the prompt.
     counts["system_prompt"] += total - sum(counts.values())
-    compact_at = _compact_at_tokens(
+    compact_point = _compact_at_tokens(
         kernel,
         request,
-        filtered.tool_payload,
+        tool_payload,
         counts["tools"],
         capacity,
         token_scale=token_scale,
         scale_source=scale_source,
     )
+    compact_at, compact_reason = compact_point if compact_point is not None else (None, None)
     return {
         "status": "estimated",
         "measurement": "estimated",
@@ -284,9 +262,28 @@ def preview_context(
         "capacity_tokens": capacity,
         "available_tokens": max(0, capacity - total) if capacity else None,
         "compact_at_tokens": compact_at,
+        "compact_at_reason": compact_reason,
         # Window space held back above the compaction point.
         "reserve_tokens": capacity - compact_at if capacity and compact_at is not None else None,
         "breakdown": counts,
+        "breakdown_detail": breakdown_detail_or_none(
+            counts=counts,
+            tool_payload=tool_payload,
+            tool_contract=contract,
+            resolution=resolution,
+            instruction_sections=instruction_sections,
+            memory=always_on,
+            memory_tokens=memory_tokens,
+            backend=backend,
+            skill_rows=skill_rows,
+        ),
+        "auto_compact_ratio": (
+            resolve_auto_compact_ratio(config, model_id=config.model)
+            if compact_at is not None
+            else None
+        ),
+        # The id the ratio map is keyed by: a save from the chat names this model.
+        "auto_compact_model": str(config.model or "") or None if compact_at is not None else None,
         "provenance": "canonical_prompt_estimate",
         "retrieval_pending": True,
     }

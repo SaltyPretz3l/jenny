@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from sidecar.ai.engines.base import EMPTY_ASSISTANT_CONTENT_PLACEHOLDER, ModelModality
+from sidecar.ai.engines.media_input import AudioClip
 from sidecar.ai.engines.provider_http import ProviderHttpService
 from sidecar.ai.engines.vision_input import VisionImage
 from sidecar.ai.engines.vllm_engine import VLLMEngine, _model_matches
@@ -442,6 +443,74 @@ class TestLoadModel:
 
         assert engine.capabilities["vision"] is True
         assert engine._local_runtime_capability_sources["vision"] == "model_name"
+
+    @pytest.mark.parametrize(
+        ("props", "expected"),
+        [
+            (
+                {"modalities": {"vision": True, "audio": True, "video": True}},
+                (True, True, "server_props", "server_props"),
+            ),
+            (
+                {"modalities": {"vision": True}},
+                (False, False, "unsupported", "unsupported"),
+            ),
+            (
+                {"modalities": {"audio": False}},
+                (False, False, "server_props", "unsupported"),
+            ),
+            (
+                {"modalities": {"audio": "yes", "video": 1}},
+                (False, False, "unsupported", "unsupported"),
+            ),
+        ],
+    )
+    def test_props_audio_and_video_abilities(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        props: dict[str, Any],
+        expected: tuple[bool, bool, str, str],
+    ) -> None:
+        audio, video, audio_source, video_source = expected
+        def _respond(url: str, **_kwargs: Any) -> httpx.Response:
+            if url.endswith("/props"):
+                return httpx.Response(200, request=httpx.Request("GET", url), json=props)
+            return _make_models_response("meta-llama/Llama-3.1-8B")
+
+        _patch_models_probe(monkeypatch, _respond)
+        engine = VLLMEngine()
+        engine.load_model("meta-llama/Llama-3.1-8B")
+
+        assert engine.capabilities["audio"] is audio
+        assert engine.capabilities["video"] is video
+        assert (ModelModality.AUDIO in engine.supported_modalities) is audio
+        assert (ModelModality.VIDEO in engine.supported_modalities) is video
+        assert engine._local_runtime_capability_sources["audio"] == audio_source
+        assert engine._local_runtime_capability_sources["video"] == video_source
+
+        engine.unload_model()
+
+        assert engine.capabilities["audio"] is False
+        assert engine.capabilities["video"] is False
+        assert engine._local_runtime_capability_sources["audio"] == "unsupported"
+        assert engine._local_runtime_capability_sources["video"] == "unsupported"
+
+    def test_props_404_leaves_audio_and_video_unsupported(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def _respond(url: str, **_kwargs: Any) -> httpx.Response:
+            if url.endswith("/props"):
+                return httpx.Response(404, request=httpx.Request("GET", url))
+            return _make_models_response("meta-llama/Llama-3.1-8B")
+
+        _patch_models_probe(monkeypatch, _respond)
+        engine = VLLMEngine()
+        engine.load_model("meta-llama/Llama-3.1-8B")
+
+        assert engine.capabilities["audio"] is False
+        assert engine.capabilities["video"] is False
+        assert engine._local_runtime_capability_sources["audio"] == "unsupported"
+        assert engine._local_runtime_capability_sources["video"] == "unsupported"
 
 
 class TestGenerateWithTools:
@@ -1844,3 +1913,97 @@ class TestPooledStreamingTransport:
         chunks = list(engine.stream(prompt="after cancel"))
 
         assert chunks[-1] == StreamingEvent(kind="done", finish_reason="stop")
+
+
+class TestBuildMessagesAudio:
+    def test_audio_row_emits_text_then_one_input_audio_part_per_clip(self) -> None:
+        first = AudioClip(duration_ms=1000, data=b"RIFF-first")
+        second = AudioClip(duration_ms=2000, data=b"RIFF-second")
+
+        result = _build_messages(
+            prompt="",
+            system="",
+            messages=[{"role": "user", "content": "transcribe", "audio": [first, second]}],
+        )
+
+        assert result == [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "transcribe"},
+                    {
+                        "type": "input_audio",
+                        "input_audio": {"data": first.as_base64(), "format": "wav"},
+                    },
+                    {
+                        "type": "input_audio",
+                        "input_audio": {"data": second.as_base64(), "format": "wav"},
+                    },
+                ],
+            }
+        ]
+
+    def test_image_row_part_order_is_unchanged_and_audio_follows_the_text(self) -> None:
+        image = VisionImage("image/png", 1, 1, 1, b"pic")
+        clip = AudioClip(duration_ms=1000, data=b"RIFF-clip")
+
+        result = _build_messages(
+            prompt="",
+            system="",
+            messages=[
+                {"role": "user", "content": "both", "images": [image], "audio": [clip]},
+            ],
+        )
+
+        assert [part["type"] for part in result[0]["content"]] == [
+            "image_url",
+            "text",
+            "input_audio",
+        ]
+
+    def test_a_row_without_audio_or_images_keeps_its_string_shape(self) -> None:
+        result = _build_messages(
+            prompt="",
+            system="",
+            messages=[{"role": "user", "content": "plain", "audio": []}],
+        )
+
+        assert result == [{"role": "user", "content": "plain"}]
+
+    def test_non_user_rows_and_invalid_entries_ignore_audio(self) -> None:
+        clip = AudioClip(duration_ms=1000, data=b"RIFF-clip")
+
+        result = _build_messages(
+            prompt="",
+            system="",
+            messages=[
+                {"role": "assistant", "content": "answer", "audio": [clip]},
+                {"role": "user", "content": "q", "audio": ["junk", object()]},
+            ],
+        )
+
+        assert result == [
+            {"role": "assistant", "content": "answer"},
+            {"role": "user", "content": "q"},
+        ]
+
+    def test_audio_only_user_row_is_kept(self) -> None:
+        clip = AudioClip(duration_ms=1000, data=b"RIFF-clip")
+
+        result = _build_messages(
+            prompt="",
+            system="",
+            messages=[{"role": "user", "content": "", "audio": [clip]}],
+        )
+
+        assert result == [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "input_audio",
+                        "input_audio": {"data": clip.as_base64(), "format": "wav"},
+                    }
+                ],
+            }
+        ]

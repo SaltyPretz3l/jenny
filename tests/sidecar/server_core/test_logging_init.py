@@ -10,9 +10,30 @@ from sidecar.runtime import server_chat_workers
 
 
 def test_log_path_uses_companion_logs_directory(monkeypatch, tmp_path) -> None:
+    monkeypatch.delenv("JENNY_SIDECAR_LOG_DIR", raising=False)
     monkeypatch.setattr(server.Path, "home", classmethod(lambda cls: tmp_path))
 
     assert server._log_path() == tmp_path / ".companion" / "logs" / "sidecar.log"
+
+
+def test_log_path_follows_an_existing_profile_log_dir(monkeypatch, tmp_path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    profile_logs = tmp_path / "profile" / "logs"
+    profile_logs.mkdir(parents=True)
+    monkeypatch.setattr(server.Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("JENNY_SIDECAR_LOG_DIR", str(profile_logs))
+
+    assert server._log_path() == profile_logs / "sidecar.log"
+
+
+def test_log_path_ignores_a_relative_or_missing_profile_log_dir(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(server.Path, "home", classmethod(lambda cls: tmp_path))
+    expected = tmp_path / ".companion" / "logs" / "sidecar.log"
+
+    for value in ("logs", str(tmp_path / "missing")):
+        monkeypatch.setenv("JENNY_SIDECAR_LOG_DIR", value)
+        assert server._log_path() == expected
 
 
 def test_configure_logging_targets_utf8_rotating_log_file(monkeypatch, tmp_path) -> None:

@@ -63,12 +63,13 @@ function createTeamProjectRules({
   }
   const project = (projectId) => (rules ? rules.project(projectId) : null);
 
-  // Row 123 (D5) and OD-2: with project files on, the rule gate answers nothing, so the rules are paused: the list says
-  // so, and no rule changes and no request is filed meanwhile (the reason is the unavailable one: every approval asks a person).
-  function pausedReason() {
-    try { return backend()?.hostRootBoundary ? 'file_tools' : null; } catch { return null; }
+  // Row 222 (owner, 2026-12-07) lifts the pause of row 123 D5 and OD-2: with project files on a rule answers again.
+  // The worker confines every path to the session's project folder (the pinned root; a link, a reparse point and an
+  // alias spelling are refused there), so on such a host a rule matches a project-relative path only: an absolute
+  // path is never a target, whatever it spells.
+  function filesOn() {
+    try { return Boolean(backend()?.hostRootBoundary); } catch { return true; }
   }
-  const pausedRefusal = () => (pausedReason() ? unavailable() : null);
 
   // The caller's effective role in an active team project, or null (General, a deleting or unknown project). The
   // twin of project-visibility.js's unexported `activeProjectRole`.
@@ -128,20 +129,27 @@ function createTeamProjectRules({
   }
 
   const sameRule = (toolName, folder) => (rule) => rule.tool_name === toolName && rule.folder === folder;
-  const newRule = (seq, toolName, folder, setBy, fromRequest) => ({ rule_seq: seq, tool_name: toolName, folder,
-    set_by: setBy, set_at: clock(), from_request_seq: fromRequest, use_count: 0, last_used_at: null, last_used_by: null });
+  const newRule = (seq, toolName, folder, setBy, fromRequest) => { const now = clock(); return { rule_seq: seq, tool_name: toolName, folder,
+    set_by: setBy, set_at: now, from_request_seq: fromRequest, use_count: 0, last_used_at: null, last_used_by: null, confirmed_at: now }; };
+  // A rule carried from before rules could answer a write waits for an admin: the admin who sets the same rule again
+  // confirms it, and is from then on the one who set it.
+  const confirm = (entry, ruleSeq, actorId) => { const now = clock(); Object.assign(entry.rules.find((rule) => rule.rule_seq === ruleSeq), { set_by: actorId, set_at: now, confirmed_at: now }); };
 
   function saveRule(projectId, toolName, folder, actorId) {
     const current = project(projectId);
     if (!current) return unavailable();
-    if (current.rules.some(sameRule(toolName, folder))) return fail('conflict', 'team_rule_exists');
-    if (current.rules.length >= LIMITS.MAX_RULES) return fail('limit', 'team_rule_limit');
-    const seq = current.next_rule_seq;
+    const held = current.rules.find(sameRule(toolName, folder));
+    if (held && held.confirmed_at !== null) return fail('conflict', 'team_rule_exists');
+    if (!held && current.rules.length >= LIMITS.MAX_RULES) return fail('limit', 'team_rule_limit');
+    const seq = held ? held.rule_seq : current.next_rule_seq;
     const written = commitAudited(projectId,
       { kind: 'rule_added', project_id: projectId, actor_member_id: actorId, tool_name: toolName, detail: { rule_seq: seq } },
       (entry) => {
-        entry.rules.push(newRule(seq, toolName, folder, actorId, null));
-        entry.next_rule_seq = seq + 1;
+        if (held) confirm(entry, seq, actorId);
+        else {
+          entry.rules.push(newRule(seq, toolName, folder, actorId, null));
+          entry.next_rule_seq = seq + 1;
+        }
         return { rule_seq: seq };
       });
     if (!written.ok) return written;
@@ -182,7 +190,8 @@ function createTeamProjectRules({
     const admin = role === 'admin';
     const requests = current.requests.filter((request) => request.asker_member_id === actor.member_id
       || (admin && request.state === 'open'));
-    const paused = pausedReason();
+    // Row 223 Phase 5: under Second Eyes the rules are listed as paused (server/team/approval-review.js).
+    const paused = (() => { try { return backend()?.teamReview?.pausedReason?.(params.project_id) ?? null; } catch { return null; } })();
     return { ok: true, project_id: params.project_id, revision: current.revision, rules: current.rules,
       open_request_count: openCount(current), requests, ...(paused ? { paused } : {}) };
   }
@@ -190,8 +199,6 @@ function createTeamProjectRules({
   function add({ params, actor }) {
     const denied = mustBe(actor.member_id, params.project_id, 'admin');
     if (denied) return denied;
-    const stopped = pausedRefusal();
-    if (stopped) return stopped;
     const folder = validateFolder(params.folder);
     if (!folder.ok) return fail('invalid', folder.reason);
     return saveRule(params.project_id, params.tool_name, folder.folder, actor.member_id);
@@ -213,8 +220,7 @@ function createTeamProjectRules({
 
   function answer({ params, actor }) {
     const projectId = params.project_id;
-    // While paused a decline still clears a stale request (it grants nothing); allow and change are refused.
-    const denied = mustBe(actor.member_id, projectId, 'admin') || (params.outcome === 'decline' ? null : pausedRefusal());
+    const denied = mustBe(actor.member_id, projectId, 'admin');
     if (denied) return denied;
     const current = project(projectId);
     if (!current) return unavailable();
@@ -239,7 +245,7 @@ function createTeamProjectRules({
         if (shape.tool && !existing) {
           entry.rules.push(newRule(ruleSeq, shape.tool, shape.folder, actor.member_id, request.request_seq));
           entry.next_rule_seq = ruleSeq + 1;
-        }
+        } else if (shape.tool && existing.confirmed_at === null) confirm(entry, ruleSeq, actor.member_id);
         // Past 32 answered: the oldest answers go (answered_at, then request_seq), never the one just answered.
         const older = entry.requests.filter((item) => item.state !== 'open' && item !== target)
           .sort((a, b) => a.answered_at - b.answered_at || a.request_seq - b.request_seq);
@@ -254,7 +260,6 @@ function createTeamProjectRules({
       revision: written.revision };
   }
 
-  // A removal only takes authority away, so it stays open while the rules are paused.
   function remove({ params, actor }) {
     const projectId = params.project_id;
     const denied = mustBe(actor.member_id, projectId, 'admin');
@@ -295,7 +300,7 @@ function createTeamProjectRules({
   function precheck({ always, projectId, toolName, memberId }) {
     if (typeof projectId !== 'string') return fail('conflict', 'team_rule_no_project');
     if (!isRuleTool(toolName)) return fail('invalid', 'team_rule_tool_invalid');
-    return mustBe(memberId, projectId, always === 'rule' ? 'admin' : 'writer') || pausedRefusal();
+    return mustBe(memberId, projectId, always === 'rule' ? 'admin' : 'writer');
   }
 
   // After the decision applied, in the same synchronous run as `precheck` (no await between, so the role it read
@@ -327,7 +332,8 @@ function createTeamProjectRules({
   }
 
   // One read, synchronous, never throws. A rule answers only a running turn of a member who may still write in the
-  // conversation's project (from the host's own session index now), for a path the matcher can compare. The most
+  // conversation's project (from the host's own session index now), for a path the matcher can compare (with project
+  // files on, a project-relative one only), and only a confirmed rule. The most
   // specific folder wins, then the lowest rule number. Counts nothing: `used` does, once the call settled.
   function match({ sessionId, toolName, input } = {}) {
     try {
@@ -336,7 +342,7 @@ function createTeamProjectRules({
       if (!turn) return null;
       const candidates = rules.rulesFor(turn.projectId, toolName) ?? [];
       if (candidates.length === 0) return null;
-      const root = turn.host?.projectService?.get?.(turn.projectId)?.root_path ?? null;
+      const root = filesOn() ? null : turn.host?.projectService?.get?.(turn.projectId)?.root_path ?? null;
       const target = ruleTarget(toolName, input, { root, platform });
       if (!target) return null;
       const found = candidates.filter((rule) => folderCovers(rule.folder, target))

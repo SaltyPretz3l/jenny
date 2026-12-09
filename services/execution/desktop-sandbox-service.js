@@ -391,7 +391,7 @@ class DesktopSandboxService extends EventEmitter {
         live(); authorization.validate?.();
       };
       result = await worker.broker.execute(args, { signal: context.signal, sessionId: context.sessionId,
-        streamId: context.streamId, jobId: binding.job_id, expectedIncarnation: binding.incarnation,
+        streamId: context.streamId, jobId: binding.job_id, expectedIncarnation: binding.incarnation, env: context.env || null,
         beforeAdmission: async () => {
           await worker.transport.admissionCheck();
           await context.resourceClaim?.admit({ preparation, workerBinding: binding });

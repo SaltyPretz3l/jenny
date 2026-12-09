@@ -401,3 +401,28 @@ def test_continuation_scale_shrinks_the_budget_with_a_floor() -> None:
     # No binding: the scale is unreachable and the budget is the full one.
     set_thinking_budget_scale(engine, 0.25)
     assert resolve_thinking_budget_chars(engine, 100_000) == full
+
+
+
+def test_repetition_check_off_never_trips_on_a_spiral_but_keeps_the_char_budget() -> None:
+    guard = ThinkingRepetitionGuard(max_chars=len(_SPIRAL) * 6, repetition_check=False)
+
+    for _ in range(6):
+        assert guard.feed(_SPIRAL) is False
+    assert guard.should_stop is False
+    assert guard.feed(_SPIRAL) is True
+    assert guard.stop_reason == "char_limit"
+
+
+def test_only_a_class_marker_says_the_provider_bounds_thinking() -> None:
+    from unittest.mock import MagicMock
+
+    from sidecar.ai.engines.api_provider_anthropic import ApiProviderAnthropicEngine
+    from sidecar.ai.engines.api_provider_chat import ApiProviderChatEngine
+    from sidecar.ai.thinking_guard import provider_bounds_thinking
+
+    assert provider_bounds_thinking(object.__new__(ApiProviderAnthropicEngine)) is True
+    # The chat-completions transport can front a self-hosted model: it keeps the check.
+    assert provider_bounds_thinking(object.__new__(ApiProviderChatEngine)) is False
+    assert provider_bounds_thinking(MagicMock()) is False
+    assert provider_bounds_thinking(None) is False

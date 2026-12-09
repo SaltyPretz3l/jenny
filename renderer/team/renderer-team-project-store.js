@@ -20,9 +20,9 @@
  * changes nothing tells nobody.
  *
  * Pushes on `team.onProject`, by kind: `projects`, `activity`, `transfer`, `team_gone`, `rules_changed`,
- * `rule_requests` are kept here; `viewers`, `lease`, `conversation_event`, `snapshot`, `closed` and `rule_answered`
+ * `rule_requests` are kept here (`settings_changed` and `brain_changed`, row 223, are handed on as a `settings` or `brain` change with the project id and revision); `viewers`, `conversation_event`, `snapshot`, `closed` and `rule_answered`
  * are handed on for the open conversation. Subscribers get one change: { type, team_id, ... } with type `projects`,
- * `activity` (session_id), `transfer`, `unjoined`, `requests` (project_id), `rules` (project_id), `conversation`
+ * `activity` (session_id), `transfer`, `unjoined`, `requests` (project_id), `rules` (project_id), `settings` (project_id), `brain` (project_id), `conversation`
  * (session_id, push) or `gone`. A team that leaves, is locked (revoked, pending, Force local) or goes away is
  * dropped with everything it held. */
 (function (root, factory) {
@@ -34,7 +34,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (teamStore) {
   'use strict';
 
-  const CONVERSATION_KINDS = new Set(['viewers', 'lease', 'conversation_event', 'snapshot', 'closed', 'rule_answered']);
+  const CONVERSATION_KINDS = new Set(['viewers', 'conversation_event', 'snapshot', 'closed', 'rule_answered']);
   const LOCKED = new Set(['revoked', 'pending', 'needs_repair', 'force_local']);
   const RETRY_FIRST_MS = 5_000;
   const RETRY_MAX_MS = 60_000;
@@ -219,6 +219,18 @@
           return;
         }
         case 'rules_changed': emit({ type: 'rules', team_id: teamId, project_id: payload.project_id }); return;
+        // Row 223 Phase 3: the project's settings (the milestone pulse) changed; the open page reads them again.
+        case 'settings_changed':
+          if (typeof payload.project_id === 'string') emit({ type: 'settings', team_id: teamId, project_id: payload.project_id, rev: payload.rev });
+          return;
+        // Row 223 Phase 4: the project's brief or decisions changed; the open page reads them again when the revision is newer.
+        case 'brain_changed':
+          if (typeof payload.project_id === 'string') emit({ type: 'brain', team_id: teamId, project_id: payload.project_id, rev: payload.rev });
+          return;
+        // Row 223 Phase 6: a project's Changes moved (a write, an upload, a revert); open Changes and Files panes read again.
+        case 'changes_changed':
+          if (typeof payload.project_id === 'string') emit({ type: 'changes', team_id: teamId, project_id: payload.project_id, session_id: typeof payload.session_id === 'string' ? payload.session_id : null });
+          return;
         case 'rule_requests':
           if (!state.counted.has(payload.project_id)) return;
           state.requests[payload.project_id] = Number(payload.open_count) || 0;

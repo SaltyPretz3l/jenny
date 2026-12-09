@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createAttemptMetrics } = require('../services/performance/inference-metrics');
+const { aggregateTerminalSummaries, createAttemptMetrics } = require('../services/performance/inference-metrics');
 
 const ATTEMPT = 'a1'.repeat(16);
 const NULLS = {
@@ -241,4 +241,44 @@ test('project returns detached copies', () => {
   first.cache_fraction.value = 5;
   assert.equal(metrics.project(2).observation.prompt_tokens, 10);
   assert.equal(metrics.project(2).cache_fraction.value, 0);
+});
+
+test('a waiting frame with source unavailable still reports warming on live-capable providers', () => {
+  for (const provider_kind of ['ninfer', 'llama-server']) {
+    const metrics = fresh();
+    metrics.observe(payload({ phase: 'waiting', source: 'unavailable', provider_kind }), 1);
+    assert.equal(metrics.project(2).live_decode.state, 'warming', provider_kind);
+    assert.equal(metrics.project(2).live_prefill.state, 'warming', provider_kind);
+  }
+  const decodeUnavailable = fresh();
+  decodeUnavailable.observe(payload({ phase: 'decode', source: 'unavailable', provider_kind: 'ninfer' }), 1);
+  assert.equal(decodeUnavailable.project(2).live_decode.state, 'unavailable');
+});
+
+test('aggregateTerminalSummaries computes weighted turn averages across multi-tool attempts', () => {
+  const agg = aggregateTerminalSummaries([
+    {
+      attempt_id: 'a1'.repeat(16), sampled_at: 1000, phase: 'finished', provider_kind: 'ninfer',
+      generated_tokens: 21, decode_interval_tokens: 20, decode_elapsed_ms: 200, // 100 tok/s
+      prompt_tokens: 1000, cached_prompt_tokens: 200, terminal_decode_tps: 100, terminal_prefill_tps: 2000,
+      time_to_first_generated_token_ms: 400,
+    },
+    {
+      attempt_id: 'b2'.repeat(16), sampled_at: 2000, phase: 'finished', provider_kind: 'ninfer',
+      generated_tokens: 81, decode_interval_tokens: 80, decode_elapsed_ms: 1800, // 44.4 tok/s
+      prompt_tokens: 2000, cached_prompt_tokens: 1600, terminal_decode_tps: 44.44, terminal_prefill_tps: 4000,
+      time_to_first_generated_token_ms: 200,
+    },
+  ]);
+  assert.equal(agg.observation.phase, 'finished');
+  assert.equal(agg.observation.generated_tokens, 102);
+  // Weighted decode: (20 + 80) / (200 + 1800) * 1000 = 50 tok/s
+  assert.equal(agg.observation.terminal_decode_tps, 50);
+  // Weighted prefill: fresh = 800 (400ms) + 400 (100ms) = 1200 / 500ms * 1000 = 2400 tok/s
+  assert.equal(Math.round(agg.observation.terminal_prefill_tps), 2400);
+  // Mean TTFT: (400 + 200) / 2 = 300 ms
+  assert.equal(agg.observation.time_to_first_generated_token_ms, 300);
+  // Cumulative cache ratio: (200 + 1600) / (1000 + 2000) = 0.6
+  assert.equal(agg.cache_fraction.state, 'available');
+  assert.equal(agg.cache_fraction.value, 0.6);
 });

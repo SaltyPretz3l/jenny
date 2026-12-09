@@ -70,6 +70,40 @@
     return `${formatInteger(count)} ${Number(count) === 1 ? singular : (pluralForm || `${singular}s`)}`;
   }
 
+  // The spend surfaces show only for a scope with at least one estimated turn.
+  function hasSpend(totals) {
+    return finiteNumber(totals && totals.cost_coverage && totals.cost_coverage.estimated_cost_turns) > 0;
+  }
+
+  function creditLine(credit) {
+    const provider = credit.label || credit.instanceId;
+    const out = Boolean(credit.outAt) && !(Number(credit.estimateUsd) > 0);
+    return {
+      text: out
+        ? jt('usage.spend.creditOut', 'out of credit on {provider}', { provider })
+        : jt('usage.spend.creditLeft', 'about {amount} credit left on {provider}', { amount: formatCost(credit.estimateUsd), provider }),
+      low: out || credit.low === true,
+    };
+  }
+
+  function buildSpendTileMarkup(totals, credits) {
+    if (!hasSpend(totals)) return '';
+    const list = Array.isArray(credits) ? credits : [];
+    let note = jt('usage.spend.listPrices', '{count} cloud turns · list prices', { count: formatInteger(totals.cost_coverage.estimated_cost_turns) });
+    let noteClass = '';
+    let title = '';
+    if (list.length) {
+      const lead = creditLine(list[0]);
+      note = lead.text;
+      noteClass = lead.low ? ' usage-stat-note--low' : '';
+      if (list.length > 1) title = jt('usage.spend.creditOthers', 'Also: {list}', { list: list.slice(1).map((credit) => creditLine(credit).text).join('; ') });
+    }
+    return `<div class="usage-stat usage-stat--spend"${title ? ` title="${escapeHtml(title)}"` : ''}>`
+      + `<span class="usage-stat-label">${escapeHtml(jt('usage.spend.label', 'Estimated spend'))}</span>`
+      + `<div class="usage-stat-value">${escapeHtml(formatCost(totals.estimated_cost_usd))}</div>`
+      + `<div class="usage-stat-note${noteClass}">${escapeHtml(note)}</div></div>`;
+  }
+
   function actionButton(inventory, options) {
     const render = inventory && inventory.actionButton;
     return typeof render === 'function' ? render(options) : '';
@@ -99,7 +133,7 @@
     };
   }
 
-  function buildStatsMarkup(totals, outcomeOnly) {
+  function buildStatsMarkup(totals, outcomeOnly, options) {
     const data = totals || {};
     const speed = data.speed || {};
     const rate = speed.tokens_per_second || {};
@@ -117,7 +151,8 @@
     const rateDetail = measured
       ? (missingMeasured ? jt('diagnostics.usage.speedRangeNotMeasured', 'p10–p90 {p10}–{p90} tok/s · {count} not measured', { p10: formatRate(rate.p10), p90: formatRate(rate.p90), count: formatInteger(missingMeasured) }) : `p10–p90 ${formatRate(rate.p10)}–${formatRate(rate.p90)} tok/s`)
       : jt('diagnostics.usage.notReportedByProvider', 'not reported by this provider');
-    return [
+    const tile = buildSpendTileMarkup(data, options && options.credits);
+    return tile + [
       ['Tokens', formatInteger(data.total_tokens), '', jt('diagnostics.usage.tokensInOut', '{input} in · {output} out', { input: formatInteger(data.input_tokens), output: formatInteger(data.output_tokens) })],
       ['Speed', measured ? formatRate(rate.median) : '—', measured ? 'tok/s' : '', rateDetail],
       ['Turns', formatInteger(data.turn_count), '', outcomeFilter],
@@ -144,12 +179,22 @@
   function buildModelTableMarkup(totals, selectedModel) {
     const rows = sortedModels(totals);
     if (!rows.length) return '<p class="usage-empty-inline">' + escapeHtml(jt('diagnostics.usage.noModelUsage', 'No model usage in this scope.')) + '</p>';
+    const showSpend = hasSpend(totals);
+    const spendCell = (row) => {
+      if (finiteNumber(row.estimated_cost_usd) > 0) return `<td class="usage-cell-num usage-col-spend">${escapeHtml(formatCost(row.estimated_cost_usd))}</td>`;
+      // The service marks a model that ran in the cloud (buildTotals); any other ran on this PC.
+      const title = row.cloud === true
+        ? jt('usage.spend.noListPrice', 'No list price')
+        : jt('usage.spend.runsHere', 'Runs on this PC');
+      return `<td class="usage-cell-num usage-col-spend usage-none" title="${escapeHtml(title)}">—</td>`;
+    };
     const body = rows.map((row) => {
       const model = String(row.model || jt('diagnostics.usage.unknownModel', 'Unknown model'));
       const pressed = model === selectedModel;
       return `<tr role="button" tabindex="0" data-usage-model="${escapeHtml(model)}" aria-pressed="${pressed ? 'true' : 'false'}">`
         + `<th scope="row" title="${escapeHtml(model)}">${escapeHtml(model)}</th>`
         + `<td class="usage-cell-num">${formatInteger(row.turn_count)}</td><td class="usage-cell-num">${formatInteger(row.total_tokens)}</td>`
+        + (showSpend ? spendCell(row) : '')
         + `<td class="usage-cell-num">${escapeHtml(row.speed?.measured_turns ? formatRate(row.speed?.tokens_per_second?.median) : '—')}</td>`
         + `<td class="usage-cell-num">${escapeHtml(formatTtft(row.speed?.ttft_ms?.median))}</td>`
         + `<td class="usage-cell-num usage-col-time">${escapeHtml(formatDuration(row.duration_ms))}</td></tr>`;
@@ -160,7 +205,7 @@
       : '';
     return '<table class="usage-table usage-model-table">'
       + '<caption class="sr-only">' + escapeHtml(jt('diagnostics.usage.modelTableCaption', 'Usage by model. Select a row to filter recent turns.')) + '</caption>'
-      + '<thead><tr><th scope="col">Model</th><th scope="col" class="usage-cell-num">Turns</th><th scope="col" class="usage-cell-num">Tokens</th><th scope="col" class="usage-cell-num">Tok/s</th><th scope="col" class="usage-cell-num">' + escapeHtml(jt('diagnostics.usage.firstToken', 'First token')) + '</th><th scope="col" class="usage-cell-num usage-col-time">Time</th></tr></thead>'
+      + '<thead><tr><th scope="col">Model</th><th scope="col" class="usage-cell-num">Turns</th><th scope="col" class="usage-cell-num">Tokens</th>' + (showSpend ? '<th scope="col" class="usage-cell-num usage-col-spend">' + escapeHtml(jt('usage.spend.column', 'Est. spend')) + '</th>' : '') + '<th scope="col" class="usage-cell-num">Tok/s</th><th scope="col" class="usage-cell-num">' + escapeHtml(jt('diagnostics.usage.firstToken', 'First token')) + '</th><th scope="col" class="usage-cell-num usage-col-time">Time</th></tr></thead>'
       + `<tbody>${body}</tbody></table>${overflow}`;
   }
 
@@ -227,7 +272,7 @@
       + `<tbody data-usage-recent-body>${buildRecentRowsMarkup(inventory, rows, filteredEmpty)}</tbody></table>`;
   }
 
-  function buildFootnotesMarkup(totals) {
+  function buildFootnotesMarkup(totals, options) {
     const data = totals || {};
     const total = finiteNumber(data.turn_count);
     if (!total) return '';
@@ -235,11 +280,55 @@
     const notes = [];
     const estimated = finiteNumber(data.estimated_turns);
     if (estimated) notes.push(jt('diagnostics.usage.estimatedTokenCounts', '{estimated} of {total} turns use estimated token counts.', { estimated: formatInteger(estimated), total: formatInteger(total) }));
-    const hasKnownCost = finiteNumber(coverage.provider_reported_turns) > 0
-      || finiteNumber(coverage.local_zero_turns) > 0;
-    const spend = hasKnownCost ? formatCost(data.provider_cost_usd) : 'Unavailable';
-    notes.push(jt('diagnostics.usage.providerSpend', 'Provider-reported spend: {spend} across {turns} turns — {local} local, {unreported} not reported.', { spend, turns: formatInteger(coverage.provider_reported_turns), local: formatInteger(coverage.local_zero_turns), unreported: formatInteger(coverage.unavailable_turns) }));
+    const unpriced = finiteNumber(coverage.cloud_unpriced_turns);
+    const helperNote = jt('usage.spend.helperNote', 'Helper calls are not counted yet.');
+    if (hasSpend(data)) {
+      notes.push(jt('usage.spend.estimateNote', 'Spend is estimated from each model\u2019s list price, cache savings included. It is not your invoice.'));
+      if (unpriced) notes.push(`${jt('usage.spend.unpricedNote', '{count} cloud turns have no list price, so they are not in the estimate.', { count: formatInteger(unpriced) })} ${helperNote}`);
+      if (options && options.sessionWindowLimited) notes.push(jt('usage.spend.windowLimited', 'Older turns of this chat are no longer kept, so this total may be low.'));
+    } else if (unpriced) {
+      notes.push(`${jt('usage.spend.unpricedOnlyNote', '{count} cloud turns have no list price, so no spend is shown for them.', { count: formatInteger(unpriced) })} ${helperNote}`);
+    }
+    if (finiteNumber(coverage.provider_reported_turns) > 0) {
+      notes.push(jt('usage.spend.providerReported', 'Provider-reported spend: {spend} across {turns} turns.', { spend: formatCost(data.provider_cost_usd), turns: formatInteger(coverage.provider_reported_turns) }));
+    }
+    // Only when every turn ran locally: a turn with no known provider is not claimed as free.
+    if (finiteNumber(coverage.local_zero_turns) === total) {
+      notes.push(jt('usage.spend.localOnly', 'All {count} turns ran on this PC, so there is nothing to pay.', { count: formatInteger(total) }));
+    }
     return notes.map((note) => `<div class="usage-footnote">${escapeHtml(note)}</div>`).join('');
+  }
+
+  // Spend by day: today first. Shown only when the scope has estimates and some day carries spend.
+  function dayLabel(date, index) {
+    if (index === 0) return jt('usage.spend.today', 'Today');
+    const [year, month, day] = String(date).split('-').map(Number);
+    const when = new Date(year, month - 1, day);
+    if (!Number.isFinite(when.getTime())) return String(date);
+    const tag = globalThis.jennyI18n?.tag?.();
+    // English reads day before month ("Sat 5 Dec"); other locales keep their own order.
+    const parts = new Intl.DateTimeFormat(!tag || tag === 'en' ? 'en-GB' : tag, { weekday: 'short', day: 'numeric', month: 'short' }).formatToParts(when);
+    return parts.filter((part) => part.type !== 'literal').map((part) => part.value).join(' ');
+  }
+
+  function hasSpendByDay(days) {
+    return Array.isArray(days) && days.some((entry) => finiteNumber(entry && entry.estimated_cost_usd) > 0);
+  }
+
+  function buildSpendByDayMarkup(days) {
+    if (!hasSpendByDay(days)) return '';
+    const cell = (text) => `<td class="usage-cell-num${text === '—' ? ' usage-none' : ''}">${escapeHtml(text)}</td>`;
+    const body = days.map((entry, index) => {
+      const turns = finiteNumber(entry.cloud_turns);
+      const cost = finiteNumber(entry.estimated_cost_usd);
+      return `<tr><th scope="row">${escapeHtml(dayLabel(entry.date, index))}</th>${cell(turns ? formatInteger(turns) : '—')}${cell(cost > 0 ? formatCost(cost) : '—')}</tr>`;
+    }).join('');
+    const sumTurns = days.reduce((sum, entry) => sum + finiteNumber(entry.cloud_turns), 0);
+    const sumCost = days.reduce((sum, entry) => sum + finiteNumber(entry.estimated_cost_usd), 0);
+    return '<table class="usage-table usage-day-table">'
+      + `<caption class="sr-only">${escapeHtml(jt('usage.spend.dayCaption', 'Estimated spend for each of the last 7 days.'))}</caption>`
+      + `<thead><tr><th scope="col">${escapeHtml(jt('usage.spend.dayColumn', 'Day'))}</th><th scope="col" class="usage-cell-num">${escapeHtml(jt('usage.spend.cloudTurns', 'Cloud turns'))}</th><th scope="col" class="usage-cell-num">${escapeHtml(jt('usage.spend.column', 'Est. spend'))}</th></tr></thead>`
+      + `<tbody>${body}</tbody><tfoot><tr><th scope="row">${escapeHtml(jt('usage.spend.last7', 'Last 7 days'))}</th>${cell(formatInteger(sumTurns))}${cell(formatCost(sumCost))}</tr></tfoot></table>`;
   }
 
   function buildRecentMetaMarkup(inventory, meta) {
@@ -304,6 +393,9 @@
     formatTimestamp,
     formatCost,
     buildScopeMarkup,
+    hasSpend,
+    hasSpendByDay,
+    buildSpendByDayMarkup,
     buildStatsMarkup,
     buildModelTableMarkup,
     buildRecentRowsMarkup,

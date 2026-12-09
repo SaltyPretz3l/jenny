@@ -4,6 +4,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const FILES = Object.freeze(['Dockerfile.worker', 'config/command-worker-image.json',
   ...['__init__','supervisor','job','snapshot','security','protocol','health','relay','mirror','sync_steps'].map((name) => 'server/worker/' + name + '.py')]);
+const PLATFORMS = Object.freeze(['linux/amd64', 'linux/arm64']);
 async function buildWorkerContext({ sourceRoot, outputDirectory }) {
   const hash = createHash('sha256');
   const contents = [];
@@ -17,9 +18,16 @@ async function buildWorkerContext({ sourceRoot, outputDirectory }) {
     contents.push([relative, bytes]);
   }
   const manifest = JSON.parse(contents[1][1].toString('utf8'));
-  if (manifest.schema_version !== 1 || manifest.platform !== 'linux/amd64'
+  // One pinned OCI index serves both platforms: `platforms` records each entry's manifest digest for
+  // review, and the Dockerfile leaves the platform to `docker build --platform`.
+  const platforms = manifest.platforms;
+  const froms = contents[0][1].toString('utf8').split(/\r?\n/u).filter((line) => line.startsWith('FROM'));
+  if (manifest.schema_version !== 1 || 'platform' in manifest
     || !/@sha256:[a-f0-9]{64}$/u.test(manifest.base_image)
-    || !contents[0][1].toString('utf8').split(/\r?\n/u).includes('FROM --platform=linux/amd64 ' + manifest.base_image)
+    || !platforms || typeof platforms !== 'object' || Array.isArray(platforms)
+    || JSON.stringify(Object.keys(platforms).sort()) !== JSON.stringify(PLATFORMS)
+    || !PLATFORMS.every((name) => /^sha256:[a-f0-9]{64}$/u.test(platforms[name]))
+    || froms.length !== 1 || froms[0] !== 'FROM ' + manifest.base_image
     || JSON.stringify(manifest.source_files) !== JSON.stringify(FILES)) throw new Error('worker_image_manifest_invalid');
   const digest = hash.digest('hex');
   const directory = path.resolve(outputDirectory + '-' + digest);

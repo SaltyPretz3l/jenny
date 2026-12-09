@@ -6,92 +6,22 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
+const { getTrustedExecutionBinding } = require('../../services/backend/session-execution-authority');
+const { MAX_CONTINUATION_TOOL_CALL_LIMIT } = require('../../services/session-runtime/continuation-contracts');
 const {
-  SessionExecutionAuthority,
-  getTrustedExecutionBinding,
-} = require('../../services/backend/session-execution-authority');
-const { PhysicalPathResolver } = require('../../services/session-runtime/physical-paths');
-const {
-  ResourceBroker,
   capacityResource,
   filesystemResource,
 } = require('../../services/session-runtime/resource-broker');
 const {
+  MAX_REQUEST_OPERATIONS,
   ToolResourceOperations,
   getHeldToolResourceLease,
   getToolResourceOperations,
 } = require('../../services/session-runtime/resource-operations');
+const { admit, createHarness, settle } = require('../helpers/resource-operations-harness');
 
 // A builtin that claims only per-call tool capacity (no process, no workspace root).
 const PLAIN_TOOL = 'jenny_status';
-
-function createHarness(t, { limits, sandboxCommands = false, onSettled = null } = {}) {
-  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-resource-operations-'));
-  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
-  let revision = 1;
-  let decision = 'auto';
-  let legacyShell = true;
-  let uuid = 0;
-  let lease = 0;
-  let policyChecks = 0;
-  const currentAuthority = () => Object.freeze({ project_id: 'project_alpha', root_path: workspace,
-    root_id: 'root-alpha', root_revision: revision, device_id: '7', inode: '11' });
-  const authorityService = new SessionExecutionAuthority({
-    projectAuthority: {
-      captureSession: () => currentAuthority(),
-      requireCurrent: authority => {
-        if (authority.root_revision !== revision) throw new Error('Project authority is stale.');
-        return authority;
-      },
-    },
-    permissionStore: { getSnapshot: () => {
-      policyChecks += 1;
-      return { version: 3, legacy_policies: {
-        read_file: decision, write_file: decision, verify: decision,
-        ...(legacyShell ? { run_command: decision } : {}), run_temp_script: decision, workspace_manifest_read: decision,
-        git_diff: decision, worktree_create: decision, monitor: decision,
-        check_background_job: decision, stop_background_job: decision,
-        check_monitor: decision, jenny_status: decision,
-      }, rules: [] };
-    } },
-    knowledgeService: { getSidecarConfig: () => ({ tools_knowledge_enabled: false,
-      knowledge_roots: [] }) },
-    resolveProjectWorkspaceServices: () => ({}),
-    isReadOnlyCommandsEnabled: () => true,
-    randomUUID: () => `authority-${++uuid}`,
-  });
-  const broker = new ResourceBroker({ limits, createId: () => `resource-${++lease}` });
-  const pathResolver = new PhysicalPathResolver();
-  function createGateway(requestId = `request-${uuid + 1}`, options = {}) {
-    const binding = authorityService.captureSession('session-alpha', { requestId });
-    const gateway = new ToolResourceOperations({ broker, pathResolver, executionAuthority: authorityService,
-      binding, sandboxCommands, onSettled, ...options });
-    return { binding, gateway, trusted: getTrustedExecutionBinding(binding) };
-  }
-  return { authorityService, broker, createGateway, pathResolver, workspace,
-    policyChecks: () => policyChecks,
-    revoke() { revision += 1; },
-    setDecision(value) { decision = value; },
-    useBuiltinShellDefault() { legacyShell = false; } };
-}
-
-function admit(trusted, overrides = {}) {
-  return {
-    api_version: '2026-10-15', schema_version: 1, kind: 'tool', phase: 'admit',
-    request_id: trusted.requestId, session_id: trusted.sessionId,
-    authority_revision: trusted.authorityRevision, operation_id: 'operation-1',
-    tool_name: 'read_file', arguments: { path: 'README.md' }, ...overrides,
-  };
-}
-
-function settle(trusted, overrides = {}) {
-  return {
-    api_version: '2026-10-15', schema_version: 1, kind: 'tool', phase: 'settle',
-    request_id: trusted.requestId, session_id: trusted.sessionId,
-    authority_revision: trusted.authorityRevision, operation_id: 'operation-1',
-    status: 'succeeded', cleanup: 'confirmed', ...overrides,
-  };
-}
 
 function capacityKeys(view) {
   return view.resources.filter(resource => resource.type === 'capacity').map(resource => resource.key);
@@ -595,4 +525,23 @@ test('a waiting admission logs the tool, the blocking class and the holder owner
   assert.equal(JSON.stringify(logs[0].details).includes(harness.workspace), false);
   assert.equal(JSON.stringify(logs[0].details).includes('secret-name'), false);
   harness.broker.release(blocker.lease, { producerSettled: true });
+});
+
+test('the per-request operation bound sits above the largest turn and still refuses past it', t => {
+  // 2026-12-05: at 256 a 259-call turn was refused every call from the 257th on.
+  assert.ok(MAX_REQUEST_OPERATIONS > MAX_CONTINUATION_TOOL_CALL_LIMIT);
+  const harness = createHarness(t);
+  const plain = (trusted, operationId) => admit(trusted, { operation_id: operationId,
+    tool_name: PLAIN_TOOL, arguments: {} });
+  const { gateway, trusted } = harness.createGateway('request-long');
+  for (let index = 0; index <= MAX_CONTINUATION_TOOL_CALL_LIMIT; index += 1) {
+    assert.equal(gateway.handle(plain(trusted, `operation-${index}`)).status, 'granted', `call ${index + 1}`);
+    assert.equal(gateway.handle(settle(trusted, { operation_id: `operation-${index}` })).status, 'settled');
+  }
+  assert.equal(gateway.handle(plain(trusted, 'operation-0')).reason, 'tool_resource_operation_duplicate');
+  const small = harness.createGateway('request-small', { maxOperations: 1 });
+  assert.equal(small.gateway.handle(plain(small.trusted, 'first')).status, 'granted');
+  small.gateway.handle(settle(small.trusted, { operation_id: 'first' }));
+  assert.equal(small.gateway.handle(plain(small.trusted, 'second')).reason, 'tool_resource_operation_capacity');
+  assert.equal(small.gateway.handle(settle(small.trusted, { operation_id: 'first' })).status, 'settled');
 });

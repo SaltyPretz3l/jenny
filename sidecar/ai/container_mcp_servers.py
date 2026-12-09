@@ -250,9 +250,6 @@ def _default_mcp_servers(
     # Tool-output distillation lives in the builtin-tools subprocess. It must be
     # threaded explicitly because the subprocess rebuilds its config from argv.
     args.extend(["--distill-enabled", "1" if config.tools_distill_enabled else "0"])
-    args.extend(["--lsp-enabled", "1" if config.tools_lsp_enabled else "0"])
-    args.extend(["--lsp-command-typescript", config.tools_lsp_command_typescript or ""])
-    args.extend(["--lsp-command-python", config.tools_lsp_command_python or ""])
     args.extend(_skill_scope_mcp_args(config))
     args.extend(["--web-enabled", "1" if config.tools_web_enabled else "0"])
     args.extend(["--web-rate-limit-per-min", str(config.tools_web_rate_limit_per_min)])

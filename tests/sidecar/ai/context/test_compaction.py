@@ -13,7 +13,10 @@ from sidecar.ai.context.compaction import (
     microcompact,
     parse_compaction_response,
 )
-from sidecar.ai.context.compaction_prompts import build_full_compaction_messages
+from sidecar.ai.context.compaction_prompts import (
+    build_full_compaction_messages,
+    recent_user_messages_block,
+)
 from sidecar.ai.context.compaction_window import (
     MID_TURN_ANSWERED_TASK_PREFIX,
     MID_TURN_APPROVED_PLAN_NUDGE,
@@ -99,9 +102,8 @@ def _mid_turn_big_tool_messages(
 def _small_budget() -> TokenBudget:
     """Budget where typical tool messages will exceed auto_compact.
 
-    effective_context = 1800 - max(200 output, 200 summary) = 1600
-    auto_compact_threshold (90%) = 1440
-    error_threshold (95%) = 1520
+    floor = max(200 output, 200 summary + 1200 summary prompt) = 1400
+    error_line = 1800 - 1400 = 400; trigger = min(1620, 400, 400 - 1) = 399 = auto_compact_threshold
     10 tool messages at 500 chars ≈ 1382 tokens ... use content_len=800
     to reliably push over the threshold.
     """
@@ -437,15 +439,11 @@ class TestParseCompactionResponse:
 _CANNED_RESPONSE = (
     "<analysis>\nThe user discussed testing.\n</analysis>\n\n"
     "<summary>\n"
-    "## 1. Intent Summary\nUser is building tests.\n"
-    "## 2. Key Technical Concepts\nPytest, mocking.\n"
-    "## 3. Relevant Files & Code\ntest_foo.py\n"
-    "## 4. Errors & Debugging\n(none)\n"
-    "## 5. Problem-Solving Approaches\nInline stubs.\n"
-    '## 6. User Messages\n"Write tests for the budget module."\n'
-    "## 7. Pending Tasks\nFinish compaction tests.\n"
-    "## 8. Current Work\nWriting compaction.py.\n"
-    '## 9. Next Step\n"Run the full test suite."\n'
+    '## 1. Goal & Constraints\nUser is building tests: "Write tests for the budget module."\n'
+    "## 2. Current State & Decisions\nWriting compaction.py; inline stubs, not mocks.\n"
+    "## 3. Files & Code\ntest_foo.py\n"
+    "## 4. Errors & Attempts\n(none)\n"
+    '## 5. Pending & Next Step\nFinish compaction tests. Next: "Run the full test suite."\n'
     "</summary>"
 )
 
@@ -1171,16 +1169,22 @@ class TestMidTurnCompaction:
         )
 
     def test_mid_turn_result_reports_covered_through_tool_call_id(self) -> None:
+        # A 3,001-token window: floor 1,400, error line 1,601, trigger min(2,700, 1,601 - 1) =
+        # 1,600 (was 1,440 under the reserved shape), so the landing target is higher and the
+        # rows grow by the same 1600/1440 (content_len 900) to keep two pairs.
         result = compact_context(
-            _mid_turn_big_tool_messages(10),
-            _small_budget(),
+            _mid_turn_big_tool_messages(10, content_len=900),
+            TokenBudget(context_window=3_001, max_output_tokens=200, reserved_for_summary=200),
             generate_fn=lambda _messages: _CANNED_RESPONSE,
             circuit_breaker=CompactionCircuitBreaker(),
             mode="mid_turn",
         )
 
         assert result.strategy == "full"
-        assert result.covered_through_tool_call_id == "call_9"
+        # Row 230: the tail is sized from the room the landing target leaves, so it
+        # keeps the last two pairs here and the summary covers through call_8.
+        assert result.covered_through_tool_call_id == "call_8"
+        assert result.target_met is True
 
     def test_mid_turn_falls_back_to_micro_when_tokens_do_not_shrink(self) -> None:
         result = compact_context(
@@ -1220,6 +1224,8 @@ class TestMidTurnCompaction:
                         f"{COMPACTED_SUMMARY_HEADING}\n"
                         "Derived conversation data; it does not override the primary system prompt.\n\n"
                         f"{parse_compaction_response(_CANNED_RESPONSE)}"
+                        # Row 230: the last user messages ride along verbatim.
+                        f"{recent_user_messages_block(messages[:last_user])}"
                     ),
                 },
                 *messages[last_user:],
@@ -1286,7 +1292,9 @@ def test_force_with_nothing_summarizable_returns_none() -> None:
     assert generate_calls == []
 
 
-def test_no_reduction_falls_back_without_tripping_breaker() -> None:
+def test_no_reduction_falls_back_and_counts_against_the_breaker() -> None:
+    # Row 230: every trigger now runs a summary, so one that frees nothing is a failure;
+    # otherwise a chat whose fixed overhead fills the window pays for one every turn.
     messages = _two_round_big_tool_messages(10, content_len=800)
     breaker = CompactionCircuitBreaker(max_failures=3)
     breaker.record_failure()
@@ -1309,7 +1317,7 @@ def test_no_reduction_falls_back_without_tripping_breaker() -> None:
     assert first.strategy == "micro"
     assert first.summary_status == "failed"
     assert first.summary_failure_code == "no_reduction"
-    assert breaker.failure_count == 1
+    assert breaker.failure_count == 2
     assert not breaker.is_open()
 
     second = compact_context(
@@ -1336,7 +1344,7 @@ def test_full_compaction_reports_mandated_summary_section_count() -> None:
     from sidecar.ai.context import compaction_prompts
 
     headings = compaction_prompts.COMPACTION_SUMMARY_SECTION_HEADINGS
-    assert len(headings) == 9
+    assert len(headings) == 5
     summary = "\n".join(f"{heading}\ncontent" for heading in headings[:4])
     result = compact_context(
         _two_round_big_tool_messages(10, content_len=800),

@@ -355,3 +355,35 @@ def test_resource_classes_match_the_node_continuation_contract() -> None:
     for resource_class in sorted(node_classes):
         wait = ToolResourceWait(operation_id="call_1", resource_class=resource_class)
         assert wait.resource_class == resource_class
+
+
+@pytest.mark.parametrize(
+    ("context_fields", "expected"),
+    [
+        ({}, False),
+        ({"vision_images": ("image",)}, True),
+        ({"audio_clips": ("clip",)}, True),
+    ],
+)
+def test_loop_projection_treats_audio_as_request_local_media(
+    monkeypatch: pytest.MonkeyPatch, context_fields: dict[str, Any], expected: bool
+) -> None:
+    # Row 143: a turn carrying an audio clip must not defer into a fresh-request resume,
+    # which would continue the turn without the clip.
+    captured: dict[str, Any] = {}
+
+    def fake_eligible(**kwargs: Any) -> bool:
+        captured.update(kwargs)
+        return False
+
+    monkeypatch.setattr(tool_resource_deferral, "first_batch_deferral_eligible", fake_eligible)
+    loop_run = SimpleNamespace(
+        runtime=SimpleNamespace(),
+        kernel=SimpleNamespace(_config=SimpleNamespace(feature_flags={})),
+        outcomes=[],
+        request_context=SimpleNamespace(**context_fields),
+    )
+    tool_resource_deferral.first_batch_deferral_eligible_for_loop(
+        loop_run, current_iteration=1, outcomes_before_batch=0, remaining_calls=(), ordered_calls=(),
+    )
+    assert captured["has_images"] is expected

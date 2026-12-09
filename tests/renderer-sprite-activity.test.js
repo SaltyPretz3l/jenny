@@ -117,10 +117,10 @@ const LIVE_ROWS = [
     live({ runningTools: [tool('a', 'running', 'bash'), tool('b', 'executing', 'read')] }), 'search'],
   ['the last running tool wins (search then tool)',
     live({ runningTools: [tool('a', 'running', 'read'), tool('b', 'running', 'bash')] }), 'tool'],
-  ['a still-running tool beats a later one that just ran',
-    live({ runningTools: [tool('a', 'running', 'run'), { ...tool('b', 'completed', 'read'), justRan: true }] }), 'run'],
-  ['a tool that just ran counts when nothing is running',
-    live({ runningTools: [{ ...tool('b', 'completed', 'read'), justRan: true }] }), 'search'],
+  ['a tool that has finished no longer counts: a step that ran for a moment shows no form',
+    live({ runningTools: [tool('a', 'running', 'run'), tool('b', 'completed', 'read')] }), 'run'],
+  ['nothing running gives think even when a tool just finished',
+    live({ runningTools: [tool('b', 'completed', 'read')] }), 'think'],
   ['non-running tools after a running one are skipped',
     live({ runningTools: [tool('a', 'running', 'read'), tool('b', 'queued', 'bash')] }), 'search'],
   ['running tool beats tool_input',
@@ -487,25 +487,11 @@ test('gather: runningTools keep insertion order with normalized status and the v
   ]);
   state.toolCallsByStream.set('stream-2', [{ callId: 'z', toolName: 'bash', status: 'running' }]);
   assert.deepEqual(gather({ state, verbs: { read_file: 'read', bash: 'run' } }).runningTools, [
-    { status: 'running', verb: 'read', toolName: 'read_file', justRan: false },
-    { status: 'awaiting_approval', verb: 'run', toolName: 'bash', justRan: false },
-    { status: 'executing', verb: '', toolName: 'mystery', justRan: false },
+    { status: 'running', verb: 'read', toolName: 'read_file' },
+    { status: 'awaiting_approval', verb: 'run', toolName: 'bash' },
+    { status: 'executing', verb: '', toolName: 'mystery' },
   ]);
   assert.deepEqual(gather({ state, anchor: { streamId: 'none' } }).runningTools, []);
-});
-
-test('gather: a tool that ran within 300 ms counts as just ran, so a 1 ms read still shows its form', () => {
-  const state = gatherState();
-  state.toolCallsByStream.set('stream-1', [
-    { callId: 'a', toolName: 'read_file', status: 'completed', ranAt: 9_990 },
-    { callId: 'b', toolName: 'write_file', status: 'completed', ranAt: 9_600 },
-    { callId: 'c', toolName: 'bash', status: 'completed' },
-  ]);
-  const input = gather({ state, verbs: { read_file: 'read', write_file: 'edit', bash: 'run' } });
-  assert.deepEqual(input.runningTools.map((tool) => tool.justRan), [true, false, false]);
-  assert.equal(deriveSpriteActivity({ ...input, turnLive: true }).activity, 'search');
-  assert.equal(deriveSpriteActivity({ ...gather({ state, now: () => 10_400 }), turnLive: true }).activity, 'think',
-    'past the window the settled tool no longer counts');
 });
 
 test('gather: typed activity and delta kind come from the active stream', () => {

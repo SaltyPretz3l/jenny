@@ -16,6 +16,7 @@ function createScene(options = {}) {
     makeRow(spec) {
       const row = { ...spec };
       row.getBoundingClientRect = () => ({ top: 50 + scene.tailOffset + row.offset, height: row.height });
+      row.getAttribute = (name) => (name === 'data-row-id' && row.rowId ? row.rowId : null);
       return row;
     },
     timelineHeight: options.timelineHeight ?? 3000,

@@ -477,5 +477,5 @@ function createChatAttachments({ teamId, manager, log = () => {}, dialogs = null
 const ATTACHMENT_METHODS = Object.freeze(['chatUpload', 'chatUploadCancel', 'chatAttachPick', 'chatAttachmentImage',
   'chatAttachmentText', 'chatAttachmentSave', 'chatAttachmentReveal', 'chatAttachmentCopy']);
 
-module.exports = { ATTACHMENT_METHODS, DOWNLOADS_AT_ONCE, PICTURE_MAX_PIXELS, PICTURE_MAX_SIDE, UPLOAD_ID, createChatAttachments, isAttachmentIds,
-  isByteContainer, isDrawable, isFileName, pictureSize, pictureType, saveName };
+module.exports = { ATTACHMENT_METHODS, DOWNLOADS_AT_ONCE, MAX_BYTES, PEEK_MAX_BYTES, PICTURE_MAX_PIXELS, PICTURE_MAX_SIDE, UPLOAD_ID, createChatAttachments,
+  decodeText, isAttachmentIds, isByteContainer, isDrawable, isFileName, isTextual, peekLines, pictureSize, pictureType, saveName, servedPicture };

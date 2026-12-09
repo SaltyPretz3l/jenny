@@ -664,14 +664,20 @@ def _duckduckgo_search(
             )
         except _DdgBlockedError as exc:
             blocked = True
+            # The query is the user's words: log its size, never its text.
             logger.warning(
-                "web_search blocked by DuckDuckGo (status %s) for query: %s",
+                "web_search blocked by DuckDuckGo (status %s); query of %d chars",
                 exc.status,
-                query,
+                len(query),
             )
         except Exception as exc:  # noqa: BLE001
             scrape_failed = True
-            logger.warning("web_search scrape failed for query %s: %s", query, exc)
+            # The exception text can carry the request URL, query included.
+            logger.warning(
+                "web_search scrape failed (%s); query of %d chars",
+                type(exc).__name__,
+                len(query),
+            )
         html_sources = _filter_sources(
             html_results,
             allowed_domains=allowed_domains,

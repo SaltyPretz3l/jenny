@@ -13,6 +13,7 @@
 // says the check's own bound has passed (`checking_expired`), that is `checking_unknown`: Jenny could not tell.
 
 const net = require('node:net');
+const { isRecord } = require('../../../services/value-utils');
 
 const REACH_RESULTS = Object.freeze(['reachable', 'probably_reachable', 'relay', 'not_reachable']);
 const REACH_REASONS = Object.freeze([
@@ -44,7 +45,6 @@ const MAPPED_ADDRESS = /^(\d{1,3}(?:\.\d{1,3}){3}):\d{1,5}$/u;
 const HINT_ADDRESS = /^(?:(\d{1,3}(?:\.\d{1,3}){3})|\[([0-9A-Fa-f:.]+)\]):\d{1,5}$/u;
 
 const verdict = (result, reason) => ({ result, reason });
-const isRecord = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
 /** 'public', 'private', or null for something that is not a usable IP address. */
 function addressKind(text) {

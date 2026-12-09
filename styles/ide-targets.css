@@ -1,0 +1,49 @@
+/* styles/ide-targets.css - row 224 slice B5: the Workspace IDE's target item, its list and
+ * the Run view's two slot rows. The list reuses the quick-open picker (ide-chrome.css) and
+ * adds group headings and the source at each row's right edge; the rows reuse the terminal
+ * toolbar. Loaded via @import in styles.css. */
+
+/* The status item: a status dot, then the text. */
+.ide-statusbar-target {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* The feature is switched off: kept visible, greyed, with its reason as the title. */
+.ide-statusbar-target--off {
+  opacity: 0.6;
+}
+
+.ide-target-panel {
+  inline-size: min(620px, calc(100% - 48px));
+  max-block-size: 70%;
+}
+
+/* A group heading (Configure, Build, Run, Test): plain, not the italic status line. */
+.ide-target-group {
+  padding: 6px 12px 2px;
+  font-style: normal;
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+}
+
+/* Where the target came from, at the row's right edge. */
+.ide-target-source {
+  margin-inline-start: auto;
+  flex: none;
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+}
+
+/* A target that cannot be run as written: greyed, its title says why. */
+.ide-target-row--off {
+  opacity: 0.55;
+}
+
+/* The Run view while a build is live: the build row over the run row, one shared output. */
+.ide-run-slots {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}

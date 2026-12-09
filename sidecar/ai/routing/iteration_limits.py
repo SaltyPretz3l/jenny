@@ -49,29 +49,29 @@ BROWSER_USE_TURN_STEPS = 30  # maxStepsPerTurn in services/browser-use/browser-u
 # Row 196: the real mouse and keyboard. Its own step budget, as the browser's.
 COMPUTER_USE_TOOL_ID = "computer"
 COMPUTER_USE_TURN_STEPS = 60  # stepBudget in services/computer-use/computer-use-service.js
-_MAX_CHECKPOINTED_TOOL_CALLS = 530  # continuation_checkpoint refuses a larger limit
+# 1000 tools-per-turn max + BROWSER_USE_TURN_STEPS + COMPUTER_USE_TURN_STEPS;
+# continuation_checkpoint refuses a larger limit.
+_MAX_CHECKPOINTED_TOOL_CALLS = 1090
 
 LOOP_PROFILE_CLOUD = "cloud"
 LOOP_PROFILE_LOCAL = "local"
 
 _CLOUD_CHUNK_INACTIVITY_FLOOR_SECONDS = 300.0
-# A cloud helper works like a Claude Code subagent: enough steps to finish the
-# survey it was given, and its whole answer back (CLOUD_DELEGATE_ANSWER_CHARS).
-# Ten steps with the wind-down at 75% made helpers stop after seven (2026-11-20).
-CLOUD_SUB_AGENT_LOOP_ITERATIONS = 60
 
 _CHAT_MODE = "chat"
 _WIND_DOWN_RATIO = 0.75
+# High caps should not be told to wrap up hundreds of rounds early.
+_WIND_DOWN_MIN_HEADROOM = 20
 _WIND_DOWN_MESSAGE = (
     "System status: you are nearing the iteration limit for this turn. "
     "Prioritize finishing the user's request with the information already gathered."
 )
 _MODE_DEFAULTS = {
-    _CHAT_MODE: ("max_chat_loop_iterations", 40),
+    _CHAT_MODE: ("max_chat_loop_iterations", 300),
     "task": ("max_task_loop_iterations", 300),
 }
 _CLOUD_MODE_DEFAULTS = {
-    _CHAT_MODE: ("cloud_max_chat_loop_iterations", 40),
+    _CHAT_MODE: ("cloud_max_chat_loop_iterations", 300),
     "task": ("cloud_max_task_loop_iterations", 300),
 }
 
@@ -106,8 +106,8 @@ def max_iterations_for_mode(config: Any, *, mode: str) -> int:
         # so turning resource discipline off never pins it to the local 8.
         if cloud:
             return _safe_iteration_limit(
-                getattr(config, "cloud_max_chat_loop_iterations", 40),
-                default=40,
+                getattr(config, "cloud_max_chat_loop_iterations", 300),
+                default=300,
             )
         return _safe_iteration_limit(getattr(config, "max_loop_iterations", 8), default=8)
     normalized_mode = str(mode or "").strip().lower()
@@ -127,20 +127,18 @@ def max_iterations_for_agent_surface(config: Any, *, mode: str, agent_surface: s
 
 
 def effective_sub_agent_iteration_budget(config: Any) -> int:
-    """Steps one helper may take: the cloud figure on a cloud engine, else the local setting."""
+    """Steps one helper may take: one setting (default 60), shared by local and cloud helpers."""
     if not _resource_discipline_enabled(config):
         return _safe_iteration_limit(getattr(config, "max_loop_iterations", 8), default=8)
-    if _is_cloud_profile_active(config):
-        return CLOUD_SUB_AGENT_LOOP_ITERATIONS
     return local_sub_agent_iteration_budget(config)
 
 
 def local_sub_agent_iteration_budget(config: Any) -> int:
-    """The local setting, also for a local helper under a cloud parent (row 179)."""
+    """The helper-rounds setting, also for a local helper under a cloud parent (row 179)."""
     value = getattr(config, "max_sub_agent_loop_iterations", None)
     if value is None:
-        value = getattr(config, "max_loop_iterations", 10)
-    return _safe_iteration_limit(value, default=10)
+        value = getattr(config, "max_loop_iterations", 60)
+    return _safe_iteration_limit(value, default=60)
 
 
 def effective_max_loop_wall_seconds(config: Any) -> float:
@@ -187,8 +185,8 @@ def effective_max_tools_per_turn(config: Any) -> int:
         config,
         cloud_attr="cloud_max_tools_per_turn",
         local_attr="max_tools_per_turn",
-        cloud_default=200,
-        local_default=200,
+        cloud_default=500,
+        local_default=500,
     )
 
 
@@ -229,8 +227,8 @@ def effective_max_tool_calls_per_session(config: Any) -> int:
         config,
         cloud_attr="cloud_max_tool_calls_per_session",
         local_attr="max_tool_calls_per_session",
-        cloud_default=2_000,
-        local_default=2_000,
+        cloud_default=10_000,
+        local_default=10_000,
     )
 
 
@@ -239,13 +237,14 @@ def effective_max_web_tool_calls_per_turn(config: Any) -> int:
         config,
         cloud_attr="cloud_max_web_tool_calls_per_turn",
         local_attr="max_web_tool_calls_per_turn",
-        cloud_default=30,
-        local_default=30,
+        cloud_default=100,
+        local_default=100,
     )
 
 
 def wind_down_threshold(max_iterations: int) -> int:
-    return max(1, int(max(1, int(max_iterations)) * _WIND_DOWN_RATIO))
+    cap = max(1, int(max_iterations))
+    return max(1, int(cap * _WIND_DOWN_RATIO), cap - _WIND_DOWN_MIN_HEADROOM)
 
 
 def should_emit_wind_down(

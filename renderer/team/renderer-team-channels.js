@@ -26,6 +26,10 @@
  *   created is shown by its name before its row arrives (`expect`), as a conversation just opened is.
  * - Slice 3-10: a project channel (`chan_<project id>`) is named by its project (`projectNameOf`, from the project
  *   store); `channelName` alone would show the id's remainder.
+ * - Row 223 Phase 3: a project sub-channel (`chan_psub_<project id>_<16>`, row `kind: 'project_sub'`, `project_id`) is a channel of
+ *   its project: named by its own row, listed for links and showable, kept out of the Channels list (the column draws it under
+ *   its project). The New channel view has a second mode: `newIn(teamId, projectId)` makes it the project's, the form and
+ *   its header read it from the frame context (`newProject`), and any other shown channel clears it.
  * - Team review fixes (OD-8): a project channel (`kind: 'project'`) is a first-class human channel. `channelName(id, teamId)`
  *   is the one resolver every surface uses (a project's name from the project store, else what the id says); a project row
  *   is `listed` for message links and `isShowable` with the custom ones and the conversations (the tab's `showElsewhere`). */
@@ -52,21 +56,32 @@
   const isNew = (id) => id === NEW || id === NEW_CHANNEL;
   const isCustom = (row) => Boolean(row) && row.kind === 'channel';
   const isProject = (row) => Boolean(row) && row.kind === 'project';
+  const isSub = (row) => Boolean(row) && row.kind === 'project_sub';
   const isProjectId = (id) => typeof id === 'string' && id.startsWith('chan_project_');
   // A row a link, a search hit or a chip may show: #team, a custom channel, a project channel or a conversation (never a page of the tab).
-  const isShowable = (row) => Boolean(row) && (row.kind === 'team' || isCustom(row) || isProject(row) || isDirect(row));
+  const isShowable = (row) => Boolean(row) && (row.kind === 'team' || isCustom(row) || isProject(row) || isSub(row) || isDirect(row));
   const hints = new Map(); // channel id -> the name a channel just created was made with, until its row arrives
   const BIDI = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
   const PROJECT_NAME_MAX = 80;
-  // A project channel's project name from the project store (loaded with the Team tab), or ''. Another member's text: direction
-  // marks out, clipped.
-  function projectName(teamId, id) {
-    if (!teamId || !isProjectId(id)) return '';
+  // A project row of the project store (loaded with the Team tab), or null.
+  function projectRow(teamId, projectId) {
     try {
       const holder = globalThis.rendererTeamProjectStore || (typeof require === 'function' ? require('./renderer-team-project-store') : null);
-      const row = holder ? holder.getProjectStore().project(teamId, id.slice(5)) : null;
-      return row && typeof row.name === 'string' ? Array.from(row.name.replace(BIDI, '')).slice(0, PROJECT_NAME_MAX).join('').trim() : '';
-    } catch (_error) { return ''; }
+      return holder ? holder.getProjectStore().project(teamId, projectId) : null;
+    } catch (_error) { return null; }
+  }
+  // Another member's text: direction marks out, clipped.
+  const cleanName = (row) => (row && typeof row.name === 'string' ? Array.from(row.name.replace(BIDI, '')).slice(0, PROJECT_NAME_MAX).join('').trim() : '');
+  // A project channel's project name from the project store, or ''.
+  function projectName(teamId, id) {
+    return teamId && isProjectId(id) ? cleanName(projectRow(teamId, id.slice(5))) : '';
+  }
+  // The project a project channel or sub-channel id belongs to ({ id, name, role }), or null: for the rules a sub-channel's menu follows.
+  function projectInfo(teamId, channelId) {
+    const id = String(channelId);
+    const match = teamId ? /^chan_psub_(project_[A-Za-z0-9_-]{1,128})_[a-z2-7]{16}$/.exec(id) || /^chan_(project_[A-Za-z0-9_-]{1,128})$/.exec(id) : null;
+    const row = match ? projectRow(teamId, match[1]) : null;
+    return row ? { id: row.id, name: cleanName(row), role: row.role || null } : null;
   }
   // The one resolver for a channel's name (no `#`). A custom channel's name is its row's (the chat store knows every team's rows);
   // a project channel's is its project's (give `teamId`); a conversation's id gives the rest.
@@ -92,7 +107,7 @@
     const state = joined && typeof chatStore.getChatStore === 'function' ? chatStore.getChatStore().team(teamId) : null;
     if (!state) return null;
     const rowOf = (id) => state.channels.find((c) => c && c.channel_id === id) || null;
-    return { name: joined.team_name || '', listed: (id) => id === CHANNEL || isCustom(rowOf(id)) || isProject(rowOf(id)),
+    return { name: joined.team_name || '', listed: (id) => id === CHANNEL || isCustom(rowOf(id)) || isProject(rowOf(id)) || isSub(rowOf(id)),
       channelName: (id) => (id === CHANNEL ? 'team' : String((rowOf(id) || {}).name || channelName(id, teamId))) };
   }
 
@@ -171,14 +186,19 @@
   // teamId -> { shown, back, awaiting: { id, others } | null }, kept for the session like the shown team.
   const byTeam = new Map();
   function entry(teamId) {
-    if (!byTeam.has(teamId)) { const shown = restoredShown(teamId); byTeam.set(teamId, { shown, back: shown, awaiting: null }); }
+    if (!byTeam.has(teamId)) { const shown = restoredShown(teamId); byTeam.set(teamId, { shown, back: shown, awaiting: null, parent: null }); }
     return byTeam.get(teamId);
   }
+  // The New channel view's mode: a project's id (a sub-channel is made) or null (a team channel). Shown channels other than the
+  // New channel view clear it, so it never outlives the view; ask for it before showing NEW_CHANNEL.
+  function newIn(teamId, projectId) { entry(teamId).parent = projectId || null; }
+  const parentOf = (teamId) => entry(teamId).parent;
   // `others`: chatDmOpen answered `channelId` for these other participants; it is shown at once, also before its row arrives.
   function select(teamId, channelId, others = null) {
     const e = entry(teamId);
     if (isNew(channelId) && !isNew(e.shown)) e.back = e.shown;
     e.shown = channelId;
+    if (channelId !== NEW_CHANNEL) e.parent = null;
     rememberShown(teamId, channelId);
     e.awaiting = others ? { id: channelId, others: others.slice() } : (e.awaiting && e.awaiting.id === channelId ? e.awaiting : null);
   }
@@ -228,7 +248,9 @@
     const row = all.find((c) => c.channel_id === channelId);
     // `notifyReady`: the shown channel's row is here (a conversation just opened has none yet, so no bell to change).
     return { channels: list, archived: customs.filter((c) => c.archived), directs, mayStart, row: row || null, channelId, titleOf, channelName: ctx ? ctx.channelNameOf : channelName, notify: (row || list[0]).notify || 'all', notifyReady: channelId === CHANNEL || Boolean(row),
-      direct: ctx && ctx.direct ? ctx.othersOf(channelId) || [] : null };
+      direct: ctx && ctx.direct ? ctx.othersOf(channelId) || [] : null,
+      // Row 223 Phase 3: the shown channel's project (a project channel or sub-channel), and the project the New channel view is for.
+      channelProject: ctx ? ctx.project : null, newProject: ctx ? ctx.newProject : null };
   }
 
   // The chat's members with their presence, plus anyone the roster lists that the chat has not heard of yet; null
@@ -257,13 +279,14 @@
   // What a frame's timeline, actions, composer, thread and search need about its team and shown channel, read fresh
   // on every pass. `team` null (it left the list) reads as locked: no chat call for it. `rows`: the team's channel
   // rows; `pending`: the other participants of a conversation just opened whose row is not here yet.
-  function frameContext({ team, teamId, people, loaded, channelId, rows = [], pending = null, heldMessage = () => null, projectNameOf = () => '' }) {
+  function frameContext({ team, teamId, people, loaded, channelId, rows = [], pending = null, heldMessage = () => null, projectNameOf = () => '', projectOf = () => null,
+    conversationTitleOf = () => '', openConversation = async () => false }) {
     const former = jt('team.chat.formerMember', 'Former member');
     const byId = new Map(people.map((m) => [m.member_id, m]));
     const me = team ? team.member_id : '';
     const nameOf = (id) => (byId.get(id) || {}).display_name || former;
     const shownRow = rows.find((r) => r && r.channel_id === channelId) || null;
-    const rules = team && shownRow && (shownRow.kind === 'team' || isCustom(shownRow)) ? channelMenu.channelActions(shownRow, team, nameOf) : null;
+    const rules = team && shownRow && (shownRow.kind === 'team' || isCustom(shownRow) || isSub(shownRow)) ? channelMenu.channelActions(shownRow, team, nameOf, isSub(shownRow) ? projectOf(channelId) : null) : null;
     const othersOf = (id) => {
       const row = rows.find((r) => r && r.channel_id === id);
       if (isDirect(row)) return others(row, me);
@@ -273,8 +296,13 @@
     const titleOf = (id) => { const ids = othersOf(id); return ids ? namesText(ids.map(nameOf)) : (isDirectId(id) ? former : '#' + named(id)); };
     const direct = isDirectId(channelId);
     const base = { channelId, channelName: direct ? titleOf(channelId) : named(channelId), channelTitle: titleOf(channelId), channelTitleOf: titleOf,
-      channelNameOf: named, direct, othersOf, listed: (id) => id === CHANNEL || rows.some((r) => r && r.channel_id === id && (isCustom(r) || isProject(r))),
-      archived: Boolean(rules && shownRow.archived), unarchiveWhy: rules ? rules.unarchive : null };
+      channelNameOf: named, direct, othersOf, listed: (id) => id === CHANNEL || rows.some((r) => r && r.channel_id === id && (isCustom(r) || isProject(r) || isSub(r))),
+      archived: Boolean(rules && shownRow.archived), unarchiveWhy: rules ? rules.unarchive : null,
+      // Row 223 Phase 3: the shown row's kind, and its project for a project channel or sub-channel ({ id, name, role, files }).
+      kind: shownRow ? shownRow.kind : null, project: direct ? null : projectOf(channelId), projectOf, teamRole: team ? team.role : null,
+      conversationTitleOf, openConversation,
+      // The project the New channel view makes a sub-channel in (`newIn`), as { id, name, role, files }; a project not listed here keeps its id.
+      newProject: channelId === NEW_CHANNEL && entry(teamId).parent ? projectOf('chan_' + entry(teamId).parent) || { id: entry(teamId).parent, name: '', role: null, files: false } : null };
     if (!team) {
       return { ...base, online: false, me: '', chatLoaded: false, soleOwner: false, nameOf: () => '', author: () => ({ name: '', initial: '' }),
         mentionName: () => '', knownName: () => '', state: 'stopped', locked: true, canWrite: false, isOwner: false, ownerName: '', people: [] };
@@ -293,7 +321,9 @@
       author(author) {
         if (author && author.kind === 'jenny') return { name: 'Jenny', initial: 'J', jenny: true };
         const member = author && byId.get(author.member_id);
-        return member ? { name: member.display_name, initial: Array.from(member.display_name)[0] || '' } : { name: former, initial: '', former: true };
+        // A milestone row (row 223 Phase 3) names the member who acted; `system` marks it for the timeline.
+        const system = Boolean(author && author.kind === 'system');
+        return member ? { name: member.display_name, initial: Array.from(member.display_name)[0] || '', system } : { name: former, initial: '', former: true, system };
       },
       mentionName: (id) => known(id) || former,
       // The name to show for a mention token, or '' for someone not known here (the token stays as written).
@@ -303,6 +333,6 @@
     };
   }
 
-  return { CHANNEL, NEW, NEW_CHANNEL, OVERVIEW, MAX_OTHERS, asChannel, withAttrs, isDirect, isDirectId, isCustom, isProject, isProjectId, isShowable, channelName, others, namesText, mentionText, select, expect, closeNew, closeAllNew, shownOf, awaited, resolve,
+  return { CHANNEL, NEW, NEW_CHANNEL, OVERVIEW, MAX_OTHERS, asChannel, withAttrs, isDirect, isDirectId, isCustom, isProject, isSub, isProjectId, isShowable, channelName, projectInfo, others, namesText, mentionText, select, expect, closeNew, closeAllNew, shownOf, newIn, parentOf, awaited, resolve,
     takeConversation, rememberConversation, forgetConversation, listing, withPresence, existing, presenceText, frameContext };
 });

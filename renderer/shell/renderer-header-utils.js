@@ -20,6 +20,22 @@
   // slot is GPU utilization (CPU without it), the second VRAM (RAM without it).
   const READOUT_SLOTS = [['load', 'percent'], ['memory', 'memory']];
   const UNKNOWN_VALUE = '–';
+  const MIB = 1024 ** 2;
+  const GIB = 1024 ** 3;
+
+  // The card's used / total in bytes: the main process's shared adapter reading when the payload
+  // has it (the one Session's Performance section also shows), else the sample's MiB figures.
+  // The same small function lives in the Health popover and the Session rail; one test feeds all three.
+  function adapterUsage(gpuMemory) {
+    const shared = gpuMemory && gpuMemory.adapterMemory;
+    if (shared && Number.isFinite(shared.used_bytes) && Number.isFinite(shared.total_bytes) && shared.total_bytes > 0) {
+      return { used: shared.used_bytes, total: shared.total_bytes };
+    }
+    const figure = (value) => (value === null || value === undefined || value === '' ? NaN : Number(value)); // absent is not 0
+    const usedMb = figure(gpuMemory && gpuMemory.usedMb);
+    const totalMb = figure(gpuMemory && gpuMemory.totalMb);
+    return Number.isFinite(usedMb) && usedMb >= 0 && Number.isFinite(totalMb) && totalMb > 0 ? { used: usedMb * MIB, total: totalMb * MIB } : null;
+  }
 
   function createHeaderController(deps) {
     const { state } = deps;
@@ -47,12 +63,8 @@
     }
 
     function formatVramUsed(gpuMemory) {
-      const usedMb = Number(gpuMemory && gpuMemory.usedMb);
-      const totalMb = Number(gpuMemory && gpuMemory.totalMb);
-      if (!Number.isFinite(usedMb) || !Number.isFinite(totalMb) || totalMb <= 0) {
-        return '';
-      }
-      return `${(usedMb / 1024).toFixed(1)} GB`;
+      const usage = adapterUsage(gpuMemory);
+      return usage ? `${(usage.used / GIB).toFixed(1)} GB` : '';
     }
 
     function resolveStaleTitle(gpuMemory) {

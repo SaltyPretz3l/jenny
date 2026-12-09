@@ -57,6 +57,11 @@
       return scope === 'always' || scope === 'once' || scope === 'full_auto' || scope === 'round' || scope === 'chat_python'
         ? { decision: 'allowed', scope } : { decision: 'allowed' };
     }
+    // Row 186: a request that waited and ran out, or whose subject changed after it was asked.
+    const closedScope = normalizeText(last.approval_scope).toLowerCase();
+    if ((resolved === 'timed_out' && closedScope === 'parked') || (resolved === 'cancelled' && closedScope === 'changed')) {
+      return { decision: resolved, scope: closedScope };
+    }
     if (RECEIPT_HARD_OUTCOMES.has(resolved)) return { decision: resolved };
     if (RECEIPT_HARD_OUTCOMES.has(state)) return { decision: state };
     if (state === 'awaiting_approval' || state === 'pending_approval') return null;
@@ -83,8 +88,12 @@
         if (scope === 'chat_python') return jt('approval.receipt.chatPython', 'Allowed for this chat'); // session review 2026-11-17 D1
         return scope === 'once' ? jt('approval.receipt.allowedOnce', 'Allowed once') : jt('approval.receipt.allowed', 'Allowed');
       case 'denied': return jt('approval.receipt.denied', 'Denied');
-      case 'timed_out': return jt('approval.receipt.timedOut', 'Not answered in time');
-      case 'cancelled': return jt('approval.receipt.cancelled', 'Approval cancelled');
+      case 'timed_out':
+        return scope === 'parked' ? jt('approval.receipt.unanswered', 'No answer in 7 days, so nothing ran')
+          : jt('approval.receipt.timedOut', 'Not answered in time');
+      case 'cancelled':
+        return scope === 'changed' ? jt('approval.receipt.changedSinceAsked', 'Not run: this changed after it was asked')
+          : jt('approval.receipt.cancelled', 'Approval cancelled');
       default: return jt('approval.receipt.closed', 'Approval closed');
     }
   }
@@ -127,12 +136,47 @@
   }
 
   // The answer on the step's own row, before its status and duration: the
-  // receipt label, with the check mark when it was allowed.
-  function renderApprovalNote(source, escapeHtml) {
+  // receipt label, with the check mark when it was allowed. `words` (row 221,
+  // a Team step: "Allowed by Dot · 2:07 PM") replaces the label as plain text.
+  function renderApprovalNote(source, escapeHtml, words = '') {
     const decision = receiptDecision(source && source.decision);
     return `<span class="tool-call-meta tool-call-approval-note" data-approval-decision="${decision}">`
       + (decision === 'allowed' ? '<span aria-hidden="true">\u2713 </span>' : '')
-      + `${escapeHtml(receiptLabel(decision, source && source.approvalScope))}</span>`;
+      + `${escapeHtml(words || receiptLabel(decision, source && source.approvalScope))}</span>`;
+  }
+
+  // Row 186: a request that waited for the owner (code: parked). Its card says when it was asked,
+  // by what and how long it is kept. All of it is plain text; `now` is injectable for tests.
+  // Today: the local time. Another day: weekday and time.
+  function formatParkedWhen(ms, now) {
+    const at = new Date(Number(ms));
+    if (!Number.isFinite(at.getTime())) return '';
+    const base = { hour: 'numeric', minute: '2-digit', ...globalThis.jennyI18n?.timeOptions?.() };
+    const today = new Date(Number.isFinite(now) ? now : Date.now());
+    return new Intl.DateTimeFormat(globalThis.jennyI18n?.tag?.(), at.toDateString() === today.toDateString() ? base : { weekday: 'short', ...base }).format(at);
+  }
+  function formatParkedDate(ms) {
+    const at = new Date(Number(ms));
+    if (!Number.isFinite(at.getTime())) return '';
+    return new Intl.DateTimeFormat(globalThis.jennyI18n?.tag?.(), { weekday: 'short', day: 'numeric', month: 'short' }).format(at);
+  }
+  function parkedOriginKind(origin) {
+    const kind = normalizeText(origin && origin.applicationTurn);
+    return kind === 'scheduled_check' || kind === 'wake' ? kind : '';
+  }
+  function parkedOriginName(kind) {
+    return kind === 'wake' ? jt('chat.attentionInbox.origin.wake', 'wake')
+      : jt('chat.attentionInbox.origin.scheduledCheck', 'scheduled check');
+  }
+  function parkedNoteText(parked, now) {
+    const when = formatParkedWhen(parked && parked.askedAt, now);
+    const date = formatParkedDate(parked && parked.expiresAt);
+    if (!when || !date) return '';
+    const kind = parkedOriginKind(parked.origin);
+    const label = normalizeText(parked.origin && parked.origin.label);
+    return kind && label
+      ? jt('approval.block.waitingNote', 'Asked {when} by the {origin} "{label}". Kept until {date}; after that nothing runs.', { when, origin: parkedOriginName(kind), label, date })
+      : jt('approval.block.waitingNotePlain', 'Asked {when}. Kept until {date}; after that nothing runs.', { when, date });
   }
 
   // Which card a pending approval row shows (A4, owner-approved 2026-09-22).
@@ -146,6 +190,47 @@
   // paused work load, a card must not claim it is dead. A live approval also
   // hands over its exact presentation, which only the live request (or the backend's waiter, on a
   // reopen) carries.
+  const NO_VIEWS = Object.freeze([]);
+  function parkedViews(state) {
+    // Nothing kept (every render of a chat that never waited): no copy.
+    return state && state.parkedToolApprovals && state.parkedToolApprovals.size > 0 && typeof state.parkedToolApprovals.values === 'function'
+      ? [...state.parkedToolApprovals.values()].filter((view) => view && typeof view === 'object') : NO_VIEWS;
+  }
+
+  // Main's list into the held map; null when it already holds that list (an answer updates the map first).
+  function acceptParkedList(state, listed) {
+    const views = listed.filter((view) => view && typeof view === 'object'
+      && normalizeText(view.parked_id) && normalizeText(view.session_id) && normalizeText(view.call_id));
+    if (!(state.parkedToolApprovals instanceof Map)) state.parkedToolApprovals = new Map();
+    if (JSON.stringify(views) === JSON.stringify([...state.parkedToolApprovals.values()])) return null;
+    // A request that left the list unanswered (expired, pushed out, changed) is closed: its card folds, as on a
+    // Deny. One the owner allowed leaves when its turn carries on, and the stream settles that card.
+    const kept = new Set(views.map((view) => normalizeText(view.parked_id)));
+    for (const [parkedId, view] of state.parkedToolApprovals) {
+      if (!kept.has(parkedId) && normalizeText(view.status) !== 'approved') markInactive(state, normalizeText(view.call_id));
+    }
+    state.parkedToolApprovals.clear();
+    for (const view of views) state.parkedToolApprovals.set(normalizeText(view.parked_id), view);
+    return views;
+  }
+
+  // An answer just given: Allow keeps the view, answered, until its turn carries on; Deny drops it and folds the card.
+  function applyParkedAnswer(state, { parkedId, callId }, decision) {
+    const held = state.parkedToolApprovals instanceof Map ? state.parkedToolApprovals.get(parkedId) : null;
+    if (decision !== 'deny') {
+      if (held) state.parkedToolApprovals.set(parkedId, { ...held, status: 'approved' });
+      return;
+    }
+    if (held) state.parkedToolApprovals.delete(parkedId);
+    markInactive(state, callId);
+  }
+
+  function markInactive(state, callId) {
+    if (!callId) return;
+    if (!(state.inactiveApprovalCallIds instanceof Set)) state.inactiveApprovalCallIds = new Set();
+    state.inactiveApprovalCallIds.add(callId);
+  }
+
   function resolveApprovalCardState(state, ref) {
     const callId = normalizeText(ref && ref.callId);
     if (!state || !callId) return { state: 'live' };
@@ -162,6 +247,20 @@
       return card;
     }
     const sessionId = normalizeText(ref.sessionId);
+    // Row 186: a request kept for the owner is not paused work; it has its own card.
+    const parked = parkedViews(state).find((view) => normalizeText(view.session_id) === sessionId && normalizeText(view.call_id) === callId);
+    if (parked) {
+      const origin = parked.origin && typeof parked.origin === 'object' ? parked.origin : {};
+      return {
+        state: 'parked', parkedId: normalizeText(parked.parked_id), askedAt: parked.parked_at, expiresAt: parked.expires_at,
+        origin: { applicationTurn: normalizeText(origin.application_turn), label: normalizeText(origin.label) },
+        // Allowed already, and its turn has not picked the answer up yet: the buttons hold still.
+        answered: normalizeText(parked.status) === 'approved',
+        // The exact command or file text, rebuilt by the main process from the stored step. Absent for a
+        // command or write, the card has no Allow, as on a live card.
+        exactApproval: parked.exact_approval && typeof parked.exact_approval === 'object' ? parked.exact_approval : undefined,
+      };
+    }
     const turnId = normalizeText(ref.turnId);
     const rows = sessionId && turnId && typeof state.runtimeSendController?.listPending === 'function'
       ? state.runtimeSendController.listPending(sessionId) : [];
@@ -190,16 +289,24 @@
         .map((row) => `${row.turnId}=${row.status}${row.resumable === false ? '!' : ''}:${row.key}`).sort()
       : [];
     const inactive = state.inactiveApprovalCallIds instanceof Set ? [...state.inactiveApprovalCallIds].sort() : [];
-    return live.length || paused.length || inactive.length
-      ? `${live.join(',')}/${paused.join(',')}/${inactive.join(',')}` : '';
+    // Row 186: the waiting requests of this chat; with none the key is what it always was.
+    const parked = id ? parkedViews(state).filter((view) => normalizeText(view.session_id) === id)
+      .map((view) => `${normalizeText(view.parked_id)}${normalizeText(view.status) === 'approved' ? '+' : ''}`
+        + `${view.exact_approval && typeof view.exact_approval === 'object' ? '' : '-'}`).sort() : [];
+    return live.length || paused.length || inactive.length || parked.length
+      ? `${live.join(',')}/${paused.join(',')}/${inactive.join(',')}${parked.length ? `/${parked.join(',')}` : ''}` : '';
   }
 
   return {
     RECEIPT_SUBJECT_MAX_CHARS,
+    acceptParkedList,
+    applyParkedAnswer,
     applyApprovalReceipt,
     approvalCardStateKey,
     approvalKeepsReceipt,
     deriveApprovalReceipt,
+    formatParkedWhen,
+    parkedNoteText,
     receiptDecision,
     renderApprovalNote,
     renderResolvedReceipt,

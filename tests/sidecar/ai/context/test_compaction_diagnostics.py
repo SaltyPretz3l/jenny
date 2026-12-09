@@ -128,6 +128,7 @@ def test_compacted_event_extras_carry_window_shape_and_summary_source_omissions(
     assert extras == {
         "window_shape": compaction_window_shape(messages),
         "summary_source_dropped_messages": 4,
+        "target_met": True,
     }
     assert compacted_event_extras(
         SimpleNamespace(messages=messages, summary_input_dropped_messages=0)

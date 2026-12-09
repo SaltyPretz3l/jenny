@@ -28,6 +28,7 @@
   // action would race it. (The name is kept: sidecar-timeout-hierarchy.test.js
   // reads MODEL_UNLOAD_TIMEOUT_MS.)
   var MODEL_LOAD_TIMEOUT_MS = 120000;
+  var MODEL_LIST_HANDOFF_KEY = '__jennyModelListHandoff'; // read by model-library-sources.js
   // Must stay ABOVE sidecar-request-timeouts.js 'models.unload' (35s), which is
   // itself above the sidecar's own 30s eviction timeout. Noticing first would
   // report a stall for work that is still running and may still succeed.
@@ -135,9 +136,18 @@
 
     // Snapshot refresh must land BEFORE the list refresh re-renders: a card's
     // active flag derives from state.status.model, which models.list cannot move.
+    // One models.list per action: the picker refresh fetched the list, so the library
+    // refresh that follows is handed it (sources.js takes it once, within 500 ms) instead
+    // of fetching it again. A picker refresh that did not commit a new list hands nothing.
     function resyncThen(operationId, statusMessage) {
+      var listBefore = state.modelList;
       return Promise.resolve(refreshModelPickers()).catch(function () { return null; })
-        .then(function () { return refresh(); })
+        .then(function () {
+          if (state.modelList && state.modelList !== listBefore) {
+            windowRef[MODEL_LIST_HANDOFF_KEY] = { list: state.modelList, at: Date.now() };
+          }
+          return refresh();
+        })
         .then(function () {
           if (disposed || operationId !== runtimeOperationId) return;
           setStatusMessage(statusMessage);
@@ -205,7 +215,11 @@
       var operationId = runtimeOperationId;
       return updatePreferredLocalModel(modelId, operationId).then(function (failure) {
         if (disposed || operationId !== runtimeOperationId) return;
-        setStatusMessage(failure || jt('models.library.runtime.defaultSet', 'New chats now use {model}.', { model: modelName(modelId) }));
+        var utils = globalThis.rendererComposerModelPickerUtils;
+        var shown = String((utils && utils.resolveDefaultChatModel(state).model) || '').trim();
+        setStatusMessage(failure || (shown && canonicalOllamaTag(shown) !== canonicalOllamaTag(modelId)
+          ? jt('models.library.runtime.defaultSetWhileLoaded', '{model} is now your default. New chats use {loaded} while it stays loaded.', { model: modelName(modelId), loaded: modelName(shown) })
+          : jt('models.library.runtime.defaultSet', 'New chats now use {model}.', { model: modelName(modelId) })));
         render();
       });
     }
@@ -247,16 +261,14 @@
         MODEL_LOAD_TIMEOUT_MS,
         MODEL_LOAD_HARD_TIMEOUT_MS,
         jt('models.library.runtime.loadTimedOut', 'The load request timed out. Model state will be re-checked.')
-      ).then(function () {
+      ).then(function (result) {
         if (disposed || operationId !== runtimeOperationId) return;
         activation = { status: 'idle', key: '', message: '' };
+        // A newer load or unload replaced this one: neither a failure nor a "Loaded", only a resync.
+        if (result && result.status === 'superseded') return resyncThen(operationId, '');
         showToastMessage(jt('models.library.runtime.loadedToast', 'Loaded "{model}"', { model: modelId }), { tone: 'success' });
         appendClientLog('INFO', 'models.loaded', { model: modelId });
-        var chosen = String((state.offline && state.offline.preferredLocalModel) || '').trim();
-        var name = modelName(modelId);
-        return resyncThen(operationId, !chosen || canonicalOllamaTag(chosen) === canonicalOllamaTag(modelId)
-          ? jt('models.library.runtime.loaded', 'Loaded {model}.', { model: name })
-          : jt('models.library.runtime.loadedNotDefault', 'Loaded {model}. New chats still use {defaultModel}.', { model: name, defaultModel: modelName(chosen) }));
+        return resyncThen(operationId, jt('models.library.runtime.loaded', 'Loaded {model}.', { model: modelName(modelId) }));
       }, function (error) {
         failRuntimeAction(
           operationId,

@@ -44,6 +44,7 @@ RARELY_USED_DEFERRED_TOOL_NAMES = frozenset(
         "check_monitor",
         "connections_list",
         "knowledge_exec",
+        "list_build_targets",
         "lsp",
         "monitor",
         "session_export",
@@ -130,7 +131,6 @@ class ToolResolutionContext:
     un_deferred_names: set[str] = field(default_factory=set)
     search_index: ToolSearchIndex | None = None
     budget_filtered_names: frozenset[str] = frozenset()
-    budget_filter_metadata: dict[str, Any] = field(default_factory=dict)
     retired_names: frozenset[str] = frozenset()
 
     def remaining_unexposed_names(self) -> frozenset[str]:
@@ -373,9 +373,8 @@ class ToolSearchIndex:
 def preset_starter_tool_names(descriptors: Iterable[Any]) -> frozenset[str]:
     """Starter tools of every preset MCP server (exact name) present in *descriptors*.
 
-    Row 53: these stay un-deferred and survive the budget filter's schema cap so a
-    small-context model sees their full schemas. Lazy import keeps the preset
-    table off the ``sidecar.server`` import path.
+    Row 53: these stay un-deferred so a small-context model sees their full schemas.
+    Lazy import keeps the preset table off the ``sidecar.server`` import path.
     """
     from sidecar.ai.mcp.presets import starter_tool_names
 

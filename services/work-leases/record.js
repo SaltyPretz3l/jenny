@@ -3,6 +3,7 @@
 // See docs/architecture/WORK_LEASES_PROTOCOL.md. No Electron, backend or renderer imports.
 
 const crypto = require('node:crypto');
+const { isRecord: isPlainObject } = require('../value-utils');
 
 const MAX_RESOURCES = 16;
 const MAX_TICKET_BYTES = 8 * 1024;
@@ -26,7 +27,6 @@ class WorkLeaseInfraError extends Error {
   }
 }
 
-const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isFiniteNumber = (value) => typeof value === 'number' && Number.isFinite(value);
 
 function effectiveState(value) {

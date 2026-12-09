@@ -15,7 +15,7 @@ const S1 = 'sess_' + 'a'.repeat(32);
 const S2 = 'sess_' + 'b'.repeat(32);
 const S3 = 'sess_' + 'c'.repeat(32);
 const LENA = 'member_lena';
-const PROJECT_MODULES = ['project-store', 'project-column', 'project-rules', 'project-activity', 'project-page', 'project-box', 'project-conversation', 'project-tab', 'tab-focus']
+const PROJECT_MODULES = ['project-store', 'project-lifecycle', 'project-attachments', 'project-column', 'project-data', 'project-rules', 'project-activity', 'project-home', 'project-page', 'project-box', 'project-landing', 'project-side', 'thread-marks', 'thread-parts', 'project-thread', 'project-refs', 'project-conversation', 'project-tab', 'tab-focus']
   .map((name) => require.resolve(`../../renderer/team/renderer-team-${name}`));
 
 const project = (id, name, role, over = {}) => ({ id, name, root_revision: 1, role, ...over });

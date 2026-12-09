@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -98,3 +99,132 @@ def test_bootstrap_timeout_reports_the_phase_that_ran_out_of_time(
     assert details["phase_timings_json"] == '{"install_finished": 120000.0}'
     assert "package installation" in exc_info.value.message
     assert str(private) not in details["error_message"]
+
+
+# ---- the sandbox note: programs ended at the call's end, the memory cap (2026-12-06) ----
+
+
+class _SandboxSeen:
+    def __init__(self, ended: int = 0, reached: bool = False) -> None:
+        self.ended_processes = ended
+        self.memory_limit_reached = reached
+
+
+def test_sandbox_note_names_programs_ended_when_the_call_returned() -> None:
+    payload: dict[str, object] = {"stdout": "launched\n"}
+    tool.attach_sandbox_note(payload, _SandboxSeen(ended=1), memory_limit_mb=512)
+    note = str(payload[tool.SANDBOX_NOTE_KEY])
+    assert note.startswith("1 program(s) this code started were still running")
+    assert "computer tool's open" in note
+    assert "memory cap" not in note
+
+
+def test_sandbox_note_names_the_memory_cap_with_its_size() -> None:
+    payload: dict[str, object] = {}
+    tool.attach_sandbox_note(payload, _SandboxSeen(reached=True), memory_limit_mb=512)
+    note = str(payload[tool.SANDBOX_NOTE_KEY])
+    assert "memory cap (512 MB" in note
+    assert "not from the computer running out of memory" in note
+
+
+def test_sandbox_note_on_the_cap_says_where_to_start_a_program_and_not_to_end_processes() -> None:
+    # 2026-12-06: told only "the cap", a model ran `taskkill /F /IM python.exe` and ended
+    # Jenny's own sidecar. The cap line must name the way out and close that one.
+    payload: dict[str, object] = {"stderr": "memory allocation of 3670016 bytes failed\n"}
+    tool.attach_sandbox_note(payload, _SandboxSeen(), memory_limit_mb=512)
+    note = str(payload[tool.SANDBOX_NOTE_KEY])
+    assert "computer tool's open" in note
+    assert "Ending other processes frees none of it" in note
+    assert "python.exe" in note
+
+
+def test_sandbox_note_gives_the_way_out_once_when_both_lines_apply() -> None:
+    payload: dict[str, object] = {}
+    tool.attach_sandbox_note(payload, _SandboxSeen(ended=1, reached=True), memory_limit_mb=512)
+    note = str(payload[tool.SANDBOX_NOTE_KEY])
+    assert note.count("computer tool's open") == 1
+    assert "memory cap (512 MB" in note
+
+
+def test_sandbox_note_names_the_cap_when_the_output_shows_a_failed_allocation() -> None:
+    # One allocation bigger than what is left fails at once, the peak far below the cap.
+    for stderr in ("memory allocation of 3670016 bytes failed\n", "Traceback ...\nMemoryError\n"):
+        payload: dict[str, object] = {"stdout": "", "stderr": stderr}
+        tool.attach_sandbox_note(payload, _SandboxSeen(), memory_limit_mb=512)
+        assert "memory cap (512 MB" in str(payload[tool.SANDBOX_NOTE_KEY])
+
+
+def test_sandbox_note_is_absent_when_nothing_happened() -> None:
+    payload: dict[str, object] = {"stdout": "1\n"}
+    tool.attach_sandbox_note(payload, _SandboxSeen(), memory_limit_mb=512)
+    tool.attach_sandbox_note(payload, object(), memory_limit_mb=512)
+    assert tool.SANDBOX_NOTE_KEY not in payload
+
+
+def test_job_limits_seen_reads_the_job_and_fails_quiet() -> None:
+    from sidecar.ai.tools.builtins.python_runtime import sandbox
+
+    class _Job:
+        def active_process_count(self) -> int:
+            return 2
+
+        def memory_limit_reached(self) -> bool:
+            return True
+
+    class _Broken:
+        def active_process_count(self) -> int:
+            raise OSError("closed")
+
+    assert sandbox._job_limits_seen(_Job()) == (2, True)
+    assert sandbox._job_limits_seen(object()) == (0, False), "a fake job without the queries"
+    assert sandbox._job_limits_seen(_Broken()) == (0, False)
+
+
+windows_only = pytest.mark.skipif(not sys.platform.startswith("win"), reason="Windows Job Object")
+
+
+@windows_only
+def test_job_object_counts_a_child_still_running_and_closing_ends_it() -> None:
+    from sidecar.ai.tools.builtins.python_runtime.job_object import JobObject
+
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        with JobObject(memory_limit_mb=None, max_processes=5) as job:
+            job.assign(child)
+            assert job.active_process_count() >= 1  # a venv launcher may add the real interpreter
+            assert job.memory_limit_reached() is False, "no cap: never reached"
+        # Closing the job ends the child long before its 30 s sleep (the exit code is the job's, 0).
+        child.wait(timeout=10)
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=10)
+
+
+@windows_only
+def test_job_object_reports_the_memory_cap_reached_after_a_failed_allocation() -> None:
+    from sidecar.ai.tools.builtins.python_runtime.job_object import JobObject
+
+    code = (
+        "import sys, time\n"
+        "chunks = []\n"
+        "try:\n"
+        "    while True: chunks.append(bytearray(4 * 1024 * 1024))\n"
+        "except MemoryError:\n"
+        "    chunks.clear(); sys.exit(3)\n"
+    )
+    child = subprocess.Popen(
+        [sys.executable, "-c", code],
+        creationflags=getattr(subprocess, "CREATE_SUSPENDED", 0x4),
+    )
+    try:
+        with JobObject(memory_limit_mb=96, max_processes=5) as job:
+            job.assign(child)
+            job.resume(child)
+            assert child.wait(timeout=30) == 3, "the child ran into the cap"
+            assert job.memory_limit_reached() is True
+            assert job.active_process_count() == 0
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=10)

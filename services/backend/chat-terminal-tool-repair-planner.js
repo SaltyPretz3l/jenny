@@ -86,6 +86,25 @@ function planTerminalToolRepairs(messages, streamId, {
   return { ok: true, reason: null, repairs };
 }
 
+// A copy of a chat (a branch, an import rebuilt from its messages) has no turn behind it, so an approval
+// still pending in it can never be answered: the copy records it as cancelled instead of drawing a card
+// (row 186 audit F3). A result for the same call of the same stream means the row is only stale.
+function settleCopiedPendingApprovals(messages) {
+  const source = Array.isArray(messages) ? messages : [];
+  const keyOf = (record) => `${normalizeId(record?.parent_stream_id)}
+${normalizeId(record?.call_id)}`;
+  const answered = new Set(source.filter((message) => normalizeId(message?.kind) === 'tool_result')
+    .map((message) => keyOf(message.tool_result)));
+  return source.map((message) => {
+    const toolCall = normalizeId(message?.kind) === 'tool_use' ? message.tool_call : null;
+    if (!toolCall || typeof toolCall !== 'object' || Array.isArray(toolCall)) return message;
+    const pending = normalizeStatus(toolCall.status) === 'pending_approval'
+      || normalizeStatus(toolCall.approval_state) === 'pending';
+    if (!pending || answered.has(keyOf(toolCall))) return message;
+    return { ...message, tool_call: { ...toolCall, status: 'cancelled', approval_state: 'cancelled' } };
+  });
+}
+
 function drainPendingApprovalWaiters(service, streamId, terminalState = 'cancelled') {
   const pending = service?.pendingToolApprovals;
   const normalizedStreamId = normalizeId(streamId);
@@ -112,4 +131,5 @@ function drainPendingApprovalWaiters(service, streamId, terminalState = 'cancell
 module.exports = {
   drainPendingApprovalWaiters,
   planTerminalToolRepairs,
+  settleCopiedPendingApprovals,
 };

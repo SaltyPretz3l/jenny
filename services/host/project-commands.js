@@ -1,6 +1,7 @@
 'use strict';
 
 const { hostFailure } = require('../../server/api-contract');
+const { isCarriedNames } = require('../../server/team/path-segments');
 const { PROJECT_ERROR_CODES, TOOL_ERROR_CODES } = require('../backend/error-codes');
 
 const PROJECT_LEASE_OPERATIONS = new Set(['projects.assignSession']);
@@ -140,10 +141,14 @@ function createProjectCommandDispatcher({
     for (const project of listed.projects) {
       if (!allows(command, context, 'project.read', { kind: 'project', id: project.id })) continue;
       const role = attempt(() => roleOf(project.id));
+      // Row 225 wave 4: `carried` only when the project carries one of the two names (an older client drops the key).
+      const carried = typeof extras?.carriedOf === 'function' ? attempt(() => extras.carriedOf(project.id)) : null;
       projects.push({ id: project.id, name: project.name, root_revision: project.root_revision,
-        role: TEAM_LIST_ROLES.has(role) ? role : null });
+        role: TEAM_LIST_ROLES.has(role) ? role : null, ...(isCarriedNames(carried) && carried.length > 0 ? { carried: [...carried] } : {}) });
     }
-    return { ...listed, projects, files_supported: extras?.filesSupported === true };
+    const caps = extras?.fileCaps;
+    const fileCaps = Number.isSafeInteger(caps?.files) && Number.isSafeInteger(caps?.bytes) ? { files: caps.files, bytes: caps.bytes } : null;
+    return { ...listed, projects, files_supported: extras?.filesSupported === true, ...(fileCaps ? { file_caps: fileCaps } : {}) };
   }
   async function dispatch(command, context) {
     const initialAuthFailure = identity(command, context);

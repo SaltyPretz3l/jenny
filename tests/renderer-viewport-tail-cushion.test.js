@@ -326,6 +326,23 @@ test('a swap that leaves no remembered row is skipped rather than guessed at', (
   assert.equal(scene.cushion, 0);
 });
 
+// 2026-12-07 (sess_1796617370640_c2dedf375660): a render redrew every row of the turn (none
+// reused) as the live line got shorter; with no remembered node left the shrink was a clamp,
+// an unattributed 359 px jump. The redrawn rows keep their ids, so the shrink is measured.
+test('a row list redrawn with new nodes is measured from the rows\' ids, not skipped', () => {
+  const scene = createScene({ rows: [{ offset: 0, height: 1800, rowId: 't:tool' }, { offset: 1800, height: 234, rowId: 't:now_line' }] });
+  scene.resizeTimeline(0);
+  const before = scene.chatThreadScroll.scrollTop;
+
+  scene.rows.forEach((row) => { row.isConnected = false; });
+  scene.rows = [scene.makeRow({ offset: 0, height: 1800, rowId: 't:tool' }), scene.makeRow({ offset: 1800, height: 34, rowId: 't:now_line' })];
+  scene.resizeTimeline(-200);
+
+  assert.equal(scene.chatThreadScroll.scrollTop, before, 'the content the reader sees does not move');
+  assert.equal(scene.cushion, 200);
+  // Without ids nothing identifies the new rows: still skipped rather than guessed at (above).
+});
+
 // Row 131 S0b: a drop names its cause on the marker so a snap in the log is
 // attributable to the call site that removed the room.
 test('a drop that removes room names its cause on the programmatic marker', () => {

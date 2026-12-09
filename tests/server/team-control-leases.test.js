@@ -260,7 +260,8 @@ for (const [label, drop] of [
     const snapshot = await s.h.ok(s.h.send('bob', 'sessions.snapshot', {}, { session_id: s.sP }));
     const cancel = await s.h.send('bob', 'chat.cancel', { stream_id: 'stream_turn' },
       { session_id: s.sP, control_generation: s.held.lease.generation, expected_revision: snapshot.snapshot.session.revision });
-    assert.equal(cancel.error.reason, 'control_lease_required', 'the writer holds no lease to cancel with');
+    // Row 223 C4: no lease is needed to stop a turn, but only its prompter or a project admin may.
+    assert.equal(cancel.error.reason, 'team_stop_forbidden', 'a writer who did not prompt the turn');
     assert.deepEqual(s.store.peekActiveTurn(s.sP), s.turn);
   });
 }
@@ -421,7 +422,9 @@ for (const [label, change, aliceKeeps, refusal] of [
     assert.equal(beat.error.reason, refusal);
     const write = await s.h.send('carl', 'sessions.rename', { title: 'Renamed' },
       { session_id: s.sP, control_generation: carlP.lease.generation, expected_revision: revision });
-    assert.equal(write.error?.reason, refusal, JSON.stringify(write));
+    // Row 223 C4: a writer renames without a lease, so only a removed member's write is refused.
+    if (refusal === 'control_lease_required') assert.equal(write.ok, true, JSON.stringify(write));
+    else assert.equal(write.error?.reason, refusal, JSON.stringify(write));
     // Silent, like revokeDevice: nothing published for the revocation.
     assert.deepEqual(s.h.core.events.events.events.slice(cursor).filter((entry) => entry.type === 'control_changed'), []);
     assertNoNames(JSON.stringify([s.answers, beat, write, s.h.logText(), controlFrames(live)]), label);

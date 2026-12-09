@@ -1,0 +1,20 @@
+{
+  "description": "Question and answer page: a question with code, an accepted answer with code, two more answers and short comments in one column; the sidebar lists linked and hot questions; vote buttons and an answer form sit around the posts.",
+  "expect": "main",
+  "article": true,
+  "keep": [
+    "I have a small Python script that processes a list of files and prints a line for each one as it goes.",
+    "When the output goes to a pipe or a file it switches to block buffering",
+    "I would use the second option for anything that runs unattended",
+    "sys.stdout.reconfigure(line_buffering=True)",
+    "Handlers flush after each record by default, so you get timely output without thinking about it"
+  ],
+  "drop": [
+    "Codecorner Answers and its partners use cookies to store and access information on your device.",
+    "Hot questions",
+    "Why does my loop run slower after I add a print statement?",
+    "Join 400,000 developers who read our Friday email about the tools they use every day.",
+    "Site design and logo 2026 Codecorner Answers Inc. User contributions are licensed under the Open Answers licence, with attribution required.",
+    "Cookie Settings"
+  ]
+}

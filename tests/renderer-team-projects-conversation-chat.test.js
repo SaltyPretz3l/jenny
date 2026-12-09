@@ -1,10 +1,10 @@
 'use strict';
 
 // new-test-file: row 171, a shared conversation drawn as a #team channel, end to end in jsdom; the sibling
-// tests/renderer-team-projects-conversation.test.js is at the test-file line cap. Jenny's working chip through a turn
-// (and the polite announcer), a turn running at open, a failed turn's Send again, a stopped turn, the transcript
-// popover (open, step, page, close, Esc, the whitelist, the live tail, Stop), a question in the live row and the
-// popover, the send queue, the #team composer, earlier pages, the jump pill, Copy, the title renamed in the head and
+// tests/renderer-team-projects-conversation.test.js is at the test-file line cap. Jenny's live line through a turn
+// (and the polite announcer), a turn running at open, a failed turn's Send again, a stopped turn, the work panel
+// (open from Details, step, page, close, Esc, the whitelist, the live tail, Stop), a question in the live row and the
+// panel, Next up and files for Jenny (row 223), the #team composer, earlier pages, the jump pill, Copy, the title renamed in the head and
 // the draft kept per conversation. The builders' own cases are in the channel, turn-pop and queue unit tests.
 
 const test = require('node:test');
@@ -12,7 +12,6 @@ const assert = require('node:assert/strict');
 
 const { P1, S1, OTHER, DOT, MAYA, message, snapshot, openProjects, region, flush, listAnswer, project } = require('./helpers/team-project-renderer-host');
 const { NAMES, mount, box, field, type } = require('./helpers/team-conversation-mount');
-const queues = require('../renderer/team/renderer-team-project-queue');
 
 const T0 = Date.parse('2026-11-12T10:31:00.000Z');
 const at = (s) => new Date(T0 + s * 1000).toISOString();
@@ -32,13 +31,13 @@ const click = (m, el) => el.dispatchEvent(new m.window.MouseEvent('click', { bub
 const key = (m, el, name) => el.dispatchEvent(new m.window.KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
 const enter = (m, text) => { type(m, text); key(m, field(m), 'Enter'); };
 const liveRow = (m) => m.q('[data-conv-region="live"] .team-msg');
-const chipOf = (m, id) => m.q(`.team-turn-chip[data-turn-id="${id}"]`);
-const label = (chip) => chip.querySelector('.team-turn-chip__label').textContent;
-const clock = (chip) => (chip.querySelector('.team-turn-chip__time') || { textContent: '' }).textContent;
+const turnRow = (m, id) => m.q(`.team-msg[data-turn-id="${id}"]`);
+const stateOf = (row) => (row.querySelector('.team-live-line') || { dataset: { state: 'done' } }).dataset.state;
+const label = (row) => (row.querySelector('.team-live-line__label') || row.querySelector('.team-turn-state') || row.querySelector('.team-steps__head')).textContent;
+const clock = (row) => (row.querySelector('.team-live-line__time') || { textContent: '' }).textContent;
+const details = (m, id) => m.q(`.team-steps__more[data-turn-id="${id}"]`);
 const pop = (m) => m.q('[id$="teamTurnPop"]');
 const popButton = (m, kind) => m.q(`[id$="teamTurnPop"] [data-pop-action="${kind}"]`);
-const queued = (m) => [...m.root.querySelectorAll('[data-conv-region="queued"] .team-msg')];
-const queuedButton = (row, action) => row.querySelector(`[data-project-action="${action}"]`);
 const rowIds = (m) => [...m.root.querySelectorAll('[data-conv-region="log"] .team-msg')].map((el) => el.dataset.messageId || el.dataset.turnId);
 const AFFORDANCES = '[data-chat-path], .tool-path-chip, .chat-inline-path, .inv-artifact-card, .inv-artifact-figure, [data-artifact-id], [data-inv-artifact-action], [data-inv-error-action]';
 // What the polite live region was told, one entry per write.
@@ -51,18 +50,17 @@ function listen(m) {
 const QUESTION = { question_ref: 'q_ref_1', stream_id: 'stream_1', call_id: 'call_q', prompter_member_id: MAYA,
   questions: [{ id: 'colour', prompt: 'Which palette?', options: ['Warm', 'Cool'], allow_other: true }, { id: 'why', prompt: 'Anything to add?' }] };
 
-// ------------------------------------------------------------------ (a) the chip through a turn
+// ------------------------------------------------------------------ (a) the live line through a turn
 
-test('(a) the chip through a turn: Thinking… ticking, the tool and its file, Writing… in the live row, then the log row with its time and tool; each state said once', async (t) => {
-  const m = mount(t, { open: { ok: true, snapshot: snapshot({ messages: [] }) } });
+test('(a) the live line through a turn: Thinking… ticking, the tool and its file, Writing… in the live row, then the log row with its heading; each state said once', async (t) => {
+  const m = mount(t, { role: 'admin', open: { ok: true, snapshot: snapshot({ messages: [] }) } });
   await flush();
   const heard = listen(m);
-  const chip = () => liveRow(m).querySelector('.team-turn-chip');
+  const chip = () => liveRow(m);
   stream(m, 'started');
   m.frame();
-  assert.deepEqual([label(chip()), clock(chip()), chip().dataset.state, chip().getAttribute('aria-expanded')], ['Thinking…', '0s', 'live', 'false']);
-  assert.ok(liveRow(m).querySelector('.team-turn-line [data-project-action="stop"]'), 'Stop beside the chip: nobody drives');
-  assert.equal(m.q('[data-conv-region="box"] [data-project-action="stop"]'), null, 'not in the box');
+  assert.deepEqual([label(chip()), clock(chip()), stateOf(chip()), liveRow(m).querySelector('.team-steps__more').getAttribute('aria-expanded')], ['Thinking…', '0s', 'live', 'false']);
+  assert.deepEqual([Boolean(liveRow(m).querySelector('.team-live-line [data-project-action="stop"]')), m.q('[data-conv-region="box"] [data-project-action="stop"]')], [true, null], 'Stop on the live line, not in the box: a project admin may stop (row 223 C4)');
   const [stop, logs] = [liveRow(m).querySelector('[data-project-action="stop"]'), m.renders.log];
   m.advance(2000);
   assert.equal(clock(chip()), '2s', 'drawn again each second');
@@ -71,8 +69,8 @@ test('(a) the chip through a turn: Thinking… ticking, the tool and its file, W
   stream(m, 'tool_use', { call_id: 'call_t1', tool_name: 'read_file' });
   m.conv.push({ kind: 'snapshot', session_id: S1, snapshot: snapshot({ active_turn: running('turn_1', 'u1'), messages: [ask('u1', 'Check src/app.js', 'turn_1'), toolUse('t1', 'turn_1', 'src/app.js')] }) });
   m.frame();
-  assert.equal(liveRow(m).dataset.turnId, 'turn_1', 'the saved turn replaces the stream\'s row');
-  assert.equal(label(chip()), 'read_file · src/app.js');
+  assert.deepEqual([liveRow(m).dataset.turnId, label(chip())], ['turn_1', 'read_file · src/app.js'], 'the saved turn replaces the stream\'s row');
+  assert.deepEqual([...liveRow(m).querySelectorAll('.team-steps__head, .team-step .tool-call-name, .team-step__path')].map((el) => el.textContent), ['Read a file', 'Read', 'src/app.js'], 'the running turn shows its step lines');
   assert.equal(m.q('[data-conv-region="log"] .team-msg[data-turn-id]'), null, 'the running turn is drawn in the live region only');
   stream(m, 'tool_result', { call_id: 'call_t1', tool_name: 'read_file', status: 'ok' });
   stream(m, 'delta', { content: 'It loads **once**.' });
@@ -82,14 +80,14 @@ test('(a) the chip through a turn: Thinking… ticking, the tool and its file, W
   m.advance(2000);
   stream(m, 'complete');
   m.frame();
-  assert.deepEqual([chip().dataset.state, label(chip()), clock(chip())], ['done', 'Worked for 4s · 1 tool', '']);
+  assert.deepEqual([stateOf(chip()), label(chip()), clock(chip())], ['done', 'Read a file', ''], 'a settled turn with steps: her heading replaces "Worked for 4s · 1 tool", and no live line');
   m.conv.push({ kind: 'snapshot', session_id: S1, snapshot: snapshot({ messages: [ask('u1', 'Check src/app.js', 'turn_1'), toolUse('t1', 'turn_1', 'src/app.js'),
     toolResult('r1', 'turn_1', 'call_t1'), said('a1', 'It loads **once**.', 'turn_1')] }) });
   assert.equal(liveRow(m), null, 'the post-end snapshot holds it');
   const row = m.q('[data-conv-region="log"] .team-msg[data-turn-id="turn_1"]');
-  assert.equal(label(row.querySelector('.team-turn-chip')), 'Worked for 4s · 1 tool');
+  assert.deepEqual([stateOf(row), label(row), row.querySelector('.team-steps__head').getAttribute('aria-expanded'), row.querySelector('.team-steps__more').textContent.trim()], ['done', 'Read a file', 'false', 'Details']);
   assert.match(row.querySelector('.team-msg__text').textContent, /It loads once\./);
-  assert.equal(m.q('.tool-call-row, .team-tool-line, .reasoning-row-block'), null, 'no tool line or reasoning row in the channel');
+  assert.equal(m.q('.tool-call-row, .team-tool-line, .reasoning-row-block'), null, 'no tool line or reasoning row while the heading is folded');
   assert.deepEqual(heard(), ['Jenny is working', 'Worked for 4s · 1 tool'], 'each state once, not the clock');
 });
 
@@ -107,21 +105,20 @@ test('(a) the saved turn naming the running stream does not announce "Jenny is w
 
 // ------------------------------------------------------------------ (b) running at open, failed, stopped
 
-test('(b) a turn running at open; a failed turn\'s chip and Send again for its prompter only; a stopped turn', async (t) => {
+test('(b) a turn running at open; a failed turn\'s live line and Send again for its prompter only; a stopped turn', async (t) => {
   const r = mount(t, { open: { ok: true, snapshot: snapshot({ messages: [ask('u1', 'Go on', 'turn_r', MAYA)], active_turn: running('turn_r', 'u1'),
     live_projection: { stream_id: 'stream_1', assistant_text: 'So far' } }) } });
   await flush();
   assert.equal(liveRow(r).dataset.turnId, 'turn_r');
   assert.match(liveRow(r).querySelector('.team-msg__text').textContent, /So far/, 'the host\'s assistant_text');
-  assert.deepEqual([label(chipOf(r, 'turn_r')), clock(chipOf(r, 'turn_r'))], ['Writing…', '0s']);
+  assert.deepEqual([label(turnRow(r, 'turn_r')), clock(turnRow(r, 'turn_r'))], ['Writing…', '0s']);
   assert.deepEqual(rowIds(r), ['u1']);
   r.restore();
   const turns = [ask('u1', 'Write the essay', 'turn_f'), said('a1', '', 'turn_f', { status: 'runtime_error' }), ask('u2', 'Count slowly', 'turn_s'), said('a2', '', 'turn_s', { status: 'cancelled' }),
     ask('u3', 'Try mine', 'turn_g', MAYA), said('a3', '', 'turn_g', { status: 'runtime_error' })];
   const m = mount(t, { open: { ok: true, snapshot: snapshot({ messages: turns }) } });
   await flush();
-  assert.deepEqual([chipOf(m, 'turn_f').dataset.state, label(chipOf(m, 'turn_f'))], ['failed', 'Jenny could not finish this answer']);
-  assert.deepEqual([chipOf(m, 'turn_s').dataset.state, label(chipOf(m, 'turn_s'))], ['stopped', 'Stopped before Jenny answered']);
+  assert.deepEqual(['turn_f', 'turn_s'].map((id) => [stateOf(turnRow(m, id)), label(turnRow(m, id))]), [['failed', 'Jenny could not finish this answer'], ['stopped', 'Stopped before Jenny answered']]);
   const again = [...m.root.querySelectorAll('[data-project-action="send-again"]')];
   assert.deepEqual(again.map((el) => el.dataset.turnId), ['turn_f'], 'only on the failed turn this member prompted');
   assert.equal(again[0].textContent.trim(), 'Send again');
@@ -135,16 +132,16 @@ test('(b) a turn running at open; a failed turn\'s chip and Send again for its p
 
 // ------------------------------------------------------------------ (c) the popover
 
-test('(c) the popover: from the chip and Show work, Hide, the turn through the whitelist, prev/next, prev pages, Close and Esc return to the chip, gone with its turn', async (t) => {
+test('(c) the work panel: from Details and Show work, Hide details, the turn through the whitelist, prev/next, prev pages, Close and Esc return to Details, gone with its turn', async (t) => {
   const older = snapshot({ messages: [ask('u0', 'Hello', 'turn_0'), said('a0', 'Hi.', 'turn_0')], has_more: false });
   const first = [ask('u1', 'Check src/app.js', 'turn_1'), said('a1', 'Reading it.', 'turn_1', { reasoning: { source: 'provider', entries: [{ id: 'r1', text: 'Look at the loader first' }] } }),
     toolUse('t1', 'turn_1', 'src/app.js'), toolResult('r1', 'turn_1', 'call_t1'), said('a2', 'It loads once.', 'turn_1', { model_used: 'qwen3:30b' }),
     ask('u2', 'Thanks', 'turn_2', MAYA), said('a3', 'You are welcome.', 'turn_2')];
   const m = mount(t, { open: (p) => (p.before_message_id ? { ok: true, snapshot: older } : { ok: true, snapshot: snapshot({ messages: first, has_more: true, next_before_message_id: 'u1' }) }) });
   await flush();
-  click(m, chipOf(m, 'turn_1'));
+  click(m, details(m, 'turn_1'));
   assert.equal(pop(m).dataset.turnId, 'turn_1');
-  assert.deepEqual([chipOf(m, 'turn_1').getAttribute('aria-expanded'), chipOf(m, 'turn_1').querySelector('.team-turn-chip__more').textContent], ['true', 'Hide']);
+  assert.deepEqual([details(m, 'turn_1').getAttribute('aria-expanded'), details(m, 'turn_1').textContent, pop(m).closest('.team-conv').hasAttribute('data-work')], ['true', 'Hide details', true]);
   assert.equal(m.window.document.activeElement, m.q('.team-turn-pop__scroll'), 'focus goes to the popover');
   assert.match(m.q('[id$="teamTurnPop"] .team-turn-pop__title span').textContent, /^Dot’s turn · .+ · Done · 1 tool · qwen3:30b$/);
   const body = m.q('.team-turn-pop__scroll');
@@ -158,7 +155,7 @@ test('(c) the popover: from the chip and Show work, Hide, the turn through the w
   assert.doesNotMatch(pop(m).textContent, /C:\/secret/, 'the metadata never reaches the popover');
   click(m, m.q('.team-msg[data-turn-id="turn_2"] .team-acts [data-project-action="turn-open"]'));
   assert.equal(pop(m).dataset.turnId, 'turn_2', 'Show work in the toolbar');
-  assert.equal(chipOf(m, 'turn_1').getAttribute('aria-expanded'), 'false');
+  assert.equal(details(m, 'turn_1').getAttribute('aria-expanded'), 'false');
   assert.equal(popButton(m, 'next').disabled, true, 'the latest turn has no later one');
   click(m, popButton(m, 'prev'));
   assert.equal(pop(m).dataset.turnId, 'turn_1');
@@ -170,32 +167,32 @@ test('(c) the popover: from the chip and Show work, Hide, the turn through the w
   assert.deepEqual(m.sent('conversationOpen').pop(), { team_id: OTHER, session_id: S1, before_message_id: 'u1' }, 'earlier at the edge reads the page before');
   assert.equal(pop(m).dataset.turnId, 'turn_0');
   click(m, popButton(m, 'close'));
-  assert.equal(pop(m), null);
-  assert.equal(m.window.document.activeElement, chipOf(m, 'turn_0'), 'Close returns to the chip');
-  click(m, chipOf(m, 'turn_0'));
-  chipOf(m, 'turn_0').focus();
-  key(m, chipOf(m, 'turn_0'), 'Escape');
-  assert.deepEqual([pop(m), m.window.document.activeElement === chipOf(m, 'turn_0')], [null, true], 'Esc from the channel');
-  click(m, chipOf(m, 'turn_1'));
+  assert.deepEqual([pop(m), m.q('.team-conv[data-work]')], [null, null], 'the panel column goes with it');
+  assert.equal(m.window.document.activeElement, details(m, 'turn_0'), 'Close returns to Details');
+  click(m, details(m, 'turn_0'));
+  details(m, 'turn_0').focus();
+  key(m, details(m, 'turn_0'), 'Escape');
+  assert.deepEqual([pop(m), m.window.document.activeElement === details(m, 'turn_0')], [null, true], 'Esc from the channel');
+  click(m, details(m, 'turn_1'));
   key(m, m.q('.team-turn-pop__scroll'), 'Escape');
-  assert.deepEqual([pop(m), m.window.document.activeElement === chipOf(m, 'turn_1')], [null, true], 'Esc inside the popover');
-  click(m, chipOf(m, 'turn_0'));
-  click(m, chipOf(m, 'turn_0'));
-  assert.equal(pop(m), null, 'the chip again closes it');
-  click(m, chipOf(m, 'turn_0'));
+  assert.deepEqual([pop(m), m.window.document.activeElement === details(m, 'turn_1')], [null, true], 'Esc inside the popover');
+  click(m, details(m, 'turn_0'));
+  click(m, details(m, 'turn_0'));
+  assert.equal(pop(m), null, 'Details again closes it');
+  click(m, details(m, 'turn_0'));
   m.conv.push({ kind: 'snapshot', session_id: S1, snapshot: snapshot({ messages: [ask('u9', 'New start', 'turn_9'), said('a9', 'Fresh.', 'turn_9')] }) });
   assert.equal(pop(m), null, 'its turn left the held history: it closes');
 });
 
 test('(c) the popover on the running turn: the live tail, the running time, and Stop cancels the stream', async (t) => {
-  const m = mount(t);
+  const m = mount(t, { role: 'admin' });
   await flush();
   stream(m, 'started');
   m.frame();
-  click(m, liveRow(m).querySelector('.team-turn-chip'));
+  click(m, liveRow(m).querySelector('.team-steps__more'));
   assert.ok(pop(m));
   m.advance(3000);
-  assert.match(m.q('[id$="teamTurnPop"] .team-turn-pop__title span').textContent, /3s/, 'the popover ticks with the chip');
+  assert.match(m.q('[id$="teamTurnPop"] .team-turn-pop__title span').textContent, /3s/, 'the panel ticks with the live line');
   stream(m, 'delta', { content: 'Drafting the plan' });
   m.frame();
   assert.match(m.q('[id$="teamTurnPop"] [data-streaming-row="true"]').textContent, /Drafting the plan/, 'the live tail');
@@ -211,10 +208,10 @@ test('(d) a question in the live row and the popover, each in its own form; answ
   const m = mount(t, { answers: { conversationAnswer: () => new Promise((resolve) => { release = resolve; }) },
     open: { ok: true, snapshot: snapshot({ messages: [ask('u1', 'Pick a palette', 'turn_q', MAYA)], active_turn: running('turn_q', 'u1'), pending_questions: [QUESTION] }) } });
   await flush();
-  assert.ok(liveRow(m).querySelector('form.team-conv__qform .team-conv__question'), 'under the chip, in its form');
-  assert.deepEqual([label(chipOf(m, 'turn_q')), clock(chipOf(m, 'turn_q'))], ['Waiting for an answer', ''], 'no clock while a person is asked');
+  assert.ok(liveRow(m).querySelector('form.team-conv__qform .team-conv__question'), 'under the live line, in its form');
+  assert.deepEqual([label(turnRow(m, 'turn_q')), clock(turnRow(m, 'turn_q'))], ['Waiting for an answer', ''], 'no clock while a person is asked');
   assert.equal(m.q('[data-conv-region="announce"]').textContent, 'Waiting for an answer');
-  click(m, chipOf(m, 'turn_q'));
+  click(m, details(m, 'turn_q'));
   const copies = () => [...m.root.querySelectorAll('.team-conv__question')];
   assert.ok(m.q('[id$="teamTurnPop"] .team-turn-pop__extra form.team-conv__qform .team-conv__question'), 'and in the popover');
   assert.equal(m.root.querySelectorAll('form.team-conv__qform').length, 2);
@@ -238,7 +235,7 @@ test('(d) a question in the live row and the popover, each in its own form; answ
   assert.deepEqual(m.sent('conversationAnswer'), [{ team_id: OTHER, session_id: S1, stream_id: 'stream_1', question_ref: 'q_ref_1',
     answers: [{ question_id: 'colour', answer: 'Cool' }, { question_id: 'why', answer: 'Calm' }] }]);
   assert.deepEqual(copies(), [], 'answered: both copies go');
-  assert.notEqual(label(chipOf(m, 'turn_q')), 'Waiting for an answer');
+  assert.notEqual(label(turnRow(m, 'turn_q')), 'Waiting for an answer');
 });
 
 test('a question Jenny asks: the card with whose turn asked; a writer answers it in the host\'s shape; a refusal keeps what was picked', async (t) => {
@@ -288,7 +285,7 @@ test('(d) Skip declines; the asker reads "Your turn asked"; a reader\'s copies, 
   assert.equal(m.q('.team-conv__question'), null);
   const r = mount(t, { role: 'reader', open: { ok: true, snapshot: snapshot({ messages: [ask('u1', 'Pick', 'turn_q', MAYA)], active_turn: running('turn_q', 'u1'), pending_questions: [QUESTION] }) } });
   await flush();
-  click(r, chipOf(r, 'turn_q'));
+  click(r, details(r, 'turn_q'));
   assert.equal(r.root.querySelectorAll('.team-conv__question').length, 2);
   assert.match(r.q('.team-conv__who').textContent, /Only members who can write in this project can answer\.$/);
   const controls = [...r.root.querySelectorAll('.team-conv__question button, .team-conv__question input, .team-conv__question textarea')];
@@ -301,98 +298,60 @@ test('(d) Skip declines; the asker reads "Your turn asked"; a reader\'s copies, 
 
 // ------------------------------------------------------------------ (e) the queue
 
-test('(e) the driver queues while a turn runs; the end alone sends nothing; the idle snapshot sends the first; a send while settling waits; Edit, Discard, Copy', async (t) => {
-  t.after(() => queues._reset());
-  const wrote = [];
-  const m = mount(t, { clipboard: { writeText: async (text) => { wrote.push(text); } } });
+test('(e) while Jenny answers, asking joins Next up: the hint and Ask Jenny\'s title say so; queued clears the box; a full Next up says why and keeps the text', async (t) => {
+  let full = false;
+  const m = mount(t, { answers: { conversationSend: () => (full ? { ok: false, error: { reason: 'team_queue_full' } } : { ok: true, queued: true, queue_id: 'q_' + '4'.repeat(26), position: 1 }) } });
   await flush();
   stream(m, 'started');
   m.frame();
-  assert.match(m.q('[data-conv-box="left"]').textContent, /Jenny is answering · what you send waits for her next turn/);
-  enter(m, 'First');
-  assert.equal(field(m).value, '', 'the field clears');
-  const [row] = queued(m);
-  assert.match(row.textContent, /First/);
-  assert.equal(row.querySelector('.team-queued').textContent, 'Waits for Jenny’s turn to end');
-  assert.deepEqual([queuedButton(row, 'queue-edit').textContent.trim(), queuedButton(row, 'queue-discard').textContent.trim(), queuedButton(row, 'queue-send')], ['Edit', 'Discard', null]);
-  enter(m, 'Second');
-  stream(m, 'complete');
-  m.frame();
-  assert.deepEqual(m.sent('conversationSend'), [], 'the end event alone sends nothing');
-  enter(m, 'Third');
-  assert.equal(queued(m).length, 3, 'sent after the end, before its snapshot: it waits too');
-  m.conv.push({ kind: 'snapshot', session_id: S1, snapshot: snapshot() });
+  assert.match(m.q('[data-conv-box="left"]').textContent, /Asking Jenny now joins Next up/);
+  assert.equal(m.q('[data-project-action="ask"]').title, 'Ask Jenny (Ctrl+Enter). Her turn is running, so this joins Next up.');
+  const askNow = (text) => { type(m, text); field(m).dispatchEvent(new m.window.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true })); };
+  askNow('First');
   await flush();
-  m.conv.push({ kind: 'snapshot', session_id: S1, snapshot: snapshot() });
+  assert.deepEqual(m.sent('conversationSend'), [{ team_id: OTHER, session_id: S1, prompt: 'First' }]);
+  assert.equal(field(m).value, '', 'queued: the box clears');
+  full = true;
+  askNow('Second');
   await flush();
-  assert.deepEqual(m.sent('conversationSend'), [{ team_id: OTHER, session_id: S1, prompt: 'First' }], 'exactly the first');
-  assert.deepEqual(queued(m).map((el) => el.querySelector('.team-msg__text').textContent.trim()), ['Second', 'Third']);
-  click(m, queued(m)[1].querySelector('[data-project-action="copy"]'));
-  await flush();
-  assert.deepEqual(wrote, ['Third'], 'Copy on a waiting row');
-  click(m, queuedButton(queued(m)[0], 'queue-edit'));
-  assert.equal(field(m).value, 'Second', 'Edit puts the text back');
-  click(m, queuedButton(queued(m)[0], 'queue-discard'));
-  assert.deepEqual(queued(m), [], 'Discard removes it');
-  assert.equal(m.conv.resources().queued, 0);
+  assert.equal(field(m).value, 'Second', 'refused: the text stays');
+  assert.match(box(m), /Next up is full \(8\)\. Try again when Jenny finishes one\./);
+  assert.equal(m.q('[data-conv-region="queued"], .team-queued'), null, 'nothing waits in this view (row 223 C8)');
 });
 
-test('(e) Stop pauses with Not sent and Send now; a refused send says why; a takeover pauses; the queue outlives its view', async (t) => {
-  t.after(() => queues._reset());
-  let refuse = true;
-  const m = mount(t, { answers: { conversationSend: () => (refuse ? { ok: false, error: { reason: 'approval_not_viewing' } } : { ok: true }) } });
+test('(e) files for Jenny: the paperclip opens #team\'s file dialog; while staged, Send waits and says why; the next ask carries them as attachment_ids', async (t) => {
+  const m = mount(t, { answers: { chatAttachPick: { ok: true, files: [{ name: 'shot.png', type: 'image/png', size: 3, bytes: [1, 2, 3] }] }, conversationAttach: { ok: true, attachment: { id: 'att_one' } } } });
   await flush();
-  stream(m, 'started');
-  m.frame();
-  enter(m, 'One');
-  enter(m, 'Two');
-  stream(m, 'cancelled');
-  m.frame();
-  const words = () => queued(m).map((el) => el.querySelector('.team-queued').textContent);
-  assert.deepEqual(words(), ['Not sent', 'Not sent']);
-  assert.equal(queuedButton(queued(m)[0], 'queue-send').disabled, true, 'Send now waits for the snapshot after the end');
-  m.conv.push({ kind: 'snapshot', session_id: S1, snapshot: snapshot() });
+  click(m, m.q('[data-project-action="attach"]'));
   await flush();
-  assert.deepEqual(m.sent('conversationSend'), [], 'a stopped turn sends nothing by itself');
-  assert.equal(queuedButton(queued(m)[0], 'queue-send').disabled, false);
-  click(m, queuedButton(queued(m)[0], 'queue-send'));
   await flush();
-  assert.deepEqual(m.sent('conversationSend').map((p) => p.prompt), ['One']);
-  assert.equal(words()[0], 'Only someone who can write in this project and is viewing this conversation can answer.', 'the refusal\'s sentence');
-  refuse = false;
-  stream(m, 'started');
-  m.frame();
-  enter(m, 'Three');
-  assert.equal(words()[2], 'Waits for Jenny’s turn to end');
-  m.event('control_changed', { member_id: MAYA, expires_at: 2_000_000 });
-  assert.equal(words()[2], 'Not sent', 'another member took over');
-  m.restore();
-  const again = mount(t);
+  assert.deepEqual(m.sent('chatAttachPick'), [{ team_id: OTHER, room: 8 }]);
+  assert.deepEqual(m.sent('conversationAttach').map((p) => [p.team_id, p.session_id, p.name, p.type, p.bytes.length]), [[OTHER, S1, 'shot.png', 'image/png', 3]]);
+  assert.equal(m.q('[data-conv-box="staged"] .attachment-chip-name').textContent, 'shot.png');
+  const send = m.q('[data-project-action="send"]');
+  assert.deepEqual([send.disabled, send.title], [true, 'Files go to Jenny. Use Ask Jenny (Ctrl+Enter).']);
+  assert.match(box(m), /Files go to Jenny · Ctrl\+Enter asks Jenny/);
+  enter(m, 'What is in this screenshot?');
   await flush();
-  assert.deepEqual(queued(again).map((el) => el.querySelector('.team-msg__text').textContent.trim()), ['One', 'Two', 'Three'], 'a new view of the same conversation shows it');
+  assert.equal(m.sent('conversationMessagePost').length, 0, 'Enter does not post while files wait');
+  click(m, m.q('[data-project-action="ask"]'));
+  await flush();
+  assert.deepEqual(m.sent('conversationSend'), [{ team_id: OTHER, session_id: S1, prompt: 'What is in this screenshot?', attachment_ids: ['att_one'] }]);
+  assert.equal(m.q('[data-conv-box="staged"] .attachment-chip'), null, 'sent: the chips go');
 });
 
-test('(e) a non-driver keeps the sentence and the text; the loop counter is not shown; the end clears the sentence', async (t) => {
-  const m = mount(t, { open: { ok: true, snapshot: snapshot({ control: { member_id: MAYA, expires_at: 2_000_000 } }) } });
+test('(e) the loop counter is not shown; another member\'s running turn has no Stop for Dot; a message to the team goes at once while she answers', async (t) => {
+  const m = mount(t, { open: { ok: true, snapshot: snapshot({ messages: [ask('u1', 'Go', 'turn_1', MAYA)], active_turn: running('turn_1', 'u1') }) } });
   await flush();
   stream(m, 'started');
   stream(m, 'thinking_status', { text: 'Starting iteration 1/300...' });
   m.frame();
-  assert.equal(label(liveRow(m).querySelector('.team-turn-chip')), 'Thinking…');
-  assert.equal(liveRow(m).querySelector('[data-project-action="stop"]'), null, 'Maya drives: no Stop for Dot');
-  m.event('control_changed', { state: 'released' });
+  assert.equal(label(liveRow(m)), 'Thinking…');
+  assert.equal(liveRow(m).querySelector('[data-project-action="stop"]'), null, 'Maya asked: no Stop for Dot');
   enter(m, 'Also, what is 2+2?');
-  assert.equal(queued(m).length, 1, 'nobody drives: anyone may queue');
-  queues._reset();
-  m.event('control_changed', { member_id: MAYA, expires_at: 2_000_000 });
-  enter(m, 'Also, what is 3+3?');
   await flush();
-  assert.deepEqual(m.sent('conversationSend'), [], 'nothing is sent while the turn runs');
-  assert.equal(field(m).value, 'Also, what is 3+3?');
-  assert.match(box(m), /Jenny is still answering\. Send this when the turn ends, or stop it first\./);
-  stream(m, 'complete');
-  m.frame();
-  assert.doesNotMatch(box(m), /Jenny is still answering/, 'the sentence goes when the turn ends');
+  assert.deepEqual(m.sent('conversationMessagePost').map((p) => p.text), ['Also, what is 2+2?']);
+  assert.deepEqual([m.sent('conversationSend'), field(m).value], [[], '']);
 });
 
 // ------------------------------------------------------------------ (f) the composer, pages, title, Copy
@@ -408,15 +367,13 @@ test('(f) the #team composer: the placeholder names the conversation; the code b
   f.setSelectionRange(4, 10);
   click(m, m.q('[data-conv-box="left"] [data-project-action="code"]'));
   assert.equal(f.value, 'see \n```\nload()\n``` here');
-  m.conv.push({ kind: 'lease', session_id: S1, held: true });
   const hint = () => m.q('[data-conv-box="left"] .team-composer__hint');
-  assert.equal(hint().textContent, 'Markdown · Enter to send');
+  assert.equal(hint().textContent, 'Enter sends · Ctrl+Enter asks Jenny');
   const [tools, pill] = ['.composer-tools-chip', '.composer-model-pill'].map((c) => m.q(`[data-conv-box="left"] .inv-chip${c}`));
   assert.deepEqual([tools.textContent.trim(), pill.textContent.trim()], ['Toolsoff on this host', 'qwen3'], 'the shipped chip and pill; the one model the GPUs offer is the default');
   assert.equal(m.q('.chat-sprite-layer, .composer-send'), null, 'no sprite and no row 169 composer');
   const w = mount(t, { open: { ok: true, snapshot: snapshot({ messages: [ask('u1', 'How many?', 'turn_1'), said('a1', 'Seven.', 'turn_1', { model_used: 'qwen3:30b' })] }) } });
   await flush();
-  w.conv.push({ kind: 'lease', session_id: S1, held: true });
   assert.equal(w.q('[data-conv-box="left"] .team-conv__model, [data-conv-box="left"] [data-team-tab-action="share-settings"]'), null, 'no model fact and no Settings link');
 });
 
@@ -454,7 +411,7 @@ test('earlier messages: one older page per click with the host\'s cursor, put be
 });
 
 test('the title: the pen opens a field in the head; Enter saves through conversationRename, Escape and an unchanged name do not; a refusal stays', async (t) => {
-  let answer = { ok: false, error: { reason: 'control_lease_unavailable' } };
+  let answer = { ok: false, error: { reason: 'revision_conflict' } };
   const m = mount(t, { answers: { conversationRename: () => answer } });
   await flush();
   const pen = () => m.q('[data-project-action="rename"]');
@@ -543,10 +500,10 @@ test('host shapes: saved reasoning in entries reaches the popover; the pool alia
     ask('u2', 'An essay, please.', 'turn_2'), said('a2', '', 'turn_2', { status: 'runtime_error', model_used: 'team-pool', reasoning: { source: 'provider', entries: [{ id: 'r2', text: 'Planning the essay.' }] } })] }) } });
   await flush();
   assert.equal(m.q('.reasoning-row-block'), null, 'no reasoning in the channel');
-  click(m, chipOf(m, 'turn_1'));
+  click(m, details(m, 'turn_1'));
   assert.match(m.q('[id$="teamTurnPop"] .reasoning-row-header').textContent, /Short answer\./);
   assert.doesNotMatch(m.q('[id$="teamTurnPop"] .team-turn-pop__title').textContent, /team-pool/, 'the alias names no model');
-  click(m, chipOf(m, 'turn_2'));
+  click(m, details(m, 'turn_2'));
   assert.match(m.q('[id$="teamTurnPop"] .reasoning-row-header').textContent, /Planning the essay\./);
 });
 
@@ -560,10 +517,10 @@ test('hostile text in a status, a model and a question makes no element; an empt
   stream(m, 'started');
   stream(m, 'thinking_status', { text: evil });
   m.frame();
-  click(m, chipOf(m, 'turn_1'));
+  click(m, details(m, 'turn_1'));
   assert.equal(m.root.querySelector('[data-evil], [onerror], img'), null);
   assert.equal(globalThis.pwned, undefined);
-  assert.equal([...m.root.querySelectorAll('.team-conv__who, .team-turn-chip, .team-turn-pop__title, .team-msg__author')].some((el) => el.textContent.includes('‮')), false, 'no bidi control drawn');
+  assert.equal([...m.root.querySelectorAll('.team-conv__who, .team-live-line, .team-steps__head, .team-turn-state, .team-turn-pop__title, .team-msg__author')].some((el) => el.textContent.includes('‮')), false, 'no bidi control drawn');
   const empty = mount(t, { role: 'reader', open: { ok: true, snapshot: snapshot({ messages: [] }) } });
   await flush();
   assert.match(empty.q('.team-conv__hero').textContent, /New conversation.*In jenny-site\..*You can read here; writers and admins can send\./);
@@ -583,7 +540,7 @@ test('in the tab: what is typed and not sent is kept per conversation while the 
   assert.equal(input.value, 'Half a thought');
   input.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   await flush();
-  assert.deepEqual(h.sent('conversationSend').map((call) => call.payload.prompt), ['Half a thought']);
+  assert.deepEqual(h.sent('conversationMessagePost').map((call) => call.payload.text), ['Half a thought'], 'Enter posts it to the team (row 223 C7)');
   h.view.q('[data-team-channel="chan_team"]').click();
   await flush();
   assert.equal((await open()).value, '', 'sent: nothing is kept');

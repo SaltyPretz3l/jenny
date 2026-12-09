@@ -25,6 +25,7 @@ const {
   loadRendererApp,
   waitForUi,
 } = require('./helpers/renderer-shell-harness');
+const { waitForUiState } = require('./helpers/wait-for-ui-state');
 
 /* ── A. computeDerivedMessageState: streaming target survives tool plumbing ── */
 
@@ -520,9 +521,16 @@ test('a live turn keeps its rows and their order through a chat switch away and 
   });
   await openChat(window, sessionId);
   assert.deepEqual(visibleRows(window.document), expected, 'switching back paints the rows that streamed while away, in order');
+  // The reload keeps the segment still streaming, so the answer is the live row at once, not after the next delta.
+  const liveSegmentId = window.__rendererState.pendingStreams.get(streamId);
+  assert.equal(window.__rendererState.messagesBySession.get(sessionId).find((message) => message.id === liveSegmentId)?.status, 'streaming',
+    'the store keeps the segment still streaming');
+  const answerRows = window.document.querySelectorAll('#chatTimeline .chat-row[data-row-kind="assistant_text"]');
+  assert.equal(answerRows[answerRows.length - 1].getAttribute('data-streaming-row'), 'true', 'the answer is the live row after switching back');
   await emit({ type: 'delta', content: ' Done.', aggregate: 'Let me look. There are three items. Done.' });
-  await waitForUi(window, 120);
-  assert.match(window.document.getElementById('chatTimeline').textContent, /three items\. Done\./, 'a delta after switching back still paints');
+  const timelineText = () => window.document.getElementById('chatTimeline').textContent;
+  await waitForUiState(window, () => /three items\. Done\./.test(timelineText()), { timeoutMs: 5000 });
+  assert.match(timelineText(), /three items\. Done\./, 'a delta after switching back still paints');
 
   const liveTurn = window.__rendererState.ui.chatTimelineLiveStateBySession.get(sessionId).turns_by_id[streamId];
   const persisted = {
@@ -534,9 +542,10 @@ test('a live turn keeps its rows and their order through a chat switch away and 
   };
   shell.sessions.getMessages = async (id) => (id === sessionId ? structuredClone(persisted) : { data: [] });
   await emit({ type: 'complete', content: 'Let me look. There are three items. Done.' });
-  await waitForUi(window, 200);
-  assert.deepEqual(visibleRows(window.document).map((label) => label.replace(/ D[one.]*$/, '')), expected,
-    'the terminal after the switch keeps the same order');
+  const terminalRows = () => visibleRows(window.document).map((label) => label.replace(/ D[one.]*$/, ''));
+  await waitForUiState(window, () => !window.document.querySelector('#chatTimeline [data-streaming-row="true"]'),
+    { timeoutMs: 5000, message: 'the terminal settles the live row' });
+  assert.deepEqual(terminalRows(), expected, 'the terminal after the switch keeps the same order');
 });
 
 // order-terminal #7: when terminal hydration fails, the complete event's

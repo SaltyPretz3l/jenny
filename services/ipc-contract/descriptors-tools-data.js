@@ -16,6 +16,10 @@ module.exports = Object.freeze({
   'tools.getPermissions': invokeMethod('tools:get-permissions'),
   'tools.clearPermission': invokeMethod('tools:clear-permission'),
   'tools.removePermissionRule': invokeMethod('tools:remove-permission-rule'),
+  // Row 186: approval requests that wait for the owner. Answered by their own id, never through tools.approve.
+  'tools.listParked': invokeMethod('tools:list-parked'),
+  'tools.answerParked': invokeMethod('tools:answer-parked'),
+  'tools.onParkedChanged': subscribeMethod('tools:parked-changed'),
   'templates.list': invokeMethod('templates:list'),
   'templates.save': invokeMethod('templates:save'),
   'templates.delete': invokeMethod('templates:delete'),

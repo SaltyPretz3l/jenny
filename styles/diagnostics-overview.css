@@ -52,6 +52,15 @@
 
 .diagnostics-overview-body .diagnostics-issue { flex: 0 0 auto; }
 
+/* Row 215 (owner pick D1 A): Runtime's scroller sizes its group grid. Beside Performance it is one track.
+   Stacked it takes the full width, where the shared grid's two tracks (from 2 x --page-group-min +
+   --page-group-gap = 1064 px) left the third group alone on a second row: there, three tracks. */
+.diagnostics-runtime .diagnostics-metric-scroll { container-type: inline-size; }
+
+@container (min-width: 1064px) {
+  #diagnosticsRuntimeInventory { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
 .diagnostics-metric-scroll:focus-visible,
 .diagnostics-overview-body .diagnostics-issue-list:focus-visible {
   outline: 2px solid var(--focus-outline);

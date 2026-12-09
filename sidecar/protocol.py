@@ -64,6 +64,10 @@ SESSION_USER_STEER_WITHDRAWN_METHOD = "session.user_steer_withdrawn"
 # CONTEXT_COMPACTED_METHOD notification; no new notification channel exists.
 CHAT_COMPACT_METHOD = "chat.compact"
 CONTEXT_PREVIEW_METHOD = "context.preview"
+# Row 206 C26: sets (or clears, ratio null) one model's auto-compact ratio in
+# the running sidecar's one live map, in place and inline. No initialize, no
+# model reload; a budget check or a background worker started afterwards uses it.
+CONTEXT_SET_AUTO_COMPACT_RATIO_METHOD = "context.set_auto_compact_ratio"
 MODELS_LIST_METHOD = "models.list"
 MODELS_UNLOAD_METHOD = "models.unload"
 # Returns the models currently resident in the app-managed Ollama daemon
@@ -176,6 +180,7 @@ INBOUND_VERSIONED_REQUEST_METHODS: frozenset[str] = frozenset(
         COMMAND_EXECUTE_PROPOSAL_METHOD,
         CHAT_COMPACT_METHOD,
         CONTEXT_PREVIEW_METHOD,
+        CONTEXT_SET_AUTO_COMPACT_RATIO_METHOD,
         MODELS_LIST_METHOD,
         MODELS_UNLOAD_METHOD,
         MODELS_RESIDENT_METHOD,

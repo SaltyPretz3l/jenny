@@ -1,4 +1,5 @@
 'use strict';
+const { isRecord: isPlainObject } = require('../../services/value-utils');
 
 // The canonical body of a team engine chat request (review finding C5). A member's
 // request is forwarded to a teammate's own local engine, and an engine like Ollama
@@ -15,7 +16,6 @@
 //
 // Pure: no I/O, no logging, no other team module (the node agent imports it as its own check).
 
-const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 // Deeper than any message Jenny sends (message > content > part > image_url > url): a deeper one is refused.
 const MAX_MESSAGE_DEPTH = 8;
 

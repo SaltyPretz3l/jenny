@@ -143,6 +143,25 @@ def test_parse_runtime_config_normalizes_malformed_provider_keys() -> None:
     assert parse_runtime_config(_raw_config(api_provider_key="  k  ")).api_provider_key == "k"
 
 
+def test_cache_ttl_is_one_hour_unless_five_minutes_is_named() -> None:
+    assert _config().api_provider_cache_ttl == "1h"
+    assert _config(api_provider_cache_ttl="5m").api_provider_cache_ttl == "5m"
+    for bad in ("7d", "", None, 5, ["5m"]):
+        assert _config(api_provider_cache_ttl=bad).api_provider_cache_ttl == "1h"
+
+
+def test_the_messages_engine_gets_the_configured_cache_ttl(no_network) -> None:
+    descriptor = _descriptor(transport="anthropic_messages_v1", auth_profile="api_key_header")
+    selection = create_engine(
+        _config(api_provider_descriptor=descriptor, api_provider_cache_ttl="5m")
+    )
+    try:
+        assert isinstance(selection.engine, ApiProviderAnthropicEngine)
+        assert selection.engine._cache_ttl == "5m"
+    finally:
+        selection.engine.close()
+
+
 def test_blank_model_resets_like_chatgpt() -> None:
     assert _config(model="  ").model == ""
     assert parse_runtime_config({"engine_type": "api-provider"}).model == ""
@@ -449,7 +468,7 @@ def test_api_provider_runs_the_cloud_loop_profile() -> None:
     config = _config()
 
     assert loop_profile_name(config) == "cloud"
-    assert max_iterations_for_mode(config, mode="chat") == 40
+    assert max_iterations_for_mode(config, mode="chat") == 300
     assert max_iterations_for_mode(config, mode="task") == 300
     assert "api-provider" in _CLOUD_PROVIDER_ENGINE_TYPES
 

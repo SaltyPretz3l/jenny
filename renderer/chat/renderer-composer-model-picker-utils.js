@@ -284,20 +284,23 @@
     return ' · ' + selectedEffortLabel(source);
   }
 
-  // The model a "Default" chat (preferred_model '') runs on: the Settings default on this PC under any
-  // engine (row 194), otherwise the loaded model. Mirrors backend-chat-model-resolution.js resolveDefaultChatModel.
+  // The model a Default chat runs on: the model loaded on this PC (a cloud, mock or team model is not; owner
+  // 2026-12-04), else the Settings default (row 194). Mirrors backend-chat-model-resolution.js.
   function resolveDefaultChatModel(state) {
     var source = state || {};
     var status = source.status || {};
     var modelList = source.modelList || {};
     var loaded = String(status.model || modelList.active_model || '').trim();
     var loadedEngine = String(status.engine || status.engine_type || modelList.engine_type || '').trim().toLowerCase();
+    if (loaded && loadedEngine !== 'mock' && !/^mock/i.test(loaded) && !isTeamModel(loaded) && !resolveCloudProvider(loaded, loadedEngine, modelList.data)) {
+      return { model: loaded, engineType: loadedEngine };
+    }
     var preferred = String((source.offline && source.offline.preferredLocalModel) || '').trim();
     if (isTeamModel(preferred)) preferred = ''; // row 201: a saved team id is no default on this PC; it reads as unset
     // No default under a cloud engine: the backend names the local model it takes (owner 2026-11-26).
     var fallback = String(modelList.default_local_fallback || '').trim();
     if (!preferred && fallback && CLOUD_ENGINES[loadedEngine] === 1) preferred = fallback;
-    if (!preferred || preferred === loaded) return { model: loaded, engineType: loadedEngine };
+    if (!preferred) return { model: loaded, engineType: loadedEngine };
     // The catalog lists one engine family at a time, so an unlisted default (NInfer while Ollama
     // runs) is still the default; its engine is known only when listed.
     var models = Array.isArray(modelList.data) ? modelList.data : [];
@@ -415,7 +418,42 @@
     return typeof snap.model === 'string' ? snap.model.trim() : '';
   }
 
+  // A model menu opens upward from its pill, so its room runs from just under the top rail to its own bottom edge (the
+  // stylesheet's fallback guesses the composer below it at 190 px). The room is set as --composer-model-popover-room on
+  // `holder` (the menu, or an ancestor that outlives a redraw of it) and removed when a hidden menu measures nothing.
+  // Answers the room in px, or 0.
+  var MENU_ROOM_PROPERTY = '--composer-model-popover-room';
+  var MENU_ROOM_MARGIN = 8;
+  var MENU_ROOM_FLOOR = 120;
+  function fitMenuRoom(menuEl, holder) {
+    var target = holder || menuEl;
+    if (!target || !target.style) return 0;
+    var rect = menuEl && typeof menuEl.getBoundingClientRect === 'function' ? menuEl.getBoundingClientRect() : null;
+    if (!rect || !(rect.bottom > 0)) { target.style.removeProperty(MENU_ROOM_PROPERTY); return 0; }
+    var rail = menuEl.ownerDocument ? menuEl.ownerDocument.querySelector('.titlebar') : null;
+    var top = rail ? Math.max(0, rail.getBoundingClientRect().bottom) : 0;
+    var room = Math.max(MENU_ROOM_FLOOR, Math.floor(rect.bottom - top - MENU_ROOM_MARGIN));
+    target.style.setProperty(MENU_ROOM_PROPERTY, room + 'px');
+    return room;
+  }
+
+  // The room kept while a menu is open: the function it answers, called with true, measures now and on every resize of
+  // `view`; with false it stops and removes the room. `menuOf()` answers the open menu, or null.
+  function menuRoomWatcher(view, menuOf, holder) {
+    var fit = function () { var menu = menuOf(); if (menu) fitMenuRoom(menu, holder); };
+    return function (on) {
+      if (view && typeof view.removeEventListener === 'function') {
+        view.removeEventListener('resize', fit);
+        if (on) view.addEventListener('resize', fit);
+      }
+      var kept = holder || menuOf();
+      if (on) fit(); else if (kept && kept.style) kept.style.removeProperty(MENU_ROOM_PROPERTY);
+    };
+  }
+
   return {
+    fitMenuRoom: fitMenuRoom,
+    menuRoomWatcher: menuRoomWatcher,
     sizeFromText: sizeFromText,
     sizeFromLabel: sizeFromLabel,
     classifyCheckModel: classifyCheckModel,

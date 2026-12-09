@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any
 
 from sidecar.ai.config import resolve_effective_max_tokens
 from sidecar.ai.context.compaction import (
-    MICRO_FIRST_CODE,
     MICRO_TARGET,
+    browser_outline_budget_chars,
     compact_context,
     compaction_policy,
     trim_browser_outlines,
@@ -215,31 +215,14 @@ def _fixed_prompt_tokens(loop: Any, tracker: Any) -> int:
     return fixed
 
 
-def _mid_turn_policy(loop: Any, budget: Any, measured: Any) -> Any:
-    """The micro-first policy, held to one micro pass on a provider-counted route (row 183
-    D3): a second stub-only pass mid-turn only defers the summary and re-sends the prompt
-    uncached again."""
-    policy = compaction_policy(getattr(loop.kernel._config, "feature_flags", None))
-    if policy is None or not (measured is not None or getattr(budget, "provider_units", False)):
-        return policy
-    return replace(policy, max_micro_passes=min(policy.max_micro_passes, 1))
-
-
-def _browser_outline_budget_chars(tracker: Any, num_tools: int) -> int:
-    """Live browser outlines may hold ~30% of the compaction threshold before older ones stub."""
-    budget = getattr(tracker, "budget", None)
-    if budget is None:
-        return 40_000
-    return max(12_000, int(budget.auto_compact_threshold(num_tools) * 0.30 * 3.5))
-
-
 def _trim_browser_outlines(loop: Any, tracker: Any, num_tools: int) -> None:
-    """Batch-stub old browser outlines; a failure here never breaks the loop."""
+    """The trim step: batch-stub old browser outlines by the shared stub rule
+    (compaction_micro); a failure here never breaks the loop."""
     try:
         policy = compaction_policy(getattr(loop.kernel._config, "feature_flags", None))
         stubbed = trim_browser_outlines(
             loop.working_messages,
-            budget_chars=_browser_outline_budget_chars(tracker, num_tools),
+            budget_chars=browser_outline_budget_chars(getattr(tracker, "budget", None), num_tools),
             recall_hint=bool(policy and policy.recall_hint),
         )
         if stubbed:
@@ -323,9 +306,7 @@ def compact_tool_loop_context(
         system_context=str(loop.system_prompt),
         base_prompt=resolve_compaction_prompt(loop.kernel._config),
         circuit_breaker=loop.kernel._compaction_breakers.for_key(loop.session_id),
-        policy=_mid_turn_policy(loop, budget, measured),
-        # Request-local: the router keeps no per-session state (row 60 S6).
-        micro_passes_used=int(getattr(loop, "micro_first_passes", 0)),
+        policy=compaction_policy(getattr(loop.kernel._config, "feature_flags", None)),
         # The provider's count is over the line even if the padded estimate is not.
         force=force or measured is not None,
         threshold_scale=threshold_scale,
@@ -350,6 +331,7 @@ def compact_tool_loop_context(
             ),
             prompt_cache_enabled=loop.prompt_cache_enabled,
             runtime=loop.runtime,
+            shared_prompt=(loop.system_prompt, list(getattr(loop, "tool_payload", []) or [])),
         ),
     )
     freed = int(result.tokens_before) - int(result.tokens_after)
@@ -370,12 +352,33 @@ def compact_tool_loop_context(
             request_id=loop.request_id,
             session_id=loop.session_id,
         )
+        # Close the live "Compacting" activity and say why on the divider (row 230 audit M5).
+        # Nothing changed in the request: no summary to save and no covered call to stage.
+        loop.runtime.emit_safe(
+            ContextCompactedEvent(
+                strategy="none",
+                tokens_before=int(tokens_before),
+                tokens_after=int(tokens_before),
+                phase="tool_loop",
+                summary_status=result.summary_status,
+                reason_code="compaction_stalled",
+                summary_message=None,
+                covered_through_tool_call_id=None,
+                input_complete=False,
+                target_met=False,
+            )
+        )
         return tokens_before
 
-    if result.summary_failure_code == MICRO_FIRST_CODE:
-        loop.micro_first_passes = int(getattr(loop, "micro_first_passes", 0)) + 1
-    # A compaction that freed tokens ends the stall so the turn may compact again.
-    loop.compaction_stalled = False
+    # A compaction that freed tokens ends the stall so the turn may compact again,
+    # unless it still sits over the trigger: the window is too small for the fixed
+    # overhead plus a summary (row 230), so compacting again next call would only loop.
+    # The divider says why (target_met false); the error line keeps its last-ditch pass.
+    loop.compaction_stalled = not getattr(result, "target_met", True) and int(
+        result.tokens_after
+    ) > int(
+        budget.auto_compact_threshold(num_tools) * threshold_scale
+    )
     loop.compaction_last_ditch_used = False
     loop.working_messages[:] = list(result.messages)
     loop.request_measurement = None
@@ -413,8 +416,8 @@ def compact_tool_loop_context(
             phase="tool_loop",
             summary_status=result.summary_status,
             reason_code=result.summary_failure_code,
-            # The tool-loop summary covers live tool output; Electron persists it
-            # only at a successful stream terminal, keyed by
+            # The tool-loop summary covers live tool output; Electron stages it and
+            # persists it at the turn's terminal, whatever the outcome, keyed by
             # covered_through_tool_call_id, never on input_complete.
             summary_message=result.summary_message,
             covered_through_tool_call_id=result.covered_through_tool_call_id,
@@ -422,6 +425,7 @@ def compact_tool_loop_context(
             summary_source_dropped_messages=max(
                 0, int(result.summary_input_dropped_messages or 0)
             ),
+            target_met=bool(getattr(result, "target_met", True)),
             # After the re-pin above: the window the next model call reads.
             window_shape=compaction_window_shape(loop.working_messages),
         )

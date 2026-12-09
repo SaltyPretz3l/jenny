@@ -59,6 +59,29 @@ def test_flag_applies_to_local_template_engines_only() -> None:
     assert tc.trailing_turn_context_enabled(_config("anthropic")) is False
 
 
+def _api_config(transport: str) -> SimpleNamespace:
+    return SimpleNamespace(engine_type="api-provider", api_provider_descriptor={"transport": transport})
+
+
+@pytest.mark.usefixtures("flag_on")
+def test_the_anthropic_api_key_lane_trails_with_its_own_kill_switch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Row 166 P2f: per-turn sections leave the cached prefix on the Messages transport.
+    monkeypatch.delenv(tc.API_TRAILING_TURN_CONTEXT_FLAG, raising=False)
+    assert tc.trailing_turn_context_enabled(_api_config("anthropic_messages_v1")) is True
+    # The chat-completions and Responses transports keep the leading layout.
+    assert tc.trailing_turn_context_enabled(_api_config("openai_chat_completions_v1")) is False
+    assert tc.trailing_turn_context_enabled(_api_config("openai_responses_v1")) is False
+    assert tc.trailing_turn_context_enabled(SimpleNamespace(engine_type="api-provider")) is False
+    monkeypatch.setenv(tc.API_TRAILING_TURN_CONTEXT_FLAG, "0")
+    assert tc.trailing_turn_context_enabled(_api_config("anthropic_messages_v1")) is False
+    assert tc.trailing_turn_context_enabled(_config()) is True
+    monkeypatch.setenv(tc.API_TRAILING_TURN_CONTEXT_FLAG, "1")
+    monkeypatch.setenv(tc.TRAILING_TURN_CONTEXT_FLAG, "0")
+    assert tc.trailing_turn_context_enabled(_api_config("anthropic_messages_v1")) is False
+
+
 @pytest.mark.usefixtures("flag_on")
 def test_only_personality_blocks_stay_leading() -> None:
     personality = {"kind": "personality", "content": "Warm."}
@@ -233,15 +256,11 @@ def test_row_always_reaches_the_model_as_a_user_row() -> None:
 
 _SUMMARY = (
     "<analysis>\nEarlier questions.\n</analysis>\n\n<summary>\n"
-    "## 1. Intent Summary\nAnswer questions.\n"
-    "## 2. Key Technical Concepts\n(none)\n"
-    "## 3. Relevant Files & Code\n(none)\n"
-    "## 4. Errors & Debugging\n(none)\n"
-    "## 5. Problem-Solving Approaches\n(none)\n"
-    '## 6. User Messages\n"question 0"\n'
-    "## 7. Pending Tasks\n(none)\n"
-    "## 8. Current Work\nAnswering.\n"
-    '## 9. Next Step\n"Answer the latest question."\n'
+    "## 1. Goal & Constraints\nAnswer questions.\n"
+    "## 2. Current State & Decisions\n(none)\n"
+    "## 3. Files & Code\n(none)\n"
+    "## 4. Errors & Attempts\n(none)\n"
+    '## 5. Pending & Next Step\nAnswering: "question 0". Next: "Answer the latest question."\n'
     "</summary>"
 )
 

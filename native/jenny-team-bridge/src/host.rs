@@ -133,6 +133,8 @@ struct BindPlan<'a> {
     direct_port: Option<u16>,
     streams_per_connection: u32,
     loopback_only: bool,
+    /// Bind this IPv4 address only, with no IPv6 socket (the pairing bridge).
+    bind_ip: Option<Ipv4Addr>,
     relay: Option<&'a RelayStart>,
     relay_tls: Option<&'a CaTlsConfig>,
 }
@@ -146,6 +148,7 @@ async fn bind(
         direct_port,
         streams_per_connection,
         loopback_only,
+        bind_ip,
         relay,
         relay_tls,
     } = plan;
@@ -161,19 +164,26 @@ async fn bind(
         let (v4, v6): (IpAddr, IpAddr) = if loopback_only {
             (Ipv4Addr::LOCALHOST.into(), Ipv6Addr::LOCALHOST.into())
         } else {
-            (Ipv4Addr::UNSPECIFIED.into(), Ipv6Addr::UNSPECIFIED.into())
+            (
+                bind_ip.unwrap_or(Ipv4Addr::UNSPECIFIED).into(),
+                Ipv6Addr::UNSPECIFIED.into(),
+            )
         };
         let port = direct_port.unwrap_or(0);
-        // IPv6 may be missing on the machine: that socket is optional, IPv4 is required.
         builder = builder
             .clear_ip_transports()
             .bind_addr(SocketAddr::new(v4, port))
-            .map_err(|_| ())?
-            .bind_addr_with_opts(
-                SocketAddr::new(v6, port),
-                BindOpts::default().set_is_required(false),
-            )
             .map_err(|_| ())?;
+        // IPv6 may be missing on the machine: that socket is optional, IPv4 is required. A
+        // `bind_ip` bridge opens none, loopback-only or not.
+        if bind_ip.is_none() {
+            builder = builder
+                .bind_addr_with_opts(
+                    SocketAddr::new(v6, port),
+                    BindOpts::default().set_is_required(false),
+                )
+                .map_err(|_| ())?;
+        }
     }
     relay::configure(builder, relay, relay_tls)
         .bind()
@@ -211,6 +221,7 @@ where
         direct_port: start.direct_port,
         streams_per_connection: start.limits.max_streams_per_connection,
         loopback_only,
+        bind_ip: start.bind_ip,
         relay: start.relay.as_ref(),
         relay_tls: options.relay_tls.as_ref(),
     };
@@ -229,6 +240,8 @@ where
         "bulk": 1,
         // Reads `known_keys` (review C3); a parent sends it only to a bridge that says so.
         "known_keys": 1,
+        // A parent sends `bind_ip` only to a bridge that says so: an older binary ignores unknown start fields and would bind every interface.
+        "bind_ip": 1,
     }))
     .await;
     out.log("team.bridge.started", json!({})).await;
@@ -536,5 +549,46 @@ async fn address_loop(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The sockets a `bind` plan opens, as the endpoint reports them.
+    async fn sockets(loopback_only: bool, bind_ip: Option<Ipv4Addr>) -> Vec<SocketAddr> {
+        let plan = BindPlan {
+            direct_port: Some(0),
+            streams_per_connection: 4,
+            loopback_only,
+            bind_ip,
+            relay: None,
+            relay_tls: None,
+        };
+        let endpoint = bind(Zeroizing::new([7u8; 32]), b"jenny-team/1", plan).await;
+        let endpoint = endpoint.expect("bind");
+        let bound = endpoint.bound_sockets();
+        endpoint.close().await;
+        bound
+    }
+
+    #[tokio::test]
+    async fn bind_ip_opens_one_ipv4_socket_and_no_ipv6_one() {
+        let ip = Ipv4Addr::LOCALHOST;
+        // Loopback wins over `bind_ip`, and `bind_ip` alone is the address it names.
+        for loopback_only in [false, true] {
+            let bound = sockets(loopback_only, Some(ip)).await;
+            assert_eq!(bound.len(), 1, "{bound:?}");
+            assert_eq!(bound[0].ip(), IpAddr::from(ip), "{bound:?}");
+        }
+        let other = Ipv4Addr::new(127, 0, 0, 2);
+        assert_eq!(sockets(true, Some(other)).await[0].ip(), IpAddr::from(ip));
+        // Without it: the IPv4 socket, and the IPv6 one where the machine has IPv6.
+        let bound = sockets(false, None).await;
+        assert!(bound.iter().any(|a| a.is_ipv4() && a.ip().is_unspecified()));
+        assert!(bound.iter().all(|a| a.ip().is_unspecified()), "{bound:?}");
+        let bound = sockets(true, None).await;
+        assert!(bound.iter().any(|a| a.is_ipv4() && a.ip().is_loopback()));
     }
 }

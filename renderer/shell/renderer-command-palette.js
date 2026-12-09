@@ -643,9 +643,14 @@
       }
       _bound = true;
       activeController = api;
+      const isMac = /Mac/i.test(String(globalRef.navigator?.platform || ''));
       for (const pill of pills) {
         pill.classList.remove('hidden');
         pill.setAttribute('aria-expanded', 'false');
+        // The keycap names the shortcut for this platform: Ctrl K, or the command symbol and K on macOS. The pill is
+        // hidden until this bind, so the keycap is filled here, in the reader's language.
+        const keys = pill.querySelector('[data-palette-keys]');
+        if (keys) keys.textContent = isMac ? '\u2318K' : jt('titlebar.commandPalette.keys', 'Ctrl K');
         addListener(pill, 'click', handlePillClick);
       }
       if (documentRef) addListener(documentRef, 'keydown', handleGlobalKeydown, true);

@@ -41,9 +41,10 @@ function setup({ prefs = { inlineBlame: true }, headLine = (path, line) => line,
   const model = models['src/a.js'];
   const calls = { blame: [], range: [], signals: [] };
   const ide = { ...prefs };
-  const state = { active, head: ['line 1', 'line 2'] };
+  const state = { active, focused: '', head: ['line 1', 'line 2'] };
   const editorHost = {
     getActivePath: () => state.active,
+    getFocusedPath: () => state.focused || state.active,
     getModel: (path) => models[path] || null,
     getAltVersionId: (path) => (models[path] ? models[path].version : 0),
     getDocumentKind: () => 'file',
@@ -230,4 +231,14 @@ test('formatBlameText: author, relative time and a bounded summary', () => {
   assert.match(text, /^Ada, /);
   assert.ok(text.length < 140);
   assert.match(text, /…$/);
+});
+
+test('a focused split group gets blame for its own file', async () => {
+  const { blamer, timers, models, calls, state } = setup();
+  state.focused = 'src/b.js'; // the primary still shows src/a.js
+  blamer.handleCursor('src/b.js', 1);
+  timers.runPending();
+  await settle();
+  assert.deepEqual(calls.blame, [{ path: 'src/b.js' }]);
+  assert.equal(models['src/b.js'].live().length, 1);
 });

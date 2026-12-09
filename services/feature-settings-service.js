@@ -330,8 +330,18 @@ async function runFeatureSettingsTransaction({
   platform = process.platform,
   hasTeamData = null,
 } = {}) {
-  const previousConfigState = shellConfigService.getState();
-  const nextConfigState = commitFeatureSettings(shellConfigService, patch);
+  // A transient save lock (outside program holding the file) is retried on timers;
+  // awaitedCommitService is still set only during each synchronous commit. The
+  // "before" state is taken right before the commit that lands, so a write by
+  // another owner during the waits is not counted (or rolled back) as this one's.
+  let previousConfigState = null;
+  const commit = () => {
+    previousConfigState = shellConfigService.getState();
+    return commitFeatureSettings(shellConfigService, patch);
+  };
+  const nextConfigState = typeof shellConfigService.commitWithRetry === 'function'
+    ? await shellConfigService.commitWithRetry(commit)
+    : commit();
   const nextFlags = buildFeatureFlags(env, nextConfigState.featureOverrides || {});
   const runtimeSettingsChanged = RUNTIME_SETTINGS_KEYS.some(
     (key) => JSON.stringify(previousConfigState[key]) !== JSON.stringify(nextConfigState[key])

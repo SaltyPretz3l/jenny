@@ -13,6 +13,7 @@ const { CHANGE_ID } = require('./primary-settings-contract');
 const {
   MODEL_PIN_MAX_CHARS, PRIMARY_ACTION_RULE_SHAPES, isRuleId, normalizeRuleTarget,
 } = require('./shell-config-primary-chat');
+const { isPlainObject } = require('./value-utils');
 
 const SCHEMA_VERSION = 1;
 const ACTIVITY_DEFAULT_LIMIT = 60;
@@ -56,11 +57,6 @@ function succeed(payload) {
 
 const INVALID = Object.freeze({ ok: false, reason: 'invalid_request' });
 const ok = (value) => ({ ok: true, value });
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-    && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-}
 
 // A closed request: a plain object, `schema_version` 1, and only the listed keys.
 function closed(raw, optional = []) {
@@ -182,7 +178,9 @@ function sessionsChangedPayload(event) {
     ? event.session_ids.filter((id) => typeof id === 'string' && id.length >= 1 && id.length <= 128).slice(0, 20) : [];
   if (!ids.length) return null;
   // Row 94 P2: a project made or removed by the Jenny chat also tells the project switcher to re-read.
-  return { session_ids: ids, reason: 'primary_chat_manage', ...(event.projects_changed === true ? { projects_changed: true } : {}) };
+  // Row 229 R1.5: `messages_changed` says a turn started outside this window stored rows; an open chat re-reads them.
+  return { session_ids: ids, reason: 'primary_chat_manage', ...(event.projects_changed === true ? { projects_changed: true } : {}),
+    ...(event.messages_changed === true ? { messages_changed: true } : {}) };
 }
 
 // Row 94: the same request shape for Activity's Undo of a Jenny-made chat change.

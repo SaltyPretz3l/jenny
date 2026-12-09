@@ -37,7 +37,10 @@ from sidecar.ai.tools.builtins.file_state import (
     open_regular_file,
 )
 from sidecar.ai.tools.builtins.grep_search_file import (
+    CONTEXT_SEPARATOR,
+    MATCH_SEPARATOR,
     FileSearchResult,
+    request_context_separator,
     run_lines_request,
     search_file,
     search_lines,
@@ -246,6 +249,10 @@ class _ScanSettings:
     context_lines: int
     max_file_bytes: int
     literals: tuple[bytes, ...] | None
+    # Row 108 grouped output: a cap on one file's shown matches (0 = none) and
+    # the separator that ends a context line's prefix.
+    max_file_matches: int = 0
+    context_separator: str = MATCH_SEPARATOR
     # Resolved once per batch for the desktop open-time check; None fails closed.
     final_root: FinalRoot | None = None
 
@@ -282,7 +289,9 @@ def _scan_settings(
             hosted=hosted,
             context_lines=int(str(request.get("context_lines", 0))),
             max_file_bytes=int(str(request["max_file_bytes"])),
-            literals=literal_alternatives(pattern, flags),
+            literals=literal_alternatives(str(request.get("prefilter_pattern") or pattern), flags),
+            max_file_matches=max(0, int(str(request.get("max_file_matches", 0)))),
+            context_separator=request_context_separator(request),
             final_root=(
                 None if hosted or workspace_root is None else resolve_final_root(workspace_root)
             ),
@@ -304,8 +313,11 @@ def _scan_files(
     emit: Callable[[object], None],
 ) -> None:
     for path_value in files:
+        file_matches = remaining_matches
+        if settings.max_file_matches:
+            file_matches = min(file_matches, settings.max_file_matches)
         response, result = scan_one_file(
-            Path(path_value), settings, remaining_matches, remaining_bytes
+            Path(path_value), settings, file_matches, remaining_bytes
         )
         emit(response)
         if result is not None and result.total_match_count:
@@ -336,6 +348,7 @@ def scan_one_file(
             settings.context_lines,
             max_output_matches,
             max_output_bytes,
+            context_separator=settings.context_separator,
         )
     except Exception as error:  # noqa: BLE001
         return worker_error_response(
@@ -405,6 +418,31 @@ class BatchWorker(Protocol):
 
 
 @dataclass(frozen=True)
+class GroupedScan:
+    """What a row 108 search adds to each batch request.
+
+    Grouped output sets the context separator and the per-file cap; a
+    ``definitions`` search sets the prefilter, with grouped output on or off.
+    """
+
+    max_file_matches: int = 0
+    # A plain-text pattern the worker may skip files by, when the real pattern is
+    # a wrapper around it (the ``definitions`` search).
+    prefilter_pattern: str = ""
+    context_separator: str = CONTEXT_SEPARATOR
+
+    def request_fields(self) -> dict[str, object]:
+        fields: dict[str, object] = {}
+        if self.context_separator:
+            fields["context_separator"] = self.context_separator
+        if self.max_file_matches:
+            fields["max_file_matches"] = self.max_file_matches
+        if self.prefilter_pattern:
+            fields["prefilter_pattern"] = self.prefilter_pattern
+        return fields
+
+
+@dataclass(frozen=True)
 class ScanOutcome:
     """One file's answer: ``kind`` is result, binary, large, timeout or error."""
 
@@ -424,6 +462,7 @@ def scan_text_batches(  # noqa: PLR0913
     max_output_bytes: int,
     max_file_bytes: int,
     timeout_seconds: float,
+    grouped: GroupedScan | None = None,
 ) -> Generator[ScanOutcome, None, None]:
     """Yield one outcome per path, in order, scanning through ``worker`` in batches.
 
@@ -447,6 +486,7 @@ def scan_text_batches(  # noqa: PLR0913
                 "max_output_matches": remaining_matches,
                 "max_output_bytes": remaining_bytes,
                 "max_file_bytes": max_file_bytes,
+                **(grouped.request_fields() if grouped is not None else {}),
             },
             expected_responses=len(chunk),
         )

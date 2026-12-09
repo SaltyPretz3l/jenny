@@ -1,0 +1,26 @@
+-- The C compiler identification is GNU 13.2.0
+CMake Error at CMakeLists.txt:12 (add_subdirectory):
+  add_subdirectory given source "missing" which is not an existing directory.
+
+
+CMake Warning at cmake/Deps.cmake:7 (message):
+  Optional dependency foo not found.
+Call Stack (most recent call first):
+  CMakeLists.txt:20 (include)
+
+
+CMake Deprecation Warning at CMakeLists.txt:1 (cmake_minimum_required):
+  Compatibility with CMake < 3.5 will be removed from a future version of
+  CMake.
+
+CMake Warning (dev) at CMakeLists.txt:40 (set):
+  Policy CMP0001 is not set.
+CMake Error at /usr/share/cmake-3.25/Modules/FindPackageHandleStandardArgs.cmake:230 (message):
+  Could NOT find ZLIB (missing: ZLIB_LIBRARY)
+CMake Error at CMakeLists.txt:30 (find_package):
+CMake Error at C:/ws/windows.cmake:3 (message):
+  absolute path in the root
+CMake Error at third_party/node_modules/x/CMakeLists.txt:2 (message):
+  vendored code is skipped
+CMake Error: The source directory "/home/dev/nope" does not exist.
+-- Configuring incomplete, errors occurred!

@@ -23,6 +23,8 @@ from sidecar.ai.engines.api_provider_anthropic_stream import (
     run_messages_stream,
 )
 from sidecar.ai.engines.api_provider_anthropic_wire import (
+    CACHE_TTLS,
+    DEFAULT_CACHE_TTL,
     ThinkingReplayCache,
     build_count_request,
     build_request,
@@ -91,6 +93,10 @@ class ApiProviderAnthropicEngine(BaseEngine):
     # The whole prompt in Claude's tokenizer runs ~1.75x chars/4 with the tool framing, so a
     # calibration is trusted up to this ratio (row 183 W2; local engines keep 1.6).
     calibration_ceiling = 2.5
+    # The ephemeral cache_control breakpoint lives five minutes after its last read (row 230).
+    prompt_cache_lifetime_seconds = 300
+    # Adaptive thinking is bounded by effort and max_tokens and arrives summarized.
+    provider_bounds_thinking = True
 
     def __init__(
         self,
@@ -99,6 +105,7 @@ class ApiProviderAnthropicEngine(BaseEngine):
         api_key: str | None,
         limits: dict[str, Any],
         resolve_local: Callable[[str, int | None], bool] = host_resolves_only_to_local_addresses,
+        cache_ttl: str = DEFAULT_CACHE_TTL,
     ) -> None:
         admitted = validate_provider_descriptor(descriptor, resolve_local=resolve_local)
         if (
@@ -107,6 +114,7 @@ class ApiProviderAnthropicEngine(BaseEngine):
         ):
             raise ProviderDescriptorError("provider transport unavailable")
         self._limits = validate_model_limits(limits)
+        self._cache_ttl = cache_ttl if cache_ttl in CACHE_TTLS else DEFAULT_CACHE_TTL
         headers = {**resolved_auth_headers(admitted, api_key), **static_headers()}
         self._base_url = str(admitted["endpoint"])
         self._service = AnthropicHttpService(
@@ -195,7 +203,7 @@ class ApiProviderAnthropicEngine(BaseEngine):
             return None
         payload = build_count_request(
             model=self._wire_model, messages=list(messages), tools=list(tools or ()),
-            vision=bool(self._limits["vision"]),
+            vision=bool(self._limits["vision"]), cache_ttl=self._cache_ttl,
         )
         if payload is None:
             return None
@@ -339,6 +347,7 @@ class ApiProviderAnthropicEngine(BaseEngine):
             thinking=thinking,
             vision=bool(self._limits["vision"]),
             replay=self._replay.snapshot(request_key),
+            cache_ttl=self._cache_ttl,
         )
         self._output_fit.fit(payload, self._context_length)
         self._record(

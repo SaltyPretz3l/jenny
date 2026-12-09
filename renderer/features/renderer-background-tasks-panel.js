@@ -2,29 +2,29 @@
 
    The `background_tasks` mode of the chat's right-hand panel, the Runs tab (row 195): this chat's background commands
    (window.jennyShell.backgroundJobs), helpers (read from the chat's messages through the monitor's own list), and
-   linked chats and test runs (the chat workspace summary), one list with a filter and a finished fold, and a command
-   opened in the panel with its live output. A helper opens in the subagent monitor (mode `subagents`) and comes back here. Loaded lazily on first open; the shell
+   linked chats and test runs (the chat workspace summary), one list with a filter, a Running group and a Finished fold.
+   A command or server opens in its own row with its live output (row 206 wave 6); a linked chat opens a page (its
+   markup, reads, message box and Stop: renderer-linked-chat-page.js); a helper opens in the subagent monitor (mode
+   `subagents`) and comes back here. Loaded lazily on first open; the shell
    (renderer-shell-artifact-rails.js) builds one controller, lets renderSplitDetail PULL its markup through
-   renderRailContent and publishes window.rendererBackgroundTasksPanel. Markup lives in -render.js.
-   Output is read every 1500 ms while the open command runs and the panel and document are visible, one read at a
-   time, once more when it settles. A push re-renders the list (focus and scroll kept); on the detail page only the
-   status line and the foot are swapped, never the output. Nothing is persisted; dispose() releases everything. */
+   renderRailContent and publishes window.rendererBackgroundTasksPanel. Markup lives in -render.js, the open row's
+   output (the 1500 ms re-read, follow, copy) in renderer-background-tasks-output.js. A push re-renders the list (focus and
+   scroll kept) and refills the open box from the held output; a read patches only the open box. Nothing is persisted;
+   dispose() releases everything. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./renderer-background-tasks-panel-render'), require('../chat/renderer-session-rail-jobs'), require('../chat/renderer-subagent-monitor-view'));
+    module.exports = factory(require('./renderer-background-tasks-panel-render'), require('../chat/renderer-session-rail-jobs'), require('../chat/renderer-subagent-monitor-view'), require('./renderer-background-tasks-output'), require('./renderer-linked-chat-page'));
     return;
   }
-  root.rendererBackgroundTasksPanelOwner = factory(root.rendererBackgroundTasksPanelRender, root.rendererSessionRailJobs, root.rendererSubagentMonitorView);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (renderModule, railJobsModule, monitorViewModule) {
+  root.rendererBackgroundTasksPanelOwner = factory(root.rendererBackgroundTasksPanelRender, root.rendererSessionRailJobs, root.rendererSubagentMonitorView, root.rendererBackgroundTasksOutput, root.rendererLinkedChatPage);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (renderModule, railJobsModule, monitorViewModule, outputModule, linkedModule) {
   'use strict';
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const MODE = 'background_tasks';
-  const POLL_MS = 1500;
   const TICK_MS = 1000;
   const SUMMARY_DELAY_MS = 120;
-  const COPIED_MS = 1600;
   const FOCUS_KEYS = ['data-bgt-open', 'data-bgt-stop', 'data-bgt-fold', 'data-bgt-clear', 'data-bgt-undo', 'data-bgt-back', 'data-bgt-copy-command',
-    'data-bgt-copy-output', 'data-bgt-open-address', 'data-bgt-copy-address', 'data-bgt-open-full', 'data-bgt-open-chat', 'data-bgt-jump', 'data-value'];
+    'data-bgt-copy-output', 'data-bgt-open-address', 'data-bgt-copy-address', 'data-bgt-open-full', 'data-bgt-open-chat', 'data-bgt-jump', 'data-bgt-output', 'data-bgt-task-toggle', 'data-value'];
   function noop() {}
 
   /* Stops a linked chat's turn: the renderer's own Stop first, else the turn the main process knows. Truthy when stopped. */
@@ -51,6 +51,8 @@
     const rr = renderModule || globalThis.rendererBackgroundTasksPanelRender;
     const railJobs = railJobsModule || globalThis.rendererSessionRailJobs || {};
     const monitorView = monitorViewModule || globalThis.rendererSubagentMonitorView || {};
+    const outputApi = outputModule || globalThis.rendererBackgroundTasksOutput;
+    const linkedApi = linkedModule || globalThis.rendererLinkedChatPage;
     const win = d.windowRef || globalThis.window || globalThis;
     const doc = win.document;
     const panelEl = d.dom?.artifactReviewPanel || null;
@@ -72,13 +74,14 @@
 
     let disposed = false, bound = false;
     let sessionId = null; // the session last painted; null until the first paint
-    let page = 'list', openTaskId = '', returnTaskId = ''; // returnTaskId: the row Back gives focus to
+    let page = 'list', openTaskId = '', returnTaskId = ''; // a linked chat's page (id); returnTaskId: the row Back gives focus to
+    let openRowId = ''; // the command or server row open in place (one at a time)
+    let foldKeptRowId = ''; // row 206 C38: the finished row the Finished fold closed, reopened when the fold opens again
     let filter = 'all', foldOpen = true, jobs = [], chatItems = [], helpers = [], helpersFor = '';
     let signalKey = '', runIds = new Set(); // what the last signal said; the running ids, to see a run finish
     let undoIds = []; // the ids the last Clear dismissed: the line under the list offers to bring them back
-    let out = null; // the open command's output: { jobId, text, truncated, fullOutputPath, failed, loaded }
-    let following = true, wasLive = false, opener = null, lastListHtml = '', hostRef = null;
-    let pollTimer = null, reading = false, rereadAfter = false, ticker = 0, summaryTimer = null, fetching = null, copiedTimer = null, copiedReset = noop;
+    let wasLive = false, opener = null, lastListHtml = '', lastTitle = '', hostRef = null;
+    let ticker = 0, summaryTimer = null, fetching = null;
     const unsubscribers = [];
 
     const sid = () => String(getPanelSessionId() || '').trim();
@@ -104,6 +107,7 @@
     // The running rows in list order, for the Session tab and the strip: one source of truth with the list below.
     const runningRows = () => tasks().filter((task) => task.live).map(rowData);
     const runningCount = () => tasks().filter((task) => task.live).length;
+    const finishedCount = () => tasks().filter((task) => !task.live).length; // the Session column's "{count} finished"
     // Tells the listener when the running rows changed; a run that finished takes the Undo line with it.
     function signalsChanged() {
       if (disposed) return;
@@ -111,7 +115,7 @@
       const ids = new Set(rows.map((row) => row.id));
       if (undoIds.length && [...runIds].some((id) => !ids.has(id))) undoIds = [];
       runIds = ids;
-      const key = `${sid()}\n${rows.map((row) => [row.id, row.label, row.detail, row.canStop].join('|')).join('\n')}`;
+      const key = `${sid()}\n${finishedCount()}\n${rows.map((row) => [row.id, row.label, row.detail, row.canStop].join('|')).join('\n')}`;
       if (key !== signalKey) { signalKey = key; onSignalsChanged(); }
     }
     // Called when the chat's messages change (a helper started, moved on or finished).
@@ -122,6 +126,8 @@
       refresh();
     }
     const currentTask = () => (openTaskId ? tasks().find((task) => task.id === openTaskId) || null : null);
+    const openRowTask = () => (openRowId ? tasks().find((task) => task.id === openRowId && task.kind === 'command') || null : null);
+    const rowNode = (id) => Array.from(rootEl()?.querySelectorAll('[data-bgt-open]') || []).find((node) => node.getAttribute('data-bgt-open') === id) || null;
     const docHidden = () => doc?.visibilityState === 'hidden';
     const logWarn = (event, error) => appendClientLog('WARN', event, { message: String(error?.message || error || '').slice(0, 200) });
 
@@ -199,59 +205,65 @@
       if (next) painted.set(next, html);
       restoreFocus(scope, key);
     }
-    const swapFoot = (task) => swap('[data-bgt-foot]', rr.footHtml(task, out, following));
+    const mark = (selector, html) => { const node = rootEl()?.querySelector(selector); if (node) painted.set(node, html); }; // a part just painted
+    const announce = (words) => { const region = rootEl()?.querySelector('[data-bgt-announce]'); if (region) region.textContent = words; };
+    const visible = () => isOpen() && !docHidden();
+    // The open row's output: held text, follow, the re-read and the foot actions (renderer-background-tasks-output.js).
+    const output = outputApi.createBackgroundTasksOutput({ rr, win, rootEl, jobsApi, openTask: openRowTask, visible, setT, clearT, swap });
+    // A linked chat's page: its detail, reads, message box and Stop (renderer-linked-chat-page.js).
+    const linked = linkedApi.createLinkedChatPage({ rr, win, state, sid, rootEl, getTask: currentTask, swap, mark, tick, setT, clearT, visible, stopSession, announce });
+
+    // The open row closes when its command left the list, the filter hides it or the fold holds it; a row the fold holds is kept.
+    function syncRow(all) {
+      const task = openRowId ? all.find((entry) => entry.id === openRowId) : null;
+      if (!openRowId || (task && task.kind === 'command' && rr.matchesFilter(filter)(task) && (!task.live ? foldOpen !== false : true))) return;
+      const kept = task && task.kind === 'command' && !task.live && foldOpen === false && rr.matchesFilter(filter)(task) ? openRowId : '';
+      closeRow();
+      foldKeptRowId = kept;
+    }
+
+    // Opening Finished again reopens the row it closed (and reads its output again) when that task is still listed and no row is open.
+    function toggleFold() {
+      foldOpen = !foldOpen;
+      if (!foldOpen) return paint();
+      const kept = openRowId ? '' : foldKeptRowId;
+      foldKeptRowId = '';
+      const task = kept ? tasks().find((entry) => entry.id === kept && entry.kind === 'command' && !entry.live) : null;
+      return task && rr.matchesFilter(filter)(task) ? toggleRow(kept, false) : paint();
+    }
 
     function paintList(host) {
+      const all = tasks();
+      syncRow(all);
       const list = rootEl()?.querySelector('.background-tasks-list');
       const html = `<div class="background-tasks-panel" data-bgt-page="list">${rr.listHtml({
-        tasks: tasks(), filter, foldOpen, clearable: typeof jobsApi()?.clearFinished === 'function',
+        tasks: all, filter, foldOpen, openId: openRowId, clearable: typeof jobsApi()?.clearFinished === 'function',
         undoCount: typeof jobsApi()?.restoreFinished === 'function' ? undoIds.length : 0 })}</div>`;
       if (html === lastListHtml && rootEl()?.dataset.bgtPage === 'list') return;
       const key = focusKey(host);
       const scrollTop = list?.scrollTop || 0;
+      const boxTop = output.capture();
       host.innerHTML = html;
       lastListHtml = html;
       const next = rootEl()?.querySelector('.background-tasks-list');
       if (next && scrollTop) next.scrollTop = scrollTop;
       restoreFocus(host, key);
+      if (openRowId) output.restore(boxTop); // the markup never holds output: refill the box from what is held
     }
 
     function paintDetail(host, task) {
       const existing = rootEl()?.querySelector('[data-bgt-detail]');
       if (existing && existing.getAttribute('data-bgt-detail') === task.id) return patchDetail(task);
-      host.innerHTML = `<div class="background-tasks-panel" data-bgt-page="detail">${rr.detailHtml(task, out, following)}</div>`;
+      host.innerHTML = `<div class="background-tasks-panel" data-bgt-page="detail">${linked.html(task)}</div>`;
       lastListHtml = '';
-      painted.set(host.querySelector('[data-bgt-status]'), rr.statusLineHtml(task));
-      painted.set(host.querySelector('[data-bgt-facts]'), rr.factsHtml(task));
-      painted.set(host.querySelector('[data-bgt-foot]'), rr.footHtml(task, out, following));
+      linked.start(task);
     }
 
     function patchDetail(task) {
       const detail = rootEl()?.querySelector('[data-bgt-detail]');
       if (!detail) return;
-      swap('[data-bgt-status]', rr.statusLineHtml(task));
-      swap('[data-bgt-facts]', rr.factsHtml(task));
-      swapFoot(task);
-      if (wasLive && !task.live) {
-        const words = detail.querySelector('[data-bgt-status] > span:not(.background-tasks-actions)')?.textContent || '';
-        const region = detail.querySelector('[data-bgt-announce]');
-        if (region) region.textContent = words; // said once: running to finished
-      }
-    }
-
-    function patchOutput() {
-      const task = currentTask();
-      const detail = rootEl()?.querySelector('[data-bgt-detail]');
-      if (!task || task.kind !== 'command' || !detail) return;
-      const pre = detail.querySelector('[data-bgt-output]');
-      const text = rr.outputText(task, out);
-      if (pre && pre.textContent !== text) {
-        pre.textContent = text;
-        if (following) pre.scrollTop = pre.scrollHeight;
-      }
-      const note = detail.querySelector('[data-bgt-truncated]');
-      if (note && note.hidden === (out?.truncated === true)) note.hidden = out?.truncated !== true;
-      swapFoot(task);
+      linked.patch(task);
+      if (wasLive && !task.live) announce(detail.querySelector('[data-bgt-status] > span')?.textContent || ''); // said once: running to finished
     }
 
     function paint() {
@@ -260,7 +272,8 @@
       const task = page === 'detail' ? currentTask() : null;
       if (page === 'detail' && !task) leaveDetail(); // cleared or evicted: back to the list
       if (task) paintDetail(host, task); else paintList(host);
-      if (task) wasLive = task.live;
+      const shown = task || openRowTask();
+      if (shown) wasLive = shown.live;
       syncTicker();
     }
 
@@ -286,7 +299,7 @@
       syncSession();
       readHelpers(); // every panel render sees the chat's helpers as they are now
       paint();
-      syncPolling();
+      output.syncPolling();
       return true;
     }
 
@@ -294,10 +307,16 @@
       if (disposed || !isOpen() || !rootEl()) return;
       const task = page === 'detail' ? currentTask() : null;
       if (page === 'detail' && !task) { leaveDetail(); renderArtifactReviewPanel(); return; } // the title leaves the task too
-      const settled = task && wasLive && !task.live;
+      const row = openRowTask();
+      const settled = row && wasLive && !row.live;
       paint();
-      if (settled) readNow(); // the final tail
-      syncPolling();
+      if (settled && openRowId) { // a command that finished in its open row: the final tail, said once
+        void output.readNow();
+        announce(rootEl()?.querySelector('[data-bgt-open-area] [data-bgt-status]')?.textContent || '');
+      }
+      output.syncPolling();
+      const header = page === 'list' ? rr.headerHtml(runningCount()) : '';
+      if (header && header !== lastTitle) { lastTitle = header; renderArtifactReviewPanel(); } // the running count in the pane's header
     }
 
     // ── Clocks ──
@@ -309,66 +328,53 @@
       }
     }
     function syncTicker() {
-      const needed = isOpen() && Boolean(rootEl()?.querySelector('[data-bgt-started-at]'));
+      const needed = visible() && Boolean(rootEl()?.querySelector('[data-bgt-started-at]'));
       if (needed) tick();
       if (needed && !ticker) ticker = setI(() => (isOpen() ? tick() : syncTicker()), TICK_MS);
       else if (!needed && ticker) { clearI(ticker); ticker = 0; }
     }
 
-    // ── Live output ──
-    function wantsPoll() {
-      const task = page === 'detail' ? currentTask() : null;
-      return Boolean(task && task.kind === 'command' && task.live && isOpen() && !docHidden());
-    }
-    function stopPolling() { if (pollTimer) clearT(pollTimer); pollTimer = null; }
-    function syncPolling() {
-      if (!wantsPoll()) return stopPolling();
-      if (!pollTimer && !reading) pollTimer = setT(() => { pollTimer = null; if (wantsPoll()) readNow(); }, POLL_MS);
-    }
-
-    async function readNow() {
-      const task = currentTask();
-      if (disposed || !task || task.kind !== 'command') return;
-      if (reading) { rereadAfter = true; return; }
-      reading = true;
-      let result;
-      try { result = await jobsApi()?.readOutput?.(task.jobId); } catch (_error) { result = null; }
-      reading = false;
-      if (disposed) return;
-      if (openTaskId !== task.id || page !== 'detail') { // a stale answer: the task open now still needs its own read
-        rereadAfter = false;
-        if (page === 'detail') readNow();
-        return;
-      }
-      // A live read that found no usable file (stale) or a failed read never blanks a tail already on screen.
-      if (result?.ok === true) {
-        if (!(result.stale === true && out?.text)) out = { jobId: task.jobId, text: String(result.text || ''), truncated: result.truncated === true, fullOutputPath: String(result.fullOutputPath || ''), failed: false, loaded: true };
-      } else if (!out?.text) out = { ...(out || {}), jobId: task.jobId, failed: true, loaded: true };
-      patchOutput();
-      if (rereadAfter) { rereadAfter = false; readNow(); return; }
-      syncPolling();
-    }
-
     // ── Pages ──
-    function leaveDetail() {
-      stopPolling();
-      if (page === 'detail') returnTaskId = openTaskId;
-      [page, openTaskId, out, rereadAfter] = ['list', '', null, false];
+    function closeRow() {
+      if (openRowId) output.reset();
+      openRowId = '';
     }
 
-    function openTask(taskId) {
+    function leaveDetail() {
+      closeRow();
+      foldKeptRowId = ''; // Back, a session switch and Close forget a row the fold kept
+      linked.leave();
+      if (page === 'detail') returnTaskId = openTaskId;
+      [page, openTaskId] = ['list', ''];
+    }
+
+    // Opens a command or server row in place, or closes it when it is the open one: the list is rebuilt once, then the box is read.
+    function toggleRow(id, focus) {
+      const closing = openRowId === id;
+      closeRow();
+      foldKeptRowId = '';
+      if (!closing) { openRowId = id; wasLive = openRowTask()?.live === true; }
+      paint();
+      if (focus || closing) rowNode(id)?.focus?.();
+      if (!closing) { rowNode(id)?.scrollIntoView?.({ block: 'nearest' }); void output.readNow(); }
+      output.syncPolling();
+      return true;
+    }
+
+    function openTask(taskId, focus) {
       const task = tasks().find((entry) => entry.id === taskId);
       if (!task || task.kind === 'test') return false; // a test run's output is read in Workspace
       if (task.kind === 'live') { win.rendererLiveRunView?.open?.(); return true; } // the Live tab is the one place to act on it
       if (task.kind === 'helper') { // the monitor takes the tab over; its back control returns to this row
         returnTaskId = task.id;
-        Promise.resolve(openHelper({ sessionId: sid(), key: task.delegationKey, childKey: task.childKey, opener: panelEl })).catch((error) => logWarn('background_tasks.helper_open_failed', error));
+        Promise.resolve(openHelper({ sessionId: sid(), key: task.delegationKey, childKey: task.childKey, opener: panelEl }))
+          .then((ok) => { if (ok !== true) announce(jt('chat.subagentMonitor.detailsUnavailable', 'Details unavailable.')); }, (error) => logWarn('background_tasks.helper_open_failed', error));
         return true;
       }
-      [page, openTaskId, returnTaskId, out, following, wasLive] = ['detail', task.id, task.id, null, true, task.live];
+      if (task.kind === 'command') return toggleRow(task.id, focus);
+      [page, openTaskId, returnTaskId, wasLive] = ['detail', task.id, task.id, task.live];
       renderArtifactReviewPanel();
       panelEl?.querySelector?.('[data-bgt-back]')?.focus?.();
-      if (task.kind === 'command') readNow();
       return true;
     }
 
@@ -392,13 +398,15 @@
       if (disposed) return false;
       leaveDetail();
       const focusId = String(o.focusTaskId || '').trim();
-      const focusTask = focusId ? tasks().find((entry) => entry.id === focusId) : null;
-      if (focusTask && !rr.matchesFilter(filter)(focusTask)) filter = 'all'; // the row must be there to take focus
-      openArtifactRail(MODE);
-      renderArtifactReviewPanel();
-      if (focusTask) (Array.from(panelEl?.querySelectorAll?.('[data-bgt-open]') || []).find((node) => node.getAttribute('data-bgt-open') === focusId))?.focus?.();
       const taskId = String(o.taskId || '').trim();
-      if (taskId) openTask(taskId); // an unknown id stays on the list
+      const focusTask = focusId ? tasks().find((entry) => entry.id === focusId) : null;
+      const target = focusTask || (taskId ? tasks().find((entry) => entry.id === taskId) : null);
+      if (target && !rr.matchesFilter(filter)(target)) filter = 'all'; // the row must be there to take focus or to open
+      if (target && !target.live) foldOpen = true;
+      openArtifactRail(MODE, o.focus === false ? { focus: false, userAsked: true } : undefined);
+      renderArtifactReviewPanel();
+      if (focusTask) rowNode(focusId)?.focus?.();
+      if (taskId) openTask(taskId, true); // an unknown id stays on the list
       return isOpen();
     }
 
@@ -417,19 +425,17 @@
     }
 
     // ── Actions ──
+    // Stops a task as the page's Stop does (a chat through stopSession, a command through the jobs bridge): true when it stopped.
+    const stopTask = (task) => (task.kind === 'chat' ? Promise.resolve(stopSession(task.sessionId)).then((ok) => Boolean(ok))
+      : Promise.resolve(jobsApi()?.kill?.(task.jobId)).then((result) => result?.ok === true)).catch(() => false);
+    const stopRun = (id) => { const task = tasks().find((entry) => entry.id === String(id || '')); return task && ['chat', 'command'].includes(task.kind) ? stopTask(task) : Promise.resolve(false); };
     function stop(button) {
-      const id = button.getAttribute('data-bgt-stop') || '';
-      const task = tasks().find((entry) => entry.id === id);
+      const task = tasks().find((entry) => entry.id === (button.getAttribute('data-bgt-stop') || ''));
       if (!task) return;
-      const refused = () => {
-        if (!button.isConnected) return;
-        button.disabled = false;
-        button.title = task.kind === 'chat' ? jt('backgroundTasks.stopChatFailed', 'Could not stop this chat.') : jt('chat.backgroundJobs.stopFailed', 'Could not stop the background job.');
-      };
       button.disabled = true;
-      const pending = task.kind === 'chat' ? Promise.resolve(stopSession(task.sessionId)).then((ok) => Boolean(ok))
-        : Promise.resolve(jobsApi()?.kill?.(task.jobId)).then((result) => result?.ok === true);
-      pending.then((ok) => { if (!ok) refused(); }, refused);
+      stopTask(task).then((ok) => {
+        if (!ok && button.isConnected) [button.disabled, button.title] = [false, jt('chat.backgroundJobs.stopFailed', 'Could not stop the background job.')]; // a list row's Stop is a command's
+      });
     }
 
     async function clearFinished() {
@@ -460,66 +466,29 @@
       (panelEl?.querySelector?.('[data-bgt-fold]') || panelEl?.querySelector?.('[data-bgt-open]'))?.focus?.();
     }
 
-    function copy(button, text) {
-      const clipboard = win.jennyShell?.clipboard;
-      const region = rootEl()?.querySelector('[data-bgt-announce]');
-      const say = (words) => { if (region?.isConnected) region.textContent = words; };
-      if (!text || typeof clipboard?.writeText !== 'function') return;
-      Promise.resolve().then(() => clipboard.writeText(text)).then(() => {
-        const copied = jt('backgroundTasks.copied', 'Copied');
-        say(copied);
-        if (copiedTimer) { clearT(copiedTimer); copiedReset(); } // the button flashed before gets its label back first
-        const label = button.textContent;
-        if (button.isConnected) button.textContent = copied;
-        copiedReset = () => { copiedTimer = null; if (button.isConnected) button.textContent = label; };
-        copiedTimer = setT(copiedReset, COPIED_MS);
-      }, () => say(jt('backgroundTasks.copyFailed', 'Could not copy.')));
-    }
-
-    function openFull() {
-      const target = out?.fullOutputPath;
-      if (!target || typeof win.CustomEvent !== 'function') return;
-      win.dispatchEvent(new win.CustomEvent('ide:open-file-at-line', { detail: { path: target, line: null, column: null, preferIde: true }, bubbles: true, cancelable: true }));
-    }
-
-    // Row 176: a serving job's address opens in the user's own browser (window.open, which the main window turns into
-    // the OS default browser), and only a loopback http(s) address does.
-    function openAddress() {
-      const href = rr.loopbackUrl(currentTask()?.serving?.url);
-      if (href && typeof win.open === 'function') win.open(href, '_blank', 'noopener,noreferrer');
-    }
-
-    function jumpToLatest() {
-      const pre = rootEl()?.querySelector('[data-bgt-output]');
-      following = true;
-      if (pre) pre.scrollTop = pre.scrollHeight;
-      if (currentTask()) swapFoot(currentTask());
-      pre?.focus?.();
-    }
-
     function setFilter(value) { filter = rr.FILTERS.includes(value) ? value : 'all'; paint(); }
 
     const inPanel = (event) => !disposed && state.ui?.artifactReview?.mode === MODE && Boolean(rootEl() || event.target?.closest?.('[data-bgt-back]'));
 
     function handleClick(event) {
-      if (!inPanel(event)) return;
+      if (!inPanel(event) || linked.click(event)) return;
       const target = event.target;
       const hit = (selector) => target?.closest?.(selector);
       let node;
       if (hit('[data-bgt-back]')) return back();
       if ((node = hit('[data-action="bgt-filter"] [data-value]'))) return setFilter(node.getAttribute('data-value'));
-      if (hit('[data-bgt-fold]')) { foldOpen = !foldOpen; return paint(); }
+      if (hit('[data-bgt-fold]')) return toggleFold();
       if (hit('[data-bgt-clear]')) return void clearFinished();
       if (hit('[data-bgt-undo]')) return void undoClear();
       if ((node = hit('[data-bgt-stop]'))) return stop(node);
       if ((node = hit('[data-bgt-open]'))) return void openTask(node.getAttribute('data-bgt-open'));
-      if ((node = hit('[data-bgt-copy-command]'))) return copy(node, currentTask()?.text || '');
-      if ((node = hit('[data-bgt-copy-output]'))) return copy(node, out?.failed ? '' : out?.text || '');
-      if (hit('[data-bgt-open-address]')) return openAddress();
-      if ((node = hit('[data-bgt-copy-address]'))) return copy(node, currentTask()?.serving?.url || '');
-      if (hit('[data-bgt-open-full]')) return openFull();
+      if ((node = hit('[data-bgt-copy-command]'))) return output.copy(node, openRowTask()?.text || '');
+      if ((node = hit('[data-bgt-copy-output]'))) return output.copyOutput(node);
+      if (hit('[data-bgt-open-address]')) return output.openAddress();
+      if ((node = hit('[data-bgt-copy-address]'))) return output.copy(node, openRowTask()?.serving?.url || '');
+      if (hit('[data-bgt-open-full]')) return output.openFull();
       if ((node = hit('[data-bgt-open-chat]'))) return void openSession(node.getAttribute('data-bgt-open-chat'));
-      if (hit('[data-bgt-jump]')) return jumpToLatest();
+      if (hit('[data-bgt-jump]')) return output.jumpToLatest();
     }
 
     function handleSegmentedChange(event) {
@@ -527,21 +496,16 @@
     }
 
     // Capture phase: the panel's own Escape (close) listens on the same element.
+    // Escape closes a chat's page, or the open row when it is pressed inside it (and the focus goes back to the row).
     function handleKeydown(event) {
-      if (event.key !== 'Escape' || event.isComposing || !inPanel(event) || page !== 'detail' || !rootEl()?.contains(event.target)) return;
+      if (inPanel(event) && linked.keydown(event)) return;
+      if (event.key !== 'Escape' || event.isComposing || !inPanel(event) || !rootEl()?.contains(event.target)) return;
+      const id = openRowId;
+      const inRow = id && event.target.closest?.('[data-bgt-task]')?.getAttribute('data-bgt-task') === id;
+      if (page !== 'detail' && !inRow) return;
       event.preventDefault();
       event.stopPropagation();
-      back();
-    }
-
-    // Following the bottom stops once the reader scrolls up and resumes at the bottom.
-    function handleScroll(event) {
-      const pre = event.target;
-      if (!pre?.matches?.('[data-bgt-output]') || !inPanel(event)) return;
-      const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight <= 8;
-      if (atBottom === following) return;
-      following = atBottom;
-      if (currentTask()) swapFoot(currentTask());
+      if (page === 'detail') back(); else toggleRow(id);
     }
 
     function handleContextMenu(event) {
@@ -549,14 +513,14 @@
       if (!control || typeof railJobs.showOutputPathMenu !== 'function') return;
       let workspaceRoot = '';
       try { workspaceRoot = String(win.jennyWorkspacePathResolve?.getWorkspaceRoot?.() || ''); } catch (_error) { /* no root: browser default */ }
-      railJobs.showOutputPathMenu({ jobId: control.getAttribute('data-bgt-open-full'), fullOutputPath: out?.fullOutputPath, event, control,
+      railJobs.showOutputPathMenu({ jobId: control.getAttribute('data-bgt-open-full'), fullOutputPath: output.outputOf()?.fullOutputPath, event, control,
         rootEl: panelEl, win, pathMenu: d.pathMenu || win.rendererIdePathMenu, workspaceRoot });
     }
 
-    function handleVisibility() { if (!disposed) syncPolling(); }
+    function handleVisibility() { if (!disposed) { output.syncPolling(); linked.sync(); } }
 
     const listeners = [['click', handleClick, false], ['inv-segmented-change', handleSegmentedChange, false], ['keydown', handleKeydown, true],
-      ['scroll', handleScroll, true], ['contextmenu', handleContextMenu, false]];
+      ['scroll', (event) => { if (inPanel(event)) output.handleScroll(event); }, true], ['contextmenu', handleContextMenu, false]];
 
     function bind() {
       if (bound || disposed) return;
@@ -574,18 +538,20 @@
     function dispose() {
       if (disposed) return;
       disposed = true;
-      stopPolling();
+      output.dispose();
+      linked.dispose();
       if (ticker) clearI(ticker);
-      for (const timer of [summaryTimer, copiedTimer]) if (timer) clearT(timer);
-      [ticker, summaryTimer, copiedTimer] = [0, null, null];
+      if (summaryTimer) clearT(summaryTimer);
+      [ticker, summaryTimer] = [0, null];
       if (bound) for (const [type, listener, capture] of listeners) panelEl?.removeEventListener?.(type, listener, capture);
       doc?.removeEventListener?.('visibilitychange', handleVisibility);
       while (unsubscribers.length) { const off = unsubscribers.pop(); try { if (typeof off === 'function') off(); } catch (_error) { /* best effort */ } }
     }
 
-    const titleHtml = () => (page === 'detail' && currentTask() ? rr.titleHtml() : '');
+    // The pane's header on the list ("Background tasks", "N running"); a chat's page keeps its Back control and name.
+    const titleHtml = () => { lastTitle = page === 'detail' && currentTask() ? rr.titleHtml(currentTask()) : rr.headerHtml(runningCount()); return lastTitle; };
 
-    return { bind, dispose, open, openRun, close, isOpen, renderRailContent, titleHtml, refresh, refreshHelpers, runningCount, runningRows };
+    return { bind, dispose, open, openRun, close, isOpen, renderRailContent, titleHtml, refresh, refreshHelpers, runningCount, runningRows, finishedCount, stopRun };
   }
 
   return { createBackgroundTasksPanel, createStopSession, MODE };

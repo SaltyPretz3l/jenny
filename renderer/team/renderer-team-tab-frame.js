@@ -10,18 +10,42 @@
  * conversation's region, so no hidden copy of its element ids stays in the document for the Board's conversation (C9.3).
  *
  * `createTabFrames(deps)`: the tab's modules and its controls (container(), live(), store(), chat(), render(),
- * viewModel(), timelineContext(), openSettings(), openThread(), openPreview, showElsewhere(), startDirect(), closeNew(),
- * channelUi). */
+ * viewModel(), timelineContext(), openSettings(), openThread(), openPreview, closePreview (row 221: a project
+ * conversation's work panel and the Files column share the right-hand side, so `team:work-panel` closes Files),
+ * showElsewhere(), startDirect(), closeNew(), channelUi).
+ *
+ * Row 223 Phase 3 (D2 A): after you ask @Jenny from a channel's main timeline, the thread under your message opens on your
+ * screen only, once the post settles (renderer-team-channel-jenny.js `followAsk`); a pane that is no longer shown opens nothing.
+ *
+ * Row 221 (the list spec's C1, C6, C7): the frame puts the member's widths for this team on the shell and owns the drag
+ * edges (the list's; the Files column's; a conversation's work panel's, made with its pane), and gives the search the
+ * list's names for "Jump to". */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory();
+    module.exports = factory(require('./renderer-team-list-rail'));
     return;
   }
-  root.rendererTeamTabFrame = factory();
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  root.rendererTeamTabFrame = factory(root.rendererTeamListRail);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (rail) {
   'use strict';
 
-  const PANE_PARTS = ['jumper', 'picker', 'project', 'overview', 'preview', 'thread', 'composer', 'timeline', 'writes'];
+  // The @Jenny module (resolved when used).
+  const jenny = () => globalThis.rendererTeamChannelJenny || (typeof require === 'function' ? require('./renderer-team-channel-jenny') : null);
+  // Row 226: the channel box's controls (renderer-team-channel-controls.js, resolved when used): the composer reads the team's GPU list through it.
+  const channelControls = () => globalThis.rendererTeamChannelControls || (typeof require === 'function' ? require('./renderer-team-channel-controls') : null);
+  const PANE_PARTS = ['jumper', 'picker', 'project', 'panelGrip', 'overview', 'preview', 'thread', 'composer', 'timeline', 'writes'];
+
+  // Row 223 Phase 7 (C11): a search result of a Project Chat, a decision, the brief or a file arrives as a plain intent
+  // (renderer-team-search-rows.js `intentOf`), not a channel message's match. It goes to the notify module's `request`
+  // (the one door a conversation chip uses), which acts on `kind: 'conversation'`; `project` and `files` need its
+  // `runIntent` to know them (the integrator's wiring).
+  const INTENTS = new Set(['conversation', 'project', 'files']);
+  const isIntent = (target) => Boolean(target && typeof target === 'object' && INTENTS.has(target.kind));
+  function requestIntent(intent) {
+    let notify = globalThis.rendererTeamNotify || null;
+    if (!notify && typeof require === 'function') { try { notify = require('./renderer-team-notify'); } catch (_error) { notify = null; } }
+    if (notify && typeof notify.request === 'function') notify.request(intent);
+  }
 
   // The page roots after the notice slot: what a channel switch replaces.
   function paneNodes(main) {
@@ -62,7 +86,13 @@
         openThread: (message) => { if (!here()) return null; deps.openThread(message, message.id); return here() ? own.thread : null; },
         showScreen: (name) => { if (here() && deps.live().screen !== name) { deps.live().screen = name; deps.render(); } },
         holdEdit: () => Boolean(here() && own.timeline && own.timeline.backToEdit()), rowOf: rows.rowOf, elsewhere: (target) => deps.showElsewhere(teamId, target) });
-      if (glue.isPage(vm.channelId)) { own.project = glue.mount(q('[data-team-region="project"]'), teamId, vm.channelId); return; }
+      if (glue.isPage(vm.channelId)) {
+        own.project = glue.mount(q('[data-team-region="project"]'), teamId, vm.channelId);
+        // A conversation's work panel is a column of the conversation: its drag edge sits on that column's border.
+        const conv = q('.team-conv--channel');
+        if (conv) own.panelGrip = rail.sideGrip({ shell: own.shell, host: conv, teamId, column: () => (conv.hasAttribute('data-work') ? conv.querySelector('.team-turn-pop-host') : null) });
+        return;
+      }
       if (vm.channelId === channels.OVERVIEW) {
         own.overview = overviewPage.createOverview({ root: q('[data-team-region="overview"]'), teamId, store: deps.store(), viewNow: () => deps.viewModel(), openSettings: deps.openSettings, peopleRows: tabView.peopleRows });
         return;
@@ -75,7 +105,9 @@
       }
       own.timeline = timelines.createTimeline({ ...shown, root: q('[data-team-region="timeline"]'), writes, focusComposer: () => Boolean(here() && own.composer && own.composer.focus()),
         onReply: (message) => deps.openThread(message, message.id) });
-      own.composer = composers.createComposer({ ...shown, root: q('[data-team-region="composer"]'), writes, onEditLast: () => own.timeline.editLast() });
+      own.composer = composers.createComposer({ ...shown, root: q('[data-team-region="composer"]'), writes, onEditLast: () => own.timeline.editLast(), pool: () => channelControls().poolRead(teamId),
+        onAsked: ({ entryId, messageId }) => jenny().followAsk({ chat: shown.chat, teamId, entryId, messageId,
+          open: (id) => { if (here()) deps.openThread({ id, channel_id: vm.channelId, thread_root_id: null }, id); } }) });
     }
 
     // The whole frame for a team just shown (or shown again).
@@ -90,13 +122,19 @@
           banner: q('[data-team-region="banner"]'), notice: q('[data-team-region="notice"]') } };
       for (const part of PANE_PARTS) own[part] = null;
       frame = own;
+      rail.applyWidths(own.shell, teamId);
+      own.grips = [rail.listGrip(own.shell, teamId, own.panel),
+        rail.sideGrip({ shell: own.shell, host: own.shell, teamId, column: () => (own.shell.dataset.preview === 'side' ? own.shell.querySelector('.team-preview') : null) })];
+      own.panel.after(own.grips[0].element); // reached right after the list it resizes
       exporting.tabLine().mount(q('[data-team-region="export"]'), teamId, () => (frame === own && own.timeline ? own.timeline.logRoot : null));
       own.shell.addEventListener('team:file-preview', deps.openPreview);
+      own.shell.addEventListener('team:work-panel', deps.closePreview);
       mountPane(own, vm, key, false);
-      own.search = searches.createSearch({ root: q('[data-team-region="search"]'), lists: own.regions.lists, panel: own.panel, ctx: () => own.shown.ctx(),
+      own.search = searches.createSearch({ root: q('[data-team-region="search"]'), lists: own.regions.lists, panel: own.panel, ctx: () => own.shown.ctx(), teamId,
         call: (method, payload) => deps.store().call(method, { team_id: teamId, ...payload }),
         hostWords: () => { const team = deps.data().teams.find((t) => t.team_id === teamId); return team ? tabView.hostWords(team) || words.errorText({ reason: 'team_not_connected' }) : ''; },
-        onJump: (match) => { if (frame === own && own.jumper) own.jumper.jump(match); },
+        names: () => (frame === own ? tabView.jumpNames(deps.viewModel()) : []),
+        onJump: (target) => { if (frame !== own) return; if (isIntent(target)) requestIntent(target); else if (own.jumper) own.jumper.jump(target); },
         onState: () => { void Promise.resolve().then(() => { if (frame === own) deps.render(); }); } });
       return own;
     }
@@ -115,8 +153,10 @@
       if (!own) return null;
       frame = null;
       own.search.dispose();
+      own.grips.forEach((grip) => grip.dispose());
       disposePane(own);
       own.shell.removeEventListener('team:file-preview', deps.openPreview);
+      own.shell.removeEventListener('team:work-panel', deps.closePreview);
       const project = clear ? own.main.querySelector('[data-team-region="project"]') : null;
       if (project) project.textContent = '';
       return null;

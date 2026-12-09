@@ -426,42 +426,48 @@
     return jt('dashboard.calendar.agenda.checkDays', '{days} · {time}', { days: check.weekdays.map(weekdayName).join(', '), time });
   }
 
+  // A run's day and time: "today 10:45 AM", "tomorrow 8 AM", "Fri 5 PM". Shared with the scheduled-check tool row.
+  function checkWhenLabel(at, now) {
+    const time = formatTimeShort(at);
+    const key = formatLocalDate(at);
+    if (key === formatLocalDate(now)) return jt('dashboard.calendar.agenda.checkNextToday', 'today {time}', { time });
+    if (key === formatLocalDate(addLocalDays(now, 1))) return jt('dashboard.calendar.agenda.checkNextTomorrow', 'tomorrow {time}', { time });
+    return jt('dashboard.calendar.agenda.checkNextDay', '{day} {time}', { day: weekdayName(at.getDay()), time });
+  }
+
   function checkNextLabel(check, now) {
     if (!check.enabled) return jt('dashboard.calendar.agenda.checkOff', 'off');
     if (!check.nextAt) return jt('dashboard.calendar.agenda.checkDone', 'done');
-    const time = formatTimeShort(check.nextAt);
-    const key = formatLocalDate(check.nextAt);
-    if (key === formatLocalDate(now)) return jt('dashboard.calendar.agenda.checkNextToday', 'today {time}', { time });
-    if (key === formatLocalDate(addLocalDays(now, 1))) return jt('dashboard.calendar.agenda.checkNextTomorrow', 'tomorrow {time}', { time });
-    return jt('dashboard.calendar.agenda.checkNextDay', '{day} {time}', { day: weekdayName(check.nextAt.getDay()), time });
+    return jt('dashboard.calendar.agenda.checkNextWhen', 'next {when}', { when: checkWhenLabel(check.nextAt, now) });
   }
 
-  // One row per check: title (the instruction on hover), cadence, next run,
-  // Turn off / Turn on and Delete. Changing the instruction or time goes
-  // through Jenny's approval card, so there is no edit affordance here.
+  // One row per check (row 215, owner pick D2 A): the name (the instruction on hover), then
+  // "schedule · next run". Turn off / Turn on and Delete take line 2's place on hover or focus;
+  // a one-off that already ran can never run again, so it offers Delete only.
+  // Changing the instruction or time goes through Jenny's approval card: no edit affordance here.
   function buildJennyChecksMarkup(button, checks, now) {
     if (!checks.length) return '';
     return '<div class="cal-agenda__standing cal-agenda__checks">'
       + '<span class="cal-agenda__standing-label" title="' + escapeHtml(jt('dashboard.calendar.agenda.jennyChecksHint', 'Jenny runs these in the Jenny chat when they come due. Any tool still asks you first.')) + '">'
       + escapeHtml(jt('dashboard.calendar.agenda.jennyChecks', 'Jenny checks')) + '</span>'
-      + checks.map((check) => `<span class="cal-agenda__standing-row${check.enabled ? '' : ' cal-agenda__standing-row--off'}" data-cal-check-id="${escapeHtml(check.id)}">`
+      + checks.map((check) => `<span class="cal-agenda__standing-row cal-agenda__check${check.enabled ? '' : ' cal-agenda__standing-row--off'}" data-cal-check-id="${escapeHtml(check.id)}">`
         + `<span class="cal-agenda__standing-title" title="${escapeHtml(check.prompt)}">${escapeHtml(check.label)}</span>`
-        + `<span class="cal-agenda__standing-cadence">${escapeHtml(checkCadenceLabel(check))}</span>`
-        + `<span class="cal-agenda__check-next">${escapeHtml(checkNextLabel(check, now))}</span>`
-        + button({
+        + `<span class="cal-agenda__check-when">${escapeHtml(checkCadenceLabel(check))}<span aria-hidden="true"> · </span>${escapeHtml(checkNextLabel(check, now))}</span>`
+        + '<span class="cal-agenda__check-actions">'
+        + (check.scheduleType === 'once_at' && check.fired ? '' : button({
           variant: 'ghost', size: 'sm',
           label: check.enabled ? jt('dashboard.calendar.agenda.checkTurnOff', 'Turn off') : jt('dashboard.calendar.agenda.checkTurnOn', 'Turn on'),
           ariaLabel: check.enabled
             ? jt('dashboard.calendar.agenda.checkTurnOffLabel', 'Turn off Jenny check: {title}', { title: check.label })
             : jt('dashboard.calendar.agenda.checkTurnOnLabel', 'Turn on Jenny check: {title}', { title: check.label }),
           dataset: { 'cal-check-toggle': check.id, 'cal-check-enable': String(!check.enabled) },
-        })
+        }))
         + button({
           variant: 'ghost', size: 'sm', label: jt('dashboard.calendar.agenda.checkDelete', 'Delete'),
           ariaLabel: jt('dashboard.calendar.agenda.checkDeleteLabel', 'Delete Jenny check: {title}', { title: check.label }),
           dataset: { 'cal-reminder-dismiss': check.id },
         })
-        + '</span>').join('')
+        + '</span></span>').join('')
       + '</div>';
   }
 
@@ -743,6 +749,9 @@
   return {
     buildAgendaMarkup,
     buildQuickAddMarkup,
+    checkCadenceLabel,
+    checkNextLabel,
+    checkWhenLabel,
     findConflicts,
     formatRelative,
     parseQuickAdd,

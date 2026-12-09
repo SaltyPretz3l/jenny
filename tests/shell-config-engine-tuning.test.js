@@ -12,6 +12,7 @@ const {
   stripLegacyEngineTuningKeys,
 } = require('../services/shell-config-engine-tuning');
 const { getFieldDefinition } = require('../renderer/shared/engine-tuning-schema');
+const { CONFIG_VERSION, normalizeState } = require('../services/shell-config-state');
 
 /* Minimal stand-in for ShellConfigService: the methods are installed onto a
  * prototype in production, so exercising them against a bare host with a
@@ -181,4 +182,46 @@ test('resolveEngineTuningValue distinguishes an override from unset', () => {
   assert.equal(host.resolveEngineTuningValue('maxToolsPerTurn'), 7);
   assert.equal(host.resolveEngineTuningValue('maxLoopIterations'), null);
   assert.equal(host.resolveEngineTuningValue('notAField'), null);
+});
+
+// Row-less owner decision 2026-12-09: the work budgets were raised, so a stored
+// value strictly between the old and the new default (a raise) is dropped once.
+test('v61 drops stored work-budget overrides that sit strictly between the old and new default', () => {
+  const state = normalizeState({
+    version: 60,
+    engineTuning: {
+      maxToolsPerTurn: 400,
+      maxChatLoopIterations: 100,
+      maxSubAgentLoopIterations: 32,
+      maxWebToolCallsPerTurn: 30,
+      maxCodeIntelligenceToolCallsPerTurn: 8,
+      maxToolCallsPerSession: 1500,
+    },
+  });
+  assert.equal(state.version, CONFIG_VERSION);
+  assert.deepEqual(state.engineTuning, {
+    maxWebToolCallsPerTurn: 30,
+    maxCodeIntelligenceToolCallsPerTurn: 8,
+    maxToolCallsPerSession: 1500,
+  });
+});
+
+test('v61 keeps a lowered value, a value at or above the new default, and the cloud twins follow the same rule', () => {
+  const state = normalizeState({
+    version: 60,
+    engine_tuning: {
+      maxToolsPerTurn: 700,
+      cloudMaxToolsPerTurn: 250,
+      cloudMaxChatLoopIterations: 41,
+      cloudMaxWebToolCallsPerTurn: 99,
+      maxSubAgentLoopIterations: 12,
+      maxChatLoopIterations: '120',
+    },
+  });
+  assert.deepEqual(state.engineTuning, { maxToolsPerTurn: 700, maxSubAgentLoopIterations: 12 });
+});
+
+test('a config already at v61 is not migrated again', () => {
+  const state = normalizeState({ version: 61, engineTuning: { maxToolsPerTurn: 400, maxChatLoopIterations: 100 } });
+  assert.deepEqual(state.engineTuning, { maxToolsPerTurn: 400, maxChatLoopIterations: 100 });
 });

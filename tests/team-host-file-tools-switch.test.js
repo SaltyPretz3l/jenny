@@ -220,3 +220,41 @@ test('the link reports closed words and counts once per change; the channel take
   assert.deepEqual(idle, [], 'the idle state (off, no turn) is never sent, so a host with project files off says nothing');
   quiet.dispose();
 });
+
+// Row 225 wave 3: the owner's project storage preset (host-storage.js), the same kind of owner-only setting.
+test('hostStorage: checked in main, saved as team.storage, pending while the run that started on the old preset goes on, refused on a small disk', async (t) => {
+  const { carryStorage, createHostStorage } = require('../services/team/host/host-storage');
+  const { STORAGE_PRESETS } = require('../server/team/storage-presets');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  assert.equal(HOST_METHODS.includes('hostStorage'), true);
+  assert.equal(Object.hasOwn(HOST_OPERATIONS, 'hostStorage'), false, 'nothing a member can send to a host');
+  assert.deepEqual(validatePayload('hostStorage', { preset: 'large' }), { ok: true, value: { preset: 'large' } });
+  for (const payload of [{}, { preset: 'huge' }, { preset: 'toString' }, { preset: 'large', path: 'C:/' }]) assert.equal(validatePayload('hostStorage', payload).ok, false, JSON.stringify(payload));
+
+  const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-storage-'));
+  t.after(() => fs.rmSync(userDataPath, { recursive: true, force: true }));
+  let saved = { team: { name: 'Studio' } };
+  let snapshot = { state: 'running', since: 5 };
+  let room = STORAGE_PRESETS.large.allBytes - 1;
+  const storage = createHostStorage({ userDataPath, supervisor: { snapshot: () => snapshot }, readSaved: () => saved, free: () => room,
+    writeConfig: (layout, config) => { saved = config; }, hostState: () => ({ storage: storage.view(saved, snapshot) }) });
+  assert.deepEqual(storage.view(saved, snapshot), { preset: 'standard', pending: false });
+  assert.equal((await storage.set({ preset: 'large' })).error.reason, 'team_storage_disk_small');
+  assert.equal(Object.hasOwn(saved.team, 'storage'), false, 'nothing saved on a refusal');
+  room = STORAGE_PRESETS.large.allBytes;
+  assert.deepEqual(await storage.set({ preset: 'large' }), { ok: true, host: { storage: { preset: 'large', pending: true } } });
+  assert.equal(saved.team.storage, 'large');
+  // Back to what the run started with: nothing is pending. A restart clears it too.
+  assert.deepEqual((await storage.set({ preset: 'standard' })).host.storage, { preset: 'standard', pending: false });
+  await storage.set({ preset: 'large' });
+  snapshot = { state: 'running', since: 9 };
+  assert.deepEqual(storage.view(saved, snapshot), { preset: 'large', pending: false });
+  // A launch writes its config afresh: the saved preset is carried into it.
+  const written = [];
+  carryStorage((layout, config) => written.push(config), userDataPath, () => saved)(null, { team: { name: 'Studio' } });
+  assert.equal(written[0].team.storage, 'large');
+  saved = null;
+  assert.equal((await storage.set({ preset: 'large' })).ok, false, 'no team deployed');
+});

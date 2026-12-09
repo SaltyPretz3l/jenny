@@ -1,0 +1,196 @@
+/* Settings > Remote Control (row 229; built to the owner-approved mockup, /po-review 2026-12-09).
+ * Loaded on the first open of the section, together with styles/team-settings.css, whose people list
+ * (.team-set-list, .team-set-person*), inline row and count this page reuses as they are. The page is
+ * the app's own rows, switches and fields; these are only the few rules they lack. No side bars, one soft
+ * tray, no box inside a box. Every colour, size and space is a token from foundation.css. */
+
+.remote-set .settings-group + .settings-group,
+.remote-set .settings-page-status + .settings-field,
+.remote-set .settings-field + .settings-group {
+  margin-top: var(--space-12);
+}
+
+.remote-set .remote-set-status {
+  margin-bottom: var(--space-8);
+}
+
+.remote-set .remote-set-status .btn {
+  margin-inline-start: auto;
+}
+
+/* A text field in a settings row takes the Settings control height, so it lines up with its button. */
+.remote-set .inv-text-field-control {
+  box-sizing: border-box;
+  height: var(--settings-control-height, 34px);
+  padding-block: 0;
+}
+
+/* A row's extra detail (the command to copy, the address picker) sits under the row it belongs to, in the same
+   column as the row's text. No box around it. */
+.remote-set-detail {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-4);
+  color: var(--text-secondary);
+  font-size: var(--font-size-footnote);
+  line-height: 1.5;
+}
+
+.remote-set-detail code {
+  font-family: var(--font-family-mono);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.remote-set-detail__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-5);
+}
+
+.remote-set-detail__line > .inv-text-field {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.remote-set-detail__text {
+  margin: 0;
+}
+
+/* One state word beside a row's control: the app's own small dot plus words. */
+.remote-set-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-inline-end: var(--space-5);
+  color: var(--text-secondary);
+  font-size: var(--font-size-footnote);
+  white-space: nowrap;
+}
+
+.remote-set-state::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.remote-set-state[data-state="ready"]::before {
+  background: var(--state-success);
+}
+
+.remote-set-state[data-state="blocked"]::before {
+  background: var(--state-warning);
+}
+
+/* Adding a phone: the picture, then the code and what to do. One soft tray under the row. */
+.remote-set-pair {
+  display: grid;
+  gap: var(--space-5);
+  margin: 0 0 var(--space-5);
+  padding: var(--space-5);
+  border-radius: var(--radius-md);
+  background: var(--surface-input-background);
+}
+
+.remote-set-pair__body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-6);
+}
+
+.remote-set-pair__which .inv-segmented {
+  width: fit-content;
+}
+
+.remote-set-pair__wait {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-footnote);
+}
+
+/* The picture carries its own white ground and dark modules in every theme. */
+.remote-set-pair__qr {
+  flex: none;
+  width: 168px;
+  height: 168px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.remote-set-pair__qr svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.remote-set-pair__main {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: grid;
+  gap: var(--space-3);
+}
+
+.remote-set-pair__steps {
+  margin: 0;
+  padding-inline-start: 1.2em;
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+
+p.remote-set-pair__steps {
+  padding-inline-start: 0;
+}
+
+.remote-set-pair__address {
+  color: var(--text-secondary);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-footnote);
+  overflow-wrap: anywhere;
+}
+
+.remote-set-pair__code {
+  color: var(--text-primary);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-2xl);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.12em;
+  user-select: all;
+}
+
+.remote-set-pair__left {
+  color: var(--text-muted);
+  font-size: var(--font-size-footnote);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The plain warning for Wi-Fi without encryption (owner ruling R16). */
+.remote-set-warn {
+  margin: 0 0 var(--space-4);
+  color: var(--state-warning);
+  font-size: var(--font-size-footnote);
+  line-height: 1.5;
+}
+
+.remote-set .remote-set-note {
+  margin-top: var(--space-4);
+}
+
+/* The own-service fold sits under the alerts rows like the page's other folds. */
+.remote-set .settings-fold {
+  margin-top: var(--space-8);
+}
+
+@media (max-width: 720px) {
+  .remote-set .remote-set-status .btn {
+    margin-inline-start: 0;
+  }
+
+  .remote-set-pair__qr {
+    width: 144px;
+    height: 144px;
+  }
+}

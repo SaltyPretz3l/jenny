@@ -37,7 +37,7 @@
   // renderer-error-recovery-utils.js, which this pipeline does not load): a
   // stop the person or Jenny's own closing caused is the square stopped dot,
   // never the red "!" (live gate F9 recheck, 2026-10-05).
-  const calmRecoveryClasses = new Set(['app_restart', 'app_restart_rerun', 'run_mode_changed', 'cancelled', 'denied']);
+  const calmRecoveryClasses = new Set(['app_restart', 'app_restart_rerun', 'run_mode_changed', 'input_changed', 'cancelled', 'denied']);
   function createThinkingPipeline(deps) {
     const {
       state,
@@ -139,7 +139,10 @@
     }
     const spriteTracker = spriteActivityUtils.createSpriteActivityTracker();
     const spriteMorph = chatAssistantSprite
-      ? spriteMorphUtils.createSpriteMorph(chatAssistantSprite, { onLoopsReleased: () => pillMirror?.align() })
+      ? spriteMorphUtils.createSpriteMorph(chatAssistantSprite, {
+        onLoopsReleased: () => pillMirror?.align(),
+        onRest: () => hideAssistantSprite({ reason: 'rest' }), // the closing shape has played: draw nothing
+      })
       : null;
     const pillMirror = spriteActivityUtils.createSpritePillMirror({
       button: jumpToBottomButton,
@@ -400,15 +403,6 @@
           || sendPreflightActive
         );
         const preflightWait = sendPreflightActive && !assistantAnchor.hasCurrentTurnAssistant;
-        // A just-ran tool counts for a short window only: look again once it closes,
-        // so a quick tool followed by silence does not keep its form until the next event.
-        const armJustRanCheck = (runningTools) => {
-          if (!runningTools.some((tool) => tool.justRan) || spriteRuntime.justRanTimer) return;
-          spriteRuntime.justRanTimer = windowRef.setTimeout?.(() => {
-            spriteRuntime.justRanTimer = 0;
-            reconcileLayout();
-          }, spriteActivityUtils.JUST_RAN_MS + 20) || 0;
-        };
         const turnKey = `${sessionId}|${getLatestUserMessageId(messages)}`;
         const hideRailKeepPill = (reason) => {
           hideAssistantSprite({ reason });
@@ -424,7 +418,6 @@
             normalizePhase: normalizeSpritePhase,
             turnKey,
           });
-          armJustRanCheck(detached.runningTools);
           pillMirror.setActivity(detached.activity);
         };
         let targetNode = null;
@@ -533,7 +526,12 @@
           spriteInput,
           { turnKey, visible: true },
         );
-        armJustRanCheck(spriteInput.runningTools);
+        // A settled turn is not drawn; a finished one is, until its closing shape has played. A send still in preflight is a turn starting.
+        if (spriteActivity === 'rest' && !sendPreflightActive && !spriteMorph?.isClosing()) {
+          hideAssistantSprite({ reason: 'rest' });
+          renderLiveThinkingChip(thinkingState, targetMessage.id); // the live label and indicator still settle
+          return;
+        }
         applyAssistantSprite(targetMessage, targetYValue, thinkingState, spriteActivity);
       };
 
@@ -571,8 +569,6 @@
       chatTimeline?.removeEventListener?.('load', reconcileLayout, true);
       windowRef.removeEventListener?.('resize', reconcileLayout);
       unsubscribeTypedActivity?.();
-      if (spriteRuntime.justRanTimer) windowRef.clearTimeout?.(spriteRuntime.justRanTimer);
-      spriteRuntime.justRanTimer = 0;
       hideAssistantSprite({ clearTarget: true, reason: 'disposed' });
       pillMirror?.dispose();
       spriteMorph?.dispose();

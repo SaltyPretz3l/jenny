@@ -294,6 +294,28 @@ test('3-13/3-14: no terminal refuses export, restore and delete before the lock;
   }
 });
 
+test('F4: a missing lock Python refuses copy-in, export, restore and delete with team_python_missing, before anything is read', async (t) => {
+  const { createMaintenanceFixture, ttyInput } = require('./helpers/team-maintenance-fixture');
+  const { acquireProfile } = require('../../services/host/profile-ownership');
+  const fx = createMaintenanceFixture(t);
+  const missing = path.join(fx.root, 'no-such-python');
+  fx.writeConfig({ extra: { python_executable: missing },
+    team: { projects_root: fx.projects, import_dir: fx.importDir, exchange_dir: fx.exchangeDir } });
+  const spawned = [];
+  const acquireProfileImpl = (input) => acquireProfile({ ...input, platform: 'linux',
+    spawn: (python) => { spawned.push(python); return { status: 1 }; } });
+  for (const [command, flags] of Object.entries(MAINTENANCE)) {
+    const err = stream();
+    const result = await runCli([command, ...flags, '--config', fx.configPath], { input: ttyInput(),
+      promptOutput: stream({ isTTY: true }), errorOutput: err, confirmOutput: stream(), acquireProfileImpl,
+      logger: () => {} });
+    assert.deepEqual(result, { ok: false, reason: 'team_python_missing' }, command);
+    assert.equal(err.text(), `${command} refused: team_python_missing\n`);
+    assert.equal(err.text().includes(missing), false);
+  }
+  assert.deepEqual(spawned, []);
+});
+
 test('3-13/3-14: copy-in, export, delete and restore through runCli print no path, name, key or password', async (t) => {
   const { PASSWORD, createMaintenanceFixture, ttyInput } = require('./helpers/team-maintenance-fixture');
   const fx = createMaintenanceFixture(t);

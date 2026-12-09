@@ -42,10 +42,12 @@ _DISTILL_ENABLED = False
 # Combined output shorter than this passes whole. On a cloud engine it is the
 # shell's model-visible cap, so output that fits is never shortened (Claude Code
 # shows command output whole up to 30k chars); a 700-byte log was being cut to a
-# marker and read back with read_file (2026-11-20). Local engines keep
-# net-positive distillation at every size.
+# marker and read back with read_file (2026-11-20). A local engine has less
+# context to spend, so it keeps net-positive distillation above a small floor
+# (about 1,000 tokens): under it the read-back step costs more than the cut saves.
 CLOUD_MIN_DISTILL_CHARS = 20_000
-_DISTILL_MIN_CHARS = 0
+LOCAL_MIN_DISTILL_CHARS = 4_000
+_DISTILL_MIN_CHARS = 0  # until configure_distill runs
 
 # Inputs beyond this skip distillation entirely: the redaction pipeline (a
 # ~25-regex pass) would run over the whole stream, and the model only ever sees
@@ -122,7 +124,12 @@ def configure_distill(config: Any | None) -> None:
         value = getattr(config, "tools_distill_enabled", None)
         engine_type = getattr(config, "engine_type", None)
     _DISTILL_ENABLED = value if isinstance(value, bool) else False
-    _DISTILL_MIN_CHARS = CLOUD_MIN_DISTILL_CHARS if is_cloud_engine_type(engine_type) else 0
+    if config is None:
+        _DISTILL_MIN_CHARS = 0
+    elif is_cloud_engine_type(engine_type):
+        _DISTILL_MIN_CHARS = CLOUD_MIN_DISTILL_CHARS
+    else:
+        _DISTILL_MIN_CHARS = LOCAL_MIN_DISTILL_CHARS
 
 
 def is_distill_enabled() -> bool:

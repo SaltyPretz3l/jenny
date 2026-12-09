@@ -1,0 +1,22 @@
+{
+  "kind": "codemodel",
+  "version": { "major": 2, "minor": 6 },
+  "configurations": [
+    {
+      "name": "Debug",
+      "targets": [
+        { "name": "ALL_BUILD", "jsonFile": "target-ALL_BUILD-Debug-1.json" },
+        { "name": "ZERO_CHECK", "jsonFile": "target-ZERO_CHECK-Debug-2.json" },
+        { "name": "app", "jsonFile": "target-app-Debug-3.json" }
+      ]
+    },
+    {
+      "name": "Release",
+      "targets": [
+        { "name": "ALL_BUILD", "jsonFile": "target-ALL_BUILD-Release-4.json" },
+        { "name": "ZERO_CHECK", "jsonFile": "target-ZERO_CHECK-Release-5.json" },
+        { "name": "app", "jsonFile": "target-app-Release-6.json" }
+      ]
+    }
+  ]
+}

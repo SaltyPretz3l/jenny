@@ -44,7 +44,7 @@ function makeController(dom, state) {
   });
 }
 
-test('a compaction-sourced fallback estimate keeps the stored auto-compact denominator', (t) => {
+test('a compaction-sourced fallback estimate measures against the stored window (row 206 C25)', (t) => {
   withInventory(t);
   const dom = new JSDOM('<body><div id="composerContextUsageSlot"></div></body>');
   const messages = sessionMessages();
@@ -91,8 +91,8 @@ test('a compaction-sourced fallback estimate keeps the stored auto-compact denom
   const title = ring.getAttribute('title');
   assert.match(
     title,
-    /of 7\.0k tokens before auto-compact/,
-    'fallback keeps the stored 7000-token denominator instead of jumping to the 10000-token window',
+    /of 10\.0k token context window/,
+    'the window is the denominator; the stored 7000-token auto-compact point is only the bar’s mark',
   );
 });
 
@@ -178,13 +178,13 @@ test('a reopened session seeds the ring from its persisted context_usage record'
   const title = ring.getAttribute('title');
   assert.match(
     title,
-    /of 7\.0k tokens before auto-compact/,
-    'the persisted auto-compact threshold is the denominator, not the 10000-token window',
+    /of 10\.0k token context window/,
+    'the 10000-token window is the denominator, not the persisted auto-compact threshold',
   );
   assert.match(
     title,
-    /Context: 71%/,
-    'the numerator is floored at the persisted 5000-token reading (5000/7000)',
+    /Context: 50%/,
+    'the numerator is floored at the persisted 5000-token reading (5000/10000)',
   );
 });
 
@@ -259,11 +259,11 @@ test('a seed whose window no longer matches drops the threshold but keeps the fl
   );
 });
 
-test('the prior-usage floor does not apply to a partial history scope', (t) => {
+test('the prior-usage floor applies whatever a stale stored historyScope says', (t) => {
   withInventory(t);
   const dom = new JSDOM('<body><div id="composerContextUsageSlot"></div></body>');
-  // historyScope "recent" deliberately measures LESS than the full session, so
-  // flooring it at the full-session reading would silently over-report.
+  // Row 230: the History scope setting is retired, so a stale "recent" in a saved draft neither
+  // narrows the estimate nor lifts the floor: the meter reads the whole session.
   const state = reopenedState(
     { context_usage: persistedSeed({ model: 'model-a' }) },
     { effective_context_length: 20000, model: 'model-b' },
@@ -274,11 +274,11 @@ test('the prior-usage floor does not apply to a partial history scope', (t) => {
   controller.renderComposerEnhancements();
 
   const ring = dom.window.document.querySelector('#composerContextRing');
-  assert.ok(ring, 'the scoped estimate renders');
+  assert.ok(ring, 'the estimate renders');
   assert.match(
     ring.getAttribute('title'),
-    /Context: 2%/,
-    'the recent-scope estimate (400 tokens) is not floored at the 5000-token seed',
+    /Context: 25%/,
+    'the estimate is floored at the 5000-token seed (5000/20000)',
   );
 });
 
@@ -378,8 +378,13 @@ test('an open details popover freezes mid-turn ring rewrites until the popover c
     firstRing,
     'mid-turn snapshots never rebuild the slot while the popover is open',
   );
+  assert.equal(
+    popover.querySelector('.inv-context-details-percent').textContent,
+    '30%',
+    'mid-turn snapshots freeze the open glance body',
+  );
 
-  // The turn's terminal reading still rebuilds (and would restore the popover).
+  // The turn's terminal reading updates the open glance in place without tearing down the ring.
   contextUsageUtils.updateUsage('freeze', {
     streamId: 'turn-2',
     usage: {
@@ -391,10 +396,15 @@ test('an open details popover freezes mid-turn ring rewrites until the popover c
     },
   });
   controller.renderComposerEnhancements();
-  assert.notEqual(
+  assert.equal(
     doc.querySelector('#composerContextRing'),
     firstRing,
-    'the terminal reading rebuilds the slot as before',
+    'the terminal reading patches the ring in place',
+  );
+  assert.equal(
+    popover.querySelector('.inv-context-details-percent').textContent,
+    '60%',
+    'the terminal reading updates the open glance body',
   );
 });
 
@@ -420,7 +430,7 @@ test('a live stored record still wins over the persisted seed', (t) => {
   assert.ok(ring);
   assert.match(
     ring.getAttribute('title'),
-    /Context: 43%/,
-    'the live 3000/7000 reading is shown, not the stale 5000-token seed',
+    /Context: 30%/,
+    'the live 3000/10000 reading is shown, not the stale 5000-token seed',
   );
 });

@@ -25,6 +25,7 @@ from sidecar.ai.context.compaction_passes import (
 )
 from sidecar.ai.context.compaction_prompts import (
     COMPACTION_SUMMARY_RETRY_REMINDER,
+    SHARED_PREFIX_SUMMARY_LEAD,
     build_full_compaction_messages,
 )
 from sidecar.ai.context.compaction_window import summary_input_limit
@@ -35,15 +36,11 @@ from sidecar.ai.context.token_budget import (
 )
 
 _SECTIONS = (
-    "Intent Summary",
-    "Key Technical Concepts",
-    "Relevant Files & Code",
-    "Errors & Debugging",
-    "Problem-Solving Approaches",
-    "User Messages",
-    "Pending Tasks",
-    "Current Work",
-    "Next Step",
+    "Goal & Constraints",
+    "Current State & Decisions",
+    "Files & Code",
+    "Errors & Attempts",
+    "Pending & Next Step",
 )
 
 
@@ -468,3 +465,115 @@ def test_a_failed_later_pass_falls_back_to_microcompaction_with_one_breaker_fail
         "summary_generation_failed",
     )
     assert breaker.failure_count == 1
+
+
+# -- Row 230 O2: the shared-prefix summary -----------------------------------------------
+
+_LIVE_SYSTEM = {"role": "system", "content": "You are Jenny. Live system prompt."}
+
+
+def test_the_shared_prefix_summary_sends_the_live_rows_then_one_instruction() -> None:
+    shared_requests: list[list[dict[str, Any]]] = []
+    transcript_calls: list[Any] = []
+
+    def shared(request: list[dict[str, Any]]) -> str:
+        shared_requests.append(request)
+        return _canned_summary("shared")
+
+    def transcript(request: list[dict[str, str]]) -> str:
+        transcript_calls.append(request)
+        return _canned_summary("transcript")
+
+    messages = [_LIVE_SYSTEM, *_conversation(3)]
+    result = compact_context(
+        messages,
+        _budget(),
+        generate_fn=transcript,
+        shared_generate_fn=shared,
+        circuit_breaker=CompactionCircuitBreaker(),
+        force=True,
+    )
+
+    assert (result.strategy, result.summary_status) == ("full", "created")
+    assert transcript_calls == []
+    assert len(shared_requests) == 1
+    request = shared_requests[0]
+    # The prefix is the live request's rows, unchanged and in order.
+    assert request[0] == _LIVE_SYSTEM
+    assert request[1 : len(request) - 1] == messages[1 : len(request) - 1]
+    assert request[-1]["role"] == "user"
+    assert request[-1]["content"].startswith(SHARED_PREFIX_SUMMARY_LEAD)
+    assert "shared" in str(result.summary_message)
+    # The live system row is put back first, once.
+    assert result.messages[0] == _LIVE_SYSTEM
+    assert sum(row == _LIVE_SYSTEM for row in result.messages) == 1
+
+
+def test_a_failed_shared_prefix_summary_falls_back_to_the_transcript_form() -> None:
+    breaker = CompactionCircuitBreaker()
+    transcript_calls: list[Any] = []
+
+    def shared(_request: list[dict[str, Any]]) -> str:
+        raise RuntimeError("the model called a tool")
+
+    def transcript(request: list[dict[str, str]]) -> str:
+        transcript_calls.append(request)
+        return _canned_summary("transcript")
+
+    result = compact_context(
+        [_LIVE_SYSTEM, *_conversation(3)],
+        _budget(),
+        generate_fn=transcript,
+        shared_generate_fn=shared,
+        circuit_breaker=breaker,
+        force=True,
+    )
+
+    assert (result.strategy, result.summary_status) == ("full", "created")
+    assert len(transcript_calls) == 1
+    assert "transcript" in str(result.summary_message)
+    # The fallback succeeded, so the shared attempt never counts against the breaker.
+    assert breaker.failure_count == 0
+
+
+def test_a_generator_carrying_a_shared_prefix_form_is_used_without_an_argument() -> None:
+    seen: list[str] = []
+
+    def transcript(_request: list[dict[str, str]]) -> str:
+        seen.append("transcript")
+        return _canned_summary("transcript")
+
+    def shared(_request: list[dict[str, Any]]) -> str:
+        seen.append("shared")
+        return _canned_summary("shared")
+
+    transcript.shared_prefix = shared  # type: ignore[attr-defined]
+    compact_context(
+        [_LIVE_SYSTEM, *_conversation(3)],
+        _budget(),
+        generate_fn=transcript,
+        circuit_breaker=CompactionCircuitBreaker(),
+        force=True,
+    )
+
+    assert seen == ["shared"]
+
+
+def test_a_plain_generator_keeps_the_transcript_form() -> None:
+    requests: list[list[dict[str, str]]] = []
+
+    def transcript(request: list[dict[str, str]]) -> str:
+        requests.append(request)
+        return _canned_summary("transcript")
+
+    compact_context(
+        [_LIVE_SYSTEM, *_conversation(3)],
+        _budget(),
+        generate_fn=transcript,
+        circuit_breaker=CompactionCircuitBreaker(),
+        force=True,
+    )
+
+    assert len(requests) == 1
+    assert requests[0][0]["content"] != _LIVE_SYSTEM["content"]
+    assert "<transcript>" in requests[0][1]["content"]

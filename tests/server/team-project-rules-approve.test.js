@@ -117,35 +117,53 @@ test('the single-owner host refuses always exactly as its closed schema did, and
   assert.equal(applied, 1);
 });
 
-test('OD-2: while the rules are paused every granting change and every request is refused, an always answer applies nothing, and decline and remove still clear', BOUNDED, async (t) => {
+test('row 222: with project files on the rules work: nothing is paused, an always answer saves, and a rule matches a project-relative path only', BOUNDED, async (t) => {
   const s = await approveSetup(t);
-  await s.h.ok(s.send('alice', 'team.project.rules.add', { project_id: s.P, tool_name: 'write_file', folder: 'posts' }));
-  assert.equal((await s.answer('carl', s.open(), { always: 'ask' })).always_result.request_seq, 1);
   s.h.backend.hostRootBoundary = '/srv/team/projects';
-  assert.equal((await s.listed('carl')).paused, 'file_tools', 'the page reads the pause on the state it already has');
-  const before = JSON.stringify(await s.listed());
-  const decidedBefore = s.decided.length;
-  const entriesBefore = s.kinds().length;
   const rules = (operation, params) => s.send('alice', `team.project.rules.${operation}`, { project_id: s.P, ...params });
-  for (const refused of [rules('add', { tool_name: 'edit_file', folder: null }),
-    rules('answer', { request_seq: 1, outcome: 'allow' }),
-    rules('answer', { request_seq: 1, outcome: 'change', tool_name: 'edit_file', folder: null })]) {
-    assert.equal(reasonOf(await refused), 'team_rules_unavailable');
+  assert.equal((await rules('add', { tool_name: 'write_file', folder: 'posts' })).ok, true);
+  assert.equal(Object.hasOwn(await s.listed('carl'), 'paused'), false, 'the list says nothing of a pause');
+  assert.equal((await s.answer('carl', s.open(), { always: 'ask' })).always_result.request_seq, 1);
+  assert.equal((await rules('answer', { request_seq: 1, outcome: 'change', tool_name: 'edit_file', folder: null })).ok, true);
+  assert.equal((await s.answer('alice', s.open(s.sP, { tool: 'write_file' }), { always: 'rule' })).always_result.rule_seq, 3);
+  const match = (input, tool = 'write_file') => s.h.rules.match({ sessionId: s.sP, toolName: tool, input });
+  assert.deepEqual(match({ path: 'posts/a.md', content: 'x' }), { rule_seq: 1 });
+  assert.deepEqual(match({ file_path: 'src/a.js', old_string: 'a', new_string: 'b' }, 'edit_file'), { rule_seq: 2 });
+  // The worker confines a path to the project folder; the matcher takes no absolute spelling on such a host, not even
+  // one under the project's own root.
+  const root = process.platform === 'win32' ? 'C:\\srv\\team\\projects\\p' : '/srv/team/projects/p';
+  const sep = process.platform === 'win32' ? '\\' : '/';
+  s.h.backend.projectService = { get: (id) => (id === s.P ? { root_path: root } : null) };
+  // `GIT~1` may be the short name of `.git` on a Windows volume: a segment holding `~` is never ruled.
+  for (const value of [`${root}${sep}posts${sep}a.md`, '/posts/a.md', '~/posts/a.md', 'posts/../posts/a.md', '.git/config', ' posts/a.md', 'GIT~1/hooks/pre-commit', 'posts/VSCODE~1/tasks.json', 'posts/a~b.md']) {
+    assert.equal(match({ path: value, content: 'x' }), null, value);
   }
-  // Allow once still works; "Always allow" and "Allow once, ask for always" are refused and the allow is not applied.
-  for (const [who, always] of [['alice', 'rule'], ['carl', 'ask']]) {
-    assert.equal(reasonOf(await s.answer(who, s.open(s.sP, { tool: 'edit_file' }), { always })), 'team_rules_unavailable', always);
-  }
-  assert.equal(s.decided.length, decidedBefore, 'a refused always answer applied nothing');
-  assert.equal((await s.answer('carl', s.open(s.sP, { tool: 'edit_file' }))).ok, true, 'allow once is unchanged');
-  assert.equal(JSON.stringify(await s.listed()), before, 'no rule and no request changed');
-  assert.equal(s.kinds().length, entriesBefore + 1, 'only the allow-once decision was audited');
-  // Decline and remove grant nothing, so an admin can still clear a stale request and a rule while paused.
-  assert.equal((await rules('answer', { request_seq: 1, outcome: 'decline', reason: 'No' })).ok, true, 'decline while paused');
-  assert.equal((await rules('remove', { rule_seq: 1 })).ok, true, 'remove while paused');
-  // Unpaused again, the same commands work.
   s.h.backend.hostRootBoundary = null;
-  assert.equal((await rules('add', { tool_name: 'edit_file', folder: null })).ok, true);
+  assert.deepEqual(match({ path: `${root}${sep}posts${sep}a.md`, content: 'x' }), { rule_seq: 1 }, 'with files off the root spelling is compared as before');
+});
+
+test('row 222: a rule carried from before answers nothing until an admin sets it again; that confirms it under the same number and names the admin', BOUNDED, async (t) => {
+  const s = await approveSetup(t);
+  const rules = (who, operation, params) => s.send(who, `team.project.rules.${operation}`, { project_id: s.P, ...params });
+  await s.h.ok(rules('alice', 'add', { tool_name: 'write_file', folder: 'posts' }));
+  startTurn(s.h.backend.sessionStore, s.sP, s.member('carl'));
+  assert.notEqual(s.h.rules.match({ sessionId: s.sP, toolName: 'write_file', input: { path: 'posts/a.md', content: 'x' } }), null, 'set now, it answers');
+  // As the schema 1 upgrade leaves it.
+  assert.equal(s.h.rules.store().commit(s.P, (entry) => { entry.rules[0].confirmed_at = null; return {}; }).ok, true);
+  const match = () => s.h.rules.match({ sessionId: s.sP, toolName: 'write_file', input: { path: 'posts/a.md', content: 'x' } });
+  assert.equal(match(), null, 'a waiting rule answers nothing');
+  assert.equal((await s.listed('carl')).rules[0].confirmed_at, null, 'the list says it waits');
+  assert.equal(reasonOf(await rules('carl', 'add', { tool_name: 'write_file', folder: 'posts' })), 'role_forbidden', 'a writer cannot confirm');
+  assert.equal(match(), null);
+  const before = s.kinds().length;
+  const done = await s.h.ok(rules('alice', 'add', { tool_name: 'write_file', folder: 'posts' }));
+  assert.equal(done.rule_seq, 1, 'the same rule, not a second one');
+  assert.deepEqual(s.kinds().slice(before), ['rule_added'], 'audited as set by the admin');
+  const held = (await s.listed()).rules;
+  assert.equal(held.length, 1);
+  assert.equal(typeof held[0].confirmed_at, 'number');
+  assert.deepEqual(match(), { rule_seq: 1 });
+  assert.equal(reasonOf(await rules('alice', 'add', { tool_name: 'write_file', folder: 'posts' })), 'team_rule_exists', 'a confirmed rule is not set twice');
 });
 
 test('a team demotion to read-only closes the open rule requests of that member', BOUNDED, async (t) => {
@@ -225,7 +243,7 @@ test('the port: an absolute path inside the project root matches; one beside it 
 });
 
 test('a rules file that cannot be read at start: the host serves, a write asks a person, the commands are unavailable', BOUNDED, async (t) => {
-  const newer = JSON.stringify({ schema_version: 2, projects: [{ project_id: 'project_x', rules: [{ tool_name: 'write_file' }] }] });
+  const newer = JSON.stringify({ schema_version: 99, projects: [{ project_id: 'project_x', rules: [{ tool_name: 'write_file' }] }] });
   for (const [why, plant] of [['newer schema', (file) => fs.writeFileSync(file, newer)],
     ['unreadable (a folder in its place)', (file) => fs.mkdirSync(file)]]) {
     const s = await setup(t, { rules: { createStore: (opts) => { plant(opts.filePath); return new ProjectRulesStore(opts); } } });

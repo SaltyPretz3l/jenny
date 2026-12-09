@@ -125,3 +125,10 @@ test('applyLargeFileEditorMode: normal files get full options and the notice hid
   // No notice is created for a normal file (none existed to hide).
   assert.equal(host.querySelector('.ide-large-file-notice'), null);
 });
+
+// Gates sweep 2026-12-08: a .rs file opened as plain text (no Rust server, no breakpoints in the gutter).
+test('normalizeEditorLanguage maps the extensions the language servers serve', () => {
+  const pairs = [['rs', 'rust'], ['h', 'cpp'], ['hpp', 'cpp'], ['cc', 'cpp'], ['cxx', 'cpp'], ['cpp', 'cpp'], ['c', 'c'],
+    ['tsx', 'typescript'], ['jsx', 'javascript'], ['py', 'python'], ['', 'plaintext']];
+  for (const [extension, language] of pairs) assert.equal(monacoUtils.normalizeEditorLanguage(extension), language, extension);
+});

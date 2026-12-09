@@ -1,344 +1,337 @@
 'use strict';
 
-// new-test-file: the send queue of a shared conversation (row 171), a new surface
+// new-test-file: the room around a shared conversation's box (row 223 Phase 1, C7 and C8; it replaced row 171's local send
+// queue in renderer-team-project-queue.js): the Next up tray, the typing line and the files staged for Jenny, pure.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
-const queueModule = require('../renderer/team/renderer-team-project-queue');
-
-const { createQueue, footHtml, CAP, _reset } = queueModule;
+const room = require('../renderer/team/renderer-team-project-queue');
 
 const HOSTILE = '<img src=x onerror=alert(1)>"\'&';
+const DOT = 'member_dot';
+const MAYA = 'member_maya';
+const LENA = 'member_lena';
+const NAMES = { [DOT]: 'Dot', [MAYA]: 'Maya', [LENA]: 'Lena' };
+const nameOf = (id) => NAMES[id] || '';
 const parse = (html) => {
   const dom = new JSDOM('<!doctype html><body></body>');
   dom.window.document.body.innerHTML = html;
   return dom.window.document.body;
 };
 const flush = () => new Promise((resolve) => setImmediate(resolve));
+const ask = (n, member_id, prompt) => ({ queue_id: 'q_' + String(n).padStart(26, '0'), member_id, prompt, position: n, queued_at: 1 });
 
-// A fake `send`: records each prompt and answers when the test says so.
-function fakeSend() {
-  const calls = [];
-  const send = (prompt) => new Promise((resolve) => { calls.push({ prompt, resolve }); });
-  return { calls, send, prompts: () => calls.map((c) => c.prompt) };
+// ------------------------------------------------------------ Next up
+
+test('Next up: hidden when nothing waits; a list of asks with position, who and the first line', () => {
+  assert.equal(room.nextUpHtml({ queue: [], me: DOT, admin: false, nameOf }), '');
+  assert.equal(room.nextUpHtml({ queue: null, me: DOT, admin: false, nameOf }), '');
+  const tray = parse(room.nextUpHtml({ queue: [ask(1, MAYA, 'Check the footer\nand the header'), ask(2, DOT, 'Then the logo')], me: DOT, admin: false, nameOf }));
+  const section = tray.querySelector('section.team-next');
+  assert.equal(section.getAttribute('aria-label'), 'Next up for Jenny');
+  assert.equal(section.querySelector('.team-next__title').textContent, 'Next up');
+  assert.equal(section.querySelector('.team-next__note').textContent, 'Jenny answers these in order when her turn ends');
+  const rows = [...section.querySelectorAll('ol.team-next__list > li.team-next__row')];
+  assert.deepEqual(rows.map((li) => [li.querySelector('.team-next__n').textContent, li.querySelector('.team-next__who').textContent, li.querySelector('.team-next__text').textContent]),
+    [['1', 'Maya', 'Check the footer…'], ['2', 'Dot (you)', 'Then the logo']]);
+  assert.equal(rows[0].querySelector('.team-next__text').title, 'Check the footer\nand the header', 'the whole ask on hover');
+});
+
+test('Next up: Edit only on your own asks; Cancel on your own, or on any for a project admin; each says what it does', () => {
+  const queue = [ask(1, MAYA, 'Theirs'), ask(2, DOT, 'Mine')];
+  const acts = (o) => [...parse(room.nextUpHtml({ queue, nameOf, ...o })).querySelectorAll('li')].map((li) => [...li.querySelectorAll('button')].map((b) => b.dataset.projectAction));
+  assert.deepEqual(acts({ me: DOT, admin: false }), [[], ['queue-edit', 'queue-cancel']]);
+  assert.deepEqual(acts({ me: DOT, admin: true }), [['queue-cancel'], ['queue-edit', 'queue-cancel']]);
+  const mine = parse(room.nextUpHtml({ queue, nameOf, me: DOT, admin: false })).querySelectorAll('li')[1];
+  const [edit, cancel] = mine.querySelectorAll('button');
+  assert.deepEqual([edit.textContent, edit.getAttribute('aria-label'), edit.dataset.queueId], ['Edit', 'Edit question 2', queue[1].queue_id]);
+  assert.deepEqual([cancel.textContent, cancel.getAttribute('aria-label'), cancel.title], ['Cancel', 'Cancel question 2', 'Take this question out of Next up. Jenny will not answer it.']);
+  const busy = parse(room.nextUpHtml({ queue, nameOf, me: DOT, admin: false, busy: new Set([queue[1].queue_id]) })).querySelectorAll('li')[1];
+  assert.deepEqual([...busy.querySelectorAll('button')].map((b) => b.disabled), [true, true], 'a call out greys its line');
+});
+
+test('Next up: an ask being edited holds the #team edit field in its line, with Cancel and Save; a note under it', () => {
+  const queue = [ask(1, DOT, 'Mine')];
+  const li = parse(room.nextUpHtml({ queue, nameOf, me: DOT, admin: false, editing: { id: queue[0].queue_id, value: 'Mine', busy: false, note: 'Too long.' } })).querySelector('li');
+  const field = li.querySelector('textarea.team-edit__input[data-queue-edit]');
+  assert.deepEqual([field.getAttribute('aria-label'), field.getAttribute('maxlength')], ['Edit your question', '16000']);
+  assert.deepEqual([...li.querySelectorAll('button')].map((b) => b.dataset.projectAction), ['queue-edit-cancel', 'queue-edit-save']);
+  assert.equal(li.querySelector('[role="status"]').textContent, 'Too long.');
+  const someone = parse(room.nextUpHtml({ queue: [ask(1, MAYA, 'Theirs')], nameOf, me: DOT, admin: true, editing: { id: ask(1, MAYA, '').queue_id, value: '' } }));
+  assert.equal(someone.querySelector('textarea'), null, 'only the author edits');
+});
+
+test('Next up: host text is text; a former member is named so; at most eight lines; firstLine trims and marks the rest', () => {
+  const tray = parse(room.nextUpHtml({ queue: [ask(1, 'member_gone', HOSTILE)], nameOf, me: DOT, admin: false }));
+  assert.equal(tray.querySelector('img'), null);
+  assert.equal(tray.querySelector('.team-next__text').textContent, HOSTILE);
+  assert.equal(tray.querySelector('.team-next__who').textContent, 'Former member');
+  const many = Array.from({ length: 10 }, (_, i) => ask(i + 1, MAYA, 'Ask ' + i));
+  assert.equal(parse(room.nextUpHtml({ queue: many, nameOf, me: DOT, admin: false })).querySelectorAll('li').length, room.QUEUE_MAX);
+  assert.equal(room.firstLine('\n  one  \ntwo'), 'one…');
+  const long = room.firstLine('x'.repeat(300) + '\nmore');
+  assert.deepEqual([long.length, long.endsWith('x…')], [200, true], 'cut once, one ellipsis');
+  assert.equal(room.firstLine(null), '');
+});
+
+// ------------------------------------------------------------ typing
+
+function fakeTimers() {
+  let now = 0;
+  const due = new Map();
+  let next = 1;
+  return {
+    clock: () => now,
+    timers: { set: (fn, ms) => { const id = next++; due.set(id, { fn, at: now + ms }); return id; }, clear: (id) => due.delete(id) },
+    advance(ms) { now += ms; for (const [id, x] of [...due].sort((a, b) => a[1].at - b[1].at)) if (x.at <= now) { due.delete(id); x.fn(); } },
+    pending: () => due.size,
+  };
 }
-function make(key = 'team\u0000s1', extra = {}) {
-  const fake = fakeSend();
-  const q = createQueue({ key, send: fake.send, errorText: (e) => 'Refused: ' + String(e), ...extra });
-  return { q, fake };
+
+test('Next up: an ask the host dropped at its turn is told to its asker alone, with its first line; the length rule is the host\'s', () => {
+  const said = [];
+  const queue = [ask(1, MAYA, 'Rename the module\nthen run the tests'), ask(2, DOT, 'Dot asks')];
+  const make = (me) => room.createNextUp({ queue: () => queue, me: () => me, admin: () => false, nameOf, errorText: () => '', host: () => null,
+    call: async () => ({ ok: true }), redraw() {}, focusBox() {}, say: (text) => said.push(text) });
+  make(DOT).dropped([queue[0].queue_id]);
+  assert.deepEqual(said, [], 'not the viewer\'s ask');
+  make(MAYA).dropped([queue[0].queue_id, 'q_unknown']);
+  assert.equal(said.length, 1);
+  assert.match(said[0], /Rename the module/u);
+  const next = make(MAYA);
+  assert.equal(next.waitsTooLong('x'.repeat(16000)), false);
+  assert.equal(next.waitsTooLong('\u{1F600}'.repeat(16001)), true, 'counted in code points, as the host does');
+  assert.match(next.tooLongText(), /16,000/u);
+});
+
+test('typing: #team\'s words, names isolated; one, two, several', () => {
+  assert.equal(room.typingText([]), '');
+  assert.equal(room.typingText(['Maya']), '⁨Maya⁩ is typing');
+  assert.equal(room.typingText(['Maya', 'Lena']), '⁨Maya⁩ and ⁨Lena⁩ are typing');
+  assert.equal(room.typingText(['Maya', 'Lena', 'Dot']), 'Several people are typing');
+});
+
+test('typing: another member shows for 6 s, renewed by a new event; the viewer never; a landed message ends it; stop clears the timer', () => {
+  const clock = fakeTimers();
+  let changed = 0;
+  const typing = room.createTyping({ timers: clock.timers, clock: clock.clock, me: () => DOT, send: () => null, changed: () => { changed += 1; } });
+  typing.heard(DOT);
+  assert.deepEqual([typing.text(nameOf), changed], ['', 0], 'never the viewer themself');
+  typing.heard(MAYA);
+  assert.deepEqual([typing.text(nameOf), changed, typing.armed()], ['⁨Maya⁩ is typing', 1, true]);
+  clock.advance(4_000);
+  typing.heard(MAYA);
+  assert.equal(changed, 1, 'still typing: the words did not change');
+  clock.advance(4_000);
+  assert.equal(typing.text(nameOf), '⁨Maya⁩ is typing', 'renewed at 4 s, so still shown at 8 s');
+  clock.advance(2_000);
+  assert.deepEqual([typing.text(nameOf), changed, typing.armed()], ['', 2, false]);
+  typing.heard(LENA);
+  typing.done(LENA);
+  assert.deepEqual([typing.text(nameOf), changed], ['', 4]);
+  typing.heard(MAYA);
+  typing.stop();
+  assert.deepEqual([typing.text(nameOf), clock.pending()], ['', 0]);
+  typing.heard(MAYA);
+  assert.equal(typing.text(nameOf), '', 'stopped: deaf');
+});
+
+test('typing: this member\'s own hint goes at most once every 3 s', () => {
+  const clock = fakeTimers();
+  let sent = 0;
+  const typing = room.createTyping({ timers: clock.timers, clock: clock.clock, me: () => DOT, send: () => { sent += 1; }, changed() {} });
+  assert.equal(typing.typed(), true);
+  clock.advance(1_000);
+  assert.equal(typing.typed(), false);
+  clock.advance(1_999);
+  assert.equal(typing.typed(), false);
+  clock.advance(1);
+  assert.equal(typing.typed(), true);
+  assert.equal(sent, 2);
+});
+
+// ------------------------------------------------------------ files for Jenny
+
+// #team's attach module runs at most three uploads at once across the app: a test's uploads that never answer are let go after it.
+const everyUpload = [];
+function staged(over = {}) {
+  const uploads = [];
+  everyUpload.push(uploads);
+  const cancelled = [];
+  let changed = 0;
+  const s = room.createStaged({
+    pick: async () => ({ ok: true, files: [] }),
+    upload: (file) => new Promise((resolve) => { uploads.push({ file, resolve }); }),
+    cancel: async (id) => { cancelled.push(id); return { ok: true }; },
+    changed: () => { changed += 1; },
+    ...over,
+  });
+  return { s, uploads, cancelled, changed: () => changed };
 }
-const states = (q) => q.entries().map((e) => e.state);
-const texts = (q) => q.entries().map((e) => e.text);
+const bytes = (n) => new Uint8Array(n);
 
-test.beforeEach(() => _reset());
+test('staged: a file uploads, waits with #team\'s words, then is ready and goes as an attachment id; the ask clears only what it carried', async () => {
+  const { s, uploads } = staged();
+  s.add([{ name: 'shot.png', type: 'image/png', bytes: bytes(10) }]);
+  assert.equal(s.count(), 1);
+  assert.equal(s.blockReason(), 'Waiting for 1 file to finish uploading');
+  assert.deepEqual(uploads.map((u) => [u.file.name, u.file.type, u.file.bytes.byteLength, /^[A-Za-z0-9_-]{1,64}$/.test(u.file.upload_id)]), [['shot.png', 'image/png', 10, true]]);
+  const tray = parse(s.trayHtml());
+  assert.equal(tray.querySelector('.attachment-tray.team-staged').getAttribute('aria-label'), 'Files for Jenny');
+  assert.equal(tray.querySelector('.attachment-chip-meta').textContent, 'Uploading…');
+  uploads[0].resolve({ ok: true, attachment: { id: 'att_1' } });
+  await flush();
+  assert.deepEqual([s.blockReason(), s.ids()], ['', ['att_1']]);
+  s.add([{ name: 'notes.txt', type: 'text/plain', bytes: bytes(5) }]);
+  s.clearSent(['att_1']);
+  assert.equal(s.count(), 1, 'the file added while the ask was out stays');
+});
 
-test('(a) add holds up to three messages; the fourth is full and blank text is empty', () => {
-  const { q } = make();
-  assert.equal(CAP, 3);
-  for (const t of ['one', 'two', 'three']) {
-    const r = q.add(t);
-    assert.equal(r.ok, true);
-    assert.equal(typeof r.id, 'string');
+test('staged: refused before an upload (type, empty, too large), a failed upload says why; Remove cancels one still going; eight at most', async () => {
+  const { s, uploads, cancelled } = staged();
+  s.add([{ name: 'a.pdf', type: 'application/pdf', bytes: bytes(4) }, { name: 'e.txt', type: 'text/plain', bytes: bytes(0) }, { name: 'big.png', type: 'image/png', size: 5 * 1024 * 1024, bytes: bytes(1) }]);
+  assert.equal(uploads.length, 0, 'nothing refused is uploaded');
+  assert.equal(s.blockReason(), 'Remove the files that did not upload');
+  const metas = [...parse(s.trayHtml()).querySelectorAll('.attachment-chip-meta')];
+  assert.ok(metas.every((m) => m.dataset.tone === 'danger' && m.textContent.length > 0));
+  for (const id of [...parse(s.trayHtml()).querySelectorAll('[data-team-upload].attachment-chip')].map((el) => el.dataset.teamUpload)) s.remove(id);
+  assert.equal(s.count(), 0);
+  s.add([{ name: HOSTILE, type: 'image/webp', bytes: bytes(3) }]);
+  const chip = parse(s.trayHtml());
+  assert.equal(chip.querySelector('img'), null);
+  assert.equal(chip.querySelector('.attachment-chip-name').textContent, HOSTILE);
+  assert.equal(chip.querySelector('.attachment-chip-remove').getAttribute('aria-label'), 'Remove ' + HOSTILE);
+  s.remove(uploads[0].file.upload_id);
+  assert.deepEqual(cancelled, [uploads[0].file.upload_id]);
+  uploads[0].resolve({ ok: true, attachment: { id: 'att_late' } });
+  await flush();
+  assert.equal(s.count(), 0, 'an answer for a removed file adds nothing');
+  s.add(Array.from({ length: 10 }, (_, i) => ({ name: i + '.png', type: 'image/png', bytes: bytes(1) })));
+  assert.equal(s.count(), 8);
+  s.stop();
+  for (const u of uploads) u.resolve(null); // #team's attach module runs three uploads at once across the app: let these go
+  await flush();
+  const failed = staged();
+  failed.s.add([{ name: 'x.png', type: 'image/png', bytes: bytes(1) }]);
+  failed.uploads[0].resolve({ ok: false, error: { code: 'CMP-TEAM-0001', reason: 'attachment_size_limit' } });
+  await flush();
+  assert.equal(parse(failed.s.trayHtml()).querySelector('.attachment-chip-meta').dataset.tone, 'danger');
+  assert.deepEqual(failed.s.ids(), []);
+});
+
+test('staged: pick asks #team\'s dialog for the room left and adds its answer; stop cancels what is still going', async () => {
+  const rooms = [];
+  const { s, uploads, cancelled } = staged({ pick: async (space) => { rooms.push(space); return { ok: true, files: [{ name: 'a.png', type: 'image/png', size: 2, bytes: [1, 2] }] }; } });
+  await s.pick();
+  assert.deepEqual([rooms, s.count(), uploads[0].file.bytes instanceof Uint8Array], [[8], 1, true]);
+  await s.pick();
+  assert.deepEqual(rooms, [8, 7]);
+  s.stop();
+  assert.deepEqual([s.count(), cancelled.length], [0, 2]);
+});
+
+// ------------------------------------------------------------ row 223 closeout (G3)
+
+const attach = require('../renderer/team/renderer-team-attach');
+test.afterEach(async () => { for (const list of everyUpload.splice(0)) for (const u of list) u.resolve(null); await flush(); });
+const makeNext = (queue, over = {}) => room.createNextUp({ queue: () => queue(), me: () => DOT, admin: () => false, nameOf, errorText: () => '', host: () => ({ querySelector: () => null, querySelectorAll: () => [] }),
+  call: async () => ({ ok: true }), redraw() {}, focusBox() {}, say() {}, ...over });
+
+test('Next up: the tray is built only when the queue, the role, the viewer or a name changed; the box redrawing for each key builds nothing', () => {
+  let built = 0;
+  const saved = globalThis.inventory;
+  const button = require('../renderer/inventory/action-button');
+  globalThis.inventory = { actionButton: (o) => { built += 1; return button(o); } };
+  try {
+    let queue = [ask(1, MAYA, 'Theirs'), ask(2, DOT, 'Mine')];
+    let admin = false;
+    const next = makeNext(() => queue, { admin: () => admin });
+    const first = next.html();
+    const made = built;
+    assert.ok(made > 0 && first.includes('Mine'));
+    for (let i = 0; i < 5; i += 1) assert.equal(next.html(), first);
+    assert.equal(built, made, 'the same inputs build nothing again');
+    admin = true;
+    next.html();
+    assert.ok(built > made, 'a role change builds it again');
+    const adminMade = built;
+    queue = [queue[1]];
+    assert.doesNotMatch(next.html(), /Theirs/u);
+    assert.ok(built > adminMade, 'a new queue builds it again');
+  } finally { if (saved === undefined) delete globalThis.inventory; else globalThis.inventory = saved; }
+});
+
+test('Next up: an ask this member queued is known as started once it left the queue; cancelled or dropped, it is not', async () => {
+  let queue = [ask(1, MAYA, 'Theirs'), ask(2, DOT, 'Mine'), ask(3, DOT, 'Mine too')];
+  const next = makeNext(() => queue);
+  const [, mine, other] = queue;
+  next.mine(mine.queue_id);
+  next.mine(other.queue_id);
+  assert.equal(next.taken(), false, 'not seen in a snapshot yet: a snapshot from before it joined is no start');
+  assert.equal(next.taken(), false, 'seen, still waiting');
+  queue = [queue[0], other];
+  assert.equal(next.taken(), true, 'it left the queue and was not cancelled: it started');
+  assert.equal(next.taken(), false, 'told once');
+  await next.click('queue-cancel', other.queue_id);
+  await flush();
+  queue = [queue[0]];
+  assert.equal(next.taken(), false, 'a cancelled ask did not start');
+  const dropped = makeNext(() => queue);
+  dropped.mine(queue[0].queue_id);
+  dropped.taken();
+  dropped.dropped([queue[0].queue_id]);
+  queue = [];
+  assert.equal(dropped.taken(), false, 'a dropped ask did not start');
+});
+
+test('staged: a conversation\'s files outlive its view; an upload under way finishes into the next view; Remove, sent and discard end them', async (t) => {
+  t.after(() => attach.forgetTeam('team_h'));
+  const first = staged({ teamId: 'team_h', key: 'sess_1' });
+  first.s.add([{ name: 'a.png', type: 'image/png', bytes: bytes(2) }, { name: 'b.txt', type: 'text/plain', bytes: bytes(2) }]);
+  first.uploads[0].resolve({ ok: true, attachment: { id: 'att_a' } });
+  await flush();
+  first.s.stop();
+  assert.deepEqual([first.cancelled, first.s.count()], [[], 0], 'closing the view cancels nothing; the closed view shows nothing');
+  const second = staged({ teamId: 'team_h', key: 'sess_1' });
+  assert.deepEqual([second.s.count(), second.s.ids(), parse(second.s.trayHtml()).querySelectorAll('.attachment-chip').length], [2, ['att_a'], 2]);
+  const seen = [first.changed(), second.changed()];
+  first.uploads[1].resolve({ ok: true, attachment: { id: 'att_b' } });
+  await flush();
+  assert.deepEqual([second.s.ids(), first.changed() === seen[0], second.changed() > seen[1]], [['att_a', 'att_b'], true, true], 'the upload finished into the open view');
+  assert.equal(staged({ teamId: 'team_h', key: 'sess_2' }).s.count(), 0, 'another conversation has its own list');
+  second.s.clearSent(['att_a']);
+  assert.deepEqual(second.s.ids(), ['att_b'], 'sent: those files go');
+  second.s.add([{ name: 'c.png', type: 'image/png', bytes: bytes(1) }]);
+  second.s.discard();
+  assert.deepEqual([second.s.count(), second.cancelled.length], [0, 1], 'discarded: an upload still going is cancelled');
+  second.s.stop();
+  assert.equal(staged({ teamId: 'team_h', key: 'sess_1' }).s.count(), 0);
+});
+
+test('staged: at most eight conversations are kept; the oldest goes with its uploads cancelled; a team let go drops its lists', async (t) => {
+  t.after(() => attach.forgetTeam('team_h'));
+  const views = [];
+  for (let i = 0; i < 9; i += 1) {
+    const view = staged({ teamId: 'team_h', key: 'sess_c' + i });
+    view.s.add([{ name: 'x.png', type: 'image/png', bytes: bytes(1) }]);
+    view.s.stop();
+    views.push(view);
   }
-  assert.deepEqual(q.add('four'), { ok: false, reason: 'full' });
-  assert.deepEqual(q.add('   \n '), { ok: false, reason: 'empty' });
-  assert.deepEqual(q.add(null), { ok: false, reason: 'empty' });
-  assert.deepEqual(texts(q), ['one', 'two', 'three']);
-  assert.deepEqual(states(q), ['waiting', 'waiting', 'waiting']);
-  assert.deepEqual(q.counts(), { entries: 3, armed: false });
+  assert.deepEqual([views[0].cancelled.length, staged({ teamId: 'team_h', key: 'sess_c0' }).s.count(), staged({ teamId: 'team_h', key: 'sess_c8' }).s.count()], [1, 0, 1]);
+  attach.forgetTeam('team_h');
+  assert.equal(staged({ teamId: 'team_h', key: 'sess_c8' }).s.count(), 0);
 });
 
-test('entries() is a copy: changing it leaves the store alone', () => {
-  const { q } = make();
-  q.add('one');
-  const list = q.entries();
-  list[0].state = 'failed';
-  list.push({ id: 'x' });
-  assert.deepEqual(states(q), ['waiting']);
-});
-
-test('(b) a clean end alone sends nothing; the idle snapshot after it sends exactly the first; a second idle sends nothing', async () => {
-  const { q, fake } = make();
-  q.add('one');
-  q.add('two');
-  q.turnEnded('complete');
+test('staged: an ask refused because the host no longer holds the upload takes the uploaded chips away; another refusal changes nothing', async (t) => {
+  t.after(() => attach.forgetTeam('team_h'));
+  const view = staged({ teamId: 'team_h', key: 'sess_gone' });
+  view.s.add([{ name: 'a.png', type: 'image/png', bytes: bytes(2) }, { name: 'b.png', type: 'image/png', bytes: bytes(2) }]);
+  view.uploads[0].resolve({ ok: true, attachment: { id: 'att_a' } });
   await flush();
-  assert.equal(fake.calls.length, 0);
-  assert.deepEqual(q.counts(), { entries: 2, armed: true });
-  q.idle({ maySend: true });
-  await flush();
-  assert.deepEqual(fake.prompts(), ['one']);
-  assert.deepEqual(states(q), ['sending', 'waiting']);
-  assert.equal(q.counts().armed, false);
-  q.idle({ maySend: true });
-  await flush();
-  assert.equal(fake.calls.length, 1);
-});
-
-test('an idle snapshot without a clean end before it sends nothing', async () => {
-  const { q, fake } = make();
-  q.add('one');
-  q.idle({ maySend: true });
-  await flush();
-  assert.equal(fake.calls.length, 0);
-});
-
-test('(c) an accepted send removes the entry; the next clean end and idle send the next, in order', async () => {
-  const { q, fake } = make();
-  q.add('one');
-  q.add('two');
-  q.add('three');
-  q.turnEnded('complete');
-  q.idle({ maySend: true });
-  await flush();
-  fake.calls[0].resolve({ ok: true });
-  await flush();
-  assert.deepEqual(texts(q), ['two', 'three']);
-  q.idle({ maySend: true });
-  await flush();
-  assert.equal(fake.calls.length, 1, 'nothing more until the next clean end');
-  q.turnEnded('complete');
-  q.idle({ maySend: true });
-  await flush();
-  fake.calls[1].resolve({ ok: true });
-  await flush();
-  q.turnEnded('complete');
-  q.idle({ maySend: true });
-  await flush();
-  fake.calls[2].resolve({ ok: true });
-  await flush();
-  assert.deepEqual(fake.prompts(), ['one', 'two', 'three']);
-  assert.deepEqual(q.entries(), []);
-});
-
-test('(d) a stopped or failed turn pauses every waiting entry with "Not sent", and a later idle sends nothing', async () => {
-  for (const type of ['cancelled', 'canceled', 'error', 'failed']) {
-    _reset();
-    const { q, fake } = make();
-    q.add('one');
-    q.add('two');
-    q.turnEnded('complete');
-    q.turnEnded(type);
-    assert.deepEqual(states(q), ['paused', 'paused'], type);
-    assert.deepEqual(q.entries().map((e) => e.note), ['Not sent', 'Not sent']);
-    assert.equal(q.counts().armed, false);
-    q.idle({ maySend: true });
-    await flush();
-    assert.equal(fake.calls.length, 0, type);
-  }
-});
-
-test('(e) a refused send marks that entry failed with the errorText sentence and pauses the rest', async () => {
-  const { q, fake } = make();
-  q.add('one');
-  q.add('two');
-  q.add('three');
-  q.turnEnded('complete');
-  const pending = q.idle({ maySend: true });
-  await flush();
-  fake.calls[0].resolve({ ok: false, error: 'revision_conflict' });
-  await pending;
-  const list = q.entries();
-  assert.deepEqual(list.map((e) => e.state), ['failed', 'paused', 'paused']);
-  assert.equal(list[0].note, 'Refused: revision_conflict');
-  assert.equal(list[1].note, 'Not sent');
-});
-
-test('a send that throws or answers null is not lost', async () => {
-  const thrown = createQueue({ key: 'k-throw', send: () => { throw new Error('boom'); }, errorText: () => 'It failed.' });
-  thrown.add('one');
-  await thrown.sendNow(thrown.entries()[0].id, { running: false });
-  assert.deepEqual(thrown.entries().map((e) => [e.state, e.note]), [['failed', 'It failed.']]);
-
-  const { q, fake } = make('k-null');
-  q.add('one');
-  const pending = q.sendNow(q.entries()[0].id, { running: false });
-  await flush();
-  fake.calls[0].resolve(null);
-  await pending;
-  assert.deepEqual(q.entries().map((e) => [e.state, e.note]), [['paused', 'Not sent']]);
-});
-
-test('(f) an idle snapshot that may not send while armed pauses all and disarms', async () => {
-  const { q, fake } = make();
-  q.add('one');
-  q.add('two');
-  q.turnEnded('complete');
-  q.idle({ maySend: false });
-  await flush();
-  assert.equal(fake.calls.length, 0);
-  assert.deepEqual(states(q), ['paused', 'paused']);
-  assert.equal(q.counts().armed, false);
-  q.idle({ maySend: true });
-  await flush();
-  assert.equal(fake.calls.length, 0);
-});
-
-test('(g) lost() pauses waiting and sending entries and disarms', async () => {
-  const { q, fake } = make();
-  q.add('one');
-  q.add('two');
-  q.turnEnded('complete');
-  q.idle({ maySend: true });
-  await flush();
-  assert.deepEqual(states(q), ['sending', 'waiting']);
-  q.turnEnded('complete');
-  q.lost();
-  assert.deepEqual(states(q), ['paused', 'paused']);
-  assert.deepEqual(q.entries().map((e) => e.note), ['Not sent', 'Not sent']);
-  assert.equal(q.counts().armed, false);
-  // The host accepted the send after all: the message is posted, so it leaves the queue.
-  fake.calls[0].resolve({ ok: true });
-  await flush();
-  assert.deepEqual(texts(q), ['two']);
-});
-
-test('(h) sendNow sends a paused entry when nothing runs; it refuses while running or while another sends', async () => {
-  const { q, fake } = make();
-  q.add('one');
-  q.add('two');
-  q.turnEnded('cancelled');
-  const [first, second] = q.entries();
-  assert.equal(q.sendNow(first.id, { running: true }), false);
-  assert.equal(q.sendNow('unknown', { running: false }), false);
-  q.turnEnded('complete');
-  assert.equal(q.sendNow(first.id, { running: false }), false, 'a turn just ended: wait for its idle snapshot');
-  q.idle({ maySend: true }); // the first entry is paused, so this only disarms
-  await flush();
-  assert.equal(fake.calls.length, 0);
-  const pending = q.sendNow(first.id, { running: false });
-  assert.ok(pending && typeof pending.then === 'function');
-  await flush();
-  assert.deepEqual(fake.prompts(), ['one']);
-  assert.deepEqual(states(q), ['sending', 'paused']);
-  assert.equal(q.sendNow(second.id, { running: false }), false, 'another is sending');
-  fake.calls[0].resolve({ ok: true });
-  await pending;
-  assert.deepEqual(texts(q), ['two']);
-  const again = q.sendNow(second.id, { running: false });
-  await flush();
-  fake.calls[1].resolve({ ok: false, error: 'busy' });
-  await again;
-  assert.deepEqual(q.entries().map((e) => [e.state, e.note]), [['failed', 'Refused: busy']]);
-});
-
-test('(i) edit returns the text and removes the entry; discard removes it', () => {
-  const { q } = make();
-  q.add('one');
-  q.add('two');
-  q.add('three');
-  const [first, second] = q.entries();
-  assert.equal(q.edit(first.id), 'one');
-  assert.equal(q.edit(first.id), '');
-  assert.equal(q.discard(second.id), true);
-  assert.equal(q.discard(second.id), false);
-  assert.deepEqual(texts(q), ['three']);
-});
-
-test('a sending entry cannot be edited or discarded: the host may already hold it', async () => {
-  const { q } = make();
-  q.add('one');
-  q.turnEnded('complete');
-  q.idle({ maySend: true });
-  await flush();
-  const [entry] = q.entries();
-  assert.equal(q.edit(entry.id), '');
-  assert.equal(q.discard(entry.id), false);
-  assert.deepEqual(states(q), ['sending']);
-});
-
-test('(j) after detach a new queue with the same key sees the entries, and a late answer still updates the store', async () => {
-  const { q, fake } = make('team\u0000s9');
-  q.add('one');
-  q.add('two');
-  q.turnEnded('complete');
-  q.idle({ maySend: true });
-  await flush();
-  q.detach();
-  assert.equal(q.add('three').ok, false, 'a detached view adds nothing');
-  const { q: rebuilt } = make('team\u0000s9');
-  assert.deepEqual(texts(rebuilt), ['one', 'two']);
-  assert.deepEqual(states(rebuilt), ['sending', 'waiting']);
-  fake.calls[0].resolve({ ok: false, error: 'gone' });
-  await flush();
-  assert.deepEqual(states(rebuilt), ['failed', 'paused']);
-  assert.equal(rebuilt.entries()[0].note, 'Refused: gone');
-});
-
-test('clear() drops the conversation; a late answer after it changes nothing', async () => {
-  const { q, fake } = make();
-  q.add('one');
-  q.turnEnded('complete');
-  q.idle({ maySend: true });
-  await flush();
-  q.clear();
-  assert.deepEqual(q.counts(), { entries: 0, armed: false });
-  fake.calls[0].resolve({ ok: false, error: 'x' });
-  await flush();
-  assert.deepEqual(make().q.entries(), []);
-});
-
-test('(k) the store keeps the sixteen most recently used conversations', () => {
-  for (let i = 0; i < 16; i += 1) make('k' + i).q.add('m' + i);
-  make('k0').q.add('again'); // k0 is now the most recently used; k1 the least.
-  make('k16').q.add('m16');
-  assert.deepEqual(make('k1').q.entries(), [], 'the least recently used went');
-  assert.deepEqual(texts(make('k0').q), ['m0', 'again']);
-  assert.deepEqual(texts(make('k16').q), ['m16']);
-  assert.deepEqual(texts(make('k15').q), ['m15']);
-});
-
-test('newId is injectable', () => {
-  let n = 0;
-  const { q } = make('k-id', { newId: () => 'mine-' + (n += 1) });
-  assert.equal(q.add('one').id, 'mine-1');
-  assert.equal(q.entries()[0].id, 'mine-1');
-});
-
-test('(l) footHtml: the words and the three buttons with their datasets', () => {
-  const buttons = (html) => Array.from(parse(html).querySelectorAll('button.team-foot-btn'));
-  const actions = (html) => buttons(html).map((b) => [b.dataset.projectAction, b.dataset.queueId, b.disabled]);
-
-  const waiting = footHtml({ id: 'q1', text: 'x', state: 'waiting', note: '' }, { running: true });
-  assert.equal(parse(waiting).querySelector('.team-queued').textContent, 'Waits for Jenny’s turn to end');
-  assert.deepEqual(actions(waiting), [['queue-edit', 'q1', false], ['queue-discard', 'q1', false]], 'no Send now while waiting');
-
-  const sending = footHtml({ id: 'q1', state: 'sending' }, { running: false });
-  assert.equal(parse(sending).querySelector('.team-queued').textContent, 'Sending…');
-  assert.deepEqual(actions(sending), [['queue-edit', 'q1', true], ['queue-discard', 'q1', true]], 'the host may already hold it');
-
-  const paused = footHtml({ id: 'q2', state: 'paused', note: 'Not sent' }, { running: false });
-  assert.equal(parse(paused).querySelector('.team-queued').textContent, 'Not sent');
-  assert.deepEqual(actions(paused), [['queue-send', 'q2', false], ['queue-edit', 'q2', false], ['queue-discard', 'q2', false]]);
-  assert.deepEqual(buttons(paused).map((b) => b.textContent), ['Send now', 'Edit', 'Discard']);
-
-  const running = footHtml({ id: 'q2', state: 'failed', note: 'Refused.' }, { running: true });
-  assert.deepEqual(actions(running)[0], ['queue-send', 'q2', true], 'Send now is disabled while a turn runs');
-  assert.equal(buttons(running)[0].title, 'Waits until Jenny’s turn ends.', 'C21: and says why');
-  assert.equal(buttons(paused)[0].title, '', 'no reason while it can go');
-
-  const hostile = footHtml({ id: HOSTILE, state: 'failed', note: HOSTILE }, { running: false });
-  const body = parse(hostile);
-  assert.equal(body.querySelector('img'), null);
-  assert.equal(body.querySelector('.team-queued').textContent, HOSTILE);
-  assert.equal(buttons(hostile)[0].dataset.queueId, HOSTILE);
-
-  assert.equal(footHtml(null), '');
-});
-
-// In the app `require` is the editor's AMD loader and throws for a module it does not know.
-test('the script loads in the app, where require throws, and builds buttons with the app inventory', () => {
-  const vm = require('node:vm');
-  const source = require('node:fs').readFileSync(require.resolve('../renderer/team/renderer-team-project-queue'), 'utf8');
-  const made = [];
-  const app = { stringUtils: require('../renderer/shared/string-utils'),
-    inventory: { actionButton: (options) => { made.push(options); return '<button></button>'; } },
-    require: (name) => { throw new Error('Check dependency list! ' + name); } };
-  app.globalThis = app;
-  vm.runInNewContext(source, app);
-  assert.equal(typeof app.rendererTeamProjectQueue.createQueue, 'function');
-  assert.match(app.rendererTeamProjectQueue.footHtml({ id: 'q1', state: 'paused', note: 'n' }, {}), /button/);
-  assert.equal(made.length, 3);
+  assert.equal(view.s.refused({ reason: 'team_rate_limit' }), false);
+  assert.equal(view.s.count(), 2);
+  assert.equal(view.s.refused({ reason: 'attachment_not_owned' }), true);
+  assert.deepEqual([view.s.count(), view.s.ids()], [1, []], 'the ready file is gone; the one still uploading stays');
 });

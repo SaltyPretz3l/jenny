@@ -48,6 +48,9 @@
    * continues the person's turn and stays an ordinary reply. */
   var JENNY_TURNS = Object.freeze(['scheduled_check', 'wake', 'digest']);
   var LOG_LIMIT = 32;
+  /* The calls a permission toast was raised for are remembered (chat and call id: call ids repeat across
+   * chats), so a card that turns into a waiting request (row 186) raises no second one. Up to this many. */
+  var CALL_MARK_LIMIT = 64;
   var PREVIEW_MAX_CHARS = 240;
   var DETAIL_MAX_CHARS = 120;
   var TITLE_MAX_CHARS = 120;
@@ -184,6 +187,7 @@
       ? options.bridge
       : (windowRef && windowRef.jennyShell && windowRef.jennyShell.notifications) || null;
     var seenKeys = new Set();
+    var toastedCalls = new Set();
     var seededWhileLoaded = false;
     var loggedFailures = new Set();
     var lastDrainedEntry = null;
@@ -319,6 +323,7 @@
     /* An approval restored from the persisted turn when its chat was opened
      * (renderer-session-lifecycle-utils marks it) is on screen already. */
     function isRehydratedApproval(row) {
+      if (row.parked) return false; // a waiting request has no live entry to be rehydrated
       var approvals = state.pendingToolApprovals;
       if (!approvals || typeof approvals.values !== 'function') return false;
       var approvalId = text(row.approvalId);
@@ -342,6 +347,8 @@
       var key = 'inbox:' + text(row.key);
       if (row.kind === 'approval') {
         var toolName = clip(row.toolName, DETAIL_MAX_CHARS);
+        // Row 186: a live card that became a waiting request already raised its toast for this call.
+        if (row.parked && toastedCalls.has(callMark(row))) return null;
         return {
           category: 'permissions',
           key: key,
@@ -379,6 +386,14 @@
      * signed out), and the first pass once it is -- rows present then were
      * rehydrated, not new. A state without the flag (tests, hosted) seeds on
      * the first call only. */
+    function callMark(row) { return text(row.sessionId) + '\n' + text(row.callId); }
+    function markCall(row) {
+      var mark = callMark(row);
+      toastedCalls.delete(mark);
+      toastedCalls.add(mark);
+      if (toastedCalls.size > CALL_MARK_LIMIT) toastedCalls.delete(toastedCalls.values().next().value);
+    }
+
     function isSeedingCall() {
       var gated = Object.prototype.hasOwnProperty.call(state, 'sessionListLoaded');
       if (gated && state.sessionListLoaded !== true) {
@@ -394,9 +409,11 @@
 
     /**
      * @param {Array<Object>} rows - attention-inbox model rows
+     * @param {{quietKeys?: {has: Function}}} [quiet] - row keys that count as already seen (the waiting requests the
+     *   first listing held at startup), so they raise nothing
      * @returns {Array<Object>} the candidates sent on this pass
      */
-    function onInboxRows(rows) {
+    function onInboxRows(rows, quiet) {
       var sent = [];
       try {
         var list = Array.isArray(rows) ? rows : [];
@@ -405,14 +422,18 @@
         list.forEach(function collect(row) {
           if (row && text(row.key)) live.add(text(row.key));
         });
+        var quietKeys = isObject(quiet) && quiet.quietKeys && typeof quiet.quietKeys.has === 'function' ? quiet.quietKeys : null;
         seenKeys.forEach(function prune(key) { if (!live.has(key)) seenKeys.delete(key); });
         list.forEach(function consider(row) {
           var rowKey = row ? text(row.key) : '';
           if (!rowKey || seenKeys.has(rowKey)) return;
           seenKeys.add(rowKey);
-          if (seeding) return;
+          if (seeding || (quietKeys && quietKeys.has(rowKey))) return;
           var candidate = candidateForRow(row);
-          if (candidate && emit(candidate)) sent.push(candidate);
+          if (candidate && emit(candidate)) {
+            sent.push(candidate);
+            if (row.kind === 'approval' && text(row.callId)) markCall(row);
+          }
         });
       } catch (error) {
         logOnce('desktop_notifications.inbox_failed', error);
@@ -547,6 +568,7 @@
       unsubscribeOpen = null;
       teamOpenHandler = null;
       seenKeys.clear();
+      toastedCalls.clear();
       questionKeys.clear();
     }
 

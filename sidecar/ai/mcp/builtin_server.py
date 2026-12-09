@@ -27,6 +27,7 @@ from sidecar.ai.host_policy import (
 from sidecar.ai.mcp.builtin_request_scope import (
     TRUSTED_EXECUTION_CONTEXT_KEY,
     builtin_request_scope,
+    split_call_overlay,
 )
 from sidecar.ai.mcp.builtin_server_cli import (
     build_argument_parser,
@@ -82,7 +83,6 @@ from sidecar.ai.mcp.exceptions import (
 from sidecar.ai.semantic.reader import configure_catalog_reader_from_cli
 from sidecar.ai.tools.assembly import ToolAssemblyContext, assemble_tool_contract
 from sidecar.ai.tools.builtins import cancellation, output_chunk_slot
-from sidecar.ai.tools.builtins.lsp.tools import shutdown_lsp_tools
 from sidecar.ai.tools.builtins.owned_process_observation import observe_owned_process_invocation
 from sidecar.ai.tools.builtins.shell_background_changes import run_with_change_observation
 from sidecar.ai.tools.catalog import (
@@ -90,6 +90,7 @@ from sidecar.ai.tools.catalog import (
     BUILTIN_MCP_SURFACE,
     build_tool_catalog,
 )
+from sidecar.ai.tools.command_overlay import scoped_command_overlay, split_command_overlay
 from sidecar.ai.tools.contracts import (
     ToolExecutionFailure,
     ToolHandlerResult,
@@ -364,6 +365,8 @@ def _handle_tools_call(  # noqa: C901, PLR0911, PLR0912
     execution_may_have_started = False
     operation_id: str | None = None
     try:
+        # Row 224: the project environment for this one command leaves the envelope here.
+        overlay = split_call_overlay(scope_carrier, host_config, split_command_overlay)
         request_scope = builtin_request_scope(
             scope_carrier,
             legacy_workspace=workspace,
@@ -372,7 +375,7 @@ def _handle_tools_call(  # noqa: C901, PLR0911, PLR0912
         if request_scope is not None:
             workspace = request_scope.workspace
         scope_binding = request_scope if request_scope is not None else nullcontext()
-        with scope_binding, trace:
+        with scope_binding, scoped_command_overlay(overlay), trace:
             raise_if_breaker_open(tool.name)
             with trace.phase("validate"):
                 validated_arguments, operation_id, scope = _prepare_call_arguments(
@@ -686,7 +689,6 @@ def main(argv: Sequence[str] | None = None) -> None:
             from sidecar.ai.tools.builtins.shell_background import has_active_background_jobs
             from sidecar.runtime.owned_process_tracking import drain_handoff
             drain_handoff(has_active_background_jobs)
-            shutdown_lsp_tools()
         finally:
             if logging_configured:
                 shutdown_sidecar_logging()

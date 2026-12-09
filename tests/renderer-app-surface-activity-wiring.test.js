@@ -261,7 +261,7 @@ test('seam: handleContextCompacted retains the latest event and caps ordered his
     streamId: 'stream-1',
     tokensBefore: 5000 - index,
     tokensAfter: 4000 - index,
-    summaryExcerpt: `${index}: ${'x'.repeat(1300)}`,
+    summaryExcerpt: `${index}: ${'x'.repeat(8100)}`,
   });
 
   await handlers.handleContextCompacted(event(1));
@@ -270,9 +270,9 @@ test('seam: handleContextCompacted retains the latest event and caps ordered his
   assert.equal(messages[0].context_compactions.length, 2);
   assert.deepEqual(messages[0].context_compacted, messages[0].context_compactions[1]);
   assert.match(messages[0].context_compacted.occurredAt, /^\d{4}-\d{2}-\d{2}T/);
-  assert.equal(messages[0].context_compacted.summaryExcerpt.length, 1200);
-  assert.equal(messages[0].context_compacted.summaryExcerpt, event(2).summaryExcerpt.slice(0, 1200));
-  assert.equal(messages[0].context_compactions[0].summaryExcerpt, event(1).summaryExcerpt.slice(0, 1200));
+  assert.equal(messages[0].context_compacted.summaryExcerpt.length, 8000);
+  assert.equal(messages[0].context_compacted.summaryExcerpt, event(2).summaryExcerpt.slice(0, 8000));
+  assert.equal(messages[0].context_compactions[0].summaryExcerpt, event(1).summaryExcerpt.slice(0, 8000));
 
   for (let index = 3; index <= 21; index += 1) {
     await handlers.handleContextCompacted(event(index));

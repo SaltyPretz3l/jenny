@@ -6,16 +6,29 @@ const { retireWorkCheckpoints } = require('./runtime-checkpoint-retention');
 function createRuntimeTerminalRetention(service, runtime) {
   let afterSequence = 0;
   let running = false;
+  const isChatShaped = work => ['immediate_chat', 'root_chat', 'child_chat'].includes(work.input?.kind)
+    && work.input.request?.sessionId === work.session_id;
+  const sessionBusy = work => runtime.scheduler.hasSessionActiveWork(work.session_id)
+    || Boolean(service.sessionTurnActors?.getQueuedSubmissionBlock(work.session_id))
+    || service.sessionStore.hasPendingWrites() !== false
+    || service.turnEventJournal.list(work.session_id, work.turn_id).length !== 0;
+  // A turn cancelled while it waited on a checkpoint: Stop on a paused turn, or a stored approval request that
+  // was denied or ran out (row 186). The runtime settles that cancel only once the turn's cleanup is proven
+  // (paused-cancellation-recovery.js), it writes no reply and it is never resumed, so its checkpoint is
+  // retired like any other ended turn's. Its work detail is kept: only `settled` work is compacted.
+  function cancelledWhilePaused(work, cutoff) {
+    if (work.input?.schema_version !== 1 || !isChatShaped(work) || work.status !== 'cancelled' || !work.attempt
+      || !work.checkpoint_ref || !['paused', 'pending'].includes(work.transition.from)
+      || Date.parse(work.transition.at) > cutoff) return false;
+    if (sessionBusy(work) || !treeSettled(work, cutoff)) return false;
+    const session = service.sessionStore.getSession(work.session_id);
+    return Boolean(session) && !session.active_turn;
+  }
   function settled(work, cutoff) {
     // An exact-command Run (command_proposal) is retained and compacted like a settled chat turn.
-    const chatShaped = ['immediate_chat', 'root_chat', 'child_chat'].includes(work.input?.kind)
-      && work.input.request?.sessionId === work.session_id;
-    if (work.input?.schema_version !== 1 || !(chatShaped || work.input.kind === 'command_proposal')
+    if (work.input?.schema_version !== 1 || !(isChatShaped(work) || work.input.kind === 'command_proposal')
       || !TERMINAL.has(work.status) || Date.parse(work.transition.at) > cutoff) return false;
-    if (runtime.scheduler.hasSessionActiveWork(work.session_id)
-      || service.sessionTurnActors?.getQueuedSubmissionBlock(work.session_id)
-      || service.sessionStore.hasPendingWrites() !== false
-      || service.turnEventJournal.list(work.session_id, work.turn_id).length !== 0) return false;
+    if (sessionBusy(work)) return false;
     if (!treeSettled(work, cutoff)) return false;
     if (!work.attempt) return work.status === 'cancelled';
     // Runtime terminal settlement requires physical AND canonical proof. Retain
@@ -66,7 +79,9 @@ function createRuntimeTerminalRetention(service, runtime) {
         if (!TERMINAL.has(row.status) || Date.parse(row.updated_at) > cutoff) continue;
         const work = runtime.store.get(row.work_id);
         try {
-          if (!isTerminalTombstone(work.input) && settled(work, cutoff)) retireWorkCheckpoints(service, runtime, work, at);
+          if (!isTerminalTombstone(work.input) && (settled(work, cutoff) || cancelledWhilePaused(work, cutoff))) {
+            retireWorkCheckpoints(service, runtime, work, at);
+          }
         } catch (error) { reportDeferred(error); }
       }
       const result = runtime.store.compactTerminalDetail({ afterSequence, canCompact });

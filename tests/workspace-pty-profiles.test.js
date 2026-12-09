@@ -294,3 +294,13 @@ test('two quick cwd spawns on one slot start one shell; a root switch mid-resolv
   assert.equal(stale.code, 'CMP-TERMINAL-0005');
   assert.equal(stale.reason, 'root_changed');
 });
+
+test('spawnCandidates: an open dev container has one shell of its own, whatever profile was asked for', () => {
+  const profiles = [{ id: 'powershell', file: 'C:\\ps.exe', args: ['-NoLogo'] }];
+  const [only, ...rest] = spawnCandidates(profiles, 'powershell', 'win32', 'devcontainer');
+  assert.deepEqual(rest, []);
+  assert.equal(only.profileId, 'container');
+  assert.equal(only.file, 'sh');
+  assert.equal(only.args[0], '-c');
+  assert.deepEqual(spawnCandidates(profiles, 'powershell', 'win32', 'host').map((c) => c.profileId), ['powershell']);
+});

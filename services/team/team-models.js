@@ -53,11 +53,11 @@ function busyRetrying(hashOf, { sleep }) {
 }
 
 /**
- * deps: `userDataPath`, `managerOf(teamId)` (the team's live connection manager or null), `sources` ({ list(), roots() }),
+ * deps: `userDataPath`, `storageRoot` (the models folder's base; the profile folder when unset), `managerOf(teamId)` (the team's live connection manager or null), `sources` ({ list(), roots() }),
  * `enabled()`, `isHeld()`, `push(payload)`, `log`, `timers`, `clock`, `options` (test seams: part size, receive limits).
  */
 function createTeamModels({
-  userDataPath, managerOf, sources, enabled = () => true, isHeld = () => false, push = () => {}, log = () => {},
+  userDataPath, storageRoot, managerOf, sources, enabled = () => true, isHeld = () => false, push = () => {}, log = () => {},
   timers, clock = Date.now, options = {},
 }) {
   const teams = new Map(); // team id -> model team
@@ -110,7 +110,7 @@ function createTeamModels({
 
   function build(teamId, manager) {
     const team = createModelTeam({
-      teamId, manager, userDataPath, discovery, roots, hasher: lazyHasher, isHeld, push: send, log: say, clock,
+      teamId, manager, userDataPath, storageRoot, discovery, roots, hasher: lazyHasher, isHeld, push: send, log: say, clock,
       ...(timers ? { timers } : {}), options,
     });
     teams.set(teamId, team);

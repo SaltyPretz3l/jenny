@@ -16,7 +16,7 @@
 // - Events: the relay's `onEvents(list)` sink publishes each entry as a publisher-scoped type (event-scope.js) to
 //   the entry's audience only, live only (`ephemeral`: nothing is replayed; a reconnecting client lists offers),
 //   under the #team channel's chat bucket, which every active member's stream admits without a new bucketless type
-//   (the team_deleted precedent). The sink never throws into the relay.
+//   (as `team_deleted` did). The sink never throws into the relay.
 // - Lifecycle (attach): a member revoked or leaving (`member_revoked`) -> `memberGone`; `role_changed` ->
 //   `roleChanged(memberId, role is owner or member)`; `device_revoked` -> each live transfer that device was
 //   receiving is cancelled as its receiver (`cancelled_by_receiver`), so a queued transfer no device can take stops
@@ -41,7 +41,8 @@ const { createModelRelay } = require('./model-relay');
 const { LIVE } = require('./model-relay-core');
 const { createModelRoutes } = require('./model-routes');
 const { safeLogger } = require('./safe-logger');
-const { TEAM_CHANNEL } = require('./team-deleted-notice');
+// The #team channel's id, as services/host/team-chat-host.js creates it.
+const TEAM_CHANNEL = 'chan_team';
 
 const DEVICE_STREAMS_MAX = 64;
 const TIMERS = Object.freeze({ setInterval, clearInterval });

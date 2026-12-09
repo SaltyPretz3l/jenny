@@ -69,6 +69,63 @@ test('with no start message the key wait times out, reports it and holds nothing
   assert.equal(readReadyMarker({ userDataPath: fx.profile }), null);
 });
 
+// F4: the lock helper's interpreter is checked before the helper is spawned; the real `acquireProfile` runs with the
+// platform and the spawn injected (the flock itself needs Linux), so these run on Windows too.
+function lockViaRealAcquire(spawned, status = 0) {
+  const { acquireProfile } = require('../../services/host/profile-ownership');
+  const spawn = (python, args) => {
+    spawned.push(python);
+    return { status, stdout: Buffer.from(status === 0 ? `locked:${args[1]}` : '') };
+  };
+  return (input) => acquireProfile({ ...input, platform: 'linux', spawn });
+}
+
+test('a team host whose lock Python is missing stops with team_python_missing, names no path, spawns nothing', async (t) => {
+  const { HOST_ERROR_CODES } = require('../../services/backend/error-codes');
+  const fx = createTeamHostFixture(t);
+  const missing = path.join(fx.root, 'no-such-python');
+  fx.writeConfig({ extra: { python_executable: missing } });
+  const spawned = [];
+  await assert.rejects(fx.start(null, { acquireProfileImpl: lockViaRealAcquire(spawned) }), (error) => {
+    assert.equal(error.reason, 'team_python_missing');
+    assert.equal(error.code, HOST_ERROR_CODES.UNAVAILABLE);
+    assert.equal(error.message.includes(missing), false);
+    return true;
+  });
+  assert.deepEqual(spawned, []);
+  assert.deepEqual(fx.logs.filter((entry) => entry.event === 'team.start_failed').map((entry) => entry.fields),
+    [{ reason: 'team_python_missing' }]);
+  assert.equal(JSON.stringify(fx.logs).includes(missing), false);
+  assert.equal(fs.existsSync(path.join(fx.profile, '.host.lock')), false, 'the profile was not touched');
+  assert.equal(fx.contexts.length, 0);
+
+  // A host started by a parent sends the same word to the parent.
+  const withParent = createTeamHostFixture(t, { keySource: 'parent_channel' });
+  withParent.writeConfig({ extra: { python_executable: path.join(withParent.root, 'no-such-python') } });
+  const parent = withParent.newParent();
+  await assert.rejects(withParent.start(parent, { acquireProfileImpl: lockViaRealAcquire([]) }),
+    (error) => error.reason === 'team_python_missing');
+  assert.deepEqual(parent.sent, [{ type: 'error', reason: 'team_python_missing' }]);
+});
+
+test('a team host whose lock Python exists still reaches the helper, and a failing helper keeps team_unavailable', async (t) => {
+  const fx = createTeamHostFixture(t);
+  fx.writeConfig({ extra: { python_executable: process.execPath } });
+  const spawned = [];
+  const host = await fx.start(null, { acquireProfileImpl: lockViaRealAcquire(spawned) });
+  assert.deepEqual(spawned, [process.execPath]);
+  await host.stop();
+
+  const failing = createTeamHostFixture(t);
+  failing.writeConfig({ extra: { python_executable: process.execPath } });
+  const failedSpawns = [];
+  await assert.rejects(failing.start(null, { acquireProfileImpl: lockViaRealAcquire(failedSpawns, 1) }),
+    (error) => error.reason === undefined);
+  assert.deepEqual(failedSpawns, [process.execPath]);
+  assert.deepEqual(failing.logs.filter((entry) => entry.event === 'team.start_failed').map((entry) => entry.fields),
+    [{ reason: 'team_unavailable' }]);
+});
+
 test('the host key is never read from the environment', async (t) => {
   const fx = createTeamHostFixture(t, { keySource: 'parent_channel' });
   const names = ['JENNY_TEAM_HOST_KEY', 'TEAM_HOST_KEY', 'HOST_KEY', 'JENNY_HOST_KEY', 'TEAM_HOST_KEY_B64', 'JENNY_TEAM_KEY'];

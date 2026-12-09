@@ -57,12 +57,14 @@ def test_plain_string_preserves_partial_summary_recovery() -> None:
     generate.assert_called_once_with([])
 
 
-@pytest.mark.parametrize("heading", ["**Next Step**", "## next step", "9. Next-Step:"])
+@pytest.mark.parametrize(
+    "heading", ["**Pending & Next Step**", "## pending and next step", "5. Pending & Next-Step:"],
+)
 def test_unclosed_complete_reply_accepts_final_section_heading_variants(heading: str) -> None:
     reply = CompactionReply(
-        "<summary>\n" + _BODY.replace("**Next Step**", heading), finish_reason="stop",
+        "<summary>\n" + _BODY.replace("**Pending & Next Step**", heading), finish_reason="stop",
     )
-    assert parse_compaction_response(reply) == _BODY.replace("**Next Step**", heading)
+    assert parse_compaction_response(reply) == _BODY.replace("**Pending & Next Step**", heading)
 
 
 @pytest.mark.parametrize(
@@ -86,7 +88,7 @@ def test_next_step_mentioned_in_prose_does_not_count_as_final_heading(
     finish_reason: str | None,
 ) -> None:
     reply = CompactionReply(
-        _PARTIAL + "\nThe Next Step is still to run tests.", finish_reason=finish_reason,
+        _PARTIAL + "\nThe Pending & Next Step is still to run tests.", finish_reason=finish_reason,
     )
     with pytest.raises(ValueError, match="^Compaction summary is missing its final section$"):
         parse_compaction_response(reply)

@@ -147,7 +147,7 @@ test('the panel stays with the chat that opened it: focusing the other pane keep
   const line = ownerLine(doc);
   assert.ok(line, 'two panes: the From line sits in the panel');
   assert.equal(line.tagName, 'P');
-  assert.equal(panel.firstElementChild, line, 'above the panel header');
+  assert.equal(line.previousElementSibling, panel.querySelector(':scope > .artifact-panel-header'), 'under the panel header row (row 204)');
   assert.equal(ownerTitle(doc), 'Alpha chat');
   assert.equal(line.firstChild.nodeType, window.Node.TEXT_NODE, 'the template words sit outside the title span');
   assert.equal(line.firstChild.textContent, 'From');

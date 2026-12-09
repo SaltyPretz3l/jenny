@@ -13,6 +13,9 @@
 // transfer of the team at once (`stop`) and send nothing more; the host's idle sweep removes a staged upload left so.
 // Pushes and logs carry team and project ids, counts, byte totals and reason words; a download's done push names the
 // folder the member picked, an upload's push names the picked folder's own name only.
+// Row 223 Phase 6: `projectFileUpload` (one file the page read, transfer-single.js) answers when the host has it; it ends
+// with the others on `stop`. `projectFileSaveText` is a Files pane text save too large for one command (team-projects.js
+// sends it here), made by the same route.
 
 const path = require('node:path');
 
@@ -20,17 +23,26 @@ const { forceLocalFailure } = require('./force-local-hold');
 const { invalidRequest } = require('./team-errors');
 const { TransferEnd, createReconnectWaiters, progressPusher } = require('./transfer-common');
 const { folderRefusal, runDownload } = require('./transfer-download');
+const { createSingleUpload } = require('./transfer-single');
 const { planUpload, runUpload } = require('./transfer-upload');
+const { planImport, runImport } = require('./transfer-import');
+const { planUpdate, runUpdate } = require('./transfer-update');
+
+// Row 225: an import's preview is kept in main this long, under a token the page sends back to start it.
+const IMPORT_PLAN_MS = 10 * 60 * 1000;
 
 const defaultPickFolder = () => require('./host/host-launch').electronPickFolder();
 
 function createProjectTransfers({
   manager, teamId, push = () => {}, log = () => {}, isHeld = () => false, online = () => false,
-  pickFolder = defaultPickFolder, clock = Date.now,
+  pickFolder = defaultPickFolder, clock = Date.now, randomToken = () => require('node:crypto').randomBytes(16).toString('hex'),
+  importCaps = () => null, importOptions = {}, links = null, updateOptions = {}, carriedOf = () => undefined,
 }) {
   const running = { upload: null, download: null }; // direction -> { projectId, controller, task }
   const waiters = createReconnectWaiters();
+  const single = createSingleUpload({ manager, teamId, log });
   let stopped = false;
+  let held = null; // row 225: the one import preview kept: { token, projectId, plan, expires }
   const say = (level, event, fields = {}) => { try { log(level, event, { team_id: teamId, ...fields }); } catch { /* best effort */ } };
   const send = (payload) => { if (!stopped) { try { push(payload); } catch { say('WARN', 'team.transfer.push_failed'); } } };
 
@@ -62,9 +74,9 @@ function createProjectTransfers({
   }
 
   // Runs `work` after the call has answered; its end is pushed once (done, failed or cancelled).
-  function start(direction, entry, work) {
+  function start(direction, entry, work, facts = {}) {
     const { projectId, controller } = entry;
-    const progress = progressPusher(send, clock, { direction, project_id: projectId });
+    const progress = progressPusher(send, clock, { direction, project_id: projectId, ...facts });
     entry.task = (async () => {
       try {
         const result = await work({ signal: controller.signal, progress });
@@ -97,7 +109,7 @@ function createProjectTransfers({
     }
   }
 
-  // E69: a refused plan names the blocked folder or file segment (the member's own local name) for the UI.
+  // E69: a refused plan names the picked folder when it is itself on the sensitive list (the member's own local name).
   function refusedPlan(planned) {
     const refused = invalidRequest(planned.reason);
     if (typeof planned.name === 'string' && planned.name !== '') refused.error.name = planned.name;
@@ -108,7 +120,7 @@ function createProjectTransfers({
     const folder = await picked();
     if (!folder) return { ok: true, started: false };
     const early = interrupted(entry); if (early) return early;
-    const planned = await planUpload(folder).catch(() => ({ ok: false, reason: 'team_upload_unreadable' }));
+    const planned = await planUpload(folder, { carried: carriedOf(projectId) }).catch(() => ({ ok: false, reason: 'team_upload_unreadable' }));
     if (!planned.ok) return refusedPlan(planned);
     const late = interrupted(entry); if (late) return late;
     start('upload', entry, async ({ signal, progress }) => {
@@ -124,7 +136,130 @@ function createProjectTransfers({
       }
     });
     return { ok: true, started: true, folder: planned.folderName, files: planned.files.length, bytes: planned.bytes,
-      links_skipped: planned.links, unreadable: planned.unreadable };
+      links_skipped: planned.links, unreadable: planned.unreadable, left_out: planned.leftOut };
+  }
+
+  // ---------------------------------------------------------------- row 225: import a folder
+  // `importPlan` picks the folder and reads it both ways; the page shows the counts and sends the token back with the
+  // member's choice. No path reaches the page: the folder's own name, counts and the names left out only.
+  const choiceFacts = (choice) => ({ files: choice.count, bytes: choice.bytes, ok: choice.reason === null,
+    ...(choice.reason === null ? {} : { reason: choice.reason }) });
+
+  async function importPlan({ project_id: projectId }) {
+    if (running.upload) return invalidRequest('team_transfer_busy');
+    const entry = claim('upload', projectId);
+    try {
+      const folder = await picked();
+      if (!folder) return { ok: true, started: false };
+      const early = interrupted(entry); if (early) return early;
+      const caps = importCaps(projectId);
+      const planned = await planImport(folder, { ...importOptions, ...(caps ? { caps } : {}), carried: carriedOf(projectId) })
+        .catch(() => ({ ok: false, reason: 'team_upload_unreadable' }));
+      if (!planned.ok) return refusedPlan(planned);
+      const late = interrupted(entry); if (late) return late;
+      held = { token: randomToken(), projectId, plan: planned, root: folder, expires: clock() + IMPORT_PLAN_MS };
+      return { ok: true, started: false, token: held.token, folder: planned.folderName, git: planned.git,
+        on: choiceFacts(planned.on), off: choiceFacts(planned.off), left_out: planned.leftOut,
+        links_skipped: planned.links, unreadable: planned.unreadable,
+        ...(caps ? { caps: { files: caps.files, bytes: caps.bytes } } : {}) };
+    } finally {
+      unclaim('upload', entry);
+    }
+  }
+
+  async function importStart({ project_id: projectId, token, leave_out: leaveOut }) {
+    if (running.upload) return invalidRequest('team_transfer_busy');
+    const kept = held;
+    if (!kept || !kept.plan || kept.token !== token || kept.projectId !== projectId || clock() > kept.expires) {
+      return invalidRequest('team_import_expired');
+    }
+    const choice = leaveOut ? kept.plan.on : kept.plan.off;
+    if (choice.reason !== null) return invalidRequest(choice.reason);
+    if (choice.count > choice.files.length) return invalidRequest('team_import_file_limit'); // the list was cut short: never a partial import
+    held = null;
+    const entry = claim('upload', projectId);
+    const { folderName, leftOut, links: linkCount, unreadable } = kept.plan;
+    start('upload', entry, async ({ signal, progress }) => {
+      // Wave 2: the folder is remembered on this PC, with the hashes of what was sent, for "Update from my folder".
+      const remember = (base) => Boolean(links?.set(teamId, projectId, { folderPath: kept.root, folder: folderName, leaveOut: leaveOut === true }, base));
+      let result;
+      try {
+        result = await runImport({ ...deps(signal, progress), projectId, folderName,
+          files: choice.files, bytes: choice.bytes, leftOut, links: linkCount, unreadable, discard: discardUpload(projectId) });
+      } catch (error) {
+        // Stopped after some of it landed: the folder is still remembered (with no hashes), so Update sends the rest.
+        if (error?.placed?.files > 0 || error?.landed === true) remember(new Map());
+        throw error;
+      }
+      return { ...result, linked: remember(new Map(choice.files.map((file) => [file.path, file.sha256]))) };
+    }, { imported: true, folder: folderName });
+    return { ok: true, started: true, folder: folderName, files: choice.count, bytes: choice.bytes, left_out: leftOut };
+  }
+
+  const discardUpload = (projectId) => async (uploadId) => {
+    if (!stopped) await manager.command('team.project.upload.discard', { project_id: projectId, upload_id: uploadId });
+  };
+
+  // ---------------------------------------------------------------- row 225 wave 2: the linked folder
+  function projectLink({ project_id: projectId }) {
+    const link = links?.get(teamId, projectId) ?? null;
+    return link ? { ok: true, linked: true, path: link.path, folder: link.folder, leave_out: link.leave_out, updated_at: link.updated_at }
+      : { ok: true, linked: false };
+  }
+
+  function projectUnlink({ project_id: projectId }) {
+    if (held?.projectId === projectId) held = null;
+    return links?.remove(teamId, projectId) === false ? invalidRequest('team_link_unavailable') : { ok: true, linked: false };
+  }
+
+  // The preview of an update: the folder read again, the project's listing, and each file sorted. Nothing is sent.
+  async function updatePlan({ project_id: projectId }) {
+    if (running.upload) return invalidRequest('team_transfer_busy');
+    const link = links?.get(teamId, projectId) ?? null;
+    if (!link) return invalidRequest('team_link_missing');
+    const entry = claim('upload', projectId);
+    try {
+      const settings = await manager.command('team.project.settings.get', { project_id: projectId }).catch(() => null);
+      const planned = await planUpdate({ ...updateOptions, manager, projectId, link, base: links.readBase(teamId, projectId),
+        signal: entry.controller.signal, protectedPaths: settings?.ok === true ? settings.settings?.protected_paths : [], carried: carriedOf(projectId) })
+        .catch((error) => ({ ok: false, reason: error instanceof TransferEnd ? error.reason : 'team_upload_unreadable' }));
+      const late = interrupted(entry); if (late) return late;
+      // The host builds one listing a minute for a member: said as a wait, not as an upload limit.
+      if (!planned.ok) return invalidRequest({ aborted: 'team_transfer_failed', team_upload_limit: 'team_update_wait' }[planned.reason] || planned.reason);
+      const sends = planned.add.length + planned.replace.length;
+      // Nothing to send: what is equal on both sides is the base now.
+      if (sends === 0) links.writeBase(teamId, projectId, new Map([...links.readBase(teamId, projectId), ...planned.base]));
+      held = sends === 0 ? null : { token: randomToken(), projectId, update: planned, link, expires: clock() + IMPORT_PLAN_MS };
+      return { ok: true, started: false, ...(held ? { token: held.token } : {}), folder: link.folder, path: link.path,
+        add: planned.add.length, replace: planned.replace.length, later: planned.later, team_changed: planned.teamChanged,
+        conflict: planned.conflict, gone: planned.gone, same: planned.same, protected_files: planned.protectedFiles,
+        bytes: [...planned.add, ...planned.replace].reduce((sum, file) => sum + file.size, 0) };
+    } finally {
+      unclaim('upload', entry);
+    }
+  }
+
+  async function updateStart({ project_id: projectId, token }) {
+    if (running.upload) return invalidRequest('team_transfer_busy');
+    const kept = held;
+    if (!kept || !kept.update || kept.token !== token || kept.projectId !== projectId || clock() > kept.expires) {
+      return invalidRequest('team_import_expired');
+    }
+    held = null;
+    const entry = claim('upload', projectId);
+    const { update, link } = kept;
+    // The base as it stands plus what this run lands, written whatever way the run ends.
+    update.base = new Map([...links.readBase(teamId, projectId), ...update.base]);
+    start('upload', entry, async ({ signal, progress }) => {
+      try {
+        return await runUpdate({ ...updateOptions, ...deps(signal, progress), projectId, folderName: link.folder, plan: update,
+          leftOut: update.leftOut, links: update.links, unreadable: update.unreadable, discard: discardUpload(projectId) });
+      } finally {
+        // Unlinked while this ran: it stays unlinked.
+        if (links.get(teamId, projectId)) links.set(teamId, projectId, { folderPath: link.path, folder: link.folder, leaveOut: link.leave_out }, update.base);
+      }
+    }, { updated: true, folder: link.folder });
+    return { ok: true, started: true, folder: link.folder, files: update.add.length + update.replace.length };
   }
 
   async function downloadProject({ project_id: projectId }) {
@@ -137,7 +272,7 @@ function createProjectTransfers({
       const refused = await folderRefusal(folder);
       if (refused) return invalidRequest(refused);
       const late = interrupted(entry); if (late) return late;
-      start('download', entry, ({ signal, progress }) => runDownload({ ...deps(signal, progress), projectId, folder }));
+      start('download', entry, ({ signal, progress }) => runDownload({ ...deps(signal, progress), projectId, folder, carried: carriedOf(projectId) }));
       return { ok: true, started: true };
     } finally {
       unclaim('download', entry);
@@ -158,14 +293,24 @@ function createProjectTransfers({
     // A cancel is local and works offline; a start needs the team online.
     if (method === 'uploadCancel') return cancel('upload');
     if (method === 'downloadCancel') return cancel('download');
+    if (method === 'projectLink') return projectLink(value); // local: what this PC remembers
+    if (method === 'projectUnlink') return projectUnlink(value);
     if (!online()) return invalidRequest('team_not_connected');
     if (method === 'uploadFolder') return uploadFolder(value);
+    if (method === 'importPlan') return importPlan(value);
+    if (method === 'importStart') return importStart(value);
+    if (method === 'updatePlan') return updatePlan(value);
+    if (method === 'updateStart') return updateStart(value);
     if (method === 'downloadProject') return downloadProject(value);
+    if (method === 'projectFileUpload') return single.upload(value);
+    if (method === 'projectFileSaveText') return single.saveText(value);
     return invalidRequest();
   }
 
   function stop() {
     stopped = true;
+    held = null;
+    single.stop();
     for (const entry of Object.values(running)) entry?.controller.abort();
   }
 
@@ -173,7 +318,7 @@ function createProjectTransfers({
     call, stop,
     reconnected: () => waiters.reconnected(),
     settled: () => Promise.all(Object.values(running).map((entry) => entry?.task)),
-    resources: () => ({ transfers: (running.upload ? 1 : 0) + (running.download ? 1 : 0), timers: 0, waiting: waiters.size() }),
+    resources: () => ({ transfers: (running.upload ? 1 : 0) + (running.download ? 1 : 0) + (single.busy() ? 1 : 0), timers: 0, waiting: waiters.size() }),
   };
 }
 

@@ -138,3 +138,51 @@ test('stopRuntimeWithDependencies stops the reminder and desktop notifiers befor
 
   assert.deepEqual(calls, ['reminders.stop', 'desktop.stop', 'stats.stop']);
 });
+
+function stopWith(shellConfigService, extra = {}) {
+  return stopRuntimeWithDependencies({
+    shellConfigService,
+    clearSuggestionCacheImpl() {},
+    emitLifecycleProgressImpl() {},
+    logImpl() {},
+    runEmergencyShutdownImpl() {},
+    ...extra,
+  });
+}
+
+test('stopRuntimeWithDependencies awaits the async workspace flush instead of the sync one', async () => {
+  const calls = [];
+  await stopWith({
+    flushPendingWorkspaceWrite() { calls.push('flush.sync'); },
+    async flushPendingWorkspaceWriteAsync() {
+      calls.push('flush.async.start');
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      calls.push('flush.async.done');
+    },
+  }, {
+    systemStats: { stop() { calls.push('stats.stop'); } },
+  });
+  assert.deepEqual(calls, ['flush.async.start', 'flush.async.done', 'stats.stop']);
+});
+
+test('stopRuntimeWithDependencies falls back to the sync flush when the async one is absent', async () => {
+  const calls = [];
+  await stopWith({ flushPendingWorkspaceWrite() { calls.push('flush.sync'); } });
+  assert.deepEqual(calls, ['flush.sync']);
+});
+
+test('stopRuntimeWithDependencies stops after the async flush when the shutdown was aborted meanwhile', async () => {
+  const controller = new AbortController();
+  const calls = [];
+  await stopWith({
+    async flushPendingWorkspaceWriteAsync(options) {
+      assert.equal(options.signal, controller.signal, 'the flush gets the shutdown signal, so it stops retrying past the budget');
+      controller.abort();
+    },
+  }, {
+    signal: controller.signal,
+    systemStats: { stop() { calls.push('stats.stop'); } },
+    runEmergencyShutdownImpl() { calls.push('emergency'); },
+  });
+  assert.deepEqual(calls, []);
+});

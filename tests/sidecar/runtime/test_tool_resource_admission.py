@@ -144,9 +144,46 @@ def test_a_rejection_reason_reaches_the_model_as_a_sentence() -> None:
     assert "answer from what you have" in known.message
     assert _failure("project_authority_stale").message.startswith("This call did not start")
     assert _failure("something_new").message == "Tool resource admission failed: something_new"
+    assert _failure("something_new").to_error_data() == {}
+    assert "Retrying will not help in this turn" in _failure(
+        "tool_resource_operation_capacity").message
     assert "repeat it unchanged" in _failure("busy", waiting=True).message
     # Session review F6: the model read the busy failure as the stale-read guard.
     assert "not a stale read" in _failure("busy", waiting=True).message
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "tool_resource_operation_capacity",
+        "tool_resource_request_closed",
+        "project_authority_stale",
+        "tool_resource_own_cleanup_unconfirmed",
+    ],
+)
+def test_a_refusal_that_lasts_the_turn_says_stop_not_fix_and_retry(reason: str) -> None:
+    """2026-12-05 session insight: three refused reads were told "change what it names
+    and call again" (internal_error, retry after_fix) while nothing could succeed."""
+    from sidecar.ai.tools.failure_taxonomy import RETRY_DISPOSITIONS, classify
+    from sidecar.ai.tools.result_envelope import render_tool_result_envelope
+    from sidecar.runtime.tool_resource_admission import _failure
+
+    failure = _failure(reason)
+    assert failure.code == CMP_TOOL_EXECUTION_FAILED
+    assert failure.retryable is False
+    details = failure.to_error_data()
+    failure_class = classify(failure.code, retryable=False, error_details=details)
+    assert failure_class == "unavailable"
+    assert RETRY_DISPOSITIONS[failure_class] == "never"
+    assert details["effects"] == "none"
+    envelope = render_tool_result_envelope(
+        tool_id="read_file", call_id="call_1", ok=False, output_text=failure.message,
+        failure_class=failure_class, error_code=failure.code,
+        remediation=details["remediation"],
+    )
+    assert "retry: never" in envelope
+    assert f"fix: {details['remediation']}" in envelope
+    assert "call again" not in envelope
 
 
 def test_opted_wait_raises_typed_deferral_without_wire_self_enable() -> None:

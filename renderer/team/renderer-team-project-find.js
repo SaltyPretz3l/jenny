@@ -11,29 +11,27 @@
  *
  * Matching is case-insensitive unless Aa is on, Unicode-aware (whole word means no letter, digit or underscore beside it),
  * over rendered text only: a channel row's body, a reasoning row as its Markdown renders, a tool row's output. Limit: text
- * Jenny said between tool calls (not her last words) and a running turn's unsaved words are not searched.
+ * Jenny said between tool calls (not her last words) and a running turn's unsaved words are not searched. A work row is
+ * counted from its saved text until Find steps onto it, then held to what it draws (`trueUp`).
  *
  * `createFind({ root, scroller, turns(), markdown(text), toLocal(messages), more(), earlier(), redrawHead(), openTurn(id, ref) })`
  * -> { head(), attach(region, hadFocus), focused(), open(), close(), refresh(), isOpen(), dispose() }. The controller owns
  * no conversation state; it draws the head's find parts through `head()` and puts the bar into the slot after each head write. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory();
+    module.exports = factory(require('./renderer-team-common'));
     return;
   }
-  root.rendererTeamProjectFind = factory();
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  root.rendererTeamProjectFind = factory(root.rendererTeamCommon);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (common) {
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
-  // A module: the app's global, or under Node the file (in the app `require` is the editor's loader and throws).
-  function load(globalName, path) {
-    if (globalThis[globalName]) return globalThis[globalName];
-    try { return typeof require === 'function' ? require(path) || null : null; } catch (_error) { return null; }
-  }
+  const { load } = common;
   const escapeHtml = (load('stringUtils', '../shared/string-utils') || {}).escapeHtml || ((v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
   const searchBarApi = () => load('inventorySearchBar', '../inventory/search-bar');
   const highlightApi = () => load('rendererChatSearchHighlight', '../chat/renderer-chat-search-highlight');
+  const toolDetailApi = () => load('rendererToolDetailBody', '../chat/renderer-tool-detail-body');
   let nodeButton;
   const actionButton = (o) => ((globalThis.inventory || 0).actionButton || nodeButton || (nodeButton = require('../inventory/action-button')))(o);
 
@@ -59,7 +57,8 @@
   // read this list, so "3 of 5" and the ranges drawn cannot disagree. Each item is { index, length, from, to } (the segments).
   function matchesIn(text, segments, re, limit = Infinity) {
     const out = [];
-    const at = (offset) => segments.find((s) => offset >= s.start && offset < s.end);
+    let i = 0; // segments and matches both run in text order, so the lookup only moves forward
+    const at = (offset) => { while (i < segments.length && segments[i].end <= offset) i += 1; return i < segments.length && offset >= segments[i].start ? segments[i] : null; };
     for (const m of String(text).matchAll(re)) {
       if (out.length >= limit) break;
       const from = m[0] ? at(m.index) : null;
@@ -75,6 +74,7 @@
     const doc = root.ownerDocument;
     const st = { open: false, query: '', curKey: '', cur: 0, tried: false, region: null };
     const works = new WeakMap(); // a turn's saved messages -> its work rows
+    const drawn = new Map(); // a work row's key -> { n, len }: the matches its drawn text holds, for this query (trueUp)
     let bar = null;
     let slotted = null;
     let list = [];
@@ -92,10 +92,11 @@
 
     // ------------------------------------------------------------ matching
 
-    // The ranges of the first `limit` matches in an element's visible text, in order.
+    // The first `limit` matches that can be painted in the visible text of an element, or of several read in order.
+    const paintable = (el, re, limit) => { const { text, segments } = textOf(el); return matchesIn(text, segments, re, limit); };
+    // Their ranges, in order.
     function rangesIn(el, re, limit = Infinity) {
-      const { text, segments } = textOf(el);
-      return matchesIn(text, segments, re, limit).map(({ index, length, from, to }) => {
+      return paintable(el, re, limit).map(({ index, length, from, to }) => {
         const range = doc.createRange();
         range.setStart(from.node, index - from.start);
         range.setEnd(to.node, index + length - to.start);
@@ -116,7 +117,7 @@
         if (entries.length) {
           const template = doc.createElement('template');
           template.innerHTML = o.markdown(entries.map((e) => e.text).join('\n\n'));
-          rows.push({ kind: 'reason', id: m.id, text: textOf(template.content).text });
+          rows.push({ kind: 'reason', id: m.id, ...textOf(template.content) });
         }
         if (m.tool_call && m.tool_call.call_id) rows.push({ kind: 'tool', id: m.tool_call.call_id, text: outputs.get(m.tool_call.call_id) || '' });
       }
@@ -124,9 +125,17 @@
       return rows;
     }
 
+    // The matches a work row holds: what its drawn text held when it was last opened for this query (trueUp), else what its
+    // saved text holds (a reasoning row by the segments its Markdown renders, a tool row by its output).
+    function workCount(w, key, re) {
+      const fix = drawn.get(key);
+      if (fix && fix.len === w.text.length) return fix.n;
+      return w.segments ? matchesIn(w.text, w.segments, re, MAX_MATCHES).length : countIn(w.text, re);
+    }
+
     // Every match in reading order: a turn's work, then her answer; a member's message. `key` names the row and `k` the match in it.
-    // A message body is counted by what rangesIn can paint. A work row has no text segments until the popover draws it (its text
-    // is the Markdown's or the tool's output), so it is counted from its text; the popover's copy is painted by rangesIn.
+    // A message body is counted by what rangesIn can paint. A shut work row draws nothing to count, so it is counted from its
+    // text (workCount); the current match is then looked up only where the popover draws that text (workTexts).
     function scan(re) {
       const found = [];
       st.over = false;
@@ -138,7 +147,8 @@
         const key = row.dataset.turnId ? 't:' + row.dataset.turnId : 'm:' + row.dataset.messageId;
         if (turn) {
           for (const w of workOf(turn)) {
-            for (let k = 0, n = countIn(w.text, re); k < n; k += 1) if (!add({ key: key + ':' + w.kind + ':' + w.id, k, work: { kind: w.kind, id: w.id }, turn: turn.id })) return found;
+            const workKey = key + ':' + w.kind + ':' + w.id;
+            for (let k = 0, n = workCount(w, workKey, re); k < n; k += 1) if (!add({ key: workKey, k, work: { kind: w.kind, id: w.id, len: w.text.length }, turn: turn.id })) return found;
           }
         }
         const body = row.querySelector('.team-msg__text');
@@ -149,15 +159,55 @@
     }
     const keyOf = (m) => (m ? m.key + '#' + m.k : '');
 
-    // The element a match lives in now: a channel row's body, or the open popover's row of that work.
-    function hostOf(m) {
-      if (!m.work) return m.row.querySelector('.team-msg__text');
+    // The open popover's row of a turn's work, or null while it is not drawn.
+    function workRow(m) {
       const body = popBody();
       const pop = root.querySelector('[id="' + popId + '"]');
       if (!body || !pop || pop.dataset.turnId !== m.turn) return null;
       const attr = m.work.kind === 'tool' ? 'data-tool-call-id' : 'data-message-id';
       const hit = Array.from(body.querySelectorAll(m.work.kind === 'tool' ? '[data-tool-call-id]' : '[data-reasoning-toggle]')).find((n) => n.getAttribute(attr) === m.work.id);
       return hit ? hit.closest('[data-row-id]') || hit.closest('.reasoning-row-block') || hit : null;
+    }
+    // Where that row draws the text the count reads: the reasoning's body, the tool's output. The row also shows a
+    // one-line summary, and a tool row its input, which are not counted and so must not take the current match.
+    const WORK_TEXT = { reason: '.reasoning-row-panel-body', tool: '.tool-call-output' };
+    function workTexts(m) {
+      const row = workRow(m);
+      return row ? Array.from(row.querySelectorAll(WORK_TEXT[m.work.kind])) : [];
+    }
+
+    // A tool output longer than the row shows (ten lines, 10,000 characters) is opened in full, so a match in the part
+    // it held back can be drawn. The row's own Show more control does it; the popover's next draw shuts it again.
+    function showInFull(m) {
+      const toggle = (toolDetailApi() || 0).toggleDetailClamp;
+      if (toggle) for (const el of workTexts(m)) if (el.getAttribute('data-detail-clamped') === 'true') toggle(el.closest('[data-tool-detail-section]')?.querySelector('[data-tool-detail-toggle]'));
+    }
+
+    // The open row of the current match, held to what it draws. Its text is opened in full first; when the drawn text
+    // still holds another number of matches than was counted (a result drawn as a change, JSON laid out over lines, an
+    // output past the copy limit), that number is kept for this query and the list is read again. The place stays on the
+    // same match when it is still there, else moves on in the direction of travel. True when the list changed.
+    function trueUp(re, dir) {
+      const m = list[st.cur];
+      if (!m || !m.work || !re || !workRow(m)) return false;
+      const held = drawn.get(m.key);
+      // Held already: only a match the short view leaves out needs the output in full again (a long output is slow to draw).
+      if (held && held.len === m.work.len) { if (paintable(workTexts(m), re, m.k + 1).length <= m.k) showInFull(m); return false; }
+      showInFull(m);
+      const n = paintable(workTexts(m), re, MAX_MATCHES).length;
+      drawn.set(m.key, { n, len: m.work.len });
+      const was = list.filter((x) => x.key === m.key).length;
+      if (n === was) return false;
+      const first = st.cur - m.k;
+      list = scan(re);
+      // Going back, a row is entered at its last match, wherever that now is.
+      if (dir < 0 && m.k >= Math.min(was, n) - 1) st.cur = first + n - 1;
+      else if (m.k >= n) st.cur = first + n;
+      // Back past the first match while earlier messages are not shown: they are offered, as a step back from it does.
+      if (st.cur < 0 && older()) { st.cur = 0; st.tried = true; }
+      st.cur = list.length ? (st.cur + list.length) % list.length : 0;
+      st.curKey = keyOf(list[st.cur]);
+      return true;
     }
 
     // ------------------------------------------------------------ painting
@@ -173,8 +223,8 @@
       const all = [];
       for (const el of root.querySelectorAll(BODIES)) if (all.length < MAX_MATCHES) all.push(...rangesIn(el, re, MAX_MATCHES - all.length));
       if (popBody() && all.length < MAX_MATCHES) all.push(...rangesIn(popBody(), re, MAX_MATCHES - all.length));
-      const host = now ? hostOf(now) : null;
-      const current = host ? rangesIn(host, re, now.k + 1)[now.k] : null;
+      // The current match, where it lives now: a channel row's body, or the drawn text of that work.
+      const current = now ? rangesIn(now.work ? workTexts(now) : now.row.querySelector('.team-msg__text') || [], re, now.k + 1)[now.k] : null;
       const mark = new win.Highlight(...all);
       const here = new win.Highlight(...(current ? [current] : []));
       here.priority = 1;
@@ -220,20 +270,27 @@
     }
 
     // Jenny's work opens where the match is; the popover and the focus are the controller's, the field keeps the focus.
-    // `fresh`: the query changed, so the list is read again here, once, and the first match is the place.
-    function reveal(fresh = false) {
-      if (fresh) { list = scan(patternNow()); st.cur = 0; }
-      const m = list[st.cur];
-      st.curKey = keyOf(m);
-      if (m && m.work) o.openTurn(m.turn, m.work);
-      update({ scrollTo: true, rescan: !fresh });
+    // `fresh`: the query changed, so the list is read again here, once, and the first match is the place. At most eight
+    // rows in a row are trued up for one step (each opens its turn and reads the list again); the next step carries on.
+    function reveal(fresh = false, dir = 1) {
+      const re = patternNow();
+      if (fresh) { drawn.clear(); list = scan(re); st.cur = 0; }
+      let moved = false;
+      for (let tries = 0; ; tries += 1) {
+        const m = list[st.cur];
+        st.curKey = keyOf(m);
+        if (m && m.work) o.openTurn(m.turn, m.work);
+        if (tries === 8 || !trueUp(re, dir)) break;
+        moved = true;
+      }
+      update({ scrollTo: true, rescan: !fresh && !moved });
     }
     function step(dir) {
       if (!list.length) return;
       if (dir < 0 && st.cur === 0 && older()) { st.tried = true; update(); return; }
       st.tried = false;
       st.cur = (st.cur + dir + list.length) % list.length;
-      reveal();
+      reveal(false, dir);
     }
     async function loadEarlier() {
       st.tried = false;
@@ -293,6 +350,7 @@
       st.open = false;
       st.tried = false;
       list = [];
+      drawn.clear();
       clearPaint();
       setNote(false);
       if (bar) bar.unmount();

@@ -108,14 +108,6 @@
     }
 
 
-    // Row 192: the running step of this pane's live turn, read from its rendered rows (cached list, per-frame safe).
-    let liveTurnList = null;
-    function readPaneLiveStep(sessionId) {
-      if (!chatTimeline || !isSessionStreaming(sessionId)) return null;
-      liveTurnList = composerV2Render.findLiveTurnList(chatTimeline, liveTurnList);
-      return liveTurnList ? composerV2Render.readLiveStep(liveTurnList) : null;
-    }
-
     // Row 192 C13: the circle became a pill with the arrow and a label (built here, so the second pane's has one too).
     function syncJumpLabel(button, text) {
       if (!button.classList.contains('chat-jump-latest--labeled')) button.classList.add('chat-jump-latest--labeled');
@@ -132,11 +124,11 @@
       if (!model) return;
       const kind = model.state;
       const isLatest = kind === 'latest';
-      const step = isLatest ? readPaneLiveStep(getPaneSessionId()) : null;
+      const working = isLatest && isSessionStreaming(getPaneSessionId());
       const text = !isLatest ? String(model.label || '')
-        : step ? jt('chat.jump.latestStepRunning', 'Latest · step {step} running', { step: step.step }) : jt('chat.jump.latest', 'Latest');
+        : working ? jt('chat.jump.latestWorking', 'Latest · Jenny is working') : jt('chat.jump.latest', 'Latest');
       syncJumpLabel(button, text);
-      const name = isLatest && !step ? jt('chat.wayfinder.returnToLatest', 'Return to latest') : text;
+      const name = isLatest && !working ? jt('chat.wayfinder.returnToLatest', 'Return to latest') : text;
       if (button.dataset.jumpState !== kind) button.dataset.jumpState = kind;
       if (button.getAttribute('aria-label') !== name) button.setAttribute('aria-label', name);
       // data-tooltip, not title: the tooltip system deletes title on hover, and each render would restore it.
@@ -494,7 +486,6 @@
       composerV2Render.syncComposerStatusLine(documentRef, composerV2Render.describeComposerStatus({
         running: showStopButton && !pluginSessionReadOnly && state.streamWaits?.isWaitingStream?.(state.activeStreamId) !== true,
         waiting: activeApprovalPending || questionsWaiting,
-        liveStep: readPaneLiveStep(currentSessionId),
         queueHint: queueState && hasComposerDraft,
         runModeLabel,
       }));

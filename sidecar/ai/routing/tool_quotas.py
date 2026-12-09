@@ -26,30 +26,30 @@ DEFAULT_TOOL_COOLDOWN_SECONDS = 30.0
 # Fail-open ceiling for the per-session (per-chat) cap. Config parsing bounds
 # both max_tool_calls_per_session and cloud_max_tool_calls_per_session by the same
 # number, so the ceilings cannot drift into a silent fail-open to the default.
-# TR-008 (owner 2026-09-28): the local default equals the cloud one, 2_000.
-_MAX_SESSION_TOOL_CALL_CEILING = 2_000
+# Default 10_000, ceiling 100_000 (owner 2026-12-09); lockstep with the engine-tuning schema.
+_MAX_SESSION_TOOL_CALL_CEILING = 100_000
 
 
 @dataclass(frozen=True)
 class ToolQuotaPolicy:
-    max_web_tool_calls_per_turn: int = 10
-    max_code_intelligence_tool_calls_per_turn: int = 16
-    max_tool_calls_per_session: int = 2_000
+    max_web_tool_calls_per_turn: int = 100
+    max_code_intelligence_tool_calls_per_turn: int = 50
+    max_tool_calls_per_session: int = 10_000
     tool_cooldown_seconds: float = DEFAULT_TOOL_COOLDOWN_SECONDS
 
     def __post_init__(self) -> None:
         object.__setattr__(
             self,
             "max_web_tool_calls_per_turn",
-            _bounded_int(self.max_web_tool_calls_per_turn, default=10, max_value=100),
+            _bounded_int(self.max_web_tool_calls_per_turn, default=100, max_value=500),
         )
         object.__setattr__(
             self,
             "max_code_intelligence_tool_calls_per_turn",
             _bounded_int(
                 self.max_code_intelligence_tool_calls_per_turn,
-                default=16,
-                max_value=100,
+                default=50,
+                max_value=500,
             ),
         )
         object.__setattr__(
@@ -57,7 +57,7 @@ class ToolQuotaPolicy:
             "max_tool_calls_per_session",
             _bounded_int(
                 self.max_tool_calls_per_session,
-                default=2_000,
+                default=10_000,
                 max_value=_MAX_SESSION_TOOL_CALL_CEILING,
             ),
         )

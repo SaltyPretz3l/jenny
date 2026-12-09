@@ -231,17 +231,19 @@ test('row menu enables Ollama removal, opens the existing modal, and confirms de
   assert.equal(h.card.querySelector('.model-library-section-status').textContent, '"installed:1b" removed.', 'the refresh keeps the result');
 });
 
-test('the loaded model is not a library row, so the library offers no way to remove it', async (t) => {
-  // Running now shows the loaded model. The overflow menu is the only Remove
-  // path and models.delete rejects the loaded model with model_in_use.
+test('the loaded model keeps its library row, and its menu offers no way to remove it', async (t) => {
+  // Row 205: Running now shows the loaded model and the Library keeps its row. The overflow
+  // menu is the only Remove path and models.delete rejects the loaded model with model_in_use.
   const activeState = state();
   activeState.status.model = 'installed:1b';
   const h = harness(t, { state: activeState });
   h.controller.bind();
   await flush();
 
-  assert.equal(h.card.querySelector('[data-model-key="installed:1b"]'), null);
-  assert.equal(h.card.querySelector('[data-model-card-action="menu"]'), null);
+  const menuButton = h.card.querySelector('[data-model-key="installed:1b"] [data-model-card-action="menu"]');
+  assert.ok(menuButton, 'the loaded model is a library row with its menu');
+  click(h.windowRef, menuButton);
+  assert.equal(contextMenuItem(h, 'Remove…').disabled, true, 'a loaded model cannot be removed');
 });
 
 test('row menu disables removal for a vllm model', async (t) => {
@@ -367,7 +369,7 @@ test('load activates through the model lifecycle, leaves the default alone, and 
     h.calls.find((entry) => entry[0] === 'toast'),
     ['toast', 'Loaded "installed:1b"', { tone: 'success' }]
   );
-  assert.equal(h.card.querySelector('[data-model-key="installed:1b"]'), null, 'the loaded model leaves the library for Running now');
+  assert.ok(h.card.querySelector('[data-model-key="installed:1b"]'), 'the loaded model keeps its library row (row 205)');
 });
 
 test('use renders its pending card synchronously before the load settles', async (t) => {
@@ -435,14 +437,14 @@ test('a load succeeds without touching the saved default, whatever the settings 
   ));
   await flush();
 
-  assert.equal(h.card.querySelector('[data-model-key="installed:1b"]'), null, 'the loaded model is no library row');
+  assert.ok(h.card.querySelector('[data-model-key="installed:1b"]'), 'the loaded model keeps its library row (row 205)');
   assert.equal(h.calls.some((entry) => entry[0] === 'updateSettings'), false);
   assert.equal(h.calls.some((entry) => entry[0] === 'log'
     && (entry[2] === 'model_library.preferred_local_update_failed' || entry[2] === 'model_library.activate_failed')), false);
   assert.equal(h.card.querySelector('.model-library-section-status').textContent, 'Loaded Installed model.');
 });
 
-test('after a load the status line says new chats still use a different default', async (t) => {
+test('after a load the status line names the model with no default caveat, a different default or not', async (t) => {
   const h = harness(t);
   h.state.offline.preferredLocalModel = 'other:7b';
   h.controller.bind();
@@ -453,7 +455,7 @@ test('after a load the status line says new chats still use a different default'
   ));
   await flush();
 
-  assert.equal(h.card.querySelector('.model-library-section-status').textContent, 'Loaded Installed model. New chats still use other:7b.');
+  assert.equal(h.card.querySelector('.model-library-section-status').textContent, 'Loaded Installed model.');
 });
 
 // Running now owns Unload.
@@ -728,8 +730,8 @@ test('failed row routes recovery and repaints when the failure changes or clears
   assert.deepEqual(h.calls[persistIndex], ['persist', { modelId: 'qwen3:8b', contextLength: 32768 }]);
   assert.ok(loadIndex > persistIndex);
   assert.equal(h.calls[loadIndex][1].model || h.calls[loadIndex][1], 'qwen3:8b');
-  // The model loaded, so Running now owns it; unload it to see the library row again.
-  assert.equal(row(), undefined);
+  // The model loaded: Running now shows it and the Library keeps its row (row 205). Unload it.
+  assert.ok(row(), 'the loaded model keeps its library row');
   current.status.model = '';
   h.engine.loadedModel = '';
   h.controller.syncFromState();

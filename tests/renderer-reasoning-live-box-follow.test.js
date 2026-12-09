@@ -536,3 +536,34 @@ test('live box: a held pointer (slow scrollbar drag) holds the chase and release
   h.document.dispatchEvent(new h.win.Event('pointerup'));
   assert.equal(capturePatchState(body).following, false);
 });
+
+// Row 206 C4: in the Thinking view the live thought is read in the window under the steady line.
+const nowWindow = (hidden = false) => '<div class="turn-row-list" data-turn-live="true"><div class="chat-row" data-row-id="turn-1:now_line" data-row-kind="now_line">'
+  + `<div class="turn-activity-row now-line" data-steady-line="true"></div><div class="now-window"${hidden ? ' hidden' : ''}>text</div></div></div>`;
+
+test('live box: an open thinking window is chased to its end, released by a reader, and restored on a rebuilt window', (t) => {
+  const h = withCleanup(t, setup({ blocks: [] }));
+  const article = h.document.getElementById('a');
+  article.innerHTML = nowWindow();
+  const win = article.querySelector('.now-window');
+  stubBody(h.win, win, { scrollHeight: 900, clientHeight: 100 });
+  h.follow.sync(h.timeline);
+  assert.equal(win.scrollTop, 800, 'opened at its end');
+  assert.equal(win.getAttribute(LIVE_BOX_MARKER_ATTR), 'true');
+  h.clock.t += 1000;
+  h.readerScroll(win, 300);
+  assert.equal(capturePatchState(win).following, false, 'a reader scrolled up inside the window');
+  article.innerHTML = nowWindow();
+  const rebuilt = article.querySelector('.now-window');
+  stubBody(h.win, rebuilt, { scrollHeight: 1000, clientHeight: 100 });
+  h.follow.sync(h.timeline);
+  assert.equal(rebuilt.scrollTop, 300, 'a render keeps the reader where they were');
+  for (const [view, hidden] of [['thinking', true], ['everything', false]]) {
+    h.timeline.setAttribute('data-transcript-view', view);
+    article.innerHTML = nowWindow(hidden);
+    const other = article.querySelector('.now-window');
+    stubBody(h.win, other, { scrollHeight: 900, clientHeight: 100 });
+    h.follow.sync(h.timeline);
+    assert.equal(other.hasAttribute(LIVE_BOX_MARKER_ATTR), false, `${view}${hidden ? ', closed' : ''}: not followed`);
+  }
+});

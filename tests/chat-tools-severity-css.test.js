@@ -33,6 +33,28 @@ test('tool block v2 + machinery stylesheets stay registered in styles.css (machi
   );
 });
 
+test('the Thinking view step sheet narrows the machinery grammar from after it', () => {
+  const imports = readImports();
+  assert.ok(
+    imports.indexOf('./styles/chat-thinking-steps.css') > imports.indexOf('./styles/chat-machinery.css'),
+    'chat-thinking-steps.css must import after chat-machinery.css'
+  );
+  const css = readRepoFile('styles/chat-thinking-steps.css');
+  const rule = (selectorTail) => {
+    const at = css.indexOf(`.tool-call-row--minimal ${selectorTail} {`);
+    assert.ok(at !== -1, `missing rule for ${selectorTail}`);
+    return css.slice(at, css.indexOf('}', at));
+  };
+  // The toggle spans every column as a subgrid, so the whole row stays one button.
+  assert.match(rule('.tool-call-row-toggle'), /grid-column: 1 \/ -1;[\s\S]*grid-template-columns: subgrid;/);
+  // Percent caps from the flex grammar would clip inside content-sized tracks.
+  assert.match(rule('.tool-call-row-summary'), /max-width: none;/);
+  assert.match(rule('.tool-path-chip'), /max-width: 100%;/);
+  // A settled step's time hides by opacity (still read aloud) and returns on hover or focus.
+  assert.match(css, /\[data-tool-status="executing"\]\) \.tool-result-duration \{ opacity: 0; \}/);
+  assert.match(css, /:is\(:hover, :focus-within\) \.tool-result-duration \{ opacity: 1; \}/);
+});
+
 test('tool row severity accents live in the machinery grammar, sourced from --tl-status-*', () => {
   // Quiet-timeline overhaul: severity/status accent mapping moved from
   // chat-tool-block-v2.css into chat-machinery.css and derives exclusively

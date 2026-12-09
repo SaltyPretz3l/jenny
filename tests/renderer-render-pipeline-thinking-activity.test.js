@@ -42,6 +42,14 @@ function expectActivity(harness, expected, message) {
   assert.equal(activityOf(harness), expected, message);
 }
 
+// Row 206 C6: a settled turn is not drawn. The layer hides with the reason `rest` and no activity is written.
+function expectHiddenAtRest(harness, message) {
+  pass(harness);
+  assert.equal(harness.layer.classList.contains('visible'), false, message);
+  assert.equal(harness.layer.dataset.suppressionReason, 'rest', message);
+  assert.equal(harness.sprite.hasAttribute('data-sprite-activity'), false, message);
+}
+
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 function close(harness) {
@@ -100,14 +108,14 @@ test('a running tool writes its form: search, make, run, or the generic tool', (
   close(harness);
 });
 
-test('a tool that settled within a frame still shows its form, and a follow-up pass ends it after the window', async () => {
+test('a tool that already finished shows no tool form, and no follow-up pass is armed', async () => {
   const harness = createHarness({ messages: liveMessages(), toolCallUtils: realToolCallUtils });
   startTurn(harness);
-  harness.state.toolCallsByStream.set('stream-1', [{ callId: 'w1', toolName: 'write_file', status: 'completed', ranAt: Date.now() }]);
-  expectActivity(harness, 'make', 'a 1 ms write is not lost between pipeline passes');
+  harness.state.toolCallsByStream.set('stream-1', [{ callId: 'w1', toolName: 'write_file', status: 'completed' }]);
+  expectActivity(harness, 'think', 'the turn state decides: a finished tool keeps no form of its own');
   await new Promise((resolve) => setTimeout(resolve, 340));
-  harness.scheduler.flushNext();
-  assert.equal(activityOf(harness), 'think', 'the scheduled pass re-derives once the just-ran window closes');
+  assert.equal(harness.scheduler.size, 0, 'no timer re-derives the activity after a window');
+  assert.equal(activityOf(harness), 'think');
   close(harness);
 });
 
@@ -176,9 +184,8 @@ test('a live activity is idempotent: a repeated pass writes no attributes and qu
 });
 
 test("pane B's activity never shows in pane A", () => {
-  const paneA = createHarness({
-    messages: [{ ...USER }, { id: 'a1', role: 'assistant', status: 'complete', content: 'Done' }],
-  });
+  const paneA = createHarness({ messages: liveMessages() });
+  startTurn(paneA);
   const paneB = createHarness({
     messages: liveMessages(),
     state: paneA.state,
@@ -190,14 +197,14 @@ test("pane B's activity never shows in pane A", () => {
 
   pass(paneA);
   pass(paneB);
-  assert.equal(activityOf(paneA), 'rest');
+  assert.equal(activityOf(paneA), 'think');
   assert.equal(activityOf(paneB), 'approve');
 
   paneA.state.pendingToolApprovals.clear();
   paneA.state.streamDeltaKindByStream.set('stream-2', 'prose');
   pass(paneA);
   pass(paneB);
-  assert.equal(activityOf(paneA), 'rest');
+  assert.equal(activityOf(paneA), 'think');
   assert.equal(activityOf(paneB), 'write');
   close(paneA);
   close(paneB);
@@ -216,7 +223,7 @@ test('done plays exactly once after a visible live turn, then rest', () => {
   close(harness);
 });
 
-test('a hide invalidates the record: a turn finished while hidden shows rest, never a late done', () => {
+test('a hide invalidates the record: a turn finished while hidden stays hidden at rest, never a late done', () => {
   const harness = createHarness({ messages: liveMessages() });
   startTurn(harness);
   expectActivity(harness, 'think');
@@ -226,11 +233,11 @@ test('a hide invalidates the record: a turn finished while hidden shows rest, ne
   assert.equal(harness.sprite.hasAttribute('data-sprite-activity'), false, 'a hide removes the attribute');
   finishTurn(harness);
   harness.setLayerDisplay('block');
-  expectActivity(harness, 'rest');
+  expectHiddenAtRest(harness, 'no done plays for a turn nobody saw finish');
   close(harness);
 });
 
-test('a session change invalidates the record and restored completed history goes straight to rest', () => {
+test('a session change invalidates the record and restored completed history is hidden at rest', () => {
   const harness = createHarness({ messages: liveMessages() });
   startTurn(harness);
   pass(harness);
@@ -240,13 +247,13 @@ test('a session change invalidates the record and restored completed history goe
 
   finishTurn(harness);
   harness.state.currentSessionId = SESSION;
-  expectActivity(harness, 'rest');
+  expectHiddenAtRest(harness, 'a finished turn in a session left and re-entered plays no done');
   close(harness);
 
   const restored = createHarness({
     messages: [{ ...USER }, { id: 'a1', role: 'assistant', status: 'complete', content: 'Done' }],
   });
-  expectActivity(restored, 'rest');
+  expectHiddenAtRest(restored, 'restored completed history is not drawn');
   close(restored);
 });
 
@@ -364,7 +371,7 @@ test('pipeline: the dot root follows the derived activity and suspends when the 
   assert.equal(root.dataset.activity, 'rest');
 
   expectActivity(harness, 'think');
-  assert.equal(root.dataset.activity, 'think');
+  assert.equal(root.dataset.activity, 'rest', 'a new shape shows only once it has been asked for a second');
   assert.equal(root.hasAttribute('data-suspended'), false);
 
   harness.state.pendingToolApprovals.set('ap1', { approvalId: 'ap1', callId: 'c1', sessionId: 'session-1' });
@@ -527,7 +534,7 @@ test('a split pane reads its own send controller for the admission wait, not the
 // red "!" dot. A calm recovery class is a stop, so it gets the square dot.
 test('a calm recovery class settles the sprite as stopped, a plain error as error', () => {
   for (const [recoveryClass, expected] of [['app_restart_rerun', 'stopped'], ['app_restart', 'stopped'],
-    ['run_mode_changed', 'stopped'], ['sidecar_transport', 'error'], [undefined, 'error']]) {
+    ['run_mode_changed', 'stopped'], ['input_changed', 'stopped'], ['sidecar_transport', 'error'], [undefined, 'error']]) {
     const harness = createHarness({ messages: liveMessages() });
     startTurn(harness);
     pass(harness);

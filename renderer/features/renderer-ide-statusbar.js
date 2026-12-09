@@ -2,7 +2,14 @@
  * the bottom status bar (Ln/Col + selection count -> go-to-line, word-wrap
  * toggle, indentation, encoding, EOL and language pickers, dirty dot) and the breadcrumbs strip
  * above the editor (ancestor folder segments reveal in the explorer). Pure
- * render-from-callbacks module; the controller owns when to refresh. */
+ * render-from-callbacks module; the controller owns when to refresh. Row 224 A4 adds the
+ * project-environment item after the branch (its words and card live in
+ * renderer-ide-environment.js; the controller attaches it with attachEnvironment). Row 224
+ * B5 adds the target item right after it ("Target: <name>", one list; its words and the
+ * picker live in renderer-ide-targets.js, attached with attachTargets). Row 224 C2 adds the
+ * language-server item right before the language name (its words, menu and question live in
+ * renderer-ide-lsp-status.js, attached with attachLsp). Row 224 D4 puts the location item
+ * ("This PC" or the dev container) first of all (renderer-ide-location.js, attachLocation). */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory();
@@ -86,10 +93,116 @@
       onOpenRun = noop,
       getFollowJenny = () => null,
       onToggleFollowJenny = noop,
+      getEnvironment = () => null,
+      onOpenEnvironment = noop,
     } = callbacks;
     const actionButton = resolveModule('inventoryActionButton', '../inventory/action-button');
 
     let boundStatusBar = null;
+    // The project-environment item: { getStatus() -> view | null, onOpen(anchor) }.
+    let environmentSource = { getStatus: getEnvironment, onOpen: onOpenEnvironment };
+    // The target item: { getStatus() -> { text, tone, title, disabled } | null, onOpen(anchor) }.
+    let targetsSource = { getStatus: () => null, onOpen: noop };
+    // The language-server item: same shape; null while the active file has no server language.
+    let lspSource = { getStatus: () => null, onOpen: noop };
+    // Row 224 D4: where the project's processes run: { getStatus() -> { tone, text, title } | null, onOpen(anchor) }.
+    let locationSource = { getStatus: () => null, onOpen: noop };
+    // The "Setup: n missing" item (tools the project can use that are not on this PC): { getStatus() -> { text, title } | null, onOpen(anchor), dispose() }.
+    let setupSource = { getStatus: () => null, onOpen: noop };
+    // Row 224 C6: "Paused at <file>:<line>" while a debug session is paused: { text, title } | null.
+    let debugSource = { getStatus: () => null, onOpen: noop };
+
+    // A status dot and text; a switched-off feature stays visible, greyed, with its reason as the title.
+    function buildEnvironmentSegment(view) {
+      if (!view || typeof actionButton !== 'function') {
+        return '';
+      }
+      return actionButton({
+        plain: true,
+        className: `ide-statusbar-item ide-statusbar-action ide-statusbar-env${view.disabled ? ' ide-statusbar-env--off' : ''}`,
+        title: view.title,
+        // Switched off, the item still opens its card; the reason is read out with it.
+        ariaDescription: (view.disabled && view.title) || '',
+        ariaHaspopup: 'dialog',
+        trustedHtml: `<span class="status-dot status-dot--${escapeHtml(view.tone)}" aria-hidden="true"></span>`
+          + `<span class="ide-statusbar-env-text">${escapeHtml(view.text)}</span>`,
+        dataset: { 'ide-status-action': 'environment' },
+      });
+    }
+
+    // Same shape as the environment item. Switched off, it stays and opens the list, which
+    // says why; the reason is read out with the item.
+    function buildTargetsSegment(view) {
+      if (!view || typeof actionButton !== 'function') {
+        return '';
+      }
+      const description = view.disabled ? String(view.title || '') : '';
+      return actionButton({
+        plain: true,
+        className: `ide-statusbar-item ide-statusbar-action ide-statusbar-target${view.disabled ? ' ide-statusbar-target--off' : ''}`,
+        title: view.title,
+        ariaDescription: description,
+        ariaHaspopup: 'dialog',
+        trustedHtml: `<span class="status-dot status-dot--${escapeHtml(view.tone)}" aria-hidden="true"></span>`
+          + `<span class="ide-statusbar-target-text">${escapeHtml(view.text)}</span>`,
+        dataset: { 'ide-status-action': 'targets' },
+      });
+    }
+
+    // The language-server item. Switched off, it stays, greyed, and its title says why.
+    function buildLspSegment(view) {
+      if (!view || typeof actionButton !== 'function') {
+        return '';
+      }
+      return actionButton({
+        plain: true,
+        className: `ide-statusbar-item ide-statusbar-action ide-statusbar-lsp${view.disabled ? ' ide-statusbar-lsp--off' : ''}`,
+        title: view.title,
+        ariaDescription: (view.disabled && view.title) || '',
+        ariaHaspopup: 'dialog',
+        trustedHtml: `<span class="status-dot status-dot--${escapeHtml(view.tone)}" aria-hidden="true"></span>`
+          + `<span class="ide-statusbar-lsp-text">${escapeHtml(view.text)}</span>`,
+        dataset: { 'ide-status-action': 'lsp' },
+      });
+    }
+
+    // "This PC", or a dot and the container's name: the first item of the bar. No dot while it is not open.
+    function buildLocationSegment(view) {
+      if (!view || typeof actionButton !== 'function') {
+        return '';
+      }
+      return actionButton({
+        plain: true,
+        className: 'ide-statusbar-item ide-statusbar-action ide-statusbar-location',
+        title: view.title,
+        ariaHaspopup: 'menu',
+        trustedHtml: (view.tone ? `<span class="status-dot status-dot--${escapeHtml(view.tone)}" aria-hidden="true"></span>` : '')
+          + `<span class="ide-statusbar-location-text">${escapeHtml(view.text)}</span>`,
+        dataset: { 'ide-status-action': 'location' },
+      });
+    }
+
+    function buildSetupSegment(view) {
+      if (!view || typeof actionButton !== 'function') return '';
+      return actionButton({
+        plain: true,
+        className: 'ide-statusbar-item ide-statusbar-action ide-statusbar-setup',
+        title: view.title,
+        trustedHtml: `<span class="status-dot status-dot--warn" aria-hidden="true"></span><span class="ide-statusbar-setup-text">${escapeHtml(view.text)}</span>`,
+        dataset: { 'ide-status-action': 'setup' },
+      });
+    }
+
+    function buildDebugSegment(view) {
+      if (!view || typeof actionButton !== 'function') return '';
+      return actionButton({
+        plain: true,
+        className: 'ide-statusbar-item ide-statusbar-action ide-statusbar-debug',
+        title: view.title,
+        trustedHtml: `<span class="status-dot status-dot--warn" aria-hidden="true"></span><span class="ide-statusbar-debug-text">${escapeHtml(view.text)}</span>`,
+        dataset: { 'ide-status-action': 'debug' },
+      });
+    }
 
     function buildStatusMarkup(path) {
       if (typeof actionButton !== 'function') {
@@ -183,7 +296,12 @@
           dataset: { 'ide-status-action': 'toggle-follow' },
         })
         : '';
-      return branchSegment
+      return buildLocationSegment(locationSource.getStatus())
+        + buildSetupSegment(setupSource.getStatus())
+        + branchSegment
+        + buildEnvironmentSegment(environmentSource.getStatus())
+        + buildTargetsSegment(targetsSource.getStatus())
+        + buildDebugSegment(debugSource.getStatus())
         + followSegment
         + problemsSegment
         + runSegment
@@ -227,6 +345,7 @@
           trustedHtml: escapeHtml(eol),
           dataset: { 'ide-status-action': 'eol' },
         })
+        + buildLspSegment(lspSource.getStatus())
         + actionButton({
           plain: true,
           className: 'ide-statusbar-item ide-statusbar-action',
@@ -348,6 +467,12 @@
       ['toggle-panel', () => onToggleBottomPanel()],
       ['open-run', () => onOpenRun()],
       ['toggle-follow', () => onToggleFollowJenny()],
+      ['environment', (chip) => environmentSource.onOpen(chip)],
+      ['targets', (chip) => targetsSource.onOpen(chip)],
+      ['lsp', (chip) => lspSource.onOpen(chip)],
+      ['location', (chip) => locationSource.onOpen(chip)],
+      ['setup', (chip) => setupSource.onOpen(chip)],
+      ['debug', (chip) => debugSource.onOpen(chip)],
     ]);
 
     function handleStatusClick(event) {
@@ -366,9 +491,71 @@
     function dispose() {
       boundStatusBar?.removeEventListener('click', handleStatusClick);
       boundStatusBar = null;
+      setupSource.dispose?.();
+    }
+
+    // Wires the environment item after construction (the controller builds it later).
+    function attachEnvironment(source) {
+      environmentSource = {
+        getStatus: typeof source?.getStatus === 'function' ? source.getStatus : getEnvironment,
+        onOpen: typeof source?.onOpen === 'function' ? source.onOpen : onOpenEnvironment,
+      };
+      render();
+    }
+
+    // Wires the target item after construction (the controller builds it after the Run view).
+    function attachTargets(source) {
+      targetsSource = {
+        getStatus: typeof source?.getStatus === 'function' ? source.getStatus : () => null,
+        onOpen: typeof source?.onOpen === 'function' ? source.onOpen : noop,
+      };
+      render();
+    }
+
+    // Wires the language-server item after construction (the controller builds it later).
+    function attachLsp(source) {
+      lspSource = {
+        getStatus: typeof source?.getStatus === 'function' ? source.getStatus : () => null,
+        onOpen: typeof source?.onOpen === 'function' ? source.onOpen : noop,
+      };
+      render();
+    }
+
+    // Row 224 D4: the location item (the controller builds it after the dev container bridge).
+    function attachLocation(source) {
+      locationSource = {
+        getStatus: typeof source?.getStatus === 'function' ? source.getStatus : () => null,
+        onOpen: typeof source?.onOpen === 'function' ? source.onOpen : noop,
+      };
+      render();
+    }
+
+    // The "Setup: n missing" item, right after the location item (the controller wiring builds it with the bar).
+    function attachSetup(source) {
+      setupSource = {
+        getStatus: typeof source?.getStatus === 'function' ? source.getStatus : () => null,
+        onOpen: typeof source?.onOpen === 'function' ? source.onOpen : noop,
+        dispose: typeof source?.dispose === 'function' ? source.dispose : noop,
+      };
+      render();
+    }
+
+    // Row 224 C6: the paused place of a debug session (the controller builds the debugger later).
+    function attachDebug(source) {
+      debugSource = {
+        getStatus: typeof source?.getStatus === 'function' ? source.getStatus : () => null,
+        onOpen: typeof source?.onOpen === 'function' ? source.onOpen : noop,
+      };
+      render();
     }
 
     return {
+      attachDebug,
+      attachEnvironment,
+      attachLocation,
+      attachLsp,
+      attachSetup,
+      attachTargets,
       bindEvents,
       dispose,
       render,

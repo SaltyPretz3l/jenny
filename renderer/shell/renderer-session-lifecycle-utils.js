@@ -69,6 +69,7 @@
     const renderAll = deps.callbacks?.renderAll || (() => {});
     const renderSessions = deps.callbacks?.renderSessions || (() => {});
     const renderHeader = deps.callbacks?.renderHeader || (() => {});
+    const renderMessages = deps.callbacks?.renderMessages || (() => {});
     const renderComposerState = deps.callbacks?.renderComposerState || (() => {});
     const setFollowLatest = deps.callbacks?.setFollowLatest || (() => {});
     const appendClientLog = deps.callbacks?.appendClientLog || (() => {});
@@ -479,6 +480,30 @@
       if (state.messagesBySession.has(state.currentSessionId)) globalThis.__jennyStartupAudit?.markOnce?.('last-chat-restored', { sessionId: state.currentSessionId, messageCount: state.messagesBySession.get(state.currentSessionId)?.length || 0 });
     }
 
+    const isLocalDraft = (session) => session?.local_draft === true && session?.optimistic_local === true;
+    async function loadSessionRows(sessionId) {
+      const payload = await jennyShell.sessions.getMessages(sessionId);
+      const liveStreamId = getMultiStreamController()?.getStreamIdForSession?.(sessionId);
+      setSessionMessages(sessionId, keepLiveStreamingMessages(getSessionMessages(sessionId), payload.data || [], liveStreamId), `session_${sessionId}`);
+      setSessionTurnEventState(sessionId, {
+        turnEventLogVersion: Number(payload?.turn_event_log_version || 0),
+        turnEvents: Array.isArray(payload?.turn_events) ? payload.turn_events : [],
+        activeTurn: payload?.active_turn ?? null,
+      });
+    }
+    // Row 229: a turn started outside this window stored its prompt row. Re-read a chat whose rows are cached, and nothing else.
+    const reloadsInFlight = new Map();
+    function reloadSessionMessages(sessionId) {
+      const id = String(sessionId || '').trim();
+      const summary = (state.sessions || []).find((session) => session?.id === id) || (state.currentSessionId === id ? getActiveSession() : null);
+      if (!id || !state.messagesBySession?.has?.(id) || isLocalDraft(summary)) return Promise.resolve(false);
+      if (!reloadsInFlight.has(id)) {
+        const painted = () => { if (state.currentSessionId === id) renderMessages(); return true; };
+        reloadsInFlight.set(id, loadSessionRows(id).then(painted, () => false).finally(() => { reloadsInFlight.delete(id); }));
+      }
+      return reloadsInFlight.get(id);
+    }
+
     // Successful hydration returns true; operational failures throw.
     async function openSession(sessionId, { silent = false, outgoingSessionId: outgoingId } = {}) {
       evictPretextArticlePredictions();
@@ -540,17 +565,8 @@
         thinkingController.resumeAutoScroll();
         setFollowLatest(true);
       }
-      const activeSession = getActiveSession();
-      if (!(activeSession?.local_draft === true && activeSession?.optimistic_local === true)) {
-        const payload = await jennyShell.sessions.getMessages(sessionId);
-        const liveStreamId = getMultiStreamController()?.getStreamIdForSession?.(sessionId);
-        setSessionMessages(sessionId,
-          keepLiveStreamingMessages(getSessionMessages(sessionId), payload.data || [], liveStreamId), `session_${sessionId}`);
-        setSessionTurnEventState(sessionId, {
-          turnEventLogVersion: Number(payload?.turn_event_log_version || 0),
-          turnEvents: Array.isArray(payload?.turn_events) ? payload.turn_events : [],
-          activeTurn: payload?.active_turn ?? null,
-        });
+      if (!isLocalDraft(getActiveSession())) {
+        await loadSessionRows(sessionId);
         rehydrateLiveTurnState(sessionId);
         // Lazy auto-title backfill (W9): untitled sessions with history get a
         // derived title now that their messages are loaded. Fire-and-forget —
@@ -576,6 +592,7 @@
       refreshSessionSummaries,
       loadSessions,
       openSession,
+      reloadSessionMessages,
     };
   }
 

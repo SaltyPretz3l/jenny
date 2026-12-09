@@ -176,7 +176,7 @@ test('command tool rows render no path chip and no data-chat-path stamp', () => 
   assert.doesNotMatch(markup, /tool-path-chip/);
 });
 
-test('approval gap row markup degrades to prompt-only on unparsable input_json', () => {
+test('approval gap row markup degrades to its question alone on unparsable input_json', () => {
   const approvalRenderer = createApprovalRenderer();
   const markup = approvalRenderer.buildApprovalGapMarkup({
     payload: {
@@ -189,5 +189,5 @@ test('approval gap row markup degrades to prompt-only on unparsable input_json',
   });
 
   assert.doesNotMatch(markup, /tool-approval-command/);
-  assert.match(markup, /Approve\?/);
+  assert.match(markup, /<p class="tool-approval-prompt">Allow Bash\?<\/p>/);
 });

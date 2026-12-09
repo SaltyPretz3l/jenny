@@ -33,6 +33,7 @@ from sidecar.ai.engines.engine_events import (
 
 if TYPE_CHECKING:
     from ..tools.models import GenerationResult, StreamChunk
+    from .media_input import AudioClip
     from .response_format import ResponseFormat
     from .vision_input import VisionImage
 
@@ -49,6 +50,7 @@ class EngineMessage(TypedDict, total=False):
     role: str
     content: Any
     images: list["VisionImage"]
+    audio: list["AudioClip"]
     tool_calls: list[EngineToolCall]
     tool_call_id: str
     name: str
@@ -83,6 +85,8 @@ class ModelModality(Enum):
 
     TEXT = auto()
     VISION = auto()
+    AUDIO = auto()
+    VIDEO = auto()
 
 
 class BaseEngine(ABC):
@@ -104,6 +108,18 @@ class BaseEngine(ABC):
     # cache hit (Ollama's ``prompt_eval_count``), which cannot calibrate the
     # context estimate.
     reports_full_prompt_input_tokens: bool = False
+    # True when the provider bounds thinking itself (effort, max_tokens): the
+    # router keeps the char budget but skips the repetition check (row 166 P1l).
+    provider_bounds_thinking: bool = False
+    # How long the provider keeps a prompt prefix cached after its last use, biased to
+    # "still warm" (row 230 O4): a chat idle longer than this is cold, so trimming old tool
+    # output costs no cache. An hour covers OpenAI's in-memory retention and a local
+    # server's slot; Anthropic's ephemeral cache lives five minutes.
+    prompt_cache_lifetime_seconds: int = 3_600
+    # Row 230 O2: summarise by the live request plus one message, so the summary reads the
+    # prompt cache. Off on every engine until a replay shows summary quality holds on it;
+    # the transcript form stays the fallback.
+    shared_prefix_summary: bool = False
 
     @property
     def supported_modalities(self) -> Set[ModelModality]:
@@ -130,6 +146,8 @@ class BaseEngine(ABC):
         return {
             "text": ModelModality.TEXT in mods,
             "vision": ModelModality.VISION in mods,
+            "audio": ModelModality.AUDIO in mods,
+            "video": ModelModality.VIDEO in mods,
         }
 
     @property

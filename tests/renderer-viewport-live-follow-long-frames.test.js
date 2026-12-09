@@ -141,7 +141,7 @@ test('viewport controller: post-render sync releases a stale-intent scroll-away 
   }
 });
 
-test('viewport controller: a 24-48 px scroll-away stays released until the reader returns to the bottom', (t) => {
+test('viewport controller: a nudge inside the bottom band holds follow; past it, follow stays released until the reader returns', (t) => {
   freezeClock(t);
   const harness = createViewportControllerHarness({
     deferAnimationFrame: true,
@@ -161,16 +161,20 @@ test('viewport controller: a 24-48 px scroll-away stays released until the reade
     harness.flushAnimationFrame();
     assert.equal(harness.state.ui.followLatest, true, 'an at-bottom follow settles and stays latched');
 
-    // Inside the 48 px follow boundary but past the 24 px release tolerance.
+    // Inside the 48 px near-bottom band: a nudge, not a scroll-away (owner, 2026-12-06).
     harness.setScrollMetrics({ scrollTop: 570 });
     harness.controller.syncThreadScrollState();
-    assert.equal(harness.state.ui.followLatest, false, 'the scroll-away releases follow');
+    assert.equal(harness.state.ui.followLatest, true, 'a 30 px nudge keeps follow and hides the return button');
+
+    harness.setScrollMetrics({ scrollTop: 540 });
+    harness.controller.syncThreadScrollState();
+    assert.equal(harness.state.ui.followLatest, false, 'leaving the band releases follow');
 
     harness.setScrollMetrics({ scrollHeight: 1040 });
     harness.controller.scheduleMessageViewportSync([{ id: 'assistant-1' }]);
     harness.flushAnimationFrame();
     assert.equal(harness.state.ui.followLatest, false, 'a render-driven sync must not re-latch the reader');
-    assert.equal(harness.chatThreadScroll.scrollTop, 570, 'the next chunk must not drag the reader down');
+    assert.equal(harness.chatThreadScroll.scrollTop, 540, 'the next chunk must not drag the reader down');
 
     harness.setScrollMetrics({ scrollTop: 640 });
     harness.controller.syncThreadScrollState();

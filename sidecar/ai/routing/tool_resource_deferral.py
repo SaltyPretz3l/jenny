@@ -485,7 +485,10 @@ def first_batch_deferral_eligible_for_loop(
         outcomes_after_filter=len(loop_run.outcomes),
         emitted_tool_execution_count=len(getattr(runtime, "emitted_tool_calls", {})),
         preview_count=len(getattr(runtime, "preview_images", {})),
-        has_images=bool(getattr(loop_run.request_context, "vision_images", ())),
+        # Request-local media (images or audio, row 143) cannot survive a fresh-request resume.
+        has_images=any(
+            getattr(loop_run.request_context, key, ()) for key in ("vision_images", "audio_clips")
+        ),
         mutation_started=bool(
             getattr(loop_run, "_jenny_change_set_id", "")
             or getattr(runtime, "mutation_started", False)

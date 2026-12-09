@@ -9,6 +9,7 @@ const { PROPOSAL_ERROR_CODES: SHARED_PROPOSAL_ERROR_CODES } = require('./error-c
 
 const crypto = require('crypto');
 const { COMMAND_SANDBOX_MODES } = require('../shell-config-command-sandbox');
+const { isPlainObject } = require('../value-utils');
 
 const PROPOSAL_LIMITS = Object.freeze({
   summary_chars: 4096,
@@ -72,11 +73,6 @@ const ERROR_CODE_RE = /^CMP-PROPOSAL-00(?:0[1-9]|1[0-2])$/;
 const INVISIBLE_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFEFF\uFFF9-\uFFFB]/u;
 
 // ---------- primitives ----------
-
-function isPlainObject(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  return [Object.prototype, null].includes(Object.getPrototypeOf(value));
-}
 
 const isUuid = (value) => typeof value === 'string' && UUID_RE.test(value);
 const isHex64 = (value) => typeof value === 'string' && HEX64_RE.test(value);

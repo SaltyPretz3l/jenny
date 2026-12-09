@@ -916,3 +916,34 @@ test('describeMissingPythonInterpreter: unrelated JENNY_BACKEND_PYTHON still poi
   assert.match(detail, /bash \.\/setup\.sh/);
   assert.ok(!detail.includes('JENNY_BACKEND_PYTHON'));
 });
+
+test('managed sidecar spawn env carries the profile log dir and tessdata, below main-owned extra env', async () => {
+  const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-shell-profile-env-'));
+  trackDirectory(userDataPath);
+  const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-shell-profile-env-repo-'));
+  trackDirectory(repoRoot);
+  fs.mkdirSync(path.join(userDataPath, 'tessdata'));
+  fs.writeFileSync(path.join(userDataPath, 'tessdata', 'eng.traineddata'), 'x');
+  const spawned = [];
+  const child = Object.assign(new EventEmitter(), { pid: 0, exitCode: null, kill() {} });
+  child.stdout = new EventEmitter();
+  child.stderr = new EventEmitter();
+  const manager = new SidecarManager({
+    mode: 'managed-dev',
+    userDataPath,
+    repoRoot,
+    pythonExecutable: process.execPath,
+    launchCommand: process.execPath,
+    launchArgs: ['--fake-sidecar'],
+    resolveExtraEnv: () => ({ JENNY_TESSDATA_DIR: 'C:/main-owned/tessdata' }),
+    spawnImpl: (command, args, options) => {
+      spawned.push(options.env);
+      return child;
+    },
+  });
+
+  await manager.start();
+
+  assert.equal(spawned[0].JENNY_SIDECAR_LOG_DIR, path.join(userDataPath, 'logs'));
+  assert.equal(spawned[0].JENNY_TESSDATA_DIR, 'C:/main-owned/tessdata');
+});

@@ -3,7 +3,7 @@
  * the composer uses for drafts and typing. Each answers `{ ok, entry_id }` or a
  * failure, through the team store's bounded `call`, with the shown team's id.
  *
- * A post to a thread (2a-6a) carries its `thread_root_id`; one with files (2c) its `attachment_ids`.
+ * A post to a thread (2a-6a) carries its `thread_root_id`; one with files (2c) its `attachment_ids`; one with links its `refs`.
  * A write holds a busy key while its call is in flight: a second ask with the
  * same key answers null and sends nothing (a double click sends once). `onBusy`
  * is told when a key a row draws (Retry, Dismiss, Delete) comes or goes.
@@ -63,7 +63,8 @@
   // One payload per operation, for a first send and for Retry alike.
   const OPERATIONS = {
     post: (f) => ['chatPost', { channel_id: f.channel_id, text: f.text, ...(f.thread_root_id ? { thread_root_id: f.thread_root_id } : {}),
-      ...(Array.isArray(f.attachment_ids) && f.attachment_ids.length ? { attachment_ids: f.attachment_ids } : {}) }],
+      ...(Array.isArray(f.attachment_ids) && f.attachment_ids.length ? { attachment_ids: f.attachment_ids } : {}),
+      ...(Array.isArray(f.refs) && f.refs.length ? { refs: f.refs } : {}) }],
     edit: (f) => ['chatEdit', { channel_id: f.channel_id, message_id: f.message_id, text: f.text, expected_rev: f.rev }],
     delete: (f) => ['chatDelete', { channel_id: f.channel_id, message_id: f.message_id }],
   };
@@ -105,9 +106,10 @@
       call,
       isBusy: (key) => busy.has(key),
       wasResent: (entryId) => resent.has(entryId),
-      // `attachmentIds` (slice 2c): files staged for this post, in chip order; such a post is never queued (main).
-      post: (channelId, text, threadRootId = null, attachmentIds = null) => guarded('post' + (threadRootId ? ':' + threadRootId : ''),
-        () => send('post', { channel_id: channelId, text, thread_root_id: threadRootId, attachment_ids: attachmentIds })),
+      // `attachmentIds` (slice 2c): files staged for this post, in chip order; such a post is never queued (main). `refs` (row 223 Phase 7):
+      // the linked chats, boards and decisions, at most 8, sent only when there are some.
+      post: (channelId, text, threadRootId = null, attachmentIds = null, refs = null) => guarded('post' + (threadRootId ? ':' + threadRootId : ''),
+        () => send('post', { channel_id: channelId, text, thread_root_id: threadRootId, attachment_ids: attachmentIds, refs })),
       edit: (channelId, messageId, text, rev) => guarded('edit:' + messageId, () => send('edit', { channel_id: channelId, message_id: messageId, text, rev })),
       remove: (channelId, messageId) => guarded('delete:' + messageId, () => send('delete', { channel_id: channelId, message_id: messageId })),
       discard: (entryId) => guarded('discard:' + entryId, () => discard(entryId)),

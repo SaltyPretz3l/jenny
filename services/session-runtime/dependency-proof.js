@@ -5,7 +5,7 @@ const { stableJson, validId } = require('./contracts');
 const { exact, fail } = require('./lineage-contracts');
 const { resolveChildLineage } = require('./runtime-work-authority');
 const { rootDefinition } = require('./root-run-start');
-const { isContinuationTextProjection } = require('./continuation-events');
+const { MAX_CONTINUATION_TURN_EVENTS, isContinuationTextProjection } = require('./continuation-events');
 const { readRuntimeChildResult } = require('./child-capabilities');
 
 const TYPES = { tool_use: 'tool_call_requested', tool_executing: 'tool_execution_started',
@@ -31,7 +31,7 @@ function childForCall(runtime, work, rootRunId, callId) {
 function proveDependencyPrefix({ runtime, work, events, dependencyId, expectedRefs = null, expectedWaitRefs = null, pendingCallId = null, permittedStreams = [work.attempt.stream_id], allowRepeatedAnnouncements = false }) {
   const root = work.input.kind === 'child_chat' ? resolveChildLineage(runtime, work).root : rootDefinition(work);
   if (root?.schema_version !== 2 || !validId(dependencyId)
-    || !Array.isArray(events) || events.length > 4096) fail('runtime_dependency_prefix_invalid');
+    || !Array.isArray(events) || events.length > MAX_CONTINUATION_TURN_EVENTS) fail('runtime_dependency_prefix_invalid');
   const calls = new Map();
   const inputs = new Map();
   const refs = [];

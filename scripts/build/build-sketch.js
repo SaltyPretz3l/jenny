@@ -187,6 +187,37 @@ function metafileInputs(metafile, root) {
   return [...found].sort();
 }
 
+const RENAME_RETRY_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
+
+function sameBytes(filePath, contents) {
+  try {
+    return Buffer.from(contents).equals(fs.readFileSync(filePath));
+  } catch {
+    return false;
+  }
+}
+
+// Windows refuses a rename onto a file another process is renaming or reading at that moment. Parallel builds
+// write the same bytes, so a target that already holds them is done; otherwise wait a little and try again.
+function writeFileAtomic(filePath, contents) {
+  const temp = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  try {
+    fs.writeFileSync(temp, contents);
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        fs.renameSync(temp, filePath);
+        return;
+      } catch (error) {
+        if (!RENAME_RETRY_CODES.has(error.code) || attempt >= 40) throw error;
+        if (sameBytes(filePath, contents)) return;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+      }
+    }
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
+}
+
 function sizesOf(plan) {
   return plan.outputs.map((output) => ({ path: path.relative(plan.resolvedRoot, output), size: fs.statSync(output).size }));
 }
@@ -202,10 +233,16 @@ async function buildSketchBundles({ root = REPO_ROOT, env = process.env, argv = 
   fs.rmSync(plan.stampPath, { force: true });
   const startedAt = Date.now();
   const options = bundleOptions(plan);
-  const [frame, core] = await Promise.all([esbuild.build(options.frame), esbuild.build(options.core)]);
+  const [frame, core] = await Promise.all([
+    esbuild.build({ ...options.frame, write: false }),
+    esbuild.build({ ...options.core, write: false }),
+  ]);
   if (!frame.metafile?.inputs || !core.metafile?.inputs) {
     throw new Error('esbuild completed without the requested sketch input metafile');
   }
+  // Test files build in parallel processes and read the bundles at once; a rename means a reader sees
+  // the old file or the new one, never one half written.
+  for (const output of [...frame.outputFiles, ...core.outputFiles]) writeFileAtomic(output.path, output.contents);
   if (!plan.outputs.every((output) => fs.existsSync(output))) {
     throw new Error('esbuild completed without writing both sketch bundles');
   }

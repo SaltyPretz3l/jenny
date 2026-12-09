@@ -262,3 +262,44 @@ test('a real close event after settlement (e.g. late duplicate) is a no-op, not 
   fc.emitClose(1, null); // late duplicate close (should never happen from a real child, but must be inert)
   assert.equal(first.exitCode, 0);
 });
+
+test('envResolved: true hands the child a copy of the given env unscrubbed; otherwise the scrub still applies', () => {
+  const env = { PATH: '/bin', DATABASE_PASSWORD: 'from-project-env', JENNY_X: '1' };
+  const spawnWith = (extra) => {
+    const fc = makeFakeChild();
+    const spawns = [];
+    startRunTask({
+      command: 'npm test', cwd: '/work', platform: 'linux', env, ...extra,
+      spawnImpl: (shell, args, options) => { spawns.push(options); return fc.child; },
+    });
+    return spawns[0].env;
+  };
+  const resolved = spawnWith({ envResolved: true });
+  assert.deepEqual(resolved, env, 'a credential-shaped key the resolver kept survives');
+  assert.notEqual(resolved, env, 'the child gets a copy, not the caller\'s object');
+  const scrubbed = spawnWith({});
+  assert.equal(Object.hasOwn(scrubbed, 'DATABASE_PASSWORD'), false);
+  assert.equal(Object.hasOwn(scrubbed, 'JENNY_X'), false);
+  assert.equal(scrubbed.PATH, '/bin');
+});
+
+// Row 224 slice D2: a command for an open dev container.
+test('wrapSpawn: the command goes to the container\'s sh untouched and the wrapper starts on this PC', () => {
+  const fc = makeFakeChild();
+  const spawns = [];
+  const wrapped = [];
+  startRunTask({
+    command: 'make "all"',
+    cwd: 'C:/ws',
+    env: { PATH: 'C:/bin' },
+    envResolved: true,
+    platform: 'win32',
+    wrapSpawn: (file, args) => { wrapped.push({ file, args }); return { file: 'node.exe', args: ['cli.js', 'exec', file, ...args] }; },
+    spawnImpl: (shell, args, options) => { spawns.push({ shell, args, options }); return fc.child; },
+  });
+  assert.deepEqual(wrapped, [{ file: 'sh', args: ['-c', 'make "all"'] }], 'no PowerShell exit-code wrapper');
+  assert.equal(spawns[0].shell, 'node.exe');
+  assert.deepEqual(spawns[0].args, ['cli.js', 'exec', 'sh', '-c', 'make "all"']);
+  assert.equal(spawns[0].options.cwd, 'C:/ws');
+  assert.deepEqual(spawns[0].options.env, { PATH: 'C:/bin' });
+});

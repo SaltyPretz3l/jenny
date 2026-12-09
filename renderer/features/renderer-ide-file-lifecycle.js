@@ -280,6 +280,13 @@
 
     async function openFile(path, options = {}) {
       if (isOutsideKey(path)) return openOutside(path, options);
+      // A review or draft tab id is never a file: its owner loads the document. Reading it would
+      // report a Follow Jenny draft as a file that is gone (the restore's active-tab open).
+      if (ideStateUtils.isDiffTabId?.(path) || ideStateUtils.isPreviewTabId?.(path)) {
+        if (!editorHost?.hasDocument(path)) return false;
+        activateTab(path);
+        return true;
+      }
       const ide = getIde();
       const restore = getTabRestore();
       const savedTab = ideStateUtils.getTab?.(ide, ideStateUtils.normalizeIdeRelativePath?.(path) || path);

@@ -13,6 +13,7 @@ import pytest
 
 from sidecar.ai.engines.ollama import OllamaEngine, _merge_consecutive_system_messages
 from sidecar.ai.engines.ollama_metadata import build_tools_payload
+from sidecar.ai.engines.ollama_warmup import warm_in_background
 from sidecar.ai.exceptions import EngineConnectionError, GenerationError
 from sidecar.ai.tools.models import GenerationResult
 from sidecar.runtime.chat_models import TerminalChatStateError
@@ -106,12 +107,16 @@ def test_installed_model_bypasses_acquisition_and_reports_loading_then_ready(mon
     monkeypatch.setattr(engine, "_probe_catalog", lambda _name: ("present", None))
     monkeypatch.setattr(engine, "_pull_model", lambda name, **_kwargs: pulled.append(name))
     monkeypatch.setattr(engine, "get_model_info", lambda _name: {})
-    monkeypatch.setattr(engine, "_warmup_model_async", lambda _name: None)
+    monkeypatch.setattr(engine, "_post", lambda *_a, **_k: {"done": True})
 
     engine.load_model("ornith:9b", progress_callback=progress.append)
 
     assert pulled == []
-    assert [item["state"] for item in progress] == ["model_loading", "model_ready"]
+    assert [item["state"] for item in progress] == [
+        "model_loading",  # inspecting capabilities
+        "model_loading",  # loading the weights into memory
+        "model_ready",
+    ]
     assert engine._ready is True
 
 
@@ -165,12 +170,29 @@ def test_absent_model_still_pulls(monkeypatch) -> None:
     monkeypatch.setattr(engine, "_probe_catalog", lambda _name: ("absent", None))
     monkeypatch.setattr(engine, "_pull_model", lambda name, **_kwargs: pulled.append(name))
     monkeypatch.setattr(engine, "get_model_info", lambda _name: {})
-    monkeypatch.setattr(engine, "_warmup_model_async", lambda _name: None)
+    monkeypatch.setattr(engine, "_post", lambda *_a, **_k: {"done": True})
+    engine._allow_auto_pull = True
 
     engine.load_model("ornith:9b")
 
     assert pulled == ["ornith:9b"]
     assert engine._ready is True
+
+
+def test_absent_model_is_not_pulled_unless_auto_pull_is_allowed(monkeypatch) -> None:
+    engine = _build_engine(ready=False)
+    monkeypatch.setattr(engine, "_probe_catalog", lambda _name: ("absent", None))
+    monkeypatch.setattr(
+        engine,
+        "_pull_model",
+        lambda *_a, **_kw: pytest.fail("a missing model must not be downloaded silently"),
+    )
+
+    with pytest.raises(EngineConnectionError, match="not installed in Ollama") as excinfo:
+        engine.load_model("ornith:9b")
+
+    assert "Download it in Settings > Models first." in str(excinfo.value)
+    assert engine._ready is False
 
 
 def test_probe_catalog_reports_unavailable_rather_than_absent_on_transport_error(
@@ -508,6 +530,7 @@ def test_load_model_reenables_tool_calling_flag(monkeypatch) -> None:
     monkeypatch.setattr(engine, "_probe_catalog", lambda _name: ("present", None))
     monkeypatch.setattr(engine, "get_model_info", lambda name: {})
 
+    monkeypatch.setattr(engine, "_post", lambda *_a, **_k: {"done": True})
     engine.load_model("gemma3:4b")
 
     assert engine.supports_tool_calling is True
@@ -524,6 +547,7 @@ def test_load_model_disables_tool_calling_when_capability_missing(monkeypatch) -
         lambda name: {"capabilities": ["completion", "vision"]},
     )
 
+    monkeypatch.setattr(engine, "_post", lambda *_a, **_k: {"done": True})
     engine.load_model("gemma3:4b")
 
     assert engine.supports_tool_calling is False
@@ -541,6 +565,7 @@ def test_load_model_keeps_tool_calling_for_allowlisted_model_without_capability(
         lambda name: {"capabilities": ["completion", "vision"]},
     )
 
+    monkeypatch.setattr(engine, "_post", lambda *_a, **_k: {"done": True})
     engine.load_model("qwen3.6:35b-a3b")
 
     assert engine.supports_tool_calling is True
@@ -556,6 +581,7 @@ def test_load_model_keeps_tool_calling_when_capability_present(monkeypatch) -> N
         lambda name: {"capabilities": ["completion", "tools"]},
     )
 
+    monkeypatch.setattr(engine, "_post", lambda *_a, **_k: {"done": True})
     engine.load_model("functiongemma")
 
     assert engine.supports_tool_calling is True
@@ -604,7 +630,7 @@ def test_warmup_num_ctx_matches_chat_request_num_ctx(monkeypatch) -> None:
 
     monkeypatch.setattr(engine, "_post", fake_post)
 
-    warmup_thread = engine._warmup_model_async("test-model")
+    warmup_thread = warm_in_background(engine, "test-model")
     warmup_thread.join(timeout=5)
     assert not warmup_thread.is_alive()
     engine.generate(prompt="hello")
@@ -630,7 +656,7 @@ def test_warmup_omits_num_ctx_when_none_configured_like_chat(monkeypatch) -> Non
 
     monkeypatch.setattr(engine, "_post", fake_post)
 
-    warmup_thread = engine._warmup_model_async("test-model")
+    warmup_thread = warm_in_background(engine, "test-model")
     warmup_thread.join(timeout=5)
     assert not warmup_thread.is_alive()
     engine.generate(prompt="hello")
@@ -1497,6 +1523,7 @@ def test_load_model_detects_qwen_thinking_capability_from_model_name(monkeypatch
     monkeypatch.setattr(engine, "_probe_catalog", lambda _name: ("present", None))
     monkeypatch.setattr(engine, "get_model_info", lambda name: {})
 
+    monkeypatch.setattr(engine, "_post", lambda *_a, **_k: {"done": True})
     engine.load_model("qwen3.5:9b")
 
     assert engine.capabilities["thinking"] is True
@@ -1514,6 +1541,7 @@ def test_load_model_stores_template_diagnostics_for_known_family(monkeypatch) ->
         },
     )
 
+    monkeypatch.setattr(engine, "_post", lambda *_a, **_k: {"done": True})
     engine.load_model("llama3.2:8b")
 
     assert engine._template_diagnostics.get("resolved") is True
@@ -1532,6 +1560,7 @@ def test_load_model_stores_unresolved_template_diagnostics(monkeypatch) -> None:
         },
     )
 
+    monkeypatch.setattr(engine, "_post", lambda *_a, **_k: {"done": True})
     engine.load_model("newmodel:7b")
 
     assert engine._template_diagnostics.get("resolved") is False
@@ -1543,6 +1572,7 @@ def test_load_model_template_diagnostics_empty_when_no_info(monkeypatch) -> None
     monkeypatch.setattr(engine, "_probe_catalog", lambda _name: ("present", None))
     monkeypatch.setattr(engine, "get_model_info", lambda name: None)
 
+    monkeypatch.setattr(engine, "_post", lambda *_a, **_k: {"done": True})
     engine.load_model("unknown:latest")
 
     diag = engine._template_diagnostics
@@ -2191,7 +2221,7 @@ def test_warmup_failure_is_a_warning_unless_a_swap_aborted_it(monkeypatch, caplo
 
     monkeypatch.setattr(engine, "_post", failing_post)
     with caplog.at_level("DEBUG"):
-        thread = engine._warmup_model_async("test-model")
+        thread = warm_in_background(engine, "test-model")
         thread.join(timeout=5)
     failed = [r for r in caplog.records if "warmup failed" in r.getMessage()]
     assert [r.levelname for r in failed] == ["WARNING"]
@@ -2204,7 +2234,7 @@ def test_warmup_failure_is_a_warning_unless_a_swap_aborted_it(monkeypatch, caplo
 
     monkeypatch.setattr(engine, "_post", aborted_post)
     with caplog.at_level("DEBUG"):
-        thread = engine._warmup_model_async("test-model")
+        thread = warm_in_background(engine, "test-model")
         thread.join(timeout=5)
     failed = [r for r in caplog.records if "warmup failed" in r.getMessage()]
     assert [r.levelname for r in failed] == ["DEBUG"]

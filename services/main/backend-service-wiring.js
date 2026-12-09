@@ -12,6 +12,7 @@ const { createBackgroundJobTracker } = require('./background-job-tracker');
 const { createSuggestedChangesService } = require('../backend/suggested-changes-wiring');
 const { resolveChromiumSandboxStatus } = require('./chromium-sandbox-status');
 const { BACKEND_UP_PHASES } = require('./packaged-smoke');
+const { getStorageRoot, hasSeparateStorageRoot } = require('./storage-roots'); // row 216
 const { shouldBroadcastFeatureState } = require('./main-process-policy');
 const { createChatStreamBridge } = require('../chat-stream-bridge');
 const { createPostWindowServiceStarters } = require('./post-window-services');
@@ -132,9 +133,7 @@ function createBackendServiceWithDeps({
     logger: log,
   });
   const { ImageEngineService } = require('../image-engine-service');
-  const imageEngine = new ImageEngineService({
-    userDataPath: app.getPath('userData'), platform: processRef.platform, logger: log,
-  });
+  const imageEngine = new ImageEngineService({ userDataPath: getStorageRoot(app), platform: processRef.platform, logger: log });
   const backendService = new BackendService({
     appVersion: app.getVersion(),
     // Source setup forwards this process-only choice through start.js.
@@ -203,7 +202,7 @@ function createBackendServiceWithDeps({
     backendService._appendLateEventAudit(sessionId, callId, lateEvent);
   });
   pdfAddon.on('changed', (state) => sendBridgeEvent('pdfAddon.onChanged', state));
-  require('../dictation-model-service').wireDictation({ backendService, userDataPath: app.getPath('userData'), sendBridgeEvent, log }); // row 84
+  require('../dictation-model-service').wireDictation({ backendService, userDataPath: getStorageRoot(app), sendBridgeEvent, log }); // row 84
   const { ExclusiveGpuCoordinator } = require('../backend/exclusive-gpu-coordinator');
   const { createChatGpuHandoff } = require('../backend/chat-gpu-handoff');
   const { reconcileRenderRecord, killRenderRecordSync, clearRenderRecordUnproven,
@@ -229,7 +228,7 @@ function createBackendServiceWithDeps({
   // Managed NInfer runtime (row 54): eligibility, installer, artifact downloader; runtime-shutdown.js reads them.
   const { createNinferRuntime } = require('./ninfer-runtime-wiring');
   backendService.ninferRuntime = createNinferRuntime({
-    userDataPath: app.getPath('userData'), flags: initialFeatureFlags, platform: processRef.platform, log,
+    userDataPath: getStorageRoot(app), flags: initialFeatureFlags, platform: processRef.platform, log,
   });
   // Renderers refetch ninfer.getState() on any change (it also changes the composer's model list).
   backendService.ninferRuntime.on('changed', (state) => { require('../backend/backend-model-list').clearModelListCaches(backendService); sendBridgeEvent('ninfer.onChanged', { source: 'runtime', ...state }); });
@@ -390,6 +389,7 @@ function createBackendServiceWithDeps({
     takeInferencePerformance: (streamId) => backendService.inferenceIntake?.takeTerminalSummaries(streamId) || null,
   });
 
+  const gpuSampleBurst = require('./trailing-call').createTrailingCall(() => { if (!backendService._disposed) void refreshGpuMemorySample({ force: true }).catch(() => null); }, 500); // one sample per burst of ready pushes
   backendService.on('backend-status', (status) => {
     log('INFO', 'backend.status', {
       phase: status.phase,
@@ -412,7 +412,7 @@ function createBackendServiceWithDeps({
       packagedSmokeController.markBackendReady?.(status);
     }
     if (status && status.phase === 'ready') {
-      void refreshGpuMemorySample({ force: true }).catch(() => null);
+      gpuSampleBurst.call();
     }
   });
 
@@ -455,7 +455,7 @@ function createBackendServiceWithDeps({
   });
   backendService.emitSessionsChanged = (event) => { try { const payload = require('../primary-chat-contract').sessionsChangedPayload(event); if (payload) sendBridgeEvent('sessions.onChanged', payload); } catch (_error) { /* row 94: best-effort invalidation */ } };
   // Row 76: the primary chat's controls (pause, launch permissions, history) and its activity log.
-  require('./primary-chat-wiring').attachPrimaryChat(backendService, { configService: () => shellConfigService, emit: (event) => sendBridgeEvent('primaryChat.onChanged', event), sendBridgeEvent, log, getMainWindow, getDownloadsDir: () => app.getPath('downloads'), protectedPaths: () => [app.getPath('userData'), ...(app.isPackaged ? [processRef.resourcesPath, path.dirname(app.getPath('exe'))] : [])] });
+  require('./primary-chat-wiring').attachPrimaryChat(backendService, { configService: () => shellConfigService, emit: (event) => sendBridgeEvent('primaryChat.onChanged', event), sendBridgeEvent, log, getMainWindow, getDownloadsDir: () => app.getPath('downloads'), protectedPaths: () => [app.getPath('userData'), ...(hasSeparateStorageRoot() ? [getStorageRoot(app)] : []), ...(app.isPackaged ? [processRef.resourcesPath, path.dirname(app.getPath('exe'))] : [])] });
   require('./settings-change-broadcast').createSettingsChangeBroadcast({ shellConfigService, sendBridgeEvent, getWindow: getMainWindow, log }); // row 88 D6: repaint on any chatUi / windowUi / IDE-preferences commit
   // Live inference metrics and GPU-pressure warnings (row 59 checkpoint 6): the intake the
   // notification router feeds, the shared GPU sampler and the bridge service. Desktop only.
@@ -497,8 +497,8 @@ function createBackendServiceWithDeps({
   backendService.on('sidecar-crash', ({ detail }) => {
     void showSidecarCrashDialog({
       appVersion: app.getVersion(),
-      dialogImpl: dialog,
-      detail,
+      detail, dialogImpl: dialog,
+      logDir: path.join(app.getPath('userData'), 'logs'),
       ownerWindow: getMainWindow(),
     }).catch(() => null);
   });

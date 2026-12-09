@@ -16,11 +16,15 @@
 // hashed them; packaged-sidecar-launch.js refuses to start a sidecar whose
 // hash differs from resources/sidecar/manifest.json. The build-time hash is
 // kept as `unsigned_sha256` so the SBOM still traces to it. An unsigned build
-// hashes the same and the manifest is left untouched.
+// hashes the same and the manifest is left untouched. A one-dir sidecar
+// (manifest layout "onedir") gets its runtime folder digest re-recorded the
+// same way.
 
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+
+const { hashRuntimeTreeSync, readRuntimeManifest } = require('../services/backend/packaged-sidecar-runtime-tree');
 
 function refreshWindowsSidecarHash(appOutDir) {
   const sidecarDir = path.join(appOutDir, 'resources', 'sidecar');
@@ -35,13 +39,41 @@ function refreshWindowsSidecarHash(appOutDir) {
     throw new Error(`afterPack: packaged sidecar artifact missing at ${artifactPath}`);
   }
   const digest = crypto.createHash('sha256').update(fs.readFileSync(artifactPath)).digest('hex');
-  if (digest === String(manifest.sha256 || '').toLowerCase()) {
-    return false;
+  let changed = false;
+  if (digest !== String(manifest.sha256 || '').toLowerCase()) {
+    manifest.unsigned_sha256 = manifest.unsigned_sha256 || manifest.sha256;
+    manifest.sha256 = digest;
+    changed = true;
   }
-  manifest.unsigned_sha256 = manifest.unsigned_sha256 || manifest.sha256;
-  manifest.sha256 = digest;
-  fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
-  return true;
+  // One-dir layout: signing can also touch a file in the runtime folder.
+  const runtimeManifest = readRuntimeManifest(manifest);
+  if (!runtimeManifest.ok) {
+    throw new Error(`afterPack: ${runtimeManifest.reason}`);
+  }
+  if (runtimeManifest.runtime) {
+    const runtimeDir = path.join(sidecarDir, runtimeManifest.runtime.dirName);
+    if (!fs.existsSync(runtimeDir)) {
+      throw new Error(`afterPack: packaged sidecar runtime folder missing at ${runtimeDir}`);
+    }
+    const tree = hashRuntimeTreeSync(runtimeDir);
+    // Signing rewrites files; it never adds or drops one. A different count is a
+    // damaged copy, not something to record as the truth.
+    if (tree.files !== runtimeManifest.runtime.files) {
+      throw new Error(
+        `afterPack: packaged sidecar runtime folder holds ${tree.files} files, the manifest lists ${runtimeManifest.runtime.files}`
+      );
+    }
+    if (tree.sha256 !== runtimeManifest.runtime.sha256) {
+      manifest.unsigned_runtime_sha256 = manifest.unsigned_runtime_sha256 || manifest.runtime_sha256;
+      manifest.runtime_sha256 = tree.sha256;
+      manifest.runtime_files = tree.files;
+      changed = true;
+    }
+  }
+  if (changed) {
+    fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+  }
+  return changed;
 }
 
 function chmodRequired(target, label) {

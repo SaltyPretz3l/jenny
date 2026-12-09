@@ -1,7 +1,7 @@
 'use strict';
 
 const { buildCapturedTurnEventForStorage } = require('./canonical-turn-event-collector-normalize');
-const { isContinuationEvent, isContinuationTextProjection } = require('../session-runtime/continuation-events');
+const { MAX_CONTINUATION_TURN_EVENTS, isContinuationEvent, isContinuationTextProjection } = require('../session-runtime/continuation-events');
 const { approvedPendingDecision, decisionProjection } = require('./runtime-continuation-effects');
 const { stableJson } = require('../session-runtime/contracts');
 const { hasDurableProof } = require('./conversation-store-port');
@@ -22,7 +22,7 @@ function persistRuntimeContinuationPrefix({ collector, conversationStore, sessio
     fail('runtime_continuation_prefix_fence_conflict');
   }
   const captured = collector.capturedEvents;
-  if (captured.length > 4096) fail('runtime_continuation_prefix_capacity');
+  if (captured.length > MAX_CONTINUATION_TURN_EVENTS) fail('runtime_continuation_prefix_capacity');
   const dependencyProven = typeof validateDependency === 'function' && validateDependency(captured) === true;
   const decisionProven = typeof validateDecision === 'function' && validateDecision(captured) === true;
   const decisionContext = { decision: decision || approvedPendingDecision({ events: captured, pendingCalls, streamId }),

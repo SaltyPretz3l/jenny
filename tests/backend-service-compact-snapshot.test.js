@@ -163,6 +163,11 @@ test('compact now -> next chat.send substitutes the persisted snapshot for the s
   const compactResult = await service.compactContextNow('sess-e2e');
   assert.equal(compactResult.status, 'ok');
   assert.equal(compactResult.snapshot_persisted, true);
+  // Row 230 audit M2: the saved summary rides back once for the divider's tray, and the
+  // session summary (sent with every session) never carries it.
+  assert.match(compactResult.summary_excerpt, /COMPACTED-SUMMARY/);
+  const projected = service.sessionStore.getSessionSummary('sess-e2e').compaction_context;
+  assert.equal(JSON.stringify(projected).includes('COMPACTED-SUMMARY'), false);
 
   const completed = waitForComplete(service);
   await service.startChatStream({ sessionId: 'sess-e2e', prompt: 'And phase four?' });
@@ -579,6 +584,9 @@ test('replaceMessages and in-prefix updateMessage invalidate; reaction-only and 
   assert.ok(store.updateMessage('sess-update-safe', 'a1', {
     message_reactions: { thumbs_up: { selected: true, updated_at: '2026-07-20T12:01:00.000Z' } },
   }));
+  assert.ok(store.getSession('sess-update-safe').compaction_snapshot);
+  // Row 223: a team message's reactions do not either (its edit and delete do, as the content edit above).
+  assert.ok(store.updateMessage('sess-update-safe', 'a1', { reactions: { '\u{1F44D}': ['member_maya'] } }));
   assert.ok(store.getSession('sess-update-safe').compaction_snapshot);
   // Post-boundary edits (the live turn's streaming commits) keep it too.
   assert.ok(store.updateMessage('sess-update-safe', 'a2', { content: 'streamed some more' }));

@@ -939,6 +939,8 @@ button {
   .artifact-html-preview-count,
   .artifact-panel-v2-stepper-count,
   .file-diff-counts,
+  .tool-call-line-counts,
+  .tool-run-lines,
   .ide-statusbar-branch-count,
   .model-library-row-size,
   .tool-call-duration,

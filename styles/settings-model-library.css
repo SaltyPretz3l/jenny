@@ -133,6 +133,21 @@
   color: var(--state-danger);
 }
 
+/* Row 205: on a Hugging Face version row and a found file's row the name keeps its room; the flag gives way first. */
+.mlib-hf-quant .mrow-name,
+.mlib-found .mrow-name {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.mlib-hf-quant .mrow-flag,
+.mlib-found .mrow-flag {
+  flex: 0 8 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* Running now: the Default flag sits after the model name, like a Library row's flag. */
 .mm-head .mm-default-flag {
   flex: none;
@@ -229,11 +244,21 @@
   padding-inline: 6px;
 }
 
+/* A found file has no menu until it is saved: its buttons keep the menu's room, so Load and Tune line up down the list. */
+.mlib-found .mrow-actions {
+  padding-inline-end: calc(30px + var(--space-1));
+}
+
 .mrow-sep {
   padding: 14px var(--space-1) 6px;
   border-top: 1px solid var(--line);
   color: var(--text-muted);
   font-size: var(--font-size-caption);
+}
+
+/* Row 205: the line naming a Hugging Face repo above its versions carries its "Pull through Ollama instead" link. */
+.mlib-hf-head .settings-row-link {
+  font: inherit;
 }
 
 .mlib-team-note {

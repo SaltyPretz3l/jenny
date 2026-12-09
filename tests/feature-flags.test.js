@@ -20,6 +20,15 @@ test('session runtime defaults on and environment OFF cannot be overridden by st
   assert.deepEqual(normalizeFeatureOverrides({ session_runtime: true }), {});
 });
 
+test('remote_control (row 229) defaults on, has no Settings override, and the env OFF force-denies it', () => {
+  assert.equal(buildFeatureFlags({}).remote_control, true);
+  assert.ok(INTERNAL_FEATURE_FLAG_KEYS.includes('remote_control'));
+  assert.equal(FEATURE_OVERRIDE_KEYS.includes('remote_control'), false);
+  assert.deepEqual(normalizeFeatureOverrides({ remote_control: true }), {});
+  assert.equal(FORCE_DENY_ENV_KEYS.remote_control, 'JENNY_ENABLE_REMOTE_CONTROL');
+  assert.equal(buildFeatureFlags({ JENNY_ENABLE_REMOTE_CONTROL: '0' }, { remote_control: true }).remote_control, false);
+});
+
 test('dictation (row 84) defaults on, follows the Settings switch, and the env OFF beats a stored ON', () => {
   assert.equal(buildFeatureFlags({}).dictation, true);
   assert.ok(FEATURE_OVERRIDE_KEYS.includes('dictation'));
@@ -608,6 +617,32 @@ test('data_usage_page (row 95) is internal, default-on, and rolls back by env', 
   assert.deepEqual(normalizeFeatureOverrides({ data_usage_page: false }), {});
 });
 
+test('fetch_main_content (row 185) is internal, default-on, and rolls back by env', () => {
+  assert.equal(buildFeatureFlags({}).fetch_main_content, true);
+  assert.equal(buildFeatureFlagDefaults({}).fetch_main_content, true);
+  assert.equal(buildFeatureFlags({ JENNY_ENABLE_FETCH_MAIN_CONTENT: '0' }).fetch_main_content, false);
+  assert.equal(buildFeatureFlags({ JENNY_ENABLE_FETCH_MAIN_CONTENT: '1' }).fetch_main_content, true);
+  assert.equal(INTERNAL_FEATURE_FLAG_KEYS.includes('fetch_main_content'), true);
+  assert.equal(FEATURE_OVERRIDE_KEYS.includes('fetch_main_content'), false);
+  assert.deepEqual(normalizeFeatureOverrides({ fetch_main_content: false }), {});
+});
+
+test('grep_grouped_output (row 108) is internal, default-on, and rolls back by env', () => {
+  assert.equal(buildFeatureFlags({}).grep_grouped_output, true);
+  assert.equal(buildFeatureFlagDefaults({}).grep_grouped_output, true);
+  assert.equal(buildFeatureFlags({ JENNY_ENABLE_GREP_GROUPED_OUTPUT: '0' }).grep_grouped_output, false);
+  assert.equal(INTERNAL_FEATURE_FLAG_KEYS.includes('grep_grouped_output'), true);
+  assert.equal(FEATURE_OVERRIDE_KEYS.includes('grep_grouped_output'), false);
+});
+
+test('lsp_edit_diagnostics (row 224 C4) is internal, default-on, and rolls back by env', () => {
+  assert.equal(buildFeatureFlags({}).lsp_edit_diagnostics, true);
+  assert.equal(buildFeatureFlagDefaults({}).lsp_edit_diagnostics, true);
+  assert.equal(buildFeatureFlags({ JENNY_ENABLE_LSP_EDIT_DIAGNOSTICS: '0' }).lsp_edit_diagnostics, false);
+  assert.equal(INTERNAL_FEATURE_FLAG_KEYS.includes('lsp_edit_diagnostics'), true);
+  assert.equal(FEATURE_OVERRIDE_KEYS.includes('lsp_edit_diagnostics'), false);
+});
+
 test('memory_v2_enabled is internal, default-on, and rolls back by env', () => {
   const defaults = buildFeatureFlags({});
   const disabled = buildFeatureFlags({ JENNY_ENABLE_MEMORY_V2: '0' });
@@ -626,9 +661,10 @@ test('row 60 harness fixes are internal, default-on, and roll back by env', () =
     loop_result_aware_signature: 'JENNY_ENABLE_LOOP_RESULT_AWARE_SIGNATURE',
     edit_match_fallbacks: 'JENNY_ENABLE_EDIT_MATCH_FALLBACKS',
     compaction_reject_truncated_summary: 'JENNY_ENABLE_COMPACTION_REJECT_TRUNCATED_SUMMARY',
-    compaction_micro_first: 'JENNY_ENABLE_COMPACTION_MICRO_FIRST',
     compaction_recall_tool: 'JENNY_ENABLE_COMPACTION_RECALL_TOOL',
     compaction_touched_files: 'JENNY_ENABLE_COMPACTION_TOUCHED_FILES',
+    context_cold_trim: 'JENNY_ENABLE_CONTEXT_COLD_TRIM',
+    prompt_cache_key: 'JENNY_ENABLE_PROMPT_CACHE_KEY',
   };
   const defaults = buildFeatureFlags({});
   for (const [key, envKey] of Object.entries(keys)) {

@@ -41,3 +41,120 @@ test('switching back to a streaming chat keeps its live thinking over the refetc
   assert.equal(byId.get('a_live').content, 'Draft');
   assert.deepEqual(byId.get('a_gone').reasoning, liveReasoning);
 });
+
+// Remote Control: a turn started outside this window stored its prompt row; an open chat re-reads its rows.
+function createReloadHarness({ cached = true, draft = false, getMessages } = {}) {
+  const reads = [];
+  const painted = [];
+  const sessionId = 'chat-1';
+  const state = {
+    currentSessionId: sessionId,
+    sessions: [],
+    messagesBySession: new Map(cached ? [[sessionId, [
+      { id: 'u0', role: 'user', content: 'earlier' },
+      { id: 'a-live', role: 'assistant', status: 'streaming', streamId: 'live', content: 'partial text' },
+    ]]] : []),
+    sessionMessageAccessOrder: new Map(),
+    pendingToolApprovals: new Map(),
+    composer: { text: 'draft in progress' },
+  };
+  const turnStates = [];
+  const controller = createSessionLifecycleController({
+    state,
+    getMultiStreamController: () => ({ getStreamIdForSession: () => 'live' }),
+    sessionCacheController: { async evictColdSessionCaches() {} },
+    thinkingController: { resumeAutoScroll() {} },
+    jennyShell: {
+      sessions: {
+        getMessages: getMessages || ((id) => {
+          reads.push(id);
+          return Promise.resolve({ data: [
+            { id: 'u0', role: 'user', content: 'earlier' },
+            { id: 'u1', role: 'user', content: 'from the phone' },
+          ], turn_event_log_version: 3, turn_events: [], active_turn: null });
+        }),
+      },
+    },
+    callbacks: {
+      getActiveSession: () => (draft ? { local_draft: true, optimistic_local: true } : { id: sessionId }),
+      getSessionMessages: (id) => state.messagesBySession.get(id) || [],
+      setSessionMessages: (id, rows) => state.messagesBySession.set(id, rows),
+      setSessionTurnEventState: (id, value) => turnStates.push([id, value]),
+      renderMessages: () => painted.push('messages'),
+      renderAll: () => painted.push('all'),
+    },
+  });
+  return { state, controller, reads, painted, turnStates, sessionId };
+}
+
+test('reloadSessionMessages stores the new user row in a cached chat and keeps its live streaming assistant row', async () => {
+  const { state, controller, reads, painted, turnStates, sessionId } = createReloadHarness();
+  const composerBefore = state.composer;
+
+  assert.equal(await controller.reloadSessionMessages(sessionId), true);
+
+  assert.deepEqual(reads, [sessionId]);
+  assert.deepEqual(state.messagesBySession.get(sessionId).map((row) => row.id), ['u0', 'u1', 'a-live']);
+  assert.equal(state.messagesBySession.get(sessionId)[2].content, 'partial text');
+  assert.equal(turnStates.length, 1);
+  assert.equal(turnStates[0][1].turnEventLogVersion, 3);
+  assert.equal(state.currentSessionId, sessionId);
+  assert.equal(state.composer, composerBefore);
+  assert.deepEqual(painted, ['messages'], 'the shown chat repaints its transcript only');
+});
+
+test('reloadSessionMessages repaints nothing for a cached chat that is not the shown one', async () => {
+  const { state, controller, painted, reads } = createReloadHarness();
+  state.messagesBySession.set('chat-2', [{ id: 'x', role: 'user', content: 'other' }]);
+
+  assert.equal(await controller.reloadSessionMessages('chat-2'), true);
+
+  assert.deepEqual(reads, ['chat-2']);
+  assert.equal(state.currentSessionId, 'chat-1');
+  assert.deepEqual(painted, []);
+});
+
+test('reloadSessionMessages does not fetch a chat that was never loaded', async () => {
+  const { controller, reads, state } = createReloadHarness({ cached: false });
+
+  assert.equal(await controller.reloadSessionMessages('chat-1'), false);
+
+  assert.deepEqual(reads, []);
+  assert.equal(state.messagesBySession.has('chat-1'), false);
+});
+
+test('reloadSessionMessages does not fetch a local unsaved draft', async () => {
+  const { controller, reads } = createReloadHarness({ draft: true });
+
+  assert.equal(await controller.reloadSessionMessages('chat-1'), false);
+
+  assert.deepEqual(reads, []);
+});
+
+test('reloadSessionMessages swallows a failed read and leaves the rows alone', async () => {
+  const { state, controller, painted, sessionId } = createReloadHarness({ getMessages: () => Promise.reject(new Error('offline')) });
+  const before = state.messagesBySession.get(sessionId);
+
+  assert.equal(await controller.reloadSessionMessages(sessionId), false);
+
+  assert.equal(state.messagesBySession.get(sessionId), before);
+  assert.deepEqual(painted, []);
+});
+
+test('reloadSessionMessages shares one read between overlapping calls and reads again afterwards', async () => {
+  let release;
+  let calls = 0;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const { controller, sessionId } = createReloadHarness({
+    getMessages: async () => { calls += 1; await gate; return { data: [{ id: 'u1', role: 'user', content: 'x' }] }; },
+  });
+
+  const first = controller.reloadSessionMessages(sessionId);
+  const second = controller.reloadSessionMessages(sessionId);
+  release();
+  assert.deepEqual(await Promise.all([first, second]), [true, true]);
+  assert.equal(calls, 1);
+
+  await controller.reloadSessionMessages(sessionId);
+  assert.equal(calls, 2);
+});

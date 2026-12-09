@@ -96,6 +96,14 @@ test('changes hands the owner and the opener to the working-tree page', () => {
   assert.equal(setup({ openChanges: () => false }).detail.open({ surface: 'changes', ownerSessionId: 'a', opener }), false);
 });
 
+test('changes carries scope only when it is this_chat, and findings still pass', () => {
+  const scopeSeen = (extra) => { const h = setup(); h.detail.open({ surface: 'changes', ownerSessionId: 'a', opener: h.el('row0'), ...extra }); return h.calls.changes[0]; };
+  assert.equal(scopeSeen({ scope: 'this_chat' }).scope, 'this_chat');
+  for (const scope of [undefined, 'working_tree', 'branch', 'junk', 7]) assert.equal('scope' in scopeSeen({ scope }), false, String(scope));
+  const findings = { sessionId: 'a', findings: [] };
+  assert.equal(scopeSeen({ scope: 'this_chat', reviewFindings: findings }).reviewFindings, findings);
+});
+
 test('background tasks opens Activity through the injected opener, else the opener pane\'s own button once', () => {
   const injected = setup({ openActivity: (context) => { return context.ownerSessionId === 's1'; } });
   assert.equal(injected.detail.open({ surface: 'background_tasks', ownerSessionId: 's1', opener: injected.el('row0') }), true);

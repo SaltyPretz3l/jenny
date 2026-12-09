@@ -40,7 +40,7 @@ test('typing @ opens the list with the people and @channel, and it stays closed 
   assert.equal(list(h).hidden, true, 'plain text opens nothing');
   type(h, 'hello @');
   assert.equal(list(h).hidden, false);
-  assert.deepEqual(names(h), ['Olive Owner', 'Maya', 'Lena', '@channel']);
+  assert.deepEqual(names(h), ['@Jenny', 'Olive Owner', 'Maya', 'Lena', '@channel']);
   assert.equal(h.view.q('[data-team-composer="mention"]').getAttribute('aria-expanded'), 'true');
   assert.equal(h.window.document.activeElement, input(h), 'the text area keeps the focus');
   type(h, 'mail me at a@');
@@ -93,4 +93,49 @@ test('in a direct conversation the list offers only its other people and no @cha
   input(h).value = '';
   h.view.q('[data-team-composer="mention"]').click();
   assert.deepEqual(names(h), ['Maya', 'Lena'], 'the Mention button offers the same people');
+});
+
+// ------------------------------------------------------------------ @Jenny (row 223 Phase 3)
+
+const scope = (h) => h.view.q('.team-composer__scope');
+const strip = (text) => String(text).replace(/[\u2068\u2069]/g, '');
+
+test('@Jenny opens the mention list in a channel, filters like a person and inserts the token the host reads', async (t) => {
+  const h = await open();
+  t.after(h.restore);
+  type(h, '@j');
+  assert.deepEqual(names(h), ['@Jenny'], 'typing @j filters to it');
+  assert.equal(list(h).querySelector('.team-row__note').textContent, 'asks Jenny here');
+  assert.equal(list(h).querySelector('[role="option"]').getAttribute('aria-disabled'), null, 'a member who may post may ask');
+  key(h, input(h), 'Enter');
+  assert.equal(input(h).value, '@Jenny ', 'the box shows @Jenny');
+  type(h, input(h).value + 'why is this slow?');
+  key(h, input(h), 'Enter');
+  await flush();
+  assert.equal(h.sent('chatPost')[0].payload.text, '<@jenny> why is this slow?', 'the wire text holds the token');
+});
+
+test('the scope line shows while the draft asks Jenny, in the channel wording, and goes with the token', async (t) => {
+  const h = await open();
+  t.after(h.restore);
+  assert.equal(scope(h).hidden, true, 'hidden with no ask');
+  assert.equal(scope(h).getAttribute('role'), 'status');
+  assert.equal(scope(h).nextElementSibling.classList.contains('team-composer'), true, 'between the typing line and the box');
+  type(h, '@j');
+  key(h, input(h), 'Enter');
+  assert.equal(scope(h).hidden, false);
+  assert.equal(strip(scope(h).textContent), 'Jenny reads this message and up to 10 before it. Everyone in #team sees her reply.', 'a team channel has no files clause');
+  type(h, 'plain text again');
+  assert.equal(scope(h).hidden, true, 'removing the token hides it');
+});
+
+test('a direct conversation never offers @Jenny or the scope line', async (t) => {
+  const h = await open();
+  t.after(h.restore);
+  await show(h, DM_TWO);
+  type(h, '@j');
+  assert.equal(list(h).hidden, true, 'no match, so nothing is offered');
+  type(h, '@');
+  assert.ok(!names(h).includes('@Jenny'));
+  assert.equal(scope(h).hidden, true);
 });

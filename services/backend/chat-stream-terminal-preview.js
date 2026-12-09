@@ -1,10 +1,7 @@
 'use strict';
 
 const { normalizeId } = require('../shared/normalize');
-
-function isRecord(value) {
-  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
-}
+const { isRecord } = require('../value-utils');
 
 function matchingIndexes(messages, messageId) {
   const target = normalizeId(messageId);

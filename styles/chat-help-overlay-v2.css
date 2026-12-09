@@ -7,7 +7,9 @@
  * source picker reuse it, so their dialogs pick it up too.
  *
  * Registered in styles.css after the base inventory css so dialog overrides
- * cascade correctly.
+ * cascade correctly. The two-pane dialog's sheet (renderer/inventory/
+ * inventory-master-detail-dialog.css) loads after this one and styles its own
+ * body; the heading and subtitle of the shell are here.
  *
  * z-index: derives from the foundation ladder (UIUX-019 -- this was a
  * hardcoded 9001, above every other managed overlay including the OS
@@ -20,7 +22,9 @@
  */
 
 /* The host is both the full-screen flex container and the scrim: the
- * primitive closes on a mousedown whose target is the host itself. */
+ * primitive closes on a primary-button press whose mousedown and mouseup both
+ * land on the host itself. The top inset keeps the dialog clear of the title
+ * bar in a short window. */
 .inv-help-overlay-host {
   position: fixed;
   inset: 0;
@@ -28,7 +32,7 @@
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: clamp(24px, 10vh, 96px) var(--space-6) var(--space-6);
+  padding: min(96px, max(calc(var(--titlebar-row-height) + 12px), 10vh)) var(--space-6) var(--space-6);
   background: rgba(8, 10, 18, 0.52);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
@@ -45,8 +49,8 @@
   flex-direction: column;
   border: 1px solid var(--settings-shell-panel-border);
   border-radius: var(--radius-lg);
-  background: var(--settings-shell-panel-bg, var(--surface-raised, var(--bg-primary)));
-  box-shadow: var(--shadow-lg, 0 18px 48px rgba(0, 0, 0, 0.35));
+  background: var(--settings-shell-panel-bg);
+  box-shadow: var(--shadow-float);
   overflow: hidden;
   outline: none;
   animation: chat-help-overlay-enter var(--motion-duration-fast) var(--motion-ease-emphasis);
@@ -74,6 +78,19 @@
   font-size: var(--font-size-heading);
   font-weight: 500;
   color: var(--text-primary);
+}
+
+.inv-help-overlay-heading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+.inv-help-overlay-subtitle {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-footnote);
 }
 
 .inv-help-overlay-header-extra {
@@ -105,8 +122,8 @@
 .inv-help-overlay-close {
   appearance: none;
   flex: 0 0 auto;
-  inline-size: 28px;
-  block-size: 28px;
+  inline-size: 32px;
+  block-size: 32px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -116,10 +133,39 @@
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
-  font-size: var(--font-size-heading);
   line-height: 1;
   cursor: pointer;
   transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+/* The drawn close mark (14px, strokes in the button's colour). */
+.inv-help-overlay-close svg {
+  display: block;
+  pointer-events: none;
+}
+
+/* The two-pane dialog: a weightier title and the header padding of the Wave B frame. */
+.inv-help-overlay-dialog--wide:has(.inv-md-dialog) .inv-help-overlay-header {
+  padding: var(--space-6) var(--space-6) var(--space-5) var(--space-7);
+}
+
+.inv-help-overlay-dialog--wide:has(.inv-md-dialog) .inv-help-overlay-title {
+  font-weight: 600;
+}
+
+/* A header switcher takes the title's place; the title stays for screen readers (.sr-only) and the subtitle sits beside it. */
+.inv-help-overlay-switcher {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.inv-help-overlay-header--switcher .inv-help-overlay-heading {
+  flex: 1 1 auto;
+}
+
+/* An instant open (switching between two dialogs) skips the entrance. */
+.inv-help-overlay-host--instant .inv-help-overlay-dialog {
+  animation: none;
 }
 
 .inv-help-overlay-header-extra + .inv-help-overlay-close {
@@ -278,6 +324,13 @@
   }
 }
 
+/* Forced colours drop the surface and the shadow: the dialog keeps a visible edge. */
+@media (forced-colors: active) {
+  .inv-help-overlay-dialog {
+    border-color: CanvasText;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .inv-help-overlay-dialog {
     animation: none;
@@ -285,4 +338,51 @@
   .inv-help-overlay-close {
     transition: none;
   }
+}
+
+/* A5: the shortcut search's clear control and count line. The control sits at
+ * the field's inline-end inside its box; the count line is the shared .sr-only. */
+.chat-help-overlay-searchbox {
+  position: relative;
+}
+
+.chat-help-overlay-clear {
+  appearance: none;
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: var(--space-2);
+  inline-size: 20px;
+  block-size: 20px;
+  margin-block: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--font-size-body);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.chat-help-overlay-clear[hidden] {
+  display: none;
+}
+
+.chat-help-overlay-clear:hover,
+.chat-help-overlay-clear:focus-visible {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+}
+
+.chat-help-overlay-clear:focus-visible {
+  outline: 2px solid var(--focus-outline, var(--accent));
+  outline-offset: 2px;
+}
+
+.chat-help-overlay-searchbox:has(.chat-help-overlay-clear:not([hidden])) .inv-text-field-control {
+  padding-inline-end: calc(var(--space-2) + 20px + var(--space-2));
 }

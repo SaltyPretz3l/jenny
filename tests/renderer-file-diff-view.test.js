@@ -171,14 +171,14 @@ test('a gap between hunks says how many lines it hides; adjacent hunks keep the 
     { oldStart: 72, oldLines: 3, newStart: 72, newLines: 3, lines: [' b'] },
   ] }));
   const gap = doc.querySelector('.diff-gap');
-  assert.equal(gap.querySelector('.diff-gap-label').textContent, '24 unchanged lines');
+  assert.equal(gap.querySelector('.diff-gap-label').textContent, '24 unmodified lines');
   assert.equal(gap.querySelector('.diff-gutter').textContent, '⋯');
   assert.equal(gap.hasAttribute('aria-hidden'), false, 'a labelled gap is read');
   const one = parse(buildFileDiffBodyMarkup({ hunks: [
     { oldStart: 1, oldLines: 2, newStart: 1, newLines: 2, lines: [' a'] },
     { oldStart: 4, oldLines: 1, newStart: 4, newLines: 1, lines: [' b'] },
   ] }));
-  assert.equal(one.querySelector('.diff-gap-label').textContent, '1 unchanged line');
+  assert.equal(one.querySelector('.diff-gap-label').textContent, '1 unmodified line');
   const adjacent = parse(buildFileDiffBodyMarkup({ hunks: [
     { oldStart: 1, oldLines: 2, newStart: 1, newLines: 2, lines: [' a'] },
     { oldStart: 3, oldLines: 1, newStart: 3, newLines: 1, lines: [' b'] },
@@ -301,4 +301,118 @@ test('review edge cases: no-newline created files, whole emoji at mark edges, an
     { oldStart: 30, oldLines: 1, newStart: 31, newLines: 1, lines: [' b'] },
   ] });
   assert.doesNotMatch(gap, /diff-gap-label/, 'no count without the earlier hunk\'s old-side length');
+});
+
+// Row 206 (C28, C29): old and new line numbers and unmodified lines that open, both opt-in for the Changes page.
+const TWO = [
+  { oldStart: 10, oldLines: 3, newStart: 10, newLines: 4, lines: [' a', '-b', '+B', '+C', ' d'] },
+  { oldStart: 20, oldLines: 1, newStart: 21, newLines: 1, lines: ['-x', '+X', '\\ No newline at end of file'] },
+];
+const gutters = (row) => [row.querySelector('.diff-gutter-old')?.textContent ?? null, row.querySelector('.diff-gutter-new')?.textContent ?? null];
+
+test('lineNumbers both draws an old and a new gutter on every row; the default keeps one', () => {
+  const doc = parse(buildFileDiffBodyMarkup({ hunks: TWO, lineNumbers: 'both' }));
+  const rows = [...doc.querySelectorAll('.diff-line')];
+  assert.deepEqual(rows.map(gutters), [['10', '10'], ['11', ''], ['', '11'], ['', '12'], ['12', '13'], ['20', ''], ['', '21'], ['', '']]);
+  for (const row of rows) assert.equal(row.querySelectorAll('.diff-gutter').length, 2);
+  assert.equal(rows[0].querySelector('.diff-gutter').classList.contains('diff-gutter-old'), true, 'old first, then new');
+  assert.match(rows[1].getAttribute('aria-label'), /^Removed line 11:/);
+  assert.match(rows[2].getAttribute('aria-label'), /^Added line 11:/);
+  assert.equal(doc.querySelectorAll('.diff-gap .diff-gutter').length, 2, 'the gap row keeps both columns');
+  const plain = parse(buildFileDiffBodyMarkup({ hunks: TWO }));
+  for (const row of plain.querySelectorAll('.diff-line')) assert.equal(row.querySelectorAll('.diff-gutter').length, 1);
+  assert.equal(plain.querySelector('.diff-gutter-old'), null);
+  assert.equal(buildFileDiffBodyMarkup({ hunks: TWO, lineNumbers: 'one' }), buildFileDiffBodyMarkup({ hunks: TWO }), 'any other value is today\'s markup');
+});
+
+test('with gaps, unmodified lines are buttons above, between and below the changes; an unknown length draws none below', () => {
+  const doc = parse(buildFileDiffBodyMarkup({ hunks: TWO, lineNumbers: 'both', gaps: { oldLineCount: 29, newLineCount: 30, actionButton } }));
+  const buttons = [...doc.querySelectorAll('button[data-changes-gap]')];
+  assert.deepEqual(buttons.map((button) => button.textContent), ['9 unmodified lines', '7 unmodified lines', '9 unmodified lines']);
+  assert.deepEqual(buttons.map((button) => button.getAttribute('data-changes-gap')), ['1-9', '14-20', '22-30']);
+  assert.deepEqual(buttons.map((button) => button.hasAttribute('data-changes-gap-tail')), [false, false, true]);
+  assert.deepEqual(buttons.map((button) => button.getAttribute('data-changes-gap-at')), ['0', '1', '2']);
+  const order = [...doc.body.querySelectorAll('.diff-gap, .diff-hunk')].map((el) => (el.classList.contains('diff-gap') ? 'gap' : 'hunk'));
+  assert.deepEqual(order, ['gap', 'hunk', 'gap', 'hunk', 'gap']);
+  // Length unknown (binary, cut, deleted): plain labels and nothing below the last change.
+  const unknown = parse(buildFileDiffBodyMarkup({ hunks: TWO, gaps: { oldLineCount: null, newLineCount: null, actionButton } }));
+  assert.equal(unknown.querySelector('button'), null);
+  assert.deepEqual([...unknown.querySelectorAll('.diff-gap-label')].map((label) => label.textContent), ['9 unmodified lines', '7 unmodified lines']);
+  assert.equal(unknown.body.lastElementChild.classList.contains('diff-hunk'), true);
+  // A gap with no lines is not drawn; sides that disagree (a malformed diff) stay a plain label.
+  const tight = parse(buildFileDiffBodyMarkup({ hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-a', '+b'] }], gaps: { oldLineCount: 1, newLineCount: 1, actionButton } }));
+  assert.equal(tight.querySelector('.diff-gap'), null);
+  const odd = parse(buildFileDiffBodyMarkup({ hunks: TWO, gaps: { oldLineCount: 29, newLineCount: 40, actionButton } }));
+  assert.equal(odd.querySelectorAll('button[data-changes-gap]').length, 2);
+  assert.equal(odd.body.lastElementChild.querySelector('.diff-gap-label').textContent, '9 unmodified lines');
+  // Without the option (chat diffs) only today's label between hunks.
+  const chat = parse(buildFileDiffBodyMarkup({ hunks: TWO }));
+  assert.deepEqual([...chat.querySelectorAll('.diff-gap-label')].map((label) => label.textContent), ['7 unmodified lines']);
+  assert.equal(chat.querySelector('button'), null);
+});
+
+test('opened lines sit in place as escaped unchanged rows with both numbers, and the rest stays a button', () => {
+  const doc = parse(buildFileDiffBodyMarkup({
+    hunks: TWO, lineNumbers: 'both',
+    gaps: { oldLineCount: 29, newLineCount: 30, opened: [{ start: 16, lines: ['<b>x</b>', 'y'] }], actionButton },
+  }));
+  const opened = [...doc.querySelectorAll('[data-opened-line]')];
+  assert.equal(opened.length, 2);
+  assert.ok(opened[0].classList.contains('diff-line-context'));
+  assert.deepEqual(opened.map(gutters), [['15', '16'], ['16', '17']]);
+  assert.deepEqual(opened.map((row) => [row.getAttribute('data-old-line'), row.getAttribute('data-new-line')]), [['15', '16'], ['16', '17']]);
+  assert.equal(opened[0].querySelector('.diff-content').textContent, '<b>x</b>');
+  assert.equal(doc.querySelector('.diff-content b'), null, 'file text is never markup');
+  assert.deepEqual([...doc.querySelectorAll('button[data-changes-gap]')].map((button) => button.textContent),
+    ['9 unmodified lines', '2 unmodified lines', '3 unmodified lines', '9 unmodified lines']);
+  assert.deepEqual([...doc.querySelectorAll('button[data-changes-gap]')].map((button) => button.getAttribute('data-changes-gap')), ['1-9', '14-15', '18-20', '22-30']);
+});
+
+test('changed lines keep their highlighting however many lines are opened; opened lines lose theirs past 400', () => {
+  const highlight = (text) => [{ text, cls: 'tok-string' }];
+  const body = (count) => parse(buildFileDiffBodyMarkup({
+    hunks: TWO, highlight, lineNumbers: 'both',
+    gaps: { oldLineCount: 999, newLineCount: 1000, opened: [{ start: 22, lines: Array.from({ length: count }, (_, i) => `l${i}`) }], actionButton },
+  }));
+  const changedClasses = (doc) => [...doc.querySelectorAll('.diff-line:not([data-opened-line]) .tok')].map((tok) => tok.classList.contains('tok-string'));
+  const openedClasses = (doc) => [...doc.querySelectorAll('[data-opened-line] .tok')].map((tok) => tok.classList.contains('tok-string'));
+  const few = body(5);
+  assert.ok(changedClasses(few).every(Boolean));
+  assert.ok(openedClasses(few).every(Boolean));
+  const many = body(450);
+  assert.ok(changedClasses(many).length > 0 && changedClasses(many).every(Boolean), 'changed lines keep their colour');
+  assert.equal(openedClasses(many).length, 450);
+  assert.ok(openedClasses(many).every((on) => !on), 'opened lines past the cap are drawn plain');
+});
+
+test('a gap in flight is busy and disabled; a changed file offers Refresh and a failed read Try again', () => {
+  const body = (states) => parse(buildFileDiffBodyMarkup({ hunks: TWO, gaps: { oldLineCount: 29, newLineCount: 30, states, actionButton } }));
+  const busy = body({ '14-20': 'busy' }).querySelector('button[data-changes-gap="14-20"]');
+  assert.equal(busy.disabled, true);
+  assert.equal(busy.getAttribute('aria-busy'), 'true');
+  const stale = body({ '14-20': 'file_changed' });
+  assert.equal(stale.querySelector('button[data-changes-gap="14-20"]'), null);
+  const staleRow = stale.querySelector('[data-changes-gap-refresh]').closest('.diff-gap');
+  assert.match(staleRow.textContent, /This file changed\./);
+  assert.equal(stale.querySelector('[data-changes-gap-refresh]').textContent, 'Refresh');
+  assert.equal(stale.querySelectorAll('[data-opened-line]').length, 0);
+  const failed = body({ '1-9': 'failed' });
+  const retry = failed.querySelector('button[data-changes-gap="1-9"]');
+  assert.equal(retry.textContent, 'Try again');
+  assert.match(retry.closest('.diff-gap').textContent, /Couldn’t read these lines\./);
+});
+
+test('the This chat separator becomes a greyed label with its reason only when asked', () => {
+  const doc = parse(renderDiffHunks(TWO, (value) => String(value), { gapLabels: true }));
+  const label = doc.querySelector('.diff-hunk-separator');
+  assert.equal(label.textContent, '7 unmodified lines');
+  assert.equal(label.getAttribute('title'), 'Open Working tree to read around this change.');
+  assert.equal(label.getAttribute('aria-description'), 'Open Working tree to read around this change.');
+  assert.equal(doc.querySelector('button'), null, 'a label, never a control');
+  const plain = parse(renderDiffHunks(TWO, (value) => String(value)));
+  assert.equal(plain.querySelector('.diff-hunk-separator').outerHTML, '<div class="diff-hunk-separator">...</div>');
+  const changed = parse(renderDiffHunks(TWO, (value) => String(value), { gapLabels: true, gapReason: 'This file changed after the chat.' })).querySelector('.diff-hunk-separator');
+  assert.equal(changed.getAttribute('title'), 'This file changed after the chat.');
+  assert.equal(changed.getAttribute('aria-description'), 'This file changed after the chat.');
+  assert.equal(changed.textContent, '7 unmodified lines');
 });

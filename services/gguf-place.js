@@ -2,8 +2,7 @@
 
 // Place one file under a new name without ever replacing a file, extracted
 // from Move and add (row 107, `services/llama-server-gguf-import.js`) with no
-// behaviour change for the team model receiver (row 123 slice 6-4). Known
-// duplicate, unassigned: row 140's `place()` in `services/gguf-companion-download.js`.
+// behaviour change for the team model receiver (row 123 slice 6-4).
 //
 // The source is first renamed to `<from><stagedSuffix>`: that proves it can
 // move (a program holding it open without delete sharing, as llama.cpp apps
@@ -11,6 +10,11 @@
 // to the target (a link never replaces a file, where a Windows rename would)
 // and the staged name unlinked. A volume with no hard links falls back to a
 // checked rename. Any failure after the rename puts the source back.
+//
+// The "place a verified download" helpers the companion (row 140) and Hugging Face
+// (row 205) downloads share live here too: `samePath`, `regularFileSize`,
+// `removeFileQuietly` and `placeVerifiedFile`, which links a verified partial to its
+// final name without ever replacing a file.
 //
 // The two pure family rules Move and add and the receiver share live here too
 // (moved unchanged): `companionFiles` (what moves with a model) and
@@ -69,6 +73,49 @@ function noHardLinkCodes(platform) {
 }
 
 const fail = (code) => Object.assign(new Error(code), { code });
+const reasoned = (reason) => Object.assign(new Error(reason), { reason });
+
+// Two paths name one place; Windows ignores case.
+function samePath(left, right, platform = process.platform) {
+  const a = path.resolve(String(left || ''));
+  const b = path.resolve(String(right || ''));
+  return platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+// The size of a regular file, 0 when absent, -1 for anything else (a link, a folder).
+function regularFileSize(fsImpl, filePath) {
+  try {
+    const info = fsImpl.lstatSync(filePath);
+    return info.isFile() ? info.size : -1;
+  } catch (error) {
+    return error?.code === 'ENOENT' ? 0 : -1;
+  }
+}
+
+// Removes a regular file; a link, a folder or a missing file is left alone.
+function removeFileQuietly(fsImpl, filePath) {
+  try {
+    if (fsImpl.lstatSync(filePath).isFile()) fsImpl.unlinkSync(filePath);
+  } catch (_error) { /* already gone */ }
+}
+
+// The verified partial under its final name, never replacing a file. Throws an error whose
+// `reason` is `name_taken` (the name is held) or `download_failed` (the partial is gone).
+// A volume without hard links (FAT, some network shares) gets a rename of the partial,
+// which sits in the same folder, so the final name never holds a half-written file; only
+// while the name is free, because a rename would replace a file.
+function placeVerifiedFile(fsImpl, partialPath, finalPath) {
+  try {
+    fsImpl.linkSync(partialPath, finalPath);
+  } catch (error) {
+    if (error?.code === 'EEXIST') throw reasoned('name_taken');
+    if (error?.code === 'ENOENT') throw reasoned('download_failed');
+    if (regularFileSize(fsImpl, finalPath) !== 0) throw reasoned('name_taken');
+    fsImpl.renameSync(partialPath, finalPath);
+    return;
+  }
+  removeFileQuietly(fsImpl, partialPath);
+}
 
 /**
  * `createPlaceFile({ fs, platform, log, stagedSuffix, restoreFailedEvent })`
@@ -109,4 +156,6 @@ function createPlaceFile({ fs, platform, log = () => {}, stagedSuffix, restoreFa
   };
 }
 
-module.exports = { companionFiles, createPlaceFile, noHardLinkCodes, safeFolderName };
+module.exports = {
+  companionFiles, createPlaceFile, noHardLinkCodes, placeVerifiedFile, regularFileSize, removeFileQuietly, safeFolderName, samePath,
+};

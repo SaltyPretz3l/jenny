@@ -45,6 +45,13 @@ const COMMAND_LIMITS = Object.freeze({
   // 2,000 rows of up to about 1.5 KiB each (a 240-character title escaped) need about 3 MiB; 8 MiB is the host's own
   // answer cap, so any list the host can send arrives and the client keeps its first 2,000 rows (fix 11).
   'sessions.list': Object.freeze({ maxResponseBytes: 8 * MIB, timeoutMs: 30_000 }),
+  // Row 223 Phase 6: an inline edit sends up to 512 KiB of text; JSON escapes a control character in six bytes, so the 64 KiB
+  // default is too small and 1 MiB is this client's ceiling. Text near 512 KiB made mostly of escaped characters can still
+  // exceed 1 MiB and then fails as too large. The Changes list is a page of 100 rows (a diff is one change only) and a
+  // revert or a write hashes and copies one file on the host.
+  'team.project.files.write': Object.freeze({ maxRequestBytes: MIB, timeoutMs: 45_000 }),
+  'team.project.changes.list': Object.freeze({ maxResponseBytes: 2 * MIB, timeoutMs: 45_000 }),
+  'team.project.changes.revert': Object.freeze({ timeoutMs: 45_000 }),
   // Row 151: the host takes a board batch of up to 256 KiB of JSON (server/team/boards/board-commands.js
   // BATCH_MAX_BYTES); the envelope around it (ids, request id, boot epoch) is well under 4 KiB. A test pins the fit.
   'team.board.apply': Object.freeze({ maxRequestBytes: 256 * 1024 + 4096 }),
@@ -199,8 +206,28 @@ function createTeamSession({ http, appVersion, protocolVersion = PROTOCOL_VERSIO
       return partCall(() => http.postChatUpload(`/api/v1/team/chat/uploads/${channelId}`, bytes,
         { type, headers: { ...clientHeaders(client), 'X-File-Name': encodeURIComponent(name) }, timeoutMs: PART_TIMEOUT_MS, signal }), signal);
     },
+    // Row 223 Phase 1: a picture or text file staged for a project conversation's next ask (the host's asset upload,
+    // bound to this device until a `chat.send` names it).
+    sessionUpload(client, { name, type, bytes, signal = null }) {
+      return partCall(() => http.postChatUpload('/api/v1/attachments', bytes,
+        { type, headers: { ...clientHeaders(client), 'X-File-Name': encodeURIComponent(name) }, timeoutMs: PART_TIMEOUT_MS, signal }), signal);
+    },
+    // Row 223 Phase 6: one file into a project's folder (project-file-single-route.js); `replace` false sends
+    // `absent` (the file must not exist yet), true sends no expected hash (whatever is there is replaced). A text save
+    // names its own precondition in `expected` (the hash the file must have, or `absent`), which wins over `replace`.
+    putSingleFile(client, { projectId, path, bytes, sha256, replace, expected = null, timeoutMs, signal = null }) {
+      const precondition = expected ?? (replace ? null : 'absent');
+      const headers = { ...clientHeaders(client), 'X-Jenny-File-Path': encodeURIComponent(path), 'X-Jenny-File-Sha256': sha256,
+        ...(precondition === null ? {} : { 'X-Jenny-Expected-Sha256': precondition }) };
+      return partCall(() => http.putSingleFile(`/api/v1/projects/${projectId}/files/single`, bytes, { headers, timeoutMs, signal }), signal);
+    },
     chatFile(client, { channelId, attachmentId, signal = null }) {
       return partCall(() => http.getChatFile(`/api/v1/team/chat/attachments/${channelId}/${attachmentId}`,
+        { headers: clientHeaders(client), timeoutMs: PART_TIMEOUT_MS, signal }), signal);
+    },
+    // Row 223 L73/L74.2: one attachment of a Project Chat down (`{ ok: true, bytes, type }`), the same headers and hello retry.
+    conversationFile(client, { sessionId, attachmentId, signal = null }) {
+      return partCall(() => http.getConversationFile(`/api/v1/sessions/${sessionId}/attachments/${attachmentId}`,
         { headers: clientHeaders(client), timeoutMs: PART_TIMEOUT_MS, signal }), signal);
     },
     // Slice 6-5: one model part up (the sender's device) or down (the accepting device), with the same headers and

@@ -167,13 +167,13 @@ def test_attach_compact_threshold_uses_the_configured_window() -> None:
         context_window=CONFIGURED,
         max_output_tokens=8_000,
         auto_compact_ratio=resolve_auto_compact_ratio(config, model_id=config.model),
-    ).auto_compact_threshold(0)
+    ).new_turn_threshold(0)
     assert usage["compact_threshold_tokens"] == expected
 
     native_threshold = TokenBudget(
         context_window=NATIVE,
         max_output_tokens=8_000,
-    ).auto_compact_threshold(0)
+    ).new_turn_threshold(0)
     assert usage["compact_threshold_tokens"] < native_threshold
 
 

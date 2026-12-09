@@ -53,11 +53,11 @@ async function rulesSetup(t, options = {}) {
   return { ...s, faults, list, add, answer, remove, ask, kinds, rulesFile };
 }
 
-test('row 123: with project files on, the list says the rules are paused; off, it says nothing', BOUNDED, async (t) => {
+test('row 222: the list says nothing of a pause, with project files on or off', BOUNDED, async (t) => {
   const s = await rulesSetup(t);
   assert.equal(Object.hasOwn(await s.h.ok(s.list('carl')), 'paused'), false);
   s.h.backend.hostRootBoundary = '/srv/team/projects';
-  for (const who of ['alice', 'carl', 'rae']) assert.equal((await s.h.ok(s.list(who))).paused, 'file_tools', who);
+  for (const who of ['alice', 'carl', 'rae']) assert.equal(Object.hasOwn(await s.h.ok(s.list(who)), 'paused'), false, who);
 });
 
 test('every command against the role matrix, each with its reason', BOUNDED, async (t) => {
@@ -557,4 +557,25 @@ test('R15-F01: rules add/remove in Q at the command limit leave P\'s approval_de
   assert.ok(own.floor_seq > 2, 'Q\'s first entry (seq 2) was dropped');
   const onDisk = JSON.parse(fs.readFileSync(path.join(s.h.config.userDataPath, 'team-project-audit.json'), 'utf8'));
   assert.equal(onDisk.entries.length, SMALL);
+});
+
+test('row 223 Phase 5: the list says paused: second_eyes while the review port says so, and nothing otherwise', BOUNDED, async (t) => {
+  const s = await rulesSetup(t);
+  await s.h.ok(s.add('alice'));
+  let answer = 'second_eyes';
+  const asked = [];
+  s.h.backend.teamReview = { pausedReason: (projectId) => { asked.push(projectId); if (answer === 'throw') throw new Error('policy unreadable'); return answer; } };
+  for (const who of ['alice', 'carl', 'rae']) {
+    const listed = await s.h.ok(s.list(who));
+    assert.equal(listed.paused, 'second_eyes', who);
+    assert.equal(listed.rules.length, 1, `${who}: the rules are still listed`);
+  }
+  assert.deepEqual(asked, [s.P, s.P, s.P], 'asked about the project listed');
+  for (const quiet of [null, undefined, 'throw']) {
+    answer = quiet;
+    assert.equal(Object.hasOwn(await s.h.ok(s.list('alice')), 'paused'), false, String(quiet));
+  }
+  answer = 'second_eyes';
+  delete s.h.backend.teamReview;
+  assert.equal(Object.hasOwn(await s.h.ok(s.list('alice')), 'paused'), false, 'no review port');
 });

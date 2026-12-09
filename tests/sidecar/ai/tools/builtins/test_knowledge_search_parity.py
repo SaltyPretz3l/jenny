@@ -27,6 +27,9 @@ from sidecar.ai.tools.builtins.knowledge.roots import scoped_knowledge_tools
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 from tests.sidecar.ai.tools.builtins.test_grep_search_parity import SIZE_CAP, build_corpus
 
+# The golden pins the flag-off shape; grouped output is covered in the knowledge tests.
+pytestmark = pytest.mark.usefixtures("legacy_grep_output")
+
 GOLDEN = Path(__file__).with_name("knowledge_search_parity_golden.json")
 CASES: list[dict[str, object]] = [
     {"pattern": "needle"},

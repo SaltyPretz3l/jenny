@@ -59,7 +59,8 @@
   }
 
   function noopController() {
-    return { render: function render() {}, dispose: function dispose() {}, getSnapshot: function getSnapshot() { return EMPTY_SNAPSHOT; } };
+    return { render: function render() {}, dispose: function dispose() {}, getSnapshot: function getSnapshot() { return EMPTY_SNAPSHOT; },
+      refreshParkedApprovals: function refreshParkedApprovals() { return Promise.resolve(false); } };
   }
 
   function flyoutModule() {
@@ -77,10 +78,10 @@
    * @param {HTMLElement} [deps.badgeAnchor] - #workbenchHealthPillSlot
    * @param {Function} [deps.actionButton] - inventoryActionButton
    * @param {Object} [deps.facts] - { getApprovalFacts, getApprovalCommandPreview }
-   * @param {Object} [deps.callbacks] - { openSession, setActiveView, appendClientLog, showComposerActionError }
+   * @param {Object} [deps.callbacks] - { openSession, setActiveView, appendClientLog, showComposerActionError, renderChat }
    * @param {Function} [deps.getAttentionInbox] - Overrides the built-in model read
    * @param {Function} [deps.onInboxRows] - Told the model rows on every pass whose sources moved
-   * @returns {{render, dispose, getSnapshot}}
+   * @returns {{render, dispose, getSnapshot, refreshParkedApprovals, dropParked}}
    */
   function createAttentionInboxController(deps) {
     var options = deps && typeof deps === 'object' ? deps : {};
@@ -143,6 +144,7 @@
       return build({
         sessions: state.sessions,
         pendingToolApprovals: state.pendingToolApprovals,
+        parkedToolApprovals: state.parkedToolApprovals,
         currentSessionId: state.currentSessionId,
         currentSessionOnScreen: !!(state.ui && state.ui.activeView === 'chat'),
         facts: options.facts,
@@ -209,15 +211,18 @@
     function answerApproval(row, decision) {
       if (inFlight.has(row.key) || resolved.has(row.key) || stale.has(row.key)) return;
       var tools = windowRef.jennyShell && windowRef.jennyShell.tools;
-      var call = decision === 'deny' ? tools && tools.deny : tools && tools.approve;
+      // Row 186: a request that waited for the owner is answered by its own id, never through approve / deny.
+      var parked = row.parked === true;
+      var call = parked ? tools && tools.answerParked : (decision === 'deny' ? tools && tools.deny : tools && tools.approve);
       if (typeof call !== 'function') return;
       inFlight.add(row.key);
       setRowBusy(row.key, true);
       // The approval id, not the call id: the backend keys its pending map by the scoped approval id, and a
       // bare call id would read "Already resolved" while the turn is still blocked.
-      var request = decision === 'deny'
-        ? tools.deny(row.approvalId)
-        : tools.approve(row.approvalId, { alwaysAllow: decision === 'always' });
+      var request = parked ? tools.answerParked({ parked_id: row.parkedId, decision: decision === 'deny' ? 'deny' : 'approve' })
+        : decision === 'deny'
+          ? tools.deny(row.approvalId)
+          : tools.approve(row.approvalId, { alwaysAllow: decision === 'always' });
       var failureTitle = decision === 'deny'
         ? jt('chat.attentionInbox.denyFailedTitle', 'Deny Failed')
         : jt('chat.attentionInbox.approvalFailedTitle', 'Approval Failed');
@@ -227,17 +232,21 @@
       Promise.resolve(request).then(function settle(result) {
         inFlight.delete(row.key);
         if (disposed) return;
-        if (result === false) {
+        if (parked ? !(result && result.ok === true) : result === false) {
           // The approval reference is no longer pending: the row says so
           // rather than implying the decision landed, and the same notice the
           // transcript's card raises for this case is raised here, because the
           // stale row leaves on the next pass and could go unseen.
-          stale.add(row.key);
+          // A waiting request is not marked: the list says whether it is gone, and one that is still
+          // there (the turn could not be resumed just now) stays answerable.
+          if (parked) refreshParkedApprovals();
+          else stale.add(row.key);
           log('WARN', 'chat.attention_inbox_stale', { decision: decision, callId: row.callId, approvalId: row.approvalId });
           surface(new Error(jt('chat.attentionInbox.alreadyResolvedDetail',
             'This approval request was already resolved or is no longer active.')));
         } else {
           resolved.add(row.key);
+          if (parked) dropParked(row, decision);
         }
         redraw();
       }).catch(function failed(error) {
@@ -250,6 +259,46 @@
         surface(error);
         redraw();
       });
+    }
+
+    /* Row 186: the waiting requests, listed by main. One loader: on construction and on every change event. */
+    var parkedSeq = 0;
+    var parkedSeedKeys = null; // what the first listing held: present at startup, so no toast (onInboxRows' quietKeys)
+    var unsubscribeParked = null;
+
+    function parkedTools() { return (windowRef.jennyShell && windowRef.jennyShell.tools) || null; }
+    function held() { return globalThis.rendererApprovalReceipts || require('../chat/renderer-approval-receipts'); }
+
+    function askChatToRender() {
+      if (typeof callbacks.renderChat !== 'function') return;
+      try { callbacks.renderChat(); } catch (_error) { /* the chat repaints on its next pass */ }
+    }
+
+    function refreshParkedApprovals() {
+      var tools = parkedTools();
+      if (!tools || typeof tools.listParked !== 'function') return Promise.resolve(false);
+      var seq = parkedSeq + 1;
+      parkedSeq = seq;
+      var request;
+      try { request = Promise.resolve(tools.listParked()); } catch (_error) { return Promise.resolve(false); }
+      return request.then(function apply(result) {
+        // Only the newest request counts; a failed list leaves what is held as it was.
+        if (disposed || seq !== parkedSeq || !result || result.ok !== true || !Array.isArray(result.parked)) return false;
+        var views = held().acceptParkedList(state, result.parked);
+        if (!parkedSeedKeys) parkedSeedKeys = new Set((views || []).map(function key(view) { return 'parked:' + String(view.parked_id).trim(); }));
+        if (!views) return true; // the list already held: nothing to draw
+        redraw();
+        askChatToRender();
+        return true;
+      }, function failed() { return false; });
+    }
+
+    /* An answered waiting request leaves the list at once: its card repaints, and a Deny folds the card as a live one
+     * does. Also the chat card's own answer path (`row` is then `{ parkedId, callId }`). */
+    function dropParked(row, decision) {
+      held().applyParkedAnswer(state, row, decision);
+      askChatToRender();
+      refreshParkedApprovals();
     }
 
     function openSession(sessionId, row) {
@@ -347,7 +396,8 @@
         if (row.canAllow !== false) {
           decide(actions, row, {
             action: 'allow', label: jt('chat.attentionInbox.allow', 'Allow'), disabled: busy,
-            title: jt('chat.attentionInbox.allowTitle', 'Allow this one call'),
+            title: row.parked ? jt('chat.attentionInbox.parkedAllowTitle', 'Allow this one call. The turn carries on from here.')
+              : jt('chat.attentionInbox.allowTitle', 'Allow this one call'),
             onClick: function onAllow() { answerApproval(row, 'once'); },
           });
         }
@@ -360,7 +410,8 @@
         }
         decide(actions, row, {
           action: 'deny', label: jt('chat.attentionInbox.deny', 'Deny'), disabled: busy,
-          title: jt('chat.attentionInbox.denyTitle', 'Refuse this call'),
+          title: row.parked ? jt('chat.attentionInbox.parkedDenyTitle', 'Refuse this call. The turn ends.')
+            : jt('chat.attentionInbox.denyTitle', 'Refuse this call'),
           onClick: function onDeny() { answerApproval(row, 'deny'); },
         });
         return;
@@ -393,6 +444,7 @@
       var node = element('div', ROW_CLASS);
       node.classList.add(ROW_CLASS + '--' + row.kind);
       node.dataset.attentionKey = row.key;
+      if (row.parked) node.classList.add(ROW_CLASS + '--parked');
       if (row.source === 'team') { node.classList.add(ROW_CLASS + '--team'); node.dir = 'auto'; } // names read in their own direction
       renderTitle(row, node);
       if (row.onScreen) {
@@ -466,6 +518,14 @@
     }
 
     if (typeof windowRef.addEventListener === 'function') windowRef.addEventListener('jenny:team-attention', onTeam);
+    var parkedBridge = parkedTools();
+    if (parkedBridge && typeof parkedBridge.onParkedChanged === 'function') {
+      try {
+        var off = parkedBridge.onParkedChanged(function onParkedChanged() { refreshParkedApprovals(); });
+        if (typeof off === 'function') unsubscribeParked = off;
+      } catch (_error) { /* no change events: the list is read at start and after an answer */ }
+    }
+    refreshParkedApprovals();
     var badge = flyoutApi && typeof flyoutApi.createAttentionInboxBadge === 'function' && actionButton
       ? flyoutApi.createAttentionInboxBadge({ anchor: options.badgeAnchor, actionButton: actionButton, onClick: handleBadgeClick })
       : null;
@@ -490,7 +550,7 @@
       var inbox = readInbox();
       var modelRows = Array.isArray(inbox && inbox.rows) ? inbox.rows : [];
       // Desktop notifications see every moved pass; a failure never breaks the inbox.
-      try { if (typeof options.onInboxRows === 'function') options.onInboxRows(modelRows.filter(function local(row) { return row.source !== 'team'; })); } catch (_error) { /* optional */ }
+      try { if (typeof options.onInboxRows === 'function') options.onInboxRows(modelRows.filter(function local(row) { return row.source !== 'team'; }), { quietKeys: parkedSeedKeys }); } catch (_error) { /* optional */ }
       var live = new Set(modelRows.map(function keyOf(row) { return row.key; }));
       // A wait the sources no longer list is gone for good; forget its verdict.
       resolved.forEach(function pruneResolved(key) { if (!live.has(key)) resolved.delete(key); });
@@ -513,13 +573,17 @@
       if (disposed) return;
       disposed = true;
       if (typeof windowRef.removeEventListener === 'function') windowRef.removeEventListener('jenny:team-attention', onTeam);
+      if (unsubscribeParked) { try { unsubscribeParked(); } catch (_error) { /* the bridge is going away with the window */ } }
+      unsubscribeParked = null;
       while (panel.cleanup.length) panel.cleanup.pop()();
       if (badge) badge.dispose();
       host.replaceChildren();
       host.hidden = true;
     }
 
-    return { render: render, dispose: dispose, getSnapshot: function getSnapshot() { return snapshot; } };
+    return { render: render, dispose: dispose, getSnapshot: function getSnapshot() { return snapshot; },
+      refreshParkedApprovals: refreshParkedApprovals,
+      dropParked: function answeredOnCard(row, decision) { dropParked(row, decision); redraw(); } };
   }
 
   return { createAttentionInboxController: createAttentionInboxController };

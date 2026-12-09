@@ -909,21 +909,18 @@ describe('registerMainIpcHandlers', () => {
     assert.equal(result.code, 'setup_unavailable');
   });
 
-  test('system.getStats triggers a throttled GPU sample and returns the stats payload', async () => {
+  // Startup review 2026-11-29 (C2): the first unforced sample is never throttled
+  // (nothing has been sampled yet), so this boot read spawned nvidia-smi / ioreg.
+  test('system.getStats returns the stats payload without starting a GPU sample', async () => {
     let refreshed = 0;
-    const refreshArgs = [];
     const { deps } = buildDeps({
-      refreshGpuMemorySample: async (...args) => {
-        refreshed += 1;
-        refreshArgs.push(args);
-      },
+      refreshGpuMemorySample: async () => { refreshed += 1; },
       getCurrentSystemStatsPayload: () => ({ cpu: 42 }),
     });
     registerMainIpcHandlers(deps);
     const result = await deps.ipcMain.invoke.get(invokeChannel('system.getStats'))();
     assert.deepEqual(result, { cpu: 42 });
-    assert.equal(refreshed, 1);
-    assert.deepEqual(refreshArgs, [[]]);
+    assert.equal(refreshed, 0);
   });
 
   test('system.setStatsWatch forwards a bounded source and boolean to the watch cadence', async () => {

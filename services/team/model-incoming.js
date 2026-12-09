@@ -392,14 +392,20 @@ function createModelIncoming({
 
   /**
    * An offer ended on the host: a take that never ran is forgotten, a paused or staged one is kept as failed with
-   * what ended the offer (the host's word when it is one of OFFER_ENDS, else `withdrawn`).
+   * what ended the offer (the host's word when it is one of OFFER_ENDS, `withdrawn` for another word, and
+   * `model_offer_ended` when the offer left the host's list with no word). A take that had already failed keeps its
+   * own reason and its row, so Dismiss still removes what arrived; the row offers no retry once its offer has ended.
    */
   function offerEnded(offerId, reason) {
     reads.delete(offerId);
     const take = takes.get(offerId);
     if (!take) return;
-    if (take.state === 'paused' || take.state === 'interrupted') { take.state = 'failed'; take.reason = OFFER_ENDS.has(reason) ? reason : 'withdrawn'; take.offerGone = true; take.userPaused = false; onChange(); return; }
-    if (take.state === 'failed' && take.offerGone) return; // already shown as ended: Dismiss removes it
+    const word = OFFER_ENDS.has(reason) ? reason : reason ? 'withdrawn' : 'model_offer_ended';
+    if (take.state === 'paused' || take.state === 'interrupted') { take.state = 'failed'; take.reason = word; take.offerGone = true; take.userPaused = false; onChange(); return; }
+    if (take.state === 'failed') { // already shown as failed or ended: Dismiss removes it
+      if (!take.offerGone) { take.offerGone = true; onChange(); }
+      return;
+    }
     if (take !== current) { takes.delete(offerId); onChange(); }
   }
 
@@ -448,7 +454,7 @@ function createModelIncoming({
   const reasonOf = (take) => (take.state === 'paused' && take.reason === 'model_transfer_interrupted' && take.hostReason
     ? take.hostReason : take.reason ?? take.hostReason);
   const view = (take) => ({ offer_id: take.offerId, state: take.state, reason: rowReason(reasonOf(take)),
-    bytes_done: take.doneBytes, bytes_total: take.totalBytes, root_index: take.rootIndex });
+    bytes_done: take.doneBytes, bytes_total: take.totalBytes, root_index: take.rootIndex, offer_gone: take.offerGone === true });
 
   return Object.freeze({
     offerRead, accept, decline, pause, resume, cancel, retry, probe, reconnected, offerEnded, provenance, startSweep, dispose,

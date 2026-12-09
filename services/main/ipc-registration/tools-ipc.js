@@ -5,6 +5,7 @@ const { surfaceFamilyForTool, connectionIdForTool } = require('../../tools/tool-
 const { DEFAULT_TOOL_DEFAULTS } = require('../../tools/tool-policy-evaluator');
 const { isToolAvailableDuringSessionLockdown } = require('../../backend/session-lockdown-gate');
 const { markAcceptedPlanApproved } = require('../../backend/plan-document-events');
+const { PARKED_APPROVAL_ERROR_CODES } = require('../../backend/error-codes');
 
 // Tools domain IPC: the tool catalog (registry tools joined to the sidecar's
 // runtime availability), tool-call approve/deny, accepted-plan build, and the
@@ -91,6 +92,8 @@ function pushToolPermissionUpdate(backendService) {
   }
 }
 
+const parkedUnavailable = () => ({ ok: false, code: PARKED_APPROVAL_ERROR_CODES.UNAVAILABLE, reason: 'unavailable' });
+
 function registerToolIpcHandlers(ipcMainLike, {
   backendService,
   toolExecutor,
@@ -161,6 +164,12 @@ function registerToolIpcHandlers(ipcMainLike, {
       pushToolPermissionUpdate(backendService);
       return result;
     },
+    // Row 186: approval requests that wait for the owner. Only the two named fields cross into the backend.
+    'tools.listParked': () => (typeof backendService?.listParkedApprovals === 'function'
+      ? backendService.listParkedApprovals() : parkedUnavailable()),
+    'tools.answerParked': (_, answer) => (typeof backendService?.answerParkedApproval === 'function'
+      ? backendService.answerParkedApproval({ parked_id: answer?.parked_id, decision: answer?.decision })
+      : parkedUnavailable()),
   }, ipcAuthorization);
 }
 

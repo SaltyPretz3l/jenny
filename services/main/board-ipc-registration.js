@@ -22,7 +22,8 @@
 //
 // Export and import of .jennyboard files (slice B10) are services/boards/board-transfer.js, built on the first call with
 // the flag on: boards.exportFile { boardId } and boards.importFile { projectId }. The main process shows the dialog and
-// does the IO; no path crosses in either direction, only a base name comes back.
+// does the IO; no path crosses in either direction, only a base name comes back. Import also takes a JSON Canvas file
+// (.canvas, row 189), whose file nodes are checked through the board files of the extras.
 //
 // Pinning from the chat (slice C5): boards.pin makes one card of a chat item on a board the person picked, and
 // boards.chatRefs says which boards hold cards for one chat (services/boards/board-pin.js, built with the extras).
@@ -137,7 +138,7 @@ function createLazyBoardTransfer({ app, getService, getExtras, dialog = null, lo
     }
     const userDataPath = app.getPath('userData');
     transfer = createBoardTransfer({
-      getService, getAssets: () => getExtras().assets, dialog: dialogs, logger: log, protectedRoots: () => [userDataPath],
+      getService, getAssets: () => getExtras().assets, getFiles: () => getExtras().files, dialog: dialogs, logger: log, protectedRoots: () => [userDataPath],
     });
     return transfer;
   };

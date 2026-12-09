@@ -600,3 +600,117 @@ def test_auth_none_profile_sends_no_key() -> None:
         assert "x-api-key" not in engine._service._client.headers
     finally:
         engine.close()
+
+
+# -- the reply fitted to the room the prompt leaves (row 230, Pillar 2) -----------------------
+
+
+def _sent_limit(sent: list[httpx.Request], field: str, index: int = -1) -> int:
+    return int(json.loads(sent[index].content)[field])
+
+
+def test_api_chat_declares_that_it_fits_its_output() -> None:
+    assert ApiProviderChatEngine.fits_output_to_window is True
+    assert ApiProviderChatEngine.reports_full_prompt_input_tokens is True
+
+
+@pytest.mark.parametrize("field", ["max_tokens", "max_completion_tokens"])
+@pytest.mark.parametrize("with_tools", [False, True])
+def test_a_large_prompt_on_a_small_window_sends_a_clamped_limit(
+    make_engine, field: str, with_tools: bool
+) -> None:
+    sent: list[httpx.Request] = []
+    engine = make_engine(
+        _replay("text_usage.sse", sent),
+        descriptor=_descriptor(token_limit_field=field),
+        limits=_limits(context_length=24_000),
+    )
+    prompt = "x" * 40_000  # ~10k tokens by chars/4, ~15k at the cold scale
+
+    if with_tools:
+        _drain(engine.stream_with_tools(prompt, [WEATHER_TOOL], max_tokens=8_000))
+    else:
+        list(engine.stream(prompt, max_tokens=8_000))
+
+    wire = json.loads(sent[0].content)
+    assert 4_096 <= wire[field] < 8_000
+    other = "max_tokens" if field == "max_completion_tokens" else "max_completion_tokens"
+    assert other not in wire
+
+
+def test_a_small_prompt_sends_the_requested_limit(make_engine) -> None:
+    sent: list[httpx.Request] = []
+    engine = make_engine(_replay("text_usage.sse", sent), limits=_limits(context_length=24_000))
+
+    list(engine.stream("hi", max_tokens=8_000))
+
+    assert _sent_limit(sent, "max_tokens") == 8_000
+
+
+def test_the_provider_prompt_count_teaches_the_next_fit(make_engine) -> None:
+    sent: list[httpx.Request] = []
+    engine = make_engine(_replay("text_usage.sse", sent), limits=_limits(context_length=24_000))
+    prompt = "x" * 40_000
+    assert engine._output_fit.scale is None
+
+    list(engine.stream(prompt, max_tokens=8_000))
+    # The fixture's usage reports 42 prompt tokens: far under chars/4, so the ratio floors at 1.0.
+    assert engine._output_fit.scale == 1.0
+    list(engine.stream(prompt, max_tokens=8_000))
+
+    assert _sent_limit(sent, "max_tokens", 1) > _sent_limit(sent, "max_tokens", 0)
+
+
+def test_the_tool_stream_also_teaches_the_fit(make_engine) -> None:
+    engine = make_engine(_replay("text_usage.sse"), limits=_limits(context_length=24_000))
+
+    _drain(engine.stream_with_tools("x" * 40_000, [WEATHER_TOOL], max_tokens=8_000))
+
+    assert engine._output_fit.scale == 1.0
+
+
+def test_an_unusable_prompt_count_teaches_nothing(make_engine) -> None:
+    engine = make_engine(_replay("text_usage.sse"), limits=_limits(context_length=24_000))
+    list(engine.stream("x" * 40_000, max_tokens=8_000))
+    assert engine._output_fit.scale == 1.0
+    engine._output_fit.scale = 2.0
+
+    for bad in (True, -5, "42", None, 3.5):
+        engine._record_provider_usage({"usage": {"prompt_tokens": bad}})
+
+    assert engine._output_fit.scale == 2.0
+
+
+def _bind_chat(engine: object, session_id: str, agent_id: str | None = None) -> None:
+    from sidecar.runtime.local_engine.request_context import current_request_context
+
+    engine.begin_request_context(request_id="req-1", agent_id=agent_id)  # type: ignore[attr-defined]
+    context = current_request_context(engine)
+    assert context is not None
+    context["session_id"] = session_id
+
+
+# -- prompt cache key (row 230) ----------------------------------------------------------------
+
+
+def test_openai_chat_completions_host_gets_a_cache_key(make_engine) -> None:
+    sent: list[httpx.Request] = []
+    engine = make_engine(
+        _replay("text_usage.sse", sent),
+        descriptor=_descriptor(provider_id="openai-api", endpoint="https://api.openai.com/v1"),
+    )
+    _bind_chat(engine, "chat-a")
+
+    list(engine.stream("hi", max_tokens=300))
+
+    assert json.loads(sent[0].content)["prompt_cache_key"].startswith("jenny-")
+
+
+def test_another_chat_completions_host_gets_no_cache_key(make_engine) -> None:
+    sent: list[httpx.Request] = []
+    engine = make_engine(_replay("text_usage.sse", sent))  # OpenRouter
+    _bind_chat(engine, "chat-a")
+
+    list(engine.stream("hi", max_tokens=300))
+
+    assert "prompt_cache_key" not in json.loads(sent[0].content)

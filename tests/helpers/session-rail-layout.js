@@ -19,9 +19,13 @@ async function installRails(page, { summaryDelayMs = 0 } = {}) {
   await inject(page, [
     'renderer/chat/renderer-context-usage-model.js',
     'renderer/chat/renderer-context-preview.js',
+    'renderer/chat/renderer-context-usage-utils.js', // row 206: the model shares its 75% amber point
+    'renderer/shared/log-view-utils.js',
+    'renderer/chat/renderer-context-table.js', // row 206 C25: the Context table, lazy in the app
     'renderer/chat/renderer-session-rail-model.js',
     'renderer/chat/renderer-session-rail-render.js',
     'renderer/chat/renderer-session-rail.js',
+    'renderer/chat/renderer-session-rail-sections.js', // row 206: the lazy builders (Environment, Outputs, Changes, Background tasks)
   ]);
   await page.evaluate(({ delayMs }) => {
     const wrap = (data, state = 'available') => ({ state, sampled_at: '2026-10-15T10:00:00.000Z', reason: null, data });

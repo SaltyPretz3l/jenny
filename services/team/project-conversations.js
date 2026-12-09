@@ -1,9 +1,9 @@
 'use strict';
 
-// The member's open shared conversations for one team (row 123 slice 3-9; TEAM_PROJECTS_SPEC "Turns and the control
-// lease", "Approvals"). It holds no history: `open` reads the host's snapshot and answers it, then forwards that
-// conversation's live events (`chat_stream`, `session_changed`, `control_changed`, `decision_changed`,
-// `approval_unattended`), each rebuilt (project-answers.js), on the `team.onProject` push. Nothing of a conversation
+// The member's open shared conversations for one team (row 123 slice 3-9; TEAM_PROJECTS_SPEC "Approvals"). It holds
+// no history: `open` reads the host's snapshot and answers it, then forwards that conversation's live events
+// (`chat_stream`, `session_changed`, `decision_changed`, `approval_unattended`, and row 223's `team_conv_typing`,
+// `team_conv_queue_changed` and `team_conv_gpu_wait`), each rebuilt (project-answers.js), on the `team.onProject` push. Nothing of a conversation
 // is written to disk. At most eight are open per team; an event for one that is not open is not forwarded.
 //
 // Viewing: while a conversation is open, `session.view` goes every 20 s (the host keeps a record 45 s) and once at
@@ -11,23 +11,25 @@
 // heartbeat). Each answer's viewer list is pushed. A view the host refuses as not readable (VIEW_ENDING) forgets the
 // conversation and pushes `closed` with the reason; a rate refusal changes nothing.
 //
-// The lease: `take` sends `control.acquire` (`takeover` for a take over); while the conversation is open and this
-// client holds the lease, `control.heartbeat` goes every 20 s, inside the host's 60 s TTL. It stops the moment
-// `control_changed` names another client or a release this client did not send, or when a heartbeat is refused (a
-// role change drops the lease and the host sends no event for it) with one of LEASE_ENDING's reasons; a rate refusal
-// (the host's or the manager's own hold) or no answer keeps it. Close releases a held lease. A send or cancel
-// takes the lease first when it is not held; a refusal is answered as it is, never retried.
-// Lease commands carry the control generation and the conversation's last revision (snapshot, events, answers).
+// Row 223 C4: a team host has no driver seat. A send, cancel, rename, delete or preference change goes as it is, with
+// no lease; the host decides who may on every call (a stop: the turn's prompter or a project admin). A send during a
+// running turn joins the shared Next up queue (its answer says `queued`). A rename or delete from the list's row menu
+// needs no open conversation. A refusal is answered as it is, never retried.
 //
-// Row 169, the list's row menu: a rename or delete while this client does not hold the lease borrows it for the one
-// command and hands it back (`borrowed`): no heartbeat, no `lease` push, so renaming never makes the member the
-// driver. The conversation need not be open: its revision is read first (one message), nothing is viewed and none of
-// the eight slots is used. A refusal (another member drives, a turn runs, the role) is answered as it is.
+// Row 223 Phase 1: a teammate's message (post, edit, delete, react), the typing hint and the queue's edit, remove and
+// reorder are plain host calls on the conversation (project id and session id in the params, the session id in the
+// envelope); they need no open conversation either. `team_conv_queue_changed` reads the snapshot again (it carries the
+// queue); typing and the GPU wait are forwarded as they are.
+//
+// Row 223 Phase 1: `conversationAttach` stages a picture (PNG, JPEG, WebP) or a text file, 4 MiB at most (1 MB of text),
+// with the host's asset upload, bound to this device; the next `conversationSend` names it in `attachment_ids`. At
+// most four uploads in flight; `conversationAttachCancel` ends one by its renderer-chosen id. The answer is the host's
+// attachment, checked: { id, kind, display_name, mime_type, size_bytes }. No name or byte reaches a log.
 // `conversationOpen` with `before_message_id` reads the page of messages before that one for an open conversation
 // (the host's own paging; the answer's `has_more` and `next_before_message_id` lead on); it is not pushed.
 //
 // The project list's roles (`reconcile`, after each projects read): an open conversation whose project this member no
-// longer has is forgotten and pushed `closed`; one whose project role is now reader drops a held lease.
+// longer has is forgotten and pushed `closed`.
 //
 // Every timer is the injected facility's, cleared by close, `stopAll` and the team's drop; a tick sends only while the
 // team is online and not held by Force local (E64). Logs carry team ids and reason words only.
@@ -41,25 +43,48 @@
 //
 // Slice 3-10 fix list (M4): opening a conversation this client already has open is not an error: the snapshot is read
 // again and answered, viewing is renewed, and the one entry stays (the renderer reads a snapshot this way when a shown
-// lease passes its expiry). `conversationCloseAll` closes every open conversation of the team, releasing held leases:
+// lease passes its expiry). `conversationCloseAll` closes every open conversation of the team:
 // the renderer's project store sends it once per team when it is built, so a reload, a renderer crash or a closed
-// window does not leave the member viewing, the lease held and a slot of the eight used.
+// window does not leave the member viewing and a slot of the eight used.
+//
+// Row 223: the client holds the newest page it last pushed (project-conversation-copy.js). A teammate's message that the
+// host's `session_changed` carries as one closed row is put in that copy and the page pushed again with no read; when the
+// copy cannot take it (no row came, a read is in flight, the revision moved, a row it does not hold) the page is read as
+// before. A thread's reply counts heard while a read was in flight are kept over the older counts that read answers.
 
 const { checkedEvent, projectAnswer } = require('./project-answers');
+const { noteThreadChange, patchedSnapshot, withNewerCounts } = require('./project-conversation-copy');
 const { forceLocalFailure } = require('./force-local-hold');
-const { failureAnswer, invalidRequest } = require('./team-errors');
+const { failureAnswer, invalidRequest, teamFailure } = require('./team-errors');
+const { liveLink } = require('./transfer-common');
 
 const MAX_OPEN = 8;
 const VIEW_INTERVAL_MS = 20_000;
-const LEASE_INTERVAL_MS = 20_000;
 const SNAPSHOT_MESSAGES = 20;
-// Row 172: `conversationPreferences` (the conversation's model, effort and tool switches) takes the lease as a send does.
-const LEASED = Object.freeze({ conversationSend: 'chat.send', conversationCancel: 'chat.cancel',
+// Row 223: a staged attachment (server/asset-routes.js: its types and sizes).
+const ATTACH_TYPES = Object.freeze(['image/png', 'image/jpeg', 'image/webp', 'text/plain']);
+const ATTACH_MAX_BYTES = 4 * 1024 * 1024;
+const ATTACH_TEXT_MAX_BYTES = 1_000_000;
+const ATTACH_IN_FLIGHT = 4;
+const ATTACHMENT_ID = /^[A-Za-z0-9_-]{1,128}$/u;
+// The conversation's own commands (no lease since row 223 C4). Row 172: `conversationPreferences` is one of them.
+const WRITES = Object.freeze({ conversationSend: 'chat.send', conversationCancel: 'chat.cancel',
   conversationRename: 'sessions.rename', conversationDelete: 'sessions.delete', conversationPreferences: 'sessions.preferences' });
-const ROW_ACTIONS = new Set(['conversationRename', 'conversationDelete']);
+// Row 223 Phase 1: plain host calls on a conversation (the validated payload, less the team id, is the params).
+const ROOM = Object.freeze({ conversationMessagePost: 'team.project.message.post', conversationMessageEdit: 'team.project.message.edit',
+  conversationMessageDelete: 'team.project.message.delete', conversationMessageReact: 'team.project.message.react',
+  conversationTyping: 'team.project.typing', conversationQueueEdit: 'team.project.queue.edit',
+  conversationQueueRemove: 'team.project.queue.remove', conversationQueueReorder: 'team.project.queue.reorder',
+  // Row 223 Phase 2: a side-thread on one row of the conversation (human talk the model never sees).
+  conversationThreadRead: 'team.project.thread.read', conversationThreadPost: 'team.project.thread.post',
+  conversationThreadEdit: 'team.project.thread.edit', conversationThreadDelete: 'team.project.thread.delete',
+  conversationThreadReact: 'team.project.thread.react',
+  // Row 223 Phase 7: a conversation's status (active, needs review, resolved) and its pin; the answer names the conversation.
+  conversationStatus: 'team.project.conversation.status' });
 const DECISIONS = Object.freeze({ conversationDecide: 'approval.resolve', conversationAnswer: 'questions.answer',
-  conversationDecline: 'questions.decline' });
-const FORWARDED = new Set(['chat_stream', 'session_changed', 'control_changed', 'decision_changed', 'approval_unattended']);
+  conversationDecline: 'questions.decline', conversationResume: 'team.project.approval.resume' }); // row 223 Phase 5: Resume now
+const FORWARDED = new Set(['chat_stream', 'session_changed', 'decision_changed', 'approval_unattended', 'team_conv_typing',
+  'team_conv_queue_changed', 'team_conv_gpu_wait', 'team_conv_thread_changed']);
 // Slice 3-10: the forwarded events after which the snapshot is read again (see above).
 // `started` too (2026-11-16): the prompt is saved when its turn starts, so every viewer sees it then, not at the end;
 // and every way a turn ends, so a stopped or failed turn's saved row replaces the running one. Row 171: each tool call
@@ -67,16 +92,14 @@ const FORWARDED = new Set(['chat_stream', 'session_changed', 'control_changed', 
 // Row 175: `stream_reset` too, so a discarding reset's deleted drafts leave the popover with the snapshot.
 const REREAD_STREAM = new Set(['started', 'tool_use', 'tool_result', 'tool_approval_needed', 'question_batch', 'stream_reset', 'complete', 'error', 'cancelled', 'canceled', 'failed']);
 // Row 172: `preferences` too, so every viewer reads the conversation's new model, effort, switches and change log.
-const REREAD_SESSION = new Set(['chat_saved', 'renamed', 'preferences']);
-const rereads = (type, checked) => (type === 'session_changed' && REREAD_SESSION.has(checked.reason))
+// Row 223: `message` too, so every viewer reads a teammate's new, edited, deleted or reacted-to message.
+// Row 223 Phase 5: `review` too (a card parked, answered while it waited, or tagged with a reviewer).
+// Row 223 Phase 7: `status` too, so every viewer reads the conversation's new team_status and team_pinned.
+const REREAD_SESSION = new Set(['chat_saved', 'renamed', 'preferences', 'message', 'review', 'status']);
+const rereads = (type, checked) => type === 'team_conv_queue_changed' || (type === 'session_changed' && REREAD_SESSION.has(checked.reason))
   || (type === 'chat_stream' && REREAD_STREAM.has(checked.event.type)
     // Row 175: a reset that discards nothing (a tool continuation) has nothing for a re-read to remove.
     && !(checked.event.type === 'stream_reset' && checked.event.discard_scope === 'none'));
-// The heartbeat refusals that end a held lease (fix 1b): the host no longer has it, or this member may no longer
-// drive here. Every other answer (a rate limit, the manager's hold, no link) keeps the lease until the host says so.
-const LEASE_ENDING = Object.freeze(new Set(['control_lease_required', 'control_generation_required',
-  'control_lease_unavailable', 'team_not_found', 'session_not_found', 'project_not_found', 'role_forbidden',
-  'team_project_read_only', 'member_revoked', 'member_pending', 'device_revoked']));
 // The view refusals that close a conversation (fix 1c): it is gone, or this member may no longer read it.
 const VIEW_ENDING = Object.freeze(new Set(['team_not_found', 'session_not_found', 'project_not_found', 'role_forbidden',
   'member_revoked', 'member_pending', 'device_revoked']));
@@ -93,7 +116,8 @@ function createProjectConversations({
   manager, teamId, push = () => {}, log = () => {}, isHeld = () => false, online = () => false,
   timers = { setInterval, clearInterval }, projectOf = () => null,
 }) {
-  const open = new Map(); // session id -> { projectId, revision, lease, viewTimer, leaseTimer }
+  const open = new Map(); // session id -> { projectId, revision, viewTimer, reading, again }
+  const uploads = new Map(); // upload id -> AbortController
   let stopped = false;
   const say = (level, event, fields = {}) => { try { log(level, event, { team_id: teamId, ...fields }); } catch { /* best effort */ } };
   const tell = (payload) => { if (!stopped) { try { push({ team_id: teamId, ...payload }); } catch { say('WARN', 'team.conversation.push_failed'); } } };
@@ -125,68 +149,40 @@ function createProjectConversations({
     }
   }
 
-  function dropLease(sessionId, entry, reason) {
-    if (!entry.lease) return;
-    entry.lease = null;
-    if (entry.leaseTimer !== null) timers.clearInterval(entry.leaseTimer);
-    entry.leaseTimer = null;
-    tell({ kind: 'lease', session_id: sessionId, held: false, reason });
-  }
-
-  async function heartbeat(sessionId) {
-    const entry = open.get(sessionId);
-    const lease = entry?.lease;
-    if (!lease || !live()) return;
-    const raw = await command(sessionId, 'control.heartbeat', {}, { control_generation: lease.generation });
-    if (open.get(sessionId) !== entry || entry.lease !== lease) return;
-    if (raw?.ok === true) return;
-    // Only a refusal that says the lease is gone ends it; a rate limit or no answer keeps it until the host says so.
-    const reason = failureAnswer(raw).error.reason;
-    if (LEASE_ENDING.has(reason)) dropLease(sessionId, entry, reason);
-  }
-
-  function holdLease(sessionId, entry, raw) {
-    const lease = raw?.lease;
-    if (!lease || !Number.isSafeInteger(lease.generation) || typeof lease.client_id !== 'string') return false;
-    if (entry.leaseTimer !== null) timers.clearInterval(entry.leaseTimer);
-    entry.lease = { generation: lease.generation, clientId: lease.client_id };
-    entry.leaseTimer = every(LEASE_INTERVAL_MS, () => { void heartbeat(sessionId); });
-    tell({ kind: 'lease', session_id: sessionId, held: true });
-    return true;
-  }
-
-  async function acquire(sessionId, entry, takeover) {
-    const raw = await command(sessionId, 'control.acquire', takeover ? { takeover: true } : {});
-    const answer = projectAnswer('control.acquire', raw);
-    if (answer.ok !== true) return answer;
-    if (open.get(sessionId) !== entry || stopped) return invalidRequest('team_conversation_not_open');
-    return holdLease(sessionId, entry, raw) ? answer : invalidRequest('team_answer_invalid');
-  }
-
-  async function release(sessionId, entry) {
-    const lease = entry.lease;
-    if (!lease) return { ok: true };
-    dropLease(sessionId, entry, 'released');
-    return projectAnswer('control.release', await command(sessionId, 'control.release', {},
-      { control_generation: lease.generation }));
-  }
-
   async function openConversation(sessionId, before) {
     if (before !== undefined && !open.has(sessionId)) return invalidRequest('team_conversation_not_open');
     if (!open.has(sessionId) && open.size >= MAX_OPEN) return invalidRequest('team_conversation_limit');
-    const answer = snapshotOf(sessionId, await command(sessionId, 'sessions.snapshot',
-      { max_messages: SNAPSHOT_MESSAGES, ...(before !== undefined ? { before_message_id: before } : {}) }));
+    const startedSeq = open.get(sessionId)?.threadSeq ?? 0;
+    // While a fresh look at an open conversation is out, a teammate's small change is not patched into the page it replaces:
+    // it asks for one more read after this one (`again`), so the newer message cannot be lost behind the older page.
+    const held = before === undefined ? open.get(sessionId) : null;
+    const mine = Boolean(held) && !held.reading;
+    if (mine) held.reading = true;
+    let answer;
+    try {
+      answer = snapshotOf(sessionId, await command(sessionId, 'sessions.snapshot',
+        { max_messages: SNAPSHOT_MESSAGES, ...(before !== undefined ? { before_message_id: before } : {}) }));
+    } finally {
+      if (mine) held.reading = false;
+    }
+    if (mine && held.again && open.get(sessionId) === held) { held.again = false; setImmediate(() => { void reread(sessionId); }); }
     if (answer.ok !== true || stopped) return answer.ok === true ? invalidRequest('team_disposed') : answer;
     const known = open.get(sessionId);
     if (known) {
       known.revision = answer.snapshot.session.revision;
       // An older page is not a new look at the conversation.
-      if (before === undefined) void view(sessionId);
+      if (before === undefined) {
+        void view(sessionId);
+        const page = withNewerCounts(known, answer.snapshot, startedSeq);
+        known.snapshot = page;
+        known.snapshotSeq = startedSeq;
+        return page === answer.snapshot ? answer : { ...answer, snapshot: page };
+      }
       return answer;
     }
     if (open.size >= MAX_OPEN) return invalidRequest('team_conversation_limit');
-    const entry = { projectId: projectOf(sessionId), revision: answer.snapshot.session.revision, lease: null,
-      leaseTimer: null, viewTimer: null, reading: false, again: false };
+    const entry = { projectId: projectOf(sessionId), revision: answer.snapshot.session.revision, viewTimer: null,
+      reading: false, again: false, snapshot: before === undefined ? answer.snapshot : null, snapshotSeq: 0 };
     entry.viewTimer = every(VIEW_INTERVAL_MS, () => { void view(sessionId); });
     open.set(sessionId, entry);
     void view(sessionId);
@@ -202,40 +198,38 @@ function createProjectConversations({
 
   function forget(sessionId, entry) {
     if (entry.viewTimer !== null) timers.clearInterval(entry.viewTimer);
-    if (entry.leaseTimer !== null) timers.clearInterval(entry.leaseTimer);
     entry.viewTimer = null;
-    entry.leaseTimer = null;
     open.delete(sessionId);
   }
 
-  async function closeConversation(sessionId) {
+  function closeConversation(sessionId) {
     const entry = open.get(sessionId);
-    if (!entry) return { ok: true };
-    const lease = entry.lease;
-    forget(sessionId, entry);
-    if (lease && live()) {
-      await command(sessionId, 'control.release', {}, { control_generation: lease.generation });
-    }
+    if (entry) forget(sessionId, entry);
     return { ok: true };
   }
 
-  // Every open conversation of the team, forgotten at once (nothing a later open does is undone), then the held
-  // leases released.
-  async function closeAll() {
-    const held = [];
-    for (const [sessionId, entry] of [...open]) {
-      if (entry.lease) held.push([sessionId, entry.lease]);
-      forget(sessionId, entry);
-    }
-    if (live()) {
-      await Promise.all(held.map(([sessionId, lease]) => command(sessionId, 'control.release', {}, { control_generation: lease.generation })));
-    }
+  // Every open conversation of the team, forgotten at once (nothing a later open does is undone).
+  function closeAll() {
+    for (const [sessionId, entry] of [...open]) forget(sessionId, entry);
     return { ok: true };
   }
 
-  async function freshRevision(sessionId, entry) {
-    const answer = snapshotOf(sessionId, await command(sessionId, 'sessions.snapshot', { max_messages: 1 }));
-    if (answer.ok === true && open.get(sessionId) === entry) entry.revision = answer.snapshot.session.revision;
+  // The newest page as read (its read began when `startedSeq` thread changes had been heard), with the newer thread
+  // counts over it, kept as the copy and pushed whole.
+  function pushPage(sessionId, entry, page, startedSeq) {
+    const shown = withNewerCounts(entry, page, startedSeq);
+    entry.snapshot = shown;
+    entry.snapshotSeq = startedSeq;
+    tell({ kind: 'snapshot', session_id: sessionId, snapshot: shown });
+  }
+
+  // A teammate's message change the copy can take is pushed with no read; false when the page must be read instead.
+  function applyMessage(sessionId, entry, change) {
+    if (entry.reading) return false;
+    const patched = patchedSnapshot(entry.snapshot, change, SNAPSHOT_MESSAGES);
+    if (!patched) return false;
+    pushPage(sessionId, entry, patched, entry.snapshotSeq);
+    return true;
   }
 
   // Slice 3-10: one snapshot read for an open conversation, pushed whole; one in flight, one more after it if asked.
@@ -245,11 +239,12 @@ function createProjectConversations({
     if (entry.reading) { entry.again = true; return; }
     entry.reading = true;
     try {
+      const startedSeq = entry.threadSeq ?? 0;
       const answer = snapshotOf(sessionId, await command(sessionId, 'sessions.snapshot', { max_messages: SNAPSHOT_MESSAGES }));
       if (open.get(sessionId) !== entry) return;
       if (answer.ok === true) {
         entry.revision = answer.snapshot.session.revision;
-        tell({ kind: 'snapshot', session_id: sessionId, snapshot: answer.snapshot });
+        pushPage(sessionId, entry, answer.snapshot, startedSeq);
       } else say('WARN', 'team.conversation.reread_failed', { reason: failureAnswer(answer).error.reason });
     } finally {
       entry.reading = false;
@@ -257,91 +252,86 @@ function createProjectConversations({
     }
   }
 
-  // Row 169: a rename or delete without the lease held (see the header). `entry` is null for a conversation that is
-  // not open.
-  async function borrowed(method, value, entry) {
+  // A conversation command (no lease). A send, cancel and preference change need the conversation open; a rename or
+  // delete may come from the list's row menu.
+  async function write(method, value) {
     const sessionId = value.session_id;
-    let revision = entry ? entry.revision : null;
-    if (!entry) {
-      const read = snapshotOf(sessionId, await command(sessionId, 'sessions.snapshot', { max_messages: 1 }));
-      if (read.ok !== true) return read;
-      revision = read.snapshot.session.revision;
-    }
-    const taken = await command(sessionId, 'control.acquire', {});
-    const refusal = projectAnswer('control.acquire', taken);
-    if (refusal.ok !== true) return refusal;
-    const generation = taken?.lease?.generation;
-    if (!Number.isSafeInteger(generation)) return invalidRequest('team_answer_invalid');
-    const operation = LEASED[method];
-    let raw;
-    let answer;
-    let gone = false;
-    try {
-      raw = await command(sessionId, operation, method === 'conversationRename' ? { title: value.title } : {},
-        { control_generation: generation, expected_revision: revision });
-      answer = projectAnswer(operation, raw);
-      gone = method === 'conversationDelete' && answer.ok === true;
-    } finally {
-      // The host drops a deleted conversation's lease itself; every other end, a throw included, hands the borrowed
-      // one back.
-      if (!gone && live()) await command(sessionId, 'control.release', {}, { control_generation: generation });
-    }
-    const now = open.get(sessionId);
-    if (now && gone) forget(sessionId, now);
-    else if (now) {
-      noteRevision(now, answer);
-      if (raw?.ok !== true && raw?.error?.reason === 'revision_conflict') await freshRevision(sessionId, now);
-    }
-    return answer;
-  }
-
-  // A lease command: the lease is taken first when this client does not hold it.
-  async function leased(method, value) {
-    const sessionId = value.session_id;
-    const entry = open.get(sessionId);
-    if (ROW_ACTIONS.has(method) && !entry?.lease) return borrowed(method, value, entry || null);
-    if (!entry) return invalidRequest('team_conversation_not_open');
-    if (!entry.lease) {
-      const taken = await acquire(sessionId, entry, false);
-      if (taken.ok !== true) return taken;
-    }
-    const lease = entry.lease;
-    if (!lease) return invalidRequest('team_conversation_not_open');
-    const operation = LEASED[method];
-    const params = method === 'conversationSend' ? { prompt: value.prompt, ...(value.board_id ? { board_id: value.board_id } : {}) }
+    const entry = open.get(sessionId) || null;
+    if (!entry && method !== 'conversationRename' && method !== 'conversationDelete') return invalidRequest('team_conversation_not_open');
+    const operation = WRITES[method];
+    const params = method === 'conversationSend' ? { prompt: value.prompt, ...(value.board_id ? { board_id: value.board_id } : {}),
+      ...(value.attachment_ids ? { attachment_ids: value.attachment_ids } : {}) }
       : method === 'conversationCancel' ? { stream_id: value.stream_id }
         : method === 'conversationRename' ? { title: value.title }
           : method === 'conversationPreferences' ? preferenceParams(value) : {};
-    const raw = await command(sessionId, operation, params,
-      { control_generation: lease.generation, expected_revision: entry.revision });
-    const answer = projectAnswer(operation, raw);
+    const answer = projectAnswer(operation, await command(sessionId, operation, params));
     noteRevision(entry, answer);
-    if (raw?.ok !== true && raw?.error?.reason === 'control_lease_required') dropLease(sessionId, entry, 'control_lease_required');
-    // A stale revision: one snapshot read takes the current one, so the user's next try can land; nothing is resent.
-    if (raw?.ok !== true && raw?.error?.reason === 'revision_conflict') await freshRevision(sessionId, entry);
-    if (method === 'conversationDelete' && answer.ok === true) forget(sessionId, entry);
+    if (method === 'conversationDelete' && answer.ok === true && entry) forget(sessionId, entry);
     return answer;
+  }
+
+  // Row 223 Phase 1: a teammate's message, typing and the shared queue (see the header).
+  async function room(method, value) {
+    const operation = ROOM[method];
+    const { team_id: _team, ...params } = value;
+    const answer = projectAnswer(operation, await command(value.session_id, operation, params));
+    // A status answer names its conversation: another one is refused, as a snapshot of another conversation is.
+    return method === 'conversationStatus' && answer.ok === true && answer.session_id !== value.session_id ? invalidRequest('team_answer_invalid') : answer;
+  }
+
+  // The host's attachment, checked: the fields the box and the row show, or null.
+  function staged(item) {
+    if (!item || typeof item !== 'object' || !ATTACHMENT_ID.test(item.id)) return null;
+    if (!['image', 'text'].includes(item.kind) || typeof item.display_name !== 'string' || item.display_name.length > 255) return null;
+    if (!ATTACH_TYPES.includes(item.mime_type) || !Number.isSafeInteger(item.size_bytes) || item.size_bytes < 1) return null;
+    return { id: item.id, kind: item.kind, display_name: item.display_name, mime_type: item.mime_type, size_bytes: item.size_bytes };
+  }
+
+  // Row 223: one file staged for the next ask (see the header).
+  async function attach(value) {
+    const bytes = ArrayBuffer.isView(value.bytes) ? Buffer.from(value.bytes.buffer, value.bytes.byteOffset, value.bytes.byteLength)
+      : Buffer.from(value.bytes);
+    if (bytes.length > (value.type === 'text/plain' ? ATTACH_TEXT_MAX_BYTES : ATTACH_MAX_BYTES)) return invalidRequest('attachment_size_limit');
+    if (uploads.has(value.upload_id)) return invalidRequest('team_request_invalid');
+    if (uploads.size >= ATTACH_IN_FLIGHT) return teamFailure('CHAT_RETRY_LATER', 'team_upload_limit');
+    const controller = new AbortController(); // held before the first wait, so the limit counts uploads not yet linked
+    uploads.set(value.upload_id, controller);
+    try {
+      const link = live() ? await liveLink(manager) : null;
+      if (!link || stopped) return invalidRequest('team_not_connected');
+      if (controller.signal.aborted) return invalidRequest('team_request_aborted');
+      const answer = await link.session.sessionUpload(link.client, { name: value.name, type: value.type, bytes,
+        signal: controller.signal });
+      if (answer?.ok !== true) return failureAnswer(answer);
+      const attachment = staged(answer.attachment);
+      return attachment ? { ok: true, attachment } : invalidRequest('team_answer_invalid');
+    } catch {
+      return invalidRequest(controller.signal.aborted ? 'team_request_aborted' : 'team_not_connected');
+    } finally {
+      uploads.delete(value.upload_id);
+    }
   }
 
   async function call(method, value) {
     if (isHeld()) return forceLocalFailure();
+    if (method === 'conversationAttach') return attach(value);
+    if (method === 'conversationAttachCancel') { uploads.get(value.upload_id)?.abort(); return { ok: true }; }
     const sessionId = value.session_id;
     if (method === 'conversationOpen') return openConversation(sessionId, value.before_message_id);
     if (method === 'conversationClose') return closeConversation(sessionId);
     if (method === 'conversationCloseAll') return closeAll();
-    if (method === 'conversationControl') {
-      const entry = open.get(sessionId);
-      if (!entry) return invalidRequest('team_conversation_not_open');
-      return value.action === 'release' ? release(sessionId, entry) : acquire(sessionId, entry, value.action === 'takeover');
-    }
-    if (Object.hasOwn(LEASED, method)) return leased(method, value);
+    if (Object.hasOwn(WRITES, method)) return write(method, value);
+    if (Object.hasOwn(ROOM, method)) return room(method, value);
     if (Object.hasOwn(DECISIONS, method)) {
       const operation = DECISIONS[method];
       const params = method === 'conversationDecide'
         ? { stream_id: value.stream_id, approval_id: value.approval_id, decision_revision: value.decision_revision,
           approved: value.approved, ...(value.always ? { always: value.always } : {}),
           ...(value.plan_decision ? { plan_decision: value.plan_decision } : {}), // row 175 (D14)
-          ...(typeof value.feedback === 'string' ? { feedback: value.feedback } : {}) }
+          ...(typeof value.feedback === 'string' ? { feedback: value.feedback } : {}),
+          ...(typeof value.guidance === 'string' ? { guidance: value.guidance } : {}) } // row 223 Phase 5: a note for Jenny with a Deny
+        : method === 'conversationResume'
+          ? { approval_id: value.approval_id, decision_revision: value.decision_revision }
         : method === 'conversationAnswer'
           ? { stream_id: value.stream_id, question_ref: value.question_ref, answers: value.answers }
           : { stream_id: value.stream_id, question_ref: value.question_ref };
@@ -352,7 +342,7 @@ function createProjectConversations({
     return invalidRequest();
   }
 
-  // A team host event: an open conversation's are rebuilt and forwarded in order; the lease follows control_changed.
+  // A team host event: an open conversation's are rebuilt and forwarded in order.
   function onEvent(event) {
     if (stopped || !event || !FORWARDED.has(event.event_type)) return;
     const type = event.event_type;
@@ -362,30 +352,32 @@ function createProjectConversations({
     if (!checked) { say('WARN', 'team.conversation.event_refused', { type }); return; }
     const sessionId = checked.session_id;
     if (type === 'session_changed' && typeof checked.revision === 'string') entry.revision = checked.revision;
-    if (type === 'control_changed' && entry.lease) {
-      const mine = checked.state !== 'released' && event.client_id === entry.lease.clientId;
-      if (!mine) dropLease(sessionId, entry, 'control_changed');
-    }
-    tell({ kind: 'conversation_event', session_id: sessionId, event_type: type, event: checked });
+    if (type === 'team_conv_thread_changed') noteThreadChange(entry, checked);
+    // The row a message change carries is for the copy below; the renderer is told the change without it.
+    let forwarded = checked;
+    if (type === 'session_changed') { const { message: _row, ...rest } = checked; forwarded = rest; }
+    tell({ kind: 'conversation_event', session_id: sessionId, event_type: type, event: forwarded });
     if (type === 'session_changed' && checked.state === 'deleted') { forget(sessionId, entry); return; }
+    if (type === 'session_changed' && checked.reason === 'message' && applyMessage(sessionId, entry, checked)) return;
     if (rereads(type, checked)) void reread(sessionId);
   }
 
-  // After a reconnect: viewing at once, and a held lease is proven by a heartbeat at once.
+  // After a reconnect: viewing at once.
   function reconnected() {
-    for (const sessionId of open.keys()) { void view(sessionId); void heartbeat(sessionId); }
+    for (const sessionId of open.keys()) void view(sessionId);
   }
 
   // After a resync: each open conversation's snapshot is read again and pushed whole.
   async function resync() {
     for (const [sessionId, entry] of [...open]) {
       if (!live()) return;
+      const startedSeq = entry.threadSeq ?? 0;
       const answer = snapshotOf(sessionId, await command(sessionId, 'sessions.snapshot',
         { max_messages: SNAPSHOT_MESSAGES }));
       if (open.get(sessionId) !== entry) continue;
       if (answer.ok === true) {
         entry.revision = answer.snapshot.session.revision;
-        tell({ kind: 'snapshot', session_id: sessionId, snapshot: answer.snapshot });
+        pushPage(sessionId, entry, answer.snapshot, startedSeq);
       } else say('WARN', 'team.conversation.resync_failed', { reason: failureAnswer(answer).error.reason });
     }
   }
@@ -407,12 +399,14 @@ function createProjectConversations({
       if (!roles.has(entry.projectId)) {
         forget(sessionId, entry);
         tell({ kind: 'closed', session_id: sessionId, reason: 'project_not_found' });
-      } else if (roles.get(entry.projectId) === 'reader') dropLease(sessionId, entry, 'team_project_read_only');
+      }
     }
   }
 
   function stop() {
     stopped = true;
+    for (const controller of uploads.values()) controller.abort();
+    uploads.clear();
     for (const [sessionId, entry] of [...open]) forget(sessionId, entry);
   }
 
@@ -421,11 +415,11 @@ function createProjectConversations({
     isOpen: (sessionId) => open.has(sessionId),
     resources: () => {
       let count = 0;
-      for (const entry of open.values()) count += (entry.viewTimer !== null ? 1 : 0) + (entry.leaseTimer !== null ? 1 : 0);
+      for (const entry of open.values()) count += entry.viewTimer !== null ? 1 : 0;
       return { conversations: open.size, timers: count };
     },
   };
 }
 
-module.exports = { CONVERSATION_LIMITS: Object.freeze({ MAX_OPEN, VIEW_INTERVAL_MS, LEASE_INTERVAL_MS }), LEASE_ENDING,
+module.exports = { CONVERSATION_LIMITS: Object.freeze({ MAX_OPEN, VIEW_INTERVAL_MS }), ROOM_METHODS: Object.keys(ROOM),
   VIEW_ENDING, createProjectConversations };

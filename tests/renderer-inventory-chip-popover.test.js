@@ -218,6 +218,32 @@ test('initPopoverHandlers closes on outside click but not inside or trigger clic
   assert.equal(popEl.hidden, true, 'outside click closes');
 });
 
+// A control elsewhere on the page that opens the popover (the Session hub's "Tools and MCPs" row opens the composer's
+// tools popover): its own click reaches the document after the open, and must not close what it just opened.
+test('opts.opener: a second control that opens the popover is not a click away; a real outside click still closes', () => {
+  const { dom, document, chipEl, popEl } = buildPopoverDom();
+  popover.initPopoverHandlers(document);
+  const opener = document.getElementById('outside');
+  const click = (el) => el.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+
+  opener.addEventListener('click', () => popover.toggle(popEl, { trigger: chipEl }), { once: true });
+  click(opener);
+  assert.equal(popEl.hidden, true, 'red run: without opener the same click closes it');
+
+  opener.addEventListener('click', () => popover.toggle(popEl, { trigger: chipEl, opener, focus: false }), { once: true });
+  click(opener);
+  assert.equal(popEl.hidden, false, 'with opener it stays open');
+  assert.equal(chipEl.getAttribute('aria-expanded'), 'true', 'and the trigger still says so');
+
+  const elsewhere = document.createElement('button');
+  document.body.appendChild(elsewhere);
+  click(elsewhere);
+  assert.equal(popEl.hidden, true, 'a click elsewhere closes it');
+  popover.open(popEl, { trigger: chipEl });
+  click(opener);
+  assert.equal(popEl.hidden, true, 'the opener is forgotten on close: now it is an outside click');
+});
+
 test('initPopoverHandlers installs once per root', () => {
   const { document } = buildPopoverDom();
   popover.initPopoverHandlers(document);

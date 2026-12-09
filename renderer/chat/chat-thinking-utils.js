@@ -525,6 +525,12 @@
     });
   }
 
+  // Row 206 C4: in the Thinking view a live turn's status label is its steady line's (renderer-steady-line.js).
+  function steadyLineOf(chatTimeline) {
+    if (!chatTimeline || /^(answers|everything)$/.test(chatTimeline.getAttribute?.('data-transcript-view') || '')) return null;
+    return globalThis.rendererSteadyLine || (typeof require === 'function' ? require('./renderer-steady-line') : null);
+  }
+
   // Resolves which reasoning row a LIVE status label may write to. Scoped to
   // the active message's article when an id is supplied (thinking ids can
   // repeat across settled messages); within the scope the LAST streaming row
@@ -533,6 +539,8 @@
   function resolveLiveReasoningStatusRow(chatTimeline, options) {
     const { thinkingId, activeMessageId, escapeSelectorValue } = options || {};
     if (!chatTimeline || !thinkingId) return null;
+    const line = steadyLineOf(chatTimeline)?.findLineIn?.(chatTimeline);
+    if (line) return line;
     const esc = typeof escapeSelectorValue === 'function'
       ? escapeSelectorValue
       : (value) => String(value || '');
@@ -554,6 +562,7 @@
 
   function syncLiveReasoningStatusLabel(chatTimeline, options = {}) {
     const { thinkingText, thinkingId } = options;
+    if (thinkingId && steadyLineOf(chatTimeline)?.noteThinkingStatus?.(chatTimeline, options)) return;
     const el = resolveLiveReasoningStatusRow(chatTimeline, options);
     if (!el || !thinkingId) return;
     const cleanedText = String(thinkingText || '').trim();

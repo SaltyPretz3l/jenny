@@ -6,6 +6,7 @@
 // that looks trusted. The async DNS check for plain-http endpoints belongs to
 // the writer; this module only shape-checks.
 
+const { normalizeCredit } = require('./api-provider-credit');
 const { parseProviderEndpoint } = require('./api-provider-endpoint');
 const {
   API_PROVIDER_TRANSPORT_AUTH,
@@ -28,6 +29,9 @@ const RESERVED_INSTANCE_IDS = Object.freeze([
   'openai-compatible', 'mock', 'replay', 'api-provider',
 ]);
 const TOKEN_LIMIT_FIELDS = Object.freeze(['max_tokens', 'max_completion_tokens']);
+// Row 166 P2a (D2): the Messages transport's prompt-cache lifetime; other transports ignore it.
+const CACHE_TTLS = Object.freeze(['5m', '1h']);
+const DEFAULT_CACHE_TTL = '1h';
 const HEADER_ALLOWLIST = Object.freeze({ 'http-referer': 'HTTP-Referer', 'x-title': 'X-Title' });
 const API_PROVIDER_MODEL_PREFIX = 'api-provider/';
 // eslint-disable-next-line no-control-regex -- refusing control characters is the point.
@@ -179,6 +183,8 @@ function normalizeInstance(raw) {
     models: normalizeModels(raw.models),
     discovery: normalizeDiscovery(raw.discovery),
     noticeAcknowledgedAt: isoOrNull(raw.noticeAcknowledgedAt),
+    cacheTtl: CACHE_TTLS.includes(raw.cacheTtl) ? raw.cacheTtl : DEFAULT_CACHE_TTL,
+    credit: normalizeCredit(raw.credit),
   };
 }
 
@@ -271,6 +277,7 @@ function buildProviderDescriptor(instance) {
 
 module.exports = {
   API_PROVIDER_MODEL_PREFIX,
+  CACHE_TTLS,
   INSTANCE_ID_RE,
   MAX_DISCOVERED_ROWS,
   MAX_ENABLED_MODELS,

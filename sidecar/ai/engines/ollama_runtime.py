@@ -12,11 +12,18 @@ from typing import Any
 from sidecar.ai.engines import provider_metrics
 from sidecar.ai.engines.base import clamp_timeout_to_deadline
 from sidecar.ai.engines.ollama_abortable_post import cancellable_post_scope
+from sidecar.ai.engines.ollama_runtime_tool_stream import (
+    _MALFORMED,
+    _build_stream_result,
+    _decode_stream_line,
+    _Flow,
+    _handle_chunk,
+    _new_stream_state,
+)
 from sidecar.ai.engines.ollama_stream_thinking import (
     _emit_thinking,
     _note_malformed_stream_line,
     _thinking_stop_reason,  # noqa: F401 - compatibility re-export
-    _thinking_suppressed,
 )
 from sidecar.ai.engines.ollama_stream_transport import (
     iter_bounded_response_lines as _iter_bounded_response_lines,  # noqa: F401
@@ -42,14 +49,12 @@ from sidecar.ai.engines.ollama_telemetry import (
 from sidecar.ai.engines.ollama_telemetry import (
     record_ollama_chat_request as _record_chat_request,
 )
-from sidecar.ai.engines.ollama_tool_call_announce import build_tool_call_announcement
 from sidecar.ai.engines.provider_call_finalize import ProviderCallFinalizer
 from sidecar.ai.routing.provider_stream_normalizer import (
     FINISH_REASON_INCOMPLETE,  # noqa: F401 - re-exported to ollama_generation
     FINISH_REASON_PROVIDER_ERROR,
     FINISH_REASON_THINKING_BUDGET,
     ProviderStreamNormalizer,
-    executable_native_tool_calls,
 )
 from sidecar.ai.thinking_guard import (
     budget_trip_check,
@@ -615,42 +620,13 @@ def stream_with_tools(
     )
     tools_payload = _as_list(data.get("tools"))
     _record_chat_request(engine, data, msgs, max_tokens, tools_payload)
-    think_value = data.get("think")
     finalizer = ProviderCallFinalizer(engine)
     metrics = provider_metrics.ProviderMetrics.for_engine(engine)
     normalizer = ProviderStreamNormalizer(provider="ollama")
     finalizer.normalizer = normalizer
     try:
         yield from metrics.start_events()
-        reasoning_parser = engine._create_request_reasoning_parser()
-        thinking_guard = (
-            ThinkingRepetitionGuard(
-                max_chars=resolve_thinking_budget_chars(engine, max_tokens)
-            )
-            if _ollama_thinking_enabled(think_value) or reasoning_parser is not None
-            else None
-        )
-        budget_tripped = budget_trip_check(thinking_guard)
-        thinking_suppression_state = [False]
-        native_thinking_seen = False
-        content_parts: list[str] = []
-        thinking_parts: list[str] = []
-        raw_tool_calls: list[dict[str, Any]] = []
-        malformed_line_count = 0
-        first_chunk_logged = False
-        done_usage = None
-        # Track whether the provider emitted explicit terminal evidence.
-        thinking_budget_aborted = False
-        saw_terminal = False
-        terminal_done_reason = ""
-        inband_error = ""
-        _bare_thought_mode = False  # True while collecting bare thought prefix
-        _bare_thought_done = False  # True after \n\n separator found
-        _bare_thought_buf = ""  # accumulated content in bare thought mode
-        # The normalizer is layered alongside the existing parser pipeline:
-        # the parser produces the engine's actual yields; the normalizer
-        # tracks classification counters and detects reasoning-only
-        # completions for the chat-streaming fail-closed path.
+        state = _new_stream_state(engine, data, max_tokens, metrics, normalizer)
         url = f"{engine.host}/api/chat"
         req = urllib.request.Request(
             url,
@@ -671,209 +647,12 @@ def stream_with_tools(
             for line in iter_cancel_aware_response_lines(response, cancel_handle):
                 if not line:
                     continue
-                if not first_chunk_logged:
-                    engine._record_first_chunk()
-                    first_chunk_logged = True
-                try:
-                    chunk = json.loads(line)
-                except json.JSONDecodeError:
-                    malformed_line_count = _note_malformed_stream_line(
-                        engine, malformed_line_count, line
-                    )
+                chunk = _decode_stream_line(state, line)
+                if chunk is _MALFORMED:
                     continue
-                normalizer.feed(chunk)  # diagnostic-only; logs and never raises
-                yield from metrics.feed_ollama(chunk)
-                inband_error = ollama_stream_inband_error(chunk)
-                if inband_error:
-                    saw_terminal = True
-                    terminal_done_reason = FINISH_REASON_PROVIDER_ERROR
+                if (yield from _handle_chunk(state, chunk)) is _Flow.BREAK:
                     break
-                message = _as_dict(chunk.get("message"))
-                chunk_done = bool(chunk.get("done", False))
-                thinking = engine._sanitize_thinking(str(message.get("thinking") or ""))
-                if thinking:
-                    native_thinking_seen = True
-                    yield from _emit_thinking(
-                        engine,
-                        thinking_guard,
-                        thinking,
-                        suppression_state=thinking_suppression_state,
-                        thinking_parts=thinking_parts,
-                    )
-                content = str(message.get("content") or "")
-                if content:
-                    # Detect bare "thought " prefix (model skipped <|channel>thought markers)
-                    if (
-                        not native_thinking_seen
-                        and reasoning_parser is not None
-                        and not _bare_thought_done
-                        and (not content_parts or _bare_thought_mode)
-                    ):
-                        combined = _bare_thought_buf + content
-                        combined_stripped = combined.lstrip()
-                        starts_as_thought = combined_stripped.lower().startswith(
-                            ("thought ", "thought\n")
-                        )
-                        if starts_as_thought or _bare_thought_mode:
-                            _bare_thought_mode = True
-                            _bare_thought_buf = combined
-                            para_break = combined_stripped.find("\n\n")
-                            if para_break != -1:
-                                thinking_raw = combined_stripped[:para_break]
-                                if thinking_raw.lower().startswith("thought "):
-                                    thinking_raw = thinking_raw[len("thought ") :].strip()
-                                remaining = combined_stripped[para_break + 2 :].strip()
-                                if thinking_raw:
-                                    suppressed = _thinking_suppressed(
-                                        thinking_guard,
-                                        thinking_raw,
-                                    )
-                                    if not suppressed:
-                                        thinking_parts.append(thinking_raw)
-                                        yield StreamingEvent(kind="thinking", text=thinking_raw)
-                                if remaining:
-                                    vis = sanitize_output(remaining)
-                                    if vis:
-                                        engine._record_visible_output(vis)
-                                        content_parts.append(vis)
-                                        yield StreamingEvent(kind="content", text=vis)
-                                _bare_thought_mode = False
-                                _bare_thought_done = True
-                                _bare_thought_buf = ""
-                            if (
-                                not chunk_done
-                                and budget_tripped()
-                                and thinking_budget_abort_enabled()
-                            ):
-                                thinking_budget_aborted = True
-                                break
-                            if not chunk_done:
-                                continue  # bypass normal path — still buffering or just processed
-                            # Terminal chunk: this content was consumed by the
-                            # bare-thought buffer above, but the done block below
-                            # must still run (saw_terminal + buffer flush) — a
-                            # bare `continue` here turned complete turns into
-                            # finish_reason="incomplete" and dropped the buffer.
-                            content = ""
-                    visible_text = sanitize_output(content)
-                    reasoning_text = ""
-                    if reasoning_parser is not None and not native_thinking_seen:
-                        parsed_reasoning, parsed_visible = reasoning_parser.feed(content)
-                        reasoning_text = engine._sanitize_thinking(parsed_reasoning)
-                        visible_text = sanitize_output(parsed_visible)
-                        if reasoning_text and reasoning_parser.used_markers:
-                            engine._log_reasoning_parser_fallback(
-                                parser_mode="stream_fallback",
-                                reasoning_chars=len(reasoning_text),
-                                visible_chars=len(visible_text),
-                            )
-                    if reasoning_text:
-                        yield from _emit_thinking(
-                            engine,
-                            thinking_guard,
-                            reasoning_text,
-                            suppression_state=thinking_suppression_state,
-                            thinking_parts=thinking_parts,
-                        )
-                    if visible_text:
-                        engine._record_visible_output(visible_text)
-                        content_parts.append(visible_text)
-                        yield StreamingEvent(kind="content", text=visible_text)
-                # Collect native tool calls from streaming chunks; each is
-                # also announced mid-stream (see ollama_tool_call_announce).
-                # This runs BEFORE the budget-abort check so a complete tool
-                # call arriving on the same chunk that trips the guard is
-                # never dropped.
-                chunk_tool_calls = _as_list(message.get("tool_calls"))
-                for tc in chunk_tool_calls:
-                    if isinstance(tc, dict):
-                        announcement = build_tool_call_announcement(
-                            tc,
-                            position=len(raw_tool_calls),
-                            request_id=_engine_request_id(engine),
-                        )
-                        raw_tool_calls.append(tc)
-                        if announcement is not None:
-                            yield announcement
-                if not chunk_done and budget_tripped() and thinking_budget_abort_enabled():
-                    thinking_budget_aborted = True
-                    break
-                if chunk_done:
-                    # Flush any bare thought buffer that never saw a \n\n separator
-                    if _bare_thought_mode and _bare_thought_buf:
-                        thinking_raw = _bare_thought_buf.lstrip()
-                        if thinking_raw.lower().startswith("thought "):
-                            thinking_raw = thinking_raw[len("thought ") :].strip()
-                        if thinking_raw:
-                            suppressed = _thinking_suppressed(thinking_guard, thinking_raw)
-                            if not suppressed:
-                                thinking_parts.append(thinking_raw)
-                                yield StreamingEvent(kind="thinking", text=thinking_raw)
-                        _bare_thought_mode = False
-                        _bare_thought_buf = ""
-                    if reasoning_parser is not None and not native_thinking_seen:
-                        tail_reasoning, tail_visible = reasoning_parser.flush()
-                        sanitized_reasoning = engine._sanitize_thinking(tail_reasoning)
-                        sanitized_visible = sanitize_output(tail_visible)
-                        if sanitized_reasoning and reasoning_parser.used_markers:
-                            engine._log_reasoning_parser_fallback(
-                                parser_mode="stream_fallback",
-                                reasoning_chars=len(sanitized_reasoning),
-                                visible_chars=len(sanitized_visible),
-                            )
-                        if sanitized_reasoning:
-                            yield from _emit_thinking(
-                                engine,
-                                thinking_guard,
-                                sanitized_reasoning,
-                                thinking_parts=thinking_parts,
-                            )
-                        if sanitized_visible:
-                            engine._record_visible_output(sanitized_visible)
-                            content_parts.append(sanitized_visible)
-                            yield StreamingEvent(kind="content", text=sanitized_visible)
-                    engine._record_provider_usage(chunk)
-                    chunk["_jenny_ttft_ms"] = current_time_to_first_token_ms(engine)
-                    done_usage = build_usage_from_done_chunk(chunk, model_name=engine.model_name)
-                    yield from metrics.ollama_done(chunk)
-                    saw_terminal = True
-                    terminal_done_reason = str(chunk.get("done_reason") or "stop")
-                    break
-        # Build final result with tool calls
-        final_content = "".join(content_parts).strip()
-        final_thinking = "".join(thinking_parts).strip()
-        _request_id = _engine_request_id(engine)
-        executable = executable_native_tool_calls(raw_tool_calls, terminal_done_reason)
-        tool_calls = tuple(
-            _native_tool_call_request(tc, i, _request_id) for i, tc in enumerate(executable)
-        )
-        inband_parse_failed = False
-        if not tool_calls and final_content:
-            known_names = frozenset(
-                str((tool.get("function") or tool).get("name", "")) for tool in (tools or [])
-            )
-            extraction = extract_inband_tool_calls_detailed(final_content, known_names)
-            inband_parse_failed = extraction.failed_attempt
-            if extraction.calls:
-                tool_calls = extraction.calls
-                final_content = extraction.remaining_text
-        finish_reason = _resolve_stream_terminal(
-            engine, thinking_guard,
-            thinking_budget_aborted=thinking_budget_aborted,
-            saw_terminal=saw_terminal,
-            terminal_done_reason=terminal_done_reason,
-            inband_error=inband_error,
-            has_tool_calls=bool(tool_calls),
-        )
-        finalizer.finish_reason = finish_reason
-        return GenerationResult(
-            content=final_content,
-            tool_calls=tool_calls,
-            finish_reason=finish_reason,
-            thinking_text=final_thinking or "",
-            usage=done_usage,
-            inband_tool_call_parse_failed=inband_parse_failed,
-        )
+        return _build_stream_result(state, tools, finalizer)
     except urllib.error.URLError as error:
         _raise_reasoning_effort_rejection(error, data)
         if engine._is_timeout_url_error(error):

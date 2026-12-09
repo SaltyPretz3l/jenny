@@ -3,17 +3,11 @@
 // Owns the managed llama-server process for the lifetime of the app.
 //
 // The lifecycle module (services/llama-server-lifecycle.js) knows how to spawn
-// ONE server and hand back a handle; this manager adds the state that used to
-// live as loose closure variables in runtime-shutdown.js — the current handle,
-// the startup abort controller — and turns it into an explicit state machine:
-//
-//   stopped -> starting -> ready -> stopping -> stopped
-//                   \-> stopped (start failed)      ready -> crashed (child exit)
-//
-// Every public async operation runs on one serial chain, so a start that
-// arrives during a stop waits for the stop (and vice versa) instead of racing
-// it; stopSync() is the only unserialized entry and is guarded by a launch
-// generation counter.
+// ONE server and hand back a handle; the shared state machine
+// (services/managed-server-state-machine.js) owns the states, the serial
+// chain (a start during a stop waits for it), the launch generation, the
+// halted and cleanup-unconfirmed latches and identity retention. This adapter
+// adds the launch plan (GGUF, projector, build, acceleration, memory fit).
 //
 // Crash policy (owner decision 2026-09-01, mirrors ollama-process-manager.js):
 // a child that exits while `ready` is recorded as `crashed` and surfaced; it
@@ -34,11 +28,15 @@ const { isManagedModelPath, managedModelKey } = require('../shell-config-engines
 const { buildFeatureFlags } = require('../feature-flags');
 const llamaServerLifecycle = require('../llama-server-lifecycle');
 const { stripLatestTag } = require('../llama-server-readiness');
+const { savedContextForFile } = require('../llama-server-first-load-context');
 const {
   resolveLaunchAcceleration,
   shouldRetryWithoutAcceleration,
 } = require('./llama-server-acceleration-launch');
 const { planLaunchMemory } = require('../backend/llama-server-memory-fit');
+const {
+  cardSampleOption, directLoadArgs, planLaunchFit, shouldReplanLive, startWithFitRetry,
+} = require('./llama-server-launch-plan');
 const {
   createRuntimePickRegistry,
   describeRuntimeLabel,
@@ -46,8 +44,8 @@ const {
   vanishedRuntimeError,
 } = require('./llama-server-runtime');
 const { createRuntimeChooser } = require('./llama-server-runtime-choice');
+const { createManagedServerStateMachine, exitReason } = require('../managed-server-state-machine');
 
-const STATES = Object.freeze(['stopped', 'starting', 'ready', 'stopping', 'crashed']);
 const MTP_MODES = Object.freeze(['off', 'mtp', 'ngram']);
 
 // Only the five keys a caller may steer; everything else is dropped so an IPC
@@ -86,6 +84,11 @@ function normalizeSpec(spec, { platform = process.platform } = {}) {
   return Object.keys(normalized).length > 0 ? normalized : null;
 }
 
+// What every stop and failed launch resets.
+const STOPPED_RESET = Object.freeze({
+  pid: 0, reused: false, accelerationMode: 'off', accelerationReason: '', accelerationDrafter: '', contextSize: 0, servedContextSize: 0,
+});
+
 function sameMtp(left, right) {
   if (!left && !right) return true;
   if (!left || !right) return false;
@@ -97,7 +100,7 @@ function createLlamaServerManager({
   rootDir = process.cwd(),
   // String, or a thunk (main.js passes () => app.getPath('userData') so the
   // controller can be constructed before the app is ready).
-  userDataPath = '',
+  userDataPath = '', storageRoot = '', // storageRoot (string or thunk): where models and runtimes live, row 216; '' = userDataPath
   getShellConfigService = () => null,
   emitStartupAuditMark = () => {},
   // Called with getStatus() after every state transition; the backend uses it
@@ -120,24 +123,22 @@ function createLlamaServerManager({
   lifecycle = llamaServerLifecycle,
   resolveLaunchAccelerationImpl = resolveLaunchAcceleration,
   planLaunchMemoryImpl = planLaunchMemory,
+  fitCache = null, probeVramImpl, // D5: remembered memory plans (llama-server-launch-plan.js)
+  directLoadArgsImpl = directLoadArgs,
   resolveSettingsImpl = resolveLlamaServerSettings,
   loadProfileImpl = loadLlamaServerProfile,
   buildFeatureFlagsImpl = buildFeatureFlags,
   createRuntimeChooserImpl = createRuntimeChooser,
+  // Row 205 D3: { prepare, contextFor } from llama-server-first-load-context.js; none keeps the built-in default.
+  firstLoad: firstLoadSource = null,
   now = Date.now,
 } = {}) {
-  let state = 'stopped';
   let handle = null;
-  let startupAbortController = null;
-  let startupEpoch = 0;
-  let generation = 0;
   // The normalized spec the current (or last) launch was steered by; restart()
   // and a crash recovery without a spec relaunch exactly this.
   let lastSpec = null;
-  // The resolved plan the tracked server was launched from, and the identity
-  // (api key + plan) a stop({ retainIdentity }) parked for an exact relaunch.
+  // The resolved plan the tracked server was launched from.
   let currentPlan = null;
-  let retainedIdentity = null;
   // Builds the user picked this session (llama-server-runtime.js); the
   // engines.updateSettings write accepts a new runtime path only from here.
   const runtimePicks = createRuntimePickRegistry();
@@ -146,64 +147,55 @@ function createLlamaServerManager({
   const runtimeFolderPicks = createRuntimePickRegistry();
   const resolveBundledPath = () => lifecycle.resolveBinaryPath?.({ repoRoot: rootDir, resourcesPath: processRef.resourcesPath }) || '';
   const runtimeChooser = createRuntimeChooserImpl({
-    userDataPath: () => resolveUserDataPath(), getManaged: () => managedSettings(), resolveBundledPath, log,
+    userDataPath: () => resolveUserDataPath(), storageRoot: () => resolveStorageRoot(), getManaged: () => managedSettings(), resolveBundledPath, log,
+    isLocalOnly: () => getShellConfigService()?.getState?.()?.offlineIntelligence?.mode === 'local_only',
     isEnabled: () => buildFeatureFlagsImpl(processRef.env, getShellConfigService()?.getState?.()?.featureOverrides || {}).auto_runtime_pick === true,
   });
+  const firstLoad = { prepare: async () => firstLoadSource?.prepare?.(),
+    contextFor: (model) => firstLoadSource?.contextFor?.(model) || DEFAULT_MANAGED_SHELL_CONTEXT_LENGTH,
+    // What the Library shows for a file: its saved context when the owner set one, else the first-load choice.
+    shownFor: (model) => savedContextForFile(getShellConfigService(), model?.modelPath) || firstLoad.contextFor(model) };
   // The executable the tracked server was spawned from. Main-only: getStatus()
   // crosses IPC, so the status carries just the bounded runtimeLabel.
   let runningBinaryPath = '';
   // The tag the tracked server was launched for, unstripped: status.alias drops
   // ':latest', but per-model settings are keyed by the full tag.
   let runningModelTag = '';
-  let chain = Promise.resolve();
-  // Set when a launch or stop could not prove its child dead (the PID record
-  // is retained): a clean 'stopped' is not reported and no second server
-  // launches until reconcileCleanup() sees the record gone.
-  let cleanupPending = false;
-  const status = {
-    pid: 0,
-    port: 0,
-    alias: '',
-    modelPath: '',
-    profileId: '',
-    accelerationMode: 'off',
-    accelerationReason: '',
-    accelerationDrafter: '',
-    contextSize: 0, servedContextSize: 0,
-    mmproj: '',
-    runtimeLabel: '', runtimeAuto: false,
-    reused: false,
-    identityRetained: false,
-    identityReused: false,
-    lastError: '',
-    changedAt: 0,
-  };
-
-  function getStatus() {
-    return { state, ...status };
-  }
-
-  function setState(next, patch = {}) {
-    if (!STATES.includes(next)) {
-      throw new Error(`llama_server_manager_invalid_state:${next}`);
-    }
-    state = next;
-    const down = ['stopped', 'crashed'].includes(next);
-    if (down) {
+  // A launch or stop that could not prove its child dead (the PID record is
+  // retained) sets the machine's cleanup latch: no clean 'stopped' and no
+  // second server until the reconcile below sees the record gone. Fails
+  // closed; never signals a pid itself (llama-server-pidfile.js).
+  const sm = createManagedServerStateMachine({
+    kind: 'llama_server',
+    initialStatus: {
+      pid: 0,
+      port: 0,
+      alias: '',
+      modelPath: '',
+      profileId: '',
+      accelerationMode: 'off',
+      accelerationReason: '',
+      accelerationDrafter: '',
+      contextSize: 0, servedContextSize: 0,
+      mmproj: '',
+      runtimeLabel: '', runtimeAuto: false,
+      reused: false,
+      identityRetained: false, identityReused: false, stoppedBy: '',
+      lastError: '',
+      changedAt: 0,
+    },
+    onStateChange,
+    log,
+    now,
+    launchGate,
+    downPatch: { mmproj: '', runtimeLabel: '', runtimeAuto: false },
+    onDown: () => {
       runningBinaryPath = '';
       runningModelTag = '';
-    }
-    Object.assign(status, patch, {
-      ...(down ? { mmproj: '', runtimeLabel: '', runtimeAuto: false } : {}),
-      changedAt: now(),
-    });
-    // The observer's return value (a promise for the 'ready' re-brokering of
-    // the api key) is handed back so a launch can wait for it.
-    try {
-      return onStateChange(getStatus());
-    } catch (_error) { /* observers never break the state machine */ }
-    return undefined;
-  }
+    },
+    reconcile: () => lifecycle.reconcileRetainedPid({ userDataPath: resolveUserDataPath(), logger: log }),
+  });
+  const { status, getStatus, setState } = sm;
 
   function getApiKey() {
     return String(handle?.apiKey || '');
@@ -219,48 +211,14 @@ function createLlamaServerManager({
   function resolveUserDataPath() {
     return String((typeof userDataPath === 'function' ? userDataPath() : userDataPath) || '');
   }
-
-  // Serializes the async operations: each waits for the previous to settle.
-  function serialize(task) {
-    const run = chain.then(task, task);
-    chain = run.catch(() => {});
-    return run;
-  }
-
-  // True when no uncertainty is pending, or the retained record has been
-  // settled with proof (llama-server-pidfile.js reconcileRetainedPid). Fails
-  // closed; never signals a pid itself.
-  function reconcileCleanup() {
-    if (!cleanupPending) {
-      return true;
-    }
-    try {
-      const settled = lifecycle.reconcileRetainedPid({
-        userDataPath: resolveUserDataPath(),
-        logger: log,
-      });
-      if (settled && settled.confirmed === true) {
-        cleanupPending = false;
-        return true;
-      }
-    } catch (_error) { /* fail closed: still unconfirmed */ }
-    return false;
-  }
-
-  function abortStartup() {
-    startupEpoch += 1; // also retires a launch still probing builds (launchFromSpec)
-    if (startupAbortController) {
-      startupAbortController.abort();
-      startupAbortController = null;
-    }
-  }
+  function resolveStorageRoot() { return String((typeof storageRoot === 'function' ? storageRoot() : storageRoot) || '') || resolveUserDataPath(); }
 
   // The projector a launch of this model would carry: one directory listing,
   // shared by the launch plan and the ready-server relaunch check.
   function resolveSpecProjector(modelTag, modelPath) {
     return modelPath
       ? lifecycle.resolveProjectorPath?.({ modelPath }) || ''
-      : lifecycle.resolveGgufPath?.({ modelTag, userDataPath: resolveUserDataPath(), repoRoot: rootDir })?.projectorPath || '';
+      : lifecycle.resolveGgufPath?.({ modelTag, userDataPath: resolveStorageRoot(), repoRoot: rootDir })?.projectorPath || '';
   }
 
   function localEngineSettings() {
@@ -296,7 +254,7 @@ function createLlamaServerManager({
   // Builds everything the launch needs from (explicit spec) > (env) > (persisted
   // managed config) > (profile) > defaults. With no spec and no managed config
   // this is byte-for-byte the pre-manager boot path.
-  function resolveLaunchPlan(spec) {
+  async function resolveLaunchPlan(spec) {
     const shellConfigService = getShellConfigService();
     const localEngines = shellConfigService?.getLocalEngines?.() || null;
     let shellConfigState = null;
@@ -336,7 +294,6 @@ function createLlamaServerManager({
       // probed, and it never falls back to the bundled build.
       return { settings, profileError: '', profileId, modelTag, runtimeError: runtime.error };
     }
-    const resolvedUserDataPath = resolveUserDataPath();
     const projectorPath = resolveSpecProjector(modelTag, modelPath);
     const featureFlags = buildFeatureFlagsImpl(
       processRef.env,
@@ -368,17 +325,19 @@ function createLlamaServerManager({
         && configuredContextSize >= 1024 && configuredContextSize <= 1_048_576
         ? configuredContextSize
         : null)
-      || (effectiveProfile ? effectiveProfile.contextSize : DEFAULT_MANAGED_SHELL_CONTEXT_LENGTH);
-    const accel = resolveLaunchAccelerationImpl({
+      // An engine profile's context is the owner's (its file must state one); else a model file's first-load choice.
+      || (profile ? effectiveProfile.contextSize : (modelPath ? firstLoad.contextFor({ modelPath }) : DEFAULT_MANAGED_SHELL_CONTEXT_LENGTH));
+    const modelExtraArgs = persistedEntryFor(managed, modelTag)?.extraArgs || []; // row 205 S5b
+    const accel = await resolveLaunchAccelerationImpl({
       settings: modelPath === settings.modelPathOverride
         ? settings
         : { ...settings, modelPathOverride: modelPath },
       binaryPath: runtime.binaryPath,
-      profile: effectiveProfile,
+      profile: effectiveProfile, modelExtraArgs,
       featureFlags,
       shellAcceleration,
       repoRoot: rootDir,
-      userDataPath: resolvedUserDataPath,
+      userDataPath: resolveStorageRoot(),
       log,
     });
     return {
@@ -390,7 +349,7 @@ function createLlamaServerManager({
       modelPath,
       runtimeShadowed: runtime.shadowed,
       featureFlags,
-      accel,
+      accel, modelExtraArgs,
       launchOptions: {
         modelTag,
         binaryPath: runtime.binaryPath,
@@ -399,7 +358,7 @@ function createLlamaServerManager({
         runtimeSource: runtime.source,
         modelPath,
         projectorPath,
-        userDataPath: resolvedUserDataPath,
+        userDataPath: resolveUserDataPath(), storageRoot: resolveStorageRoot(),
         repoRoot: rootDir,
         resourcesPath: processRef.resourcesPath,
         host: settings.host,
@@ -411,29 +370,11 @@ function createLlamaServerManager({
     };
   }
 
-  // Exits reported while a launch of the same generation is still 'starting',
-  // by pid: the child died between answering its readiness probe and the launch
-  // recording it. launch() consults this before promoting the handle. Keyed by
-  // pid because the killed accelerated attempt's late exit shares this hook
-  // with its retry and must not overwrite the retry's.
-  let earlyExits = new Map();
-
+  // Only the handle we are tracking may move the state: a stale exit from a
+  // replaced server, or a failed accelerated attempt's late exit beside its
+  // retry, is noise; an exit while still `starting` is kept for launch().
   function onChildExit(startGeneration, info) {
-    // Only the handle we are currently tracking may move the state; a stale
-    // exit from a server we already replaced is noise.
-    if (startGeneration !== generation) {
-      return;
-    }
-    if (state === 'starting') {
-      if (info && info.pid) earlyExits.set(info.pid, info);
-      return;
-    }
-    if (state !== 'ready') {
-      return;
-    }
-    // A failed accelerated attempt and its unaccelerated retry share this
-    // hook; the first child's late exit must not crash the replacement.
-    if (handle && handle.pid && info && info.pid && info.pid !== handle.pid) {
+    if (!sm.exitIsCrash(startGeneration, info, handle && handle.pid)) {
       return;
     }
     const code = info && info.code != null ? info.code : null;
@@ -445,7 +386,7 @@ function createLlamaServerManager({
       accelerationReason: '',
       accelerationDrafter: '',
       contextSize: 0, servedContextSize: 0,
-      lastError: `llama_server_exited:${code != null ? code : signal || 'unknown'}`,
+      lastError: `llama_server_exited:${exitReason(info)}`,
     });
     log('WARN', 'llama.server.crashed_pending_recovery', {
       port: status.port,
@@ -458,16 +399,15 @@ function createLlamaServerManager({
 
   async function launch(plan, launchExtras = {}) {
     const { accel, profile, launchOptions } = plan;
-    if (!reconcileCleanup()) {
-      // The previous server may still hold the GPU: never start a second one.
-      setState('stopped', { lastError: 'stop_unconfirmed' });
-      log('WARN', 'llama.server.launch_refused', { reason: 'stop_unconfirmed' });
-      return getStatus();
+    // Halted (stopSync) or a previous server that may still hold the GPU: never start one.
+    const refused = sm.admitLaunch();
+    if (refused) {
+      return refused;
     }
     const reuseIdentity = Boolean(launchExtras.retainedApiKey);
     if (!reuseIdentity) {
       // A fresh launch mints a fresh key: any parked identity is abandoned.
-      retainedIdentity = null;
+      sm.dropRetainedIdentity();
     }
     if (plan.runtimeShadowed) {
       log('WARN', 'llama.server.runtime_env_shadowed', { model: managedModelKey(plan.modelTag) });
@@ -485,13 +425,11 @@ function createLlamaServerManager({
       });
     }
     emitStartupAuditMark('llama-server-start', { source: 'main' });
-    const startGeneration = ++generation;
-    earlyExits = new Map();
-    let abortController = new AbortController();
-    startupAbortController = abortController;
+    const startGeneration = sm.beginLaunch();
+    let abortController = sm.beginStartup();
     let accelerationMode = accel.extraArgs.length > 0 ? accel.mode : 'off';
     let accelerationReason = String(accel.reason || '');
-    const profileExtraArgs = profile ? profile.extraArgs : [];
+    const profileExtraArgs = [...(profile ? profile.extraArgs : []), ...(plan.modelExtraArgs || [])];
     const onExit = (info) => onChildExit(startGeneration, info);
     setState('starting', {
       port: launchOptions.port,
@@ -503,75 +441,75 @@ function createLlamaServerManager({
     let nextHandle;
     try {
       // Cap the context where every layer still fits on the GPU (q8_0 KV,
-      // acceleration headroom kept free); llama-server-memory-fit.js says why.
-      const memory = await planLaunchMemoryImpl({
-        binaryPath: launchOptions.binaryPath,
-        modelPath: launchOptions.modelPath,
-        projectorPath: launchOptions.projectorPath,
-        requestedContext: launchOptions.contextSize,
-        profileExtraArgs,
-        headroomMb: accel.extraArgs.length > 0 ? accel.vramHeadroomMb : 0,
-        signal: abortController.signal,
+      // acceleration headroom kept free); llama-server-memory-fit.js says why,
+      // llama-server-launch-plan.js reuses a plan the files and card still match.
+      const fit = await planLaunchFit({
+        planImpl: planLaunchMemoryImpl, cache: fitCache, probeVram: probeVramImpl, log, accelArgs: accel.extraArgs,
+        options: {
+          binaryPath: launchOptions.binaryPath, modelPath: launchOptions.modelPath, projectorPath: launchOptions.projectorPath,
+          requestedContext: launchOptions.contextSize, profileExtraArgs, signal: abortController.signal,
+          headroomMb: accel.extraArgs.length > 0 ? accel.vramHeadroomMb : 0,
+        },
       });
-      log(memory.reason === 'spill' ? 'WARN' : 'INFO', 'llama.server.memory_plan', {
-        reason: memory.reason, requestedContext: launchOptions.contextSize, contextSize: memory.contextSize,
-        fittedContext: memory.fittedContext, gpuLayers: memory.gpuLayers, marginMb: memory.marginMb,
-      });
-      if (startGeneration !== generation) {
-        return getStatus();
-      }
-      if (abortController.signal.aborted) {
-        throw new Error('readiness_aborted');
-      }
-      const spawnOptions = { ...launchOptions, contextSize: memory.contextSize };
-      try {
-        nextHandle = await lifecycle.startLlamaServer({
-          ...spawnOptions,
-          ...launchExtras,
-          extraArgs: [...profileExtraArgs, ...memory.extraArgs, ...accel.extraArgs],
-          abortSignal: abortController.signal,
-          onExit,
-          onEngineActivity,
-        });
-      } catch (error) {
-        const vanished = vanishedRuntimeError(launchOptions);
-        if (vanished) {
-          throw new Error(vanished, { cause: error });
+      if (!sm.isCurrent(startGeneration)) return getStatus();
+      if (abortController.signal.aborted) throw new Error('readiness_aborted');
+      const startServer = async () => {
+        const memory = fit.memory;
+        const spawnOptions = { ...launchOptions, contextSize: memory.contextSize };
+        // Read after the plan: a replan after a failed launch may keep layers on the CPU.
+        const memoryArgs = [...memory.extraArgs, ...await directLoadArgsImpl({
+          memory, ownArgs: profileExtraArgs, binaryPath: launchOptions.binaryPath,
+        })];
+        try {
+          nextHandle = await lifecycle.startLlamaServer({
+            ...spawnOptions,
+            ...launchExtras,
+            ...cardSampleOption(fit),
+            extraArgs: [...profileExtraArgs, ...memoryArgs, ...accel.extraArgs],
+            abortSignal: abortController.signal,
+            onExit,
+            onEngineActivity,
+          });
+        } catch (error) {
+          const vanished = vanishedRuntimeError(launchOptions);
+          if (vanished) {
+            throw new Error(vanished, { cause: error });
+          }
+          // The failed attempt's child may still be alive: no unaccelerated retry beside it. A cached
+          // plan's out-of-memory startup goes to startWithFitRetry instead.
+          if ((error && error.cleanupUnconfirmed === true) || shouldReplanLive(fit, error)) {
+            throw error;
+          }
+          if (!shouldRetryWithoutAcceleration({
+            error, accelExtraArgs: accel.extraArgs, aborted: abortController.signal.aborted,
+          })) {
+            throw error;
+          }
+          log('WARN', 'llama.server.acceleration_fallback', {
+            mode: accel.mode,
+            reason: 'spawn_failed',
+            message: String(error && error.message || error),
+          });
+          abortController = sm.beginStartup();
+          accelerationMode = 'off';
+          accelerationReason = 'spawn_failed';
+          nextHandle = await lifecycle.startLlamaServer({
+            ...spawnOptions,
+            ...launchExtras,
+            // The fitted context assumes the memory args; only acceleration is dropped.
+            extraArgs: [...profileExtraArgs, ...memoryArgs],
+            abortSignal: abortController.signal,
+            onExit,
+            onEngineActivity,
+          });
         }
-        // The failed attempt's child may still be alive: no unaccelerated retry
-        // beside it.
-        if (error && error.cleanupUnconfirmed === true) {
-          throw error;
-        }
-        if (!shouldRetryWithoutAcceleration({
-          error, accelExtraArgs: accel.extraArgs, aborted: abortController.signal.aborted,
-        })) {
-          throw error;
-        }
-        log('WARN', 'llama.server.acceleration_fallback', {
-          mode: accel.mode,
-          reason: 'spawn_failed',
-          message: String(error && error.message || error),
-        });
-        abortController = new AbortController();
-        startupAbortController = abortController;
-        accelerationMode = 'off';
-        accelerationReason = 'spawn_failed';
-        nextHandle = await lifecycle.startLlamaServer({
-          ...spawnOptions,
-          ...launchExtras,
-          // The fitted context assumes the memory args; only acceleration is dropped.
-          extraArgs: [...profileExtraArgs, ...memory.extraArgs],
-          abortSignal: abortController.signal,
-          onExit,
-          onEngineActivity,
-        });
-      }
+      };
+      await startWithFitRetry(fit, startServer, { getSignal: () => abortController.signal, log });
       if (!nextHandle.reused && plan.featureFlags?.prefill_progress === true) {
         const capability = await probeCapabilitiesAsync({ binaryPath: launchOptions.binaryPath });
         log('INFO', 'llama.server.prefill_capability', { supported: supportsPrefillProgress(capability), build: capability.build, commit: capability.commit });
       }
-      if (startGeneration !== generation) {
+      if (!sm.isCurrent(startGeneration)) {
         // stopSync() ran while the child was coming up (emergency shutdown);
         // the child must not outlive the decision that already retired it.
         try {
@@ -579,10 +517,9 @@ function createLlamaServerManager({
         } catch (_error) { /* best effort only */ }
         return getStatus();
       }
-      const early = nextHandle.pid ? earlyExits.get(nextHandle.pid) : null;
-      earlyExits = new Map();
+      const early = sm.takeEarlyExit(nextHandle.pid);
       if (early) {
-        throw new Error(`llama_server_exited:${early.code != null ? early.code : early.signal || 'unknown'}`);
+        throw new Error(`llama_server_exited:${exitReason(early)}`);
       }
       handle = nextHandle;
       currentPlan = plan;
@@ -607,7 +544,7 @@ function createLlamaServerManager({
         accelerationReason: reportedReason,
         accelerationDrafter: reportedDrafter,
         contextSize: reportedContextSize,
-        servedContextSize: nextHandle.reused ? 0 : spawnOptions.contextSize, // after the memory plan's cap
+        servedContextSize: nextHandle.reused ? 0 : fit.memory.contextSize, // after the memory plan's cap
         mmproj: nextHandle.reused ? 'unknown' : String(nextHandle.mmproj || ''),
         runtimeLabel: nextHandle.reused ? 'unknown' : String(launchOptions.runtimeLabel || ''),
         runtimeAuto: !nextHandle.reused && launchOptions.runtimeSource === 'auto',
@@ -626,27 +563,16 @@ function createLlamaServerManager({
       // otherwise the next request goes out with the previous one and 401s.
       // A stop()/restart() must not queue behind a stalled re-broker, so the
       // startup signal stays armed until the observer settles.
-      await new Promise((resolve) => {
-        Promise.resolve(observed).then(resolve, resolve);
-        abortController.signal.addEventListener('abort', () => resolve(), { once: true });
-      });
-      if (startupAbortController === abortController) {
-        startupAbortController = null;
-      }
+      await sm.awaitObserver(observed, abortController);
     } catch (error) {
-      if (startupAbortController === abortController) {
-        startupAbortController = null;
-      }
+      sm.endStartup(abortController);
       handle = null;
       currentPlan = null;
       if (error && error.cleanupUnconfirmed === true) {
-        cleanupPending = true;
+        sm.markCleanupUnconfirmed();
       }
       const message = vanishedRuntimeError(launchOptions) || String(error && error.message || error);
-      setState('stopped', {
-        pid: 0, reused: false, accelerationMode: 'off', accelerationReason: '',
-        accelerationDrafter: '', contextSize: 0, servedContextSize: 0, identityReused: false, lastError: message,
-      });
+      setState('stopped', { ...STOPPED_RESET, identityReused: false, lastError: message });
       log('WARN', 'llama.server.start_failed', { message });
       emitStartupAuditMark('llama-server-failed', { source: 'main', message });
     }
@@ -681,17 +607,21 @@ function createLlamaServerManager({
   // and later relaunch checks read the same cached choice.
   async function launchFromSpec(spec) {
     lastSpec = spec;
-    const epoch = startupEpoch;
-    await runtimeChooser.prepare();
+    if (sm.isHalted()) {
+      return sm.haltedStatus();
+    }
+    const epoch = sm.startupEpoch;
+    await Promise.all([runtimeChooser.prepare(), spec?.contextSize ? null : firstLoad.prepare()]);
     // A stop or restart that arrived while the builds were probed retires this launch.
-    return epoch === startupEpoch ? launchFromPlan(resolveLaunchPlan(spec)) : getStatus();
+    const plan = epoch === sm.startupEpoch ? await resolveLaunchPlan(spec) : null; // the probes run off the main thread
+    return plan && epoch === sm.startupEpoch ? launchFromPlan(plan) : getStatus();
   }
 
   // Would a ready server have to be replaced to honor `spec`? A spec that
   // names nothing is satisfied by whatever is running; otherwise every key it
   // names must match what the current launch was steered by.
   function needsRelaunch(spec) {
-    if (state !== 'ready') {
+    if (sm.state !== 'ready') {
       return true;
     }
     // A projector that appeared after a text-only spawn needs a relaunch to be
@@ -735,91 +665,38 @@ function createLlamaServerManager({
     return Boolean(spec.mtp) && !sameMtp(spec.mtp, lastSpec?.mtp || null);
   }
 
-  async function stopCurrent({ retainIdentity = false } = {}) {
+  async function stopCurrent({ retainIdentity = false, stoppedBy = '' } = {}) {
     const current = handle;
     const plan = currentPlan;
     handle = null;
     currentPlan = null;
-    retainedIdentity = null;
+    sm.dropRetainedIdentity();
     if (!current) {
-      if (!reconcileCleanup()) {
-        setState('stopped', { pid: 0, lastError: 'stop_unconfirmed' });
-      } else if (state !== 'stopped' || status.lastError) {
-        setState('stopped', { pid: 0, lastError: '' });
-      }
-      return getStatus();
+      return sm.settleIdleStop(stoppedBy, { pid: 0 });
     }
-    generation += 1; // retire the exit hook of the handle we are stopping
     if (current.reused) {
-      setState('stopped', {
-        pid: 0, reused: false, accelerationMode: 'off', accelerationReason: '',
-        accelerationDrafter: '', contextSize: 0, servedContextSize: 0, lastError: '',
-      });
+      sm.nextGeneration(); // retire the exit hook of the handle we are stopping
+      setState('stopped', { ...STOPPED_RESET, lastError: '', stoppedBy });
       return getStatus();
     }
-    setState('stopping');
-    let stopError = '';
-    try {
-      const result = await current.stop();
-      if (result && result.confirmed === false) {
-        stopError = 'stop_unconfirmed';
-        cleanupPending = true;
-      }
-    } catch (error) {
-      cleanupPending = true;
-      // The child may still be alive; the error stays visible on the status
-      // instead of being laundered into a clean 'stopped'.
-      stopError = `stop_failed:${String(error && error.message || error)}`;
-      log('WARN', 'llama.server.stop_failed', {
-        message: String(error && error.message || error),
-      });
-    }
-    // Only a confirmed stop of our own child parks its identity: an unconfirmed
-    // one may still hold the port, and a reused server's key was never ours.
-    if (retainIdentity && !stopError && !current.reused && current.apiKey && plan) {
-      retainedIdentity = { apiKey: current.apiKey, plan, spec: lastSpec };
-    }
-    setState('stopped', {
-      pid: 0, reused: false, accelerationMode: 'off', accelerationReason: '',
-      accelerationDrafter: '', contextSize: 0, servedContextSize: 0, identityReused: false,
-      identityRetained: Boolean(retainedIdentity), lastError: stopError,
+    // The child may still be alive after a failed stop; the error stays
+    // visible on the status instead of being laundered into a clean 'stopped'.
+    const stopError = await sm.stopTrackedChild(current);
+    // Only a confirmed stop of our own child parks its identity (api key and
+    // plan, for an exact relaunch): an unconfirmed one may still hold the port.
+    return sm.finishStop({
+      stopError, stoppedBy, patch: STOPPED_RESET,
+      identity: retainIdentity && current.apiKey && plan ? { apiKey: current.apiKey, plan, spec: lastSpec } : null,
     });
-    return getStatus();
-  }
-
-  function launchRefusal() {
-    try {
-      return String(launchGate() || '');
-    } catch (_error) {
-      return '';
-    }
-  }
-
-  // A refused launch never touches a ready server; a down one records why.
-  function refusedStatus(refusal) {
-    log('WARN', 'llama.server.launch_refused', { reason: refusal, state });
-    if (state !== 'ready') {
-      status.lastError = refusal;
-    }
-    return getStatus();
   }
 
   // Relaunches the parked identity exactly: same plan, same key, same port,
   // never adopting a foreign server. Status.identityReused reports success.
   function resumeRetainedIdentity() {
-    const identity = retainedIdentity;
-    retainedIdentity = null;
-    status.identityRetained = false;
-    if (state === 'ready') {
-      return Promise.resolve(getStatus());
-    }
-    if (!identity) {
-      log('WARN', 'llama.server.identity_restore_skipped', { state });
-      status.lastError = 'llama_server_identity_missing';
-      return Promise.resolve(getStatus());
-    }
-    lastSpec = identity.spec;
-    return launch(identity.plan, { retainedApiKey: identity.apiKey, adopt: false });
+    return sm.resumeRetainedIdentity((identity) => {
+      lastSpec = identity.spec;
+      return launch(identity.plan, { retainedApiKey: identity.apiKey, adopt: false });
+    });
   }
 
   // Start / recover / switch in one call: ready and already matching `spec`
@@ -828,21 +705,12 @@ function createLlamaServerManager({
   // and `start`.
   function ensureRunning(rawSpec, { reuseIdentity = false } = {}) {
     const spec = normalizeSpec(rawSpec);
-    return serialize(async () => {
-      if (reuseIdentity) {
-        return resumeRetainedIdentity();
-      }
-      if (!needsRelaunch(spec)) {
-        return getStatus();
-      }
-      const refusal = launchRefusal();
-      if (refusal) {
-        return refusedStatus(refusal);
-      }
-      if (state === 'ready') {
-        await stopCurrent();
-      }
-      return launchFromSpec(spec || refreshedLastSpec());
+    return sm.ensureRunning({
+      reuseIdentity,
+      resume: resumeRetainedIdentity,
+      needsRelaunch: () => needsRelaunch(spec),
+      stopCurrent,
+      relaunch: () => launchFromSpec(spec || refreshedLastSpec()),
     });
   }
 
@@ -874,21 +742,7 @@ function createLlamaServerManager({
   // Always replaces the server; without a spec it relaunches the last model.
   function restart(rawSpec) {
     const spec = normalizeSpec(rawSpec);
-    // A restart the gate refuses must not abort the identity restore that is
-    // in flight for a parked chat turn; the gate is re-read under the chain.
-    const early = launchRefusal();
-    if (early) {
-      return Promise.resolve(refusedStatus(early));
-    }
-    abortStartup();
-    return serialize(async () => {
-      const refusal = launchRefusal();
-      if (refusal) {
-        return refusedStatus(refusal);
-      }
-      await stopCurrent();
-      return launchFromSpec(spec || refreshedLastSpec());
-    });
+    return sm.restart({ stopCurrent, relaunch: () => launchFromSpec(spec || refreshedLastSpec()) });
   }
 
   // Boot path: honors the resolved autostart decision (env, then persisted
@@ -896,13 +750,13 @@ function createLlamaServerManager({
   // `engineType` is the engine the backend boots with; without one the
   // persisted preferred engine decides. Only openai-compatible autostarts.
   function startFromSettings({ engineType } = {}) {
-    return serialize(() => {
-      if (state === 'ready') {
+    return sm.serialize(() => {
+      if (sm.state === 'ready') {
         return getStatus();
       }
-      const refusal = launchRefusal();
+      const refusal = sm.launchRefusal();
       if (refusal) {
-        return refusedStatus(refusal);
+        return sm.refusedStatus(refusal);
       }
       lastSpec = null;
       // A key file left by a main process that died mid-launch must not wait
@@ -943,54 +797,36 @@ function createLlamaServerManager({
   // `retainIdentity` parks the api key and launch plan of a confirmed stop so
   // ensureRunning(null, { reuseIdentity: true }) can bring the same server
   // back for a chat turn that is still holding its key.
-  function stop({ retainIdentity = false } = {}) {
-    abortStartup();
-    return serialize(() => stopCurrent({ retainIdentity }));
-  }
-
-  // Resolves once every queued operation (including a launch's ready
-  // observer) has settled — the chat preflight's "is ready really ready".
-  function settled() {
-    return chain.then(() => getStatus());
+  // `stoppedBy` 'engine_switch': a model load stops this server and initializes the sidecar itself.
+  function stop({ retainIdentity = false, stoppedBy = '' } = {}) {
+    return sm.stop(() => stopCurrent({ retainIdentity, stoppedBy }));
   }
 
   // Emergency path (SIGINT, second-instance kill): synchronous, best effort.
-  // Bumping the generation makes a launch that completes afterwards kill its
-  // own child instead of resurrecting the state.
+  // A launch that completes afterwards kills its own child, and no start
+  // queued behind it or arriving later spawns (the halted latch). A reused
+  // server is not ours to kill.
   function stopSync() {
-    try {
-      abortStartup();
-    } catch (_error) { /* best effort only */ }
     const current = handle;
     handle = null;
     currentPlan = null;
-    retainedIdentity = null;
-    generation += 1;
-    try {
-      if (current && !current.reused && typeof current.stopSync === 'function') {
-        current.stopSync();
-      }
-    } catch (_error) { /* best effort only */ }
-    if (state !== 'stopped') {
-      setState('stopped', {
-        pid: 0, reused: false, accelerationMode: 'off', accelerationReason: '',
-        accelerationDrafter: '', contextSize: 0, servedContextSize: 0, identityRetained: false, identityReused: false,
-      });
-    }
+    sm.emergencyStop(current && !current.reused ? current : null, STOPPED_RESET);
   }
 
   return {
+    cleanupUnconfirmed: sm.cleanupUnconfirmed,
     ensureRunning,
     getApiKey,
     getBaseUrl,
     getStatus,
-    supportsPrefillProgress: () => state === 'ready' && Boolean(runningBinaryPath)
+    firstLoad,
+    supportsPrefillProgress: () => sm.state === 'ready' && Boolean(runningBinaryPath)
       && supportsPrefillProgress(peekCapabilities(runningBinaryPath)),
     restart,
     runtimeChooser,
     runtimeFolderPicks,
     runtimePicks,
-    settled,
+    settled: sm.settled,
     start: ensureRunning,
     startFromSettings,
     stop,

@@ -12,10 +12,37 @@ from sidecar.ai.routing.tool_execution_snapshots import (
     update_read_snapshot_cache,
 )
 from sidecar.runtime.approval_input_bundle import checkpoint_approval_input
+from sidecar.runtime.approval_plan import FrozenExecutionInputs, stable_hash
 from sidecar.runtime.chat_continuation_batch import attention
 from sidecar.runtime.continuation_outcomes import (  # noqa: F401 - compatibility export
     decode_continuation_outcomes as decode_decision_outcomes,
 )
+
+
+def _at_stored_precision(value: dict[str, Any]) -> dict[str, Any]:
+    snapshot = value.get("expected_read_snapshot")
+    if not isinstance(snapshot, dict):
+        return value
+    mtime_ns = snapshot.get("mtime_ns")
+    if isinstance(mtime_ns, bool) or not isinstance(mtime_ns, int):
+        return value
+    return {**value, "expected_read_snapshot": {**snapshot, "mtime_ns": float(mtime_ns)}}
+
+
+def frozen_input_changed(fresh: FrozenExecutionInputs, saved: FrozenExecutionInputs) -> bool:
+    """Whether a call frozen again on resume differs from the one the owner was asked about.
+
+    The fresh freeze takes its read snapshot from outcomes that came back through Electron's
+    canonical store, which keeps numbers as doubles: the snapshot's nanosecond mtime returns
+    rounded. It is compared at that precision. Path, size and content digest stay exact, and the
+    digest is what decides staleness when the call runs (file_state.validate_current_snapshot).
+    """
+    return (
+        stable_hash(_at_stored_precision(fresh.effective_tool_arguments))
+        != stable_hash(_at_stored_precision(saved.effective_tool_arguments))
+        or _at_stored_precision(fresh.execution_context_payload)
+        != _at_stored_precision(saved.execution_context_payload)
+    )
 
 
 def build_restored_approval_result(
@@ -55,9 +82,7 @@ def build_restored_approval_result(
             plan_mode=run.plan_mode, read_only=run.read_only,
             turn_id=runtime.logical_turn_id, execution_context=execution,
         )
-        comparable = checkpoint_approval_input(fresh)
-        if (comparable.effective_args_fingerprint != rebound.effective_args_fingerprint
-                or comparable.execution_context_payload != rebound.execution_context_payload):
+        if frozen_input_changed(checkpoint_approval_input(fresh), rebound):
             attention("decision_frozen_input_changed")
         rebound_inputs.append(fresh)
     plan = tool_loop.build_approval_plan(

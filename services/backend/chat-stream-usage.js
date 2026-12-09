@@ -1,6 +1,7 @@
 'use strict';
 
-const { normalizeContextCalibration } = require('./session-context-usage');
+const { CACHE_COUNTER_FIELDS } = require('./api-provider-spend');
+const { normalizeContextCalibration, normalizeToolTrimMark } = require('./session-context-usage');
 
 const POSITIVE_TELEMETRY_FIELDS = Object.freeze([
   'generation_tokens',
@@ -17,6 +18,24 @@ function positiveTelemetry(usage) {
     if (Number.isFinite(numeric) && numeric > 0) telemetry[field] = numeric;
   }
   return telemetry;
+}
+
+// Row 166 P2c: the sidecar sums the Anthropic prompt-cache counters over the turn into
+// `raw_usage`. That dict is not forwarded, so the counters the usage history prices from
+// ride as top-level non-negative integers (0 when absent).
+
+function cacheCounters(usage) {
+  const raw = usage?.raw_usage && typeof usage.raw_usage === 'object' && !Array.isArray(usage.raw_usage)
+    ? usage.raw_usage
+    : {};
+  const counters = {};
+  for (const field of CACHE_COUNTER_FIELDS) {
+    const top = Number(usage?.[field]);
+    const nested = Number(raw[field]);
+    const value = Number.isFinite(top) && top > 0 ? top : nested;
+    counters[field] = Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0;
+  }
+  return counters;
 }
 
 function resolveCost(usage) {
@@ -36,10 +55,12 @@ function resolveCost(usage) {
 function rebuildChatDoneUsage(usage, fallbackModel = '') {
   const cost = resolveCost(usage);
   const calibration = normalizeContextCalibration(usage?.context_calibration);
+  const toolTrimMark = normalizeToolTrimMark(usage?.tool_trim_mark);
   return {
     input_tokens: Number(usage?.input_tokens || 0) || 0,
     output_tokens: Number(usage?.output_tokens || 0) || 0,
     total_tokens: Number(usage?.total_tokens || 0) || 0,
+    ...cacheCounters(usage),
     ...positiveTelemetry(usage),
     estimated: usage?.estimated === true,
     context_tokens_estimate: Number(usage?.context_tokens_estimate || 0) || 0,
@@ -54,6 +75,8 @@ function rebuildChatDoneUsage(usage, fallbackModel = '') {
     model: String(usage?.model || fallbackModel),
     provider: String(usage?.provider || ''),
     ...(calibration ? { context_calibration: calibration } : {}),
+    // '' passes through as the sidecar's "the stored mark names no row any more" (row 230 audit).
+    ...(toolTrimMark || usage?.tool_trim_mark === '' ? { tool_trim_mark: toolTrimMark } : {}),
   };
 }
 

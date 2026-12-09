@@ -20,6 +20,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { removeTree, removeTreeSync } = require('../../fs-remove-no-follow');
+const { isRecord } = require('../../value-utils');
 
 const WINDOWS = process.platform === 'win32';
 const fold = (value) => (WINDOWS ? value.toLowerCase() : value);
@@ -31,7 +32,6 @@ const MAX_JSON_BYTES = 64 * 1024 * 1024;
 const SEGMENT = /^seg-([1-9][0-9]{0,8})\.json$/u;
 
 const tick = () => new Promise((resolve) => { setImmediate(resolve); });
-const isRecord = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const list = (value) => (Array.isArray(value) ? value : []);
 
 /** One store JSON file, refused when it is not a regular file or larger than MAX_JSON_BYTES. */
@@ -157,7 +157,8 @@ async function walkTreeAsync(dir, { onFile = null, onDir = null, limit = DEFAULT
         const childRel = rel ? path.join(rel, entry.name) : entry.name;
         const abs = path.join(dir, childRel);
         const { kind, size } = countEntry(totals, entry, childRel, abs, () => sizes[at]);
-        if (kind === 'dir') { if (onDir) await onDir(childRel, abs); pending.push(childRel); }
+        // An onDir that answers false leaves that folder out (it is not walked).
+        if (kind === 'dir') { if (!onDir || (await onDir(childRel, abs)) !== false) pending.push(childRel); }
         else if (kind === 'file' && onFile) await onFile(childRel, abs, size);
       }
       if (batch.length === YIELD_EVERY) await tick();
@@ -218,6 +219,29 @@ function renameInside(root, from, to, { ops = fs } = {}) {
   try { ops.renameSync(from, to); return true; } catch { return false; }
 }
 
+// One file of a tree copy. A large one goes a piece at a time so `halt()` lands inside it; `wx` and
+// COPYFILE_EXCL alike never write over a file that is already there.
+const COPY_PIECE = 4 * 1024 * 1024;
+async function copyFileHalting(abs, target, size, halt) {
+  if (!(size > COPY_PIECE)) return fs.promises.copyFile(abs, target, fs.constants.COPYFILE_EXCL);
+  const source = await fs.promises.open(abs, 'r');
+  let out = null;
+  try {
+    out = await fs.promises.open(target, 'wx');
+    const piece = Buffer.alloc(COPY_PIECE);
+    for (;;) {
+      halt();
+      const { bytesRead } = await source.read(piece, 0, COPY_PIECE, null);
+      if (bytesRead === 0) break;
+      for (let at = 0; at < bytesRead;) at += (await out.write(piece, at, bytesRead - at)).bytesWritten;
+    }
+  } finally {
+    await out?.close().catch(() => {});
+    await source.close().catch(() => {});
+  }
+  return undefined;
+}
+
 /**
  * Copies the tree `from` to `to` (which must not exist), asynchronously, file by file. A link or an entry that
  * cannot be read is counted, not copied: the caller decides from the totals whether the copy stands.
@@ -226,9 +250,9 @@ async function copyTreeAsync(from, to, { limit = DEFAULT_LIMIT, halt = () => {} 
   await fs.promises.mkdir(to, { recursive: false });
   return walkTreeAsync(from, {
     limit,
-    // `halt()` throws to stop the copy between entries (a cancelled export).
+    // `halt()` throws to stop the copy between entries and inside a large file (a cancelled export).
     onDir: (rel) => { halt(); return fs.promises.mkdir(path.join(to, rel), { recursive: true }); },
-    onFile: (rel, abs) => { halt(); return fs.promises.copyFile(abs, path.join(to, rel), fs.constants.COPYFILE_EXCL); },
+    onFile: (rel, abs, size) => { halt(); return copyFileHalting(abs, path.join(to, rel), size, halt); },
   });
 }
 

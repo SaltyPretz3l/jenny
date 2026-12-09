@@ -365,3 +365,19 @@ test('the real Windows helper cancellation confirms Job cleanup of an identified
     assert.equal(descendantGone, true,
       'the positively identified descendant must be gone when cleanup is confirmed');
   });
+
+// Row 224 slice D2: an exact argument list reaches the helper beside the command's name.
+test('argv is sent to the helper only when the caller gives one', async () => {
+  const seen = [];
+  const contained = runner(() => fakeHelper((request, child) => {
+    if (request.method === 'workspace_test.run') {
+      seen.push(request.params);
+      child.stdout.write(encodeFrame(response(request.id, 'passed')).frame);
+    } else if (request.method === 'workspace_test.close') child.close();
+  }));
+  await contained.runShell({ command: 'npm test', cwd: 'C:\\workspace', timeoutMs: 1000, argv: ['node.exe', 'cli.js', 'exec', 'sh', '-c', 'npm test'] });
+  await contained.runShell({ command: 'npm test', cwd: 'C:\\workspace', timeoutMs: 1000 });
+  assert.deepEqual(seen[0].argv, ['node.exe', 'cli.js', 'exec', 'sh', '-c', 'npm test']);
+  assert.equal(seen[0].command, 'npm test');
+  assert.equal(Object.hasOwn(seen[1], 'argv'), false);
+});

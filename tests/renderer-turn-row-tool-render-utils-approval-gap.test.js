@@ -224,7 +224,8 @@ test('the approval gap card previews the full input object, never the capped inp
   });
   const fullDom = new JSDOM(`<main>${full}</main>`).window.document;
   assert.equal(fullDom.querySelector('.tool-approval-command').textContent, 'needle(s)?');
-  assert.equal(fullDom.querySelector('.tool-approval-prompt').textContent, 'Jenny says Find the needle');
+  assert.equal(fullDom.querySelector('.tool-approval-prompt').textContent, 'Allow Grep?');
+  assert.equal(fullDom.querySelector('.tool-approval-jenny').textContent, 'Jenny: Find the needle');
 
   // With only the stub available the card degrades to prompt-only rather
   // than quoting a JSON fragment as if it were the arguments.
@@ -234,7 +235,7 @@ test('the approval gap card previews the full input object, never the capped inp
   });
   const stubDom = new JSDOM(`<main>${stubOnly}</main>`).window.document;
   assert.equal(stubDom.querySelector('.tool-approval-command'), null);
-  assert.equal(stubDom.querySelector('.tool-approval-prompt').textContent, 'Approve search?');
+  assert.equal(stubDom.querySelector('.tool-approval-prompt').textContent, 'Allow Grep?');
 
   // Older rows with input_json only still preview.
   const legacy = renderer.buildApprovalGapMarkup({
@@ -251,7 +252,7 @@ test('the approval gap card previews the full input object, never the capped inp
   });
   const pythonDom = new JSDOM(`<main>${python}</main>`).window.document;
   assert.equal(pythonDom.querySelector('[data-approval-exact-field="code"]').textContent, code);
-  assert.equal(pythonDom.querySelector('.tool-approval-prompt').textContent, 'Jenny says Print five numbers');
+  assert.equal(pythonDom.querySelector('.tool-approval-jenny').textContent, 'Jenny: Print five numbers');
   assert.ok(pythonDom.querySelector('.tool-approve-btn'));
 
   // A rehydrated command (no live approval) keeps its headline but has no Allow.

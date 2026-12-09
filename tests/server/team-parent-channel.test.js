@@ -200,15 +200,38 @@ test('`start` may carry a valid relay_token; a bad token or another extra key dr
   assert.equal(channel.droppedCount(), 8);
 });
 
-// Slice 5-6: the desktop's `team_deleting` (the owner is deleting the team) carries nothing else.
-test('`team_deleting` arrives with its type alone; any extra field drops it', () => {
+// OD-6: a desktop delete tells no member, so the old `team_deleting` message is no longer in the closed set.
+test('`team_deleting` is dropped like any unknown message', () => {
   const carrier = ipcProcess();
   const channel = createParentChannel(carrier.proc);
   const received = [];
   channel.onMessage((message) => received.push(message));
   carrier.deliver({ type: 'team_deleting' });
-  carrier.deliver({ type: 'team_deleting', by: 'Olive' });
-  assert.deepEqual(received, [{ type: 'team_deleting' }]);
-  assert.equal(Object.isFrozen(received[0]), true);
+  assert.deepEqual(received, []);
   assert.equal(channel.droppedCount(), 1);
+});
+
+// Row 218: the pairing commands come only from the host's own desktop, with exactly their fields.
+test('`pair_open`, `pair_reveal` and `pair_cancel` pass with exactly their fields; anything else is dropped', () => {
+  const carrier = ipcProcess();
+  const channel = createParentChannel(carrier.proc);
+  const received = [];
+  channel.onMessage((message) => received.push(message));
+  const id = 'pair_0123456789abcdef';
+  carrier.deliver({ type: 'pair_open', role: 'member' });
+  carrier.deliver({ type: 'pair_open', role: 'read_only' });
+  carrier.deliver({ type: 'pair_reveal', pair_id: id });
+  carrier.deliver({ type: 'pair_cancel', pair_id: id });
+  for (const bad of [{ type: 'pair_open', role: 'owner' }, { type: 'pair_open' }, { type: 'pair_open', role: 'member', x: 1 },
+    { type: 'pair_reveal', pair_id: 'pair_XYZ' }, { type: 'pair_reveal' }, { type: 'pair_cancel', pair_id: `${id}0` },
+    { type: 'pair_reveal', pair_id: id, code: '1' }]) {
+    carrier.deliver(bad);
+  }
+  assert.deepEqual(received, [{ type: 'pair_open', role: 'member' }, { type: 'pair_open', role: 'read_only' },
+    { type: 'pair_reveal', pair_id: id }, { type: 'pair_cancel', pair_id: id }]);
+  assert.equal(channel.droppedCount(), 7);
+  const { isOutbound } = require('../../server/team/parent-channel');
+  assert.equal(isOutbound({ type: 'pair_state', pair_id: id, state: 'open', expires_at: 1, refused: 0, network: '10.0.0.2', reason: null }), true);
+  assert.equal(isOutbound({ type: 'pair_code', pair_id: id, code: '123', pattern: [] }), true);
+  assert.equal(isOutbound({ type: 'pair_code', pair_id: id, code: '123' }), false);
 });

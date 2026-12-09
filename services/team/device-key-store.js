@@ -11,13 +11,16 @@
 // CMP-TEAM-0004. There is no plaintext file, no environment variable and no key
 // held in memory that was not saved. Nothing here logs.
 //
+// A store that is not ready for a keyring reason (its status `cause`) is refused with `team_keyring_missing` or
+// `team_keyring_locked` instead (plan F2); every other failure keeps the words above.
+//
 // Slice 5-3: the team's relay token (relay-token-store.js) lives beside the key
 // in the same store, so the join flow and every removal path, which all hold
 // this object, keep and drop it together: `remove` deletes the token first, then
 // the key, and a removed team leaves neither behind.
 
 const { PUBLIC_KEY_BYTES, decodeBase64url, encodeBase64url, isId } = require('../../server/team/ids');
-const { createRelayTokenStore, readySecureStore, relayTokenName } = require('./relay-token-store');
+const { createRelayTokenStore, keyringReasonOf, readySecureStore, relayTokenName } = require('./relay-token-store');
 const { TeamError } = require('./team-errors');
 
 const DEVICE_KEY_PREFIX = 'team_device_key:';
@@ -35,7 +38,7 @@ function createDeviceKeyStore({ getSecureStore }) {
   if (typeof getSecureStore !== 'function') throw new TypeError('createDeviceKeyStore requires getSecureStore.');
 
   // The relay token store's check (slice 5-3 review item 17), so a ready store on basic_text is refused here too.
-  const readyStore = () => readySecureStore(getSecureStore, () => unavailable());
+  const readyStore = () => readySecureStore(getSecureStore, unavailable);
 
   function save(teamId, seed) {
     const name = deviceKeyName(teamId);
@@ -99,10 +102,20 @@ function createDeviceKeyStore({ getSecureStore }) {
     }
   }
 
+  /** The keyring reason word (`team_keyring_missing` or `team_keyring_locked`) when that is why the store is not ready, else null. */
+  function unavailableReason() {
+    try {
+      readyStore();
+      return null;
+    } catch (error) {
+      return keyringReasonOf(error);
+    }
+  }
+
   const relayTokens = createRelayTokenStore({ getSecureStore });
 
   return Object.freeze({
-    save, load, has, remove, available,
+    save, load, has, remove, available, unavailableReason,
     saveRelayToken: relayTokens.save, loadRelayToken: relayTokens.load, removeRelayToken: relayTokens.remove,
   });
 }

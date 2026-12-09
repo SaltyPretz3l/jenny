@@ -22,6 +22,7 @@
     formatReasoningSecondaryMeta,
     formatReasoningDuration,
     buildReasoningPreview,
+    firstSentence,
     deriveReasoningStatus,
     resolveLiveWindowStart,
     resolveDetachedTailEnd,
@@ -188,6 +189,7 @@
       isStreamingTail,
       groupCount,
       transcriptView,
+      onSteadyLine,
       controller,
     }) {
       const thinkingId = String(group?.thinkingId || '');
@@ -212,7 +214,7 @@
       const tone = reasoningStatusTone(status, { isStreaming: isPhaseStreaming });
       // A settled body-less phase has nothing to open: the view default (e.g.
       // everything) must not rotate its caret over a hidden empty panel.
-      const autoExpand = shouldAutoExpandReasoningV2(status, { isStreaming: isPhaseStreaming, transcriptView })
+      const autoExpand = shouldAutoExpandReasoningV2(status, { isStreaming: isPhaseStreaming, transcriptView, onSteadyLine })
         && (isPhaseStreaming || Boolean(bodyMarkdown));
       const expanded = controller.isPhaseExpanded(message.id, phaseKey, autoExpand);
 
@@ -351,7 +353,12 @@
         ? markdownToPlainReasoningLabel(chosenLabel)
         : chosenLabel;
       /* Skip trivially short or punctuation-only labels so the header stays clean. */
-      const headerLabel = /\p{L}|\p{N}/u.test(String(rawHeaderLabel || '')) ? rawHeaderLabel : '';
+      const fullHeaderLabel = /\p{L}|\p{N}/u.test(String(rawHeaderLabel || '')) ? rawHeaderLabel : '';
+      // Row 206 C10: a finished thought in the Thinking view is one short line, its first sentence;
+      // opening it shows the whole thought (2026-12-05: a whole paragraph cut at the row's edge read badly).
+      const finishedInThinkingView = status === 'complete' && (transcriptView === 'thinking' || !transcriptView);
+      const headerLabel = finishedInThinkingView && typeof firstSentence === 'function'
+        ? firstSentence(fullHeaderLabel) : fullHeaderLabel;
       const ariaLabel = groupCount > 1
         ? jt('chat.reasoning.toggleStep', 'Toggle reasoning step {step}', { step: iteration })
         : jt('chat.reasoning.toggle', 'Toggle reasoning');
@@ -366,6 +373,11 @@
       const settledFingerprint = isPhaseStreaming
         ? ''
         : fingerprintSettledPhase([status, headerLabel, secondaryMeta, bodyMarkdown]);
+      // Row 206 C10: a finished thought in the Thinking view is its sentence alone; the
+      // time it took moves to the header's tooltip (the stylesheet hides the name).
+      const thoughtForTitle = durationLabel && finishedInThinkingView
+        ? jt('chat.reasoning.thoughtFor', 'Thought for {duration}', { duration: durationLabel }) : '';
+      if (thoughtForTitle && clusterMeta === thoughtForTitle) clusterMeta = '';
 
       return `
         <div
@@ -384,7 +396,8 @@
             data-message-id="${escapeHtml(message.id)}"
             data-thinking-id="${escapeHtml(thinkingId)}"
             data-phase-key="${escapeHtml(phaseKey)}"
-            data-default-expanded="${autoExpand ? 'true' : 'false'}"${toggleA11yAttrs}
+            data-default-expanded="${autoExpand ? 'true' : 'false'}"${toggleA11yAttrs}${thoughtForTitle ? `
+            title="${escapeHtml(thoughtForTitle)}"` : ''}
           >
             <span class="status-dot status-dot--${escapeHtml(tone)}" aria-hidden="true"></span>
             <span class="reasoning-row-name">${escapeHtml(nameText)}</span>
@@ -458,6 +471,7 @@
           isStreamingTail: isStreaming && index === lastPhaseIndex,
           groupCount: phaseGroups.length,
           transcriptView,
+          onSteadyLine: options?.onSteadyLine === true,
           controller,
         });
       }).join('');

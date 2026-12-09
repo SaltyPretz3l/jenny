@@ -28,6 +28,11 @@ const {
 const {
   CHAT_ALWAYS_ALLOW_SCOPE, CHAT_PYTHON_SCOPE, chatPythonGrantApproves, chatPythonGrantEligible, isPythonRequest,
 } = require('./chat-python-grant-gate');
+const {
+  PARKED_GRANT_SCOPE, applicationTurnForStream, cardMayPark, guidedDenyTool, immediateParkTrigger, parkGraceMs, takeParkedGrant,
+  visibleInputDigest,
+} = require('./parked-approval-gate');
+const { parkToolApproval } = require('./parked-approval-service');
 const { RULE_DENIED_MESSAGE } = require('../primary-action-rules');
 const { MID_TOOL_CONSENT_TOOLS } = require('../tools/mid-tool-consent');
 const {
@@ -35,6 +40,9 @@ const {
 } = require('./chat-stream-exact-approval');
 const APPROVAL_TIMEOUT_MS = 10 * 60 * 1000;
 const UNATTENDED_PAUSE_APPROVAL_TIMEOUT_MS = 4 * 60 * 60 * 1000;
+// Python's own 600 s wait for this card starts before this side's timer, so a card that may wait is stored this
+// long ahead of the window's end; at exactly 10 minutes Python had already ended the turn as timed out.
+const PARK_AHEAD_OF_TIMEOUT_MS = 30 * 1000;
 const _setTimeout = setTimeout;
 const _clearTimeout = clearTimeout;
 // Only a tool's own consent executes it. A plan decision token (`accepted`,
@@ -68,6 +76,10 @@ function linkedChildrenOffer(service, sessionId, turnId, messageFields) {
 // Nobody was asked, so this is not the user's Deny: the sidecar gives `feedback` to the model as the
 // call's result and the turn goes on. The row is already written; the call never runs.
 const appRefused = (feedback) => ({ approved: false, decision: 'app_refused', feedback });
+// Row 223 Phase 5: a team member's Deny with guidance (backend-chat-stream.js denyToolCall). The row records the Deny; the
+// guidance, labelled by the host with who wrote it, is the call's result and the turn goes on, as for appRefused. A tool
+// whose answer is its own consent (a message, a plan, a mid-tool consent) takes a plain Deny (guidedDenyTool, in the gate).
+const GUIDED_DENY_SCOPE = 'guided';
 
 async function waitForApproval(service, streamId, sessionId, requestId, params, controller,
   turnEventCollector, executionAuthority, persistTerminalApprovalResult) {
@@ -85,6 +97,12 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
       : toolName === SCHEDULE_CHANGE_TOOL ? SCHEDULE_CHANGE_SCOPE : presentation.policyScope;
   const { policyConsequence } = presentation;
   const input = params.tool_input && typeof params.tool_input === 'object' ? params.tool_input : {};
+  // Row 186: the owner's stored Allow for this exact call. Read once and spent here, before any refusal
+  // below, so a request that is refused or answered another way leaves no grant behind. Row 229 R5.3: the stored
+  // answer may instead be a Deny with guidance, which no automatic Allow below overrides.
+  const parkedAnswer = takeParkedGrant(service, { streamId, sessionId, callId, toolName, input });
+  const parkedGrant = parkedAnswer?.approved === true;
+  const parkedGuidance = parkedAnswer && parkedAnswer.approved === false && guidedDenyTool(toolName) ? parkedAnswer.guidance : '';
   const commandScope = commandAlwaysAllowScope(toolName, input);
   // A settings batch and a scheduled-check change are approved once, never always (rows 88 / 85; also NEVER_PERSIST_ALWAYS_ALLOW),
   // and so is a chained command (row 103).
@@ -174,16 +192,19 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
     return false;
   }
   // Row 111: nobody is shown a card, and the same settlement as a person's Allow once runs below.
-  const answeredByFullAuto = fullAutoApproves(service, { toolName, sessionId, executionAuthority });
+  const answeredByFullAuto = !parkedGuidance && fullAutoApproves(service, { toolName, sessionId, executionAuthority });
   // Slice 3-12 (E66): on a team host, a project admin's rule answers write_file / edit_file the same way.
-  const teamRule = answeredByFullAuto ? null
+  const teamRule = answeredByFullAuto || parkedGuidance ? null
     : teamRuleApproves(service, { toolName, sessionId, input: params.tool_input, oneOffOnly, executionAuthority });
   // D10 (row 166): the next edit of a round the user allowed on its first card, asking for exactly what was shown.
-  const answeredByRound = roundGranted && !answeredByFullAuto && teamRule === null;
+  const answeredByRound = roundGranted && !answeredByFullAuto && teamRule === null && !parkedGuidance;
   // D1: a Python call in a chat whose person pressed "Always for this chat" on an earlier Python card.
-  const answeredByChatPython = !answeredByFullAuto && teamRule === null && !answeredByRound && chatGrantable
+  const answeredByChatPython = !answeredByFullAuto && teamRule === null && !answeredByRound && !parkedGuidance && chatGrantable
     && chatPythonGrantApproves(service, { toolName, input, sessionId, executionAuthority, oneOffOnly, controller });
-  const answeredWithoutCard = answeredByFullAuto || teamRule !== null || answeredByRound || answeredByChatPython;
+  // Row 186: last in the precedence. The same settlement as a person's Allow once runs below.
+  const answeredByParkedGrant = parkedGrant && !answeredByFullAuto && teamRule === null && !answeredByRound && !answeredByChatPython;
+  const answeredWithoutCard = answeredByFullAuto || teamRule !== null || answeredByRound || answeredByChatPython
+    || answeredByParkedGrant || Boolean(parkedGuidance);
   // What this card may offer with its own call: the round's later edits, each shown whole.
   const roundOffer = answeredWithoutCard ? []
     : roundOfferFor(service, { toolName, callId, params, oneOffOnly, exactApproval });
@@ -311,6 +332,7 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
   return new Promise((resolve) => {
     let settled = false;
     let timeoutId;
+    let graceTimer;
     let detachDecision = null;
     const handleAbort = () => finish(false, approvalStateFromAbortSignal(controller));
     const finish = (approved, approvalState = 'denied', feedback = '', plan = null, scope = '', remember = '') => {
@@ -320,6 +342,7 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
       settled = true;
       detachDecision?.();
       _clearTimeout(timeoutId);
+      _clearTimeout(graceTimer);
       controller.signal.removeEventListener('abort', handleAbort);
       if (service.pendingToolApprovals.get(approvalId)?.resolve === finish) {
         service.pendingToolApprovals.delete(approvalId);
@@ -337,6 +360,8 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
         && !exactInputStillShown(toolName, params, exactApprovalSha256);
       if (exactInputDenied) resolvedState = 'denied';
       let normalizedApproved = Boolean(approved) && resolvedState !== 'denied';
+      const guided = !normalizedApproved && resolvedState === 'denied' && scope === GUIDED_DENY_SCOPE
+        && typeof feedback === 'string' && feedback !== '' && guidedDenyTool(toolName);
       const roundScoped = scope === ROUND_SCOPE && (answeredByRound || roundOffer.length > 0);
       const approvalScope = normalizedApproved && (scope === 'always' || scope === 'once'
         || scope === FULL_AUTO_SCOPE || scope === TEAM_RULE_SCOPE || roundScoped
@@ -393,7 +418,7 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
             service, sessionId, streamId, callId, toolName, summary,
             model: service.currentModel, approvalState: resolvedState,
             inputSnapshot: persistedInputSnapshot, policyDecisionId, turnEventCollector,
-            output: approvalTerminalOutput(toolName, resolvedState, reason),
+            output: guided ? feedback : approvalTerminalOutput(toolName, resolvedState, reason),
           });
         }
         // Row 87 D6: the user pressed "Always allow for chats Jenny started" on an offered card. Best
@@ -413,7 +438,7 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
           message: String(settlementError?.message || settlementError || ''),
         });
       } finally {
-        resolve(toolName === 'session_message'
+        resolve(guided ? appRefused(feedback) : toolName === 'session_message'
           ? { approved: normalizedApproved, decision: resolvedState,
             consent_event_id: consentEventId }
           : planDocuments.planApprovalWaiterResult({ toolName, approved: normalizedApproved, state: resolvedState, feedback, plan }));
@@ -450,10 +475,14 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
       finish(false, 'cancelled');
       return;
     }
+    if (parkedGuidance) {
+      finish(false, 'denied', parkedGuidance, null, GUIDED_DENY_SCOPE);
+      return;
+    }
     if (answeredWithoutCard) {
       finish(true, 'approved', '', null,
         answeredByFullAuto ? FULL_AUTO_SCOPE : (teamRule !== null ? TEAM_RULE_SCOPE
-          : (answeredByChatPython ? CHAT_PYTHON_SCOPE : ROUND_SCOPE)));
+          : (answeredByChatPython ? CHAT_PYTHON_SCOPE : (answeredByParkedGrant ? PARKED_GRANT_SCOPE : ROUND_SCOPE))));
       return;
     }
     controller.signal.addEventListener('abort', handleAbort, { once: true });
@@ -461,14 +490,24 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
       ? UNATTENDED_PAUSE_APPROVAL_TIMEOUT_MS
       : APPROVAL_TIMEOUT_MS;
     let unattendedPauseTimeoutExtended = approvalTimeoutMs === UNATTENDED_PAUSE_APPROVAL_TIMEOUT_MS;
-    const handleTimeout = () => {
+    // Row 186: a card that may wait is stored for the owner in place of the timeout (or at once when nobody
+    // is there). A card that may not, or an attempt that fails, ends exactly as before.
+    let parkAttempted = false;
+    const parkOr = (trigger, otherwise) => {
+      const waiter = service.pendingToolApprovals.get(approvalId);
+      if (parkAttempted || settled || waiter?.resolve !== finish || !waiter.park) return otherwise();
+      parkAttempted = true;
+      const failed = () => { parkAttempted = trigger !== 'away'; otherwise(); };
+      return void parkToolApproval(service, approvalId, { trigger }).then(result => { if (result?.ok !== true) failed(); }, failed);
+    };
+    const handleTimeout = () => parkOr(controller.unattendedPauseRequested === true ? 'away' : 'timeout', () => {
       if (!unattendedPauseTimeoutExtended && controller.unattendedPauseRequested === true) {
         unattendedPauseTimeoutExtended = true;
         armTimeout(UNATTENDED_PAUSE_APPROVAL_TIMEOUT_MS - APPROVAL_TIMEOUT_MS);
         return;
       }
       finish(false, 'timeout');
-    };
+    });
     const armTimeout = (delayMs) => {
       const timer = _setTimeout(handleTimeout, delayMs);
       if (typeof timer === 'object' && typeof timer.unref === 'function') timer.unref();
@@ -484,6 +523,7 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
             || service.pendingToolApprovals.get(approvalId)?.resolve !== finish) return false;
           settled = true;
           _clearTimeout(timeoutId);
+          _clearTimeout(graceTimer);
           controller.signal.removeEventListener('abort', handleAbort);
           service.pendingToolApprovals.delete(approvalId);
           // Live-only notice: the persisted row stays pending for the
@@ -497,6 +537,21 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
           resolve(pause);
           return true;
         });
+        // Only a card whose pause is on offer may wait; the stored row must show the whole input.
+        const waiter = service.pendingToolApprovals.get(approvalId);
+        const ownCard = hasCardStep(toolName) || Object.keys(messageFields).length > 0 || Object.keys(stopFields).length > 0;
+        if (waiter?.resolve === finish && cardMayPark(service, {
+          sessionId, toolName, input, storedInput: persistedInputSnapshot.input, requireExactRef: waiter.requireExactRef, ownCard })) {
+          waiter.park = { decisionId: String(params.runtime_decision.decision_id || ''),
+            visibleInputSha256: visibleInputDigest(input), preview: summary };
+          waiter.parkNow = trigger => parkOr(trigger, () => {});
+          const trigger = immediateParkTrigger(service, controller, applicationTurnForStream(service, streamId));
+          // Row 223 Phase 5: a team host lets the card stay live for its grace, then parks it and lets the GPU go.
+          // Otherwise the card parks at the end of its window, ahead of Python's own timeout.
+          const graceMs = trigger ? 0 : (parkGraceMs(service) || Math.max(0, approvalTimeoutMs - PARK_AHEAD_OF_TIMEOUT_MS));
+          if (trigger) waiter.parkNow(trigger);
+          else if (graceMs) { graceTimer = _setTimeout(() => waiter.parkNow('timeout'), graceMs); graceTimer?.unref?.(); }
+        }
       } catch (_error) {
         finish(false, 'cancelled');
       }
@@ -504,4 +559,4 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
   });
 }
 
-module.exports = { EXACT_APPROVAL_FIELDS, buildExactApprovalPresentation, waitForApproval };
+module.exports = { EXACT_APPROVAL_FIELDS, GUIDED_DENY_SCOPE, buildExactApprovalPresentation, guidedDenyTool, waitForApproval };

@@ -56,7 +56,8 @@ function checkedPage(answer, before) {
   // A further page's cursor rises past the one it was asked with; a repeating cursor would loop for ever.
   const floor = before ? before.next + 1 : 1; // the first page was asked from cursor 0
   if (next !== null && !(isCount(next) && next <= totalFiles && next >= floor)) return null;
-  return { manifestId: id, partSize, totalFiles, totalBytes, entries, next, skipped: isCount(answer.skipped) ? answer.skipped : 0 };
+  return { manifestId: id, partSize, totalFiles, totalBytes, entries, next, skipped: isCount(answer.skipped) ? answer.skipped : 0,
+    capped: answer.capped === true }; // row 225: an update refuses a listing the host cut short
 }
 
 // Every page of the manifest; `team_answer_invalid` for a cursor that does not rise or a listing past its bounds.
@@ -89,7 +90,7 @@ async function readManifest(manager, ids, signal) {
 // A file over the per-file limit is not skipped quietly: it is named in `failed` (at most FAILED_LISTED, the rest only
 // counted in `failedTotal`) and the other files still land.
 const FAILED_LISTED = 20;
-function writable(entries) {
+function writable(entries, carried) {
   const kept = [];
   const names = createCollisionSet();
   const failed = [];
@@ -97,7 +98,7 @@ function writable(entries) {
   let bad = 0;
   for (const entry of entries) {
     const named = entry && Number.isSafeInteger(entry.index) && typeof entry.path === 'string' && pathAllowed(entry.path)
-      && sensitiveName(entry.path) === null && isCount(entry.size)
+      && sensitiveName(entry.path, carried) === null && isCount(entry.size)
       && typeof entry.sha256 === 'string' && SHA256.test(entry.sha256);
     if (!named || !names.add(entry.path)) bad += 1;
     else if (entry.size > LIMITS.maxFileBytes) {
@@ -188,11 +189,11 @@ async function writeAll(handle, bytes, position) {
  * waitReconnect, stopped }. Resolves { ok: true, files, bytes, skipped, path } (plus `failed: [{ path, reason }]` and
  * `failed_files` when a listed file was over the per-file limit) or throws a TransferEnd.
  */
-async function runDownload({ manager, projectId, folder, signal, progress, waitReconnect, stopped }) {
+async function runDownload({ manager, projectId, folder, signal, progress, waitReconnect, stopped, carried }) {
   progress({ state: 'checking', files_done: 0, bytes_done: 0 }, true);
   const pages = await readManifest(manager, { project_id: projectId }, signal);
   const page = pages[pages.length - 1];
-  const { kept, bad, failed, failedTotal } = writable(pages.flatMap((one) => one.entries));
+  const { kept, bad, failed, failedTotal } = writable(pages.flatMap((one) => one.entries), carried);
   const totals = { files_total: kept.length, bytes_total: kept.reduce((sum, entry) => sum + entry.size, 0),
     skipped: page.skipped + bad };
   let filesDone = 0;
@@ -223,4 +224,4 @@ async function runDownload({ manager, projectId, folder, signal, progress, waitR
     ...(failedTotal > 0 ? { failed, failed_files: failedTotal } : {}) };
 }
 
-module.exports = { MAX_MANIFEST_PAGES, folderRefusal, runDownload };
+module.exports = { MAX_MANIFEST_PAGES, folderRefusal, readManifest, runDownload };

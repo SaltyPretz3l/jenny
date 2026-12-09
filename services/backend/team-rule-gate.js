@@ -11,6 +11,13 @@
 // `one_off_only`), and a turn with no trusted binding or one in Plan or read-only. Anything missing, unknown or
 // throwing means a person is asked.
 //
+// Row 222 (owner, 2026-12-07): the gate no longer answers null on a host with project files on (row 123 D5). There
+// the port matches a project-relative path only, and a rule set before this must be confirmed by an admin first
+// (server/team/team-project-rules.js).
+//
+// Row 223 Phase 5: a team host's review port (`service.teamReview.blocksRule`) is asked first: under Second Eyes, for a
+// protected path or while the project's policy cannot be read, no rule answers and a person is asked.
+//
 // Review sweeps, second run (X2b-F03): the rule tool list (server/team/project-rules-match.js) loads only on a team
 // host's first call, so desktop main loads no server/team module (tests/team-off.test.js).
 
@@ -21,8 +28,6 @@ const TEAM_RULE_SCOPE = 'team_rule';
 // The rule that answers this call ({ rule_seq }), or null.
 function teamRuleApproves(service, { toolName, sessionId, input, oneOffOnly = false, executionAuthority = null } = {}) {
   if (service?.hostMode !== 'server' || oneOffOnly !== false) return null;
-  // D5 (the team host file tools plan): while file tools are on, every write and edit asks a person.
-  if (service.hostRootBoundary) return null;
   const { isRuleTool } = require('../../server/team/project-rules-match');
   if (!isRuleTool(toolName)) return null;
   try {
@@ -30,6 +35,9 @@ function teamRuleApproves(service, { toolName, sessionId, input, oneOffOnly = fa
     if (!binding || binding.mode === 'plan' || binding.readOnly !== false) return null;
     const port = service.teamProjectRules;
     if (typeof port?.match !== 'function' || !input || typeof input !== 'object' || Array.isArray(input)) return null;
+    // Row 223 Phase 5: Second Eyes and a protected path supersede every rule (server/team/approval-review.js).
+    const review = service.teamReview;
+    if (review && review.blocksRule({ sessionId, toolName, input }) !== false) return null;
     const answer = port.match({ sessionId, toolName, input });
     return Number.isSafeInteger(answer?.rule_seq) && answer.rule_seq >= 1 ? { rule_seq: answer.rule_seq } : null;
   } catch {

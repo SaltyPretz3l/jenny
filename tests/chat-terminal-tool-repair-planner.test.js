@@ -6,6 +6,7 @@ const test = require('node:test');
 const {
   drainPendingApprovalWaiters,
   planTerminalToolRepairs,
+  settleCopiedPendingApprovals,
 } = require('../services/backend/chat-terminal-tool-repair-planner');
 
 function toolUse(overrides = {}) {
@@ -169,4 +170,33 @@ test('a user Stop plans its running tools as cancelled and repairs them as stopp
   assert.equal(failed.repair.patch.tool_call.status, 'interrupted');
   assert.match(failed.built.resultMessage.content, /^System error: tool execution interrupted/);
   assert.equal(failed.persisted.status, 'error');
+});
+
+// Row 186 audit F3: a copied chat has no turn behind it, so a request still pending in it is recorded as
+// cancelled. Call ids repeat across turns (local engines count from call_1), so a result only answers the
+// call of its own stream.
+test('a copied chat settles approvals still pending, and only those', () => {
+  const waiting = { ...toolUse({ status: 'pending_approval', approval_state: 'pending' }), id: 'waiting' };
+  const stale = { ...toolUse({ status: 'pending_approval', approval_state: 'pending', parent_stream_id: 'stream_2' }), id: 'stale' };
+  const messages = [
+    { id: 'user_1', role: 'user', content: 'Hello' },
+    waiting,
+    stale,
+    { id: 'result_2', role: 'assistant', kind: 'tool_result', tool_result: { call_id: 'call_1', parent_stream_id: 'stream_2' } },
+    { ...toolUse({ call_id: 'call_3' }), id: 'running' },
+    { ...toolUse({ call_id: 'call_4', status: 'complete', approval_state: 'approved' }), id: 'done' },
+  ];
+  const before = structuredClone(messages);
+  const settled = settleCopiedPendingApprovals(messages);
+  assert.deepEqual(messages, before, 'the source list is not changed');
+  assert.deepEqual(settled.map((message) => [message.id, message.tool_call?.status, message.tool_call?.approval_state]), [
+    ['user_1', undefined, undefined],
+    ['waiting', 'cancelled', 'cancelled'],
+    ['stale', 'pending_approval', 'pending'],
+    ['result_2', undefined, undefined],
+    ['running', 'running', 'auto'],
+    ['done', 'complete', 'approved'],
+  ]);
+  assert.equal(settled[1].tool_call.tool_name, 'shell');
+  assert.deepEqual(settleCopiedPendingApprovals(null), []);
 });

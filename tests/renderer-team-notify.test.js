@@ -47,6 +47,15 @@ test('a mention in a channel raises one candidate with the approved words, the f
   assert.equal(sent.length, 1, 'an edit or a message seen before never raises another');
 });
 
+test('a milestone row (a system author) never raises a candidate, even for a channel set to all or naming you', async (t) => {
+  const { h, sent } = await setup({ channel: { notify: 'all' } });
+  t.after(h.restore);
+  push(h, [fromMaya(6, { author: { kind: 'system', member_id: MAYA }, mentions: [DOT], text: '', pulse: { event: 'upload', count: 3 } })]);
+  assert.equal(sent.length, 0, 'a system row says nothing');
+  push(h, [fromMaya(7)]);
+  assert.equal(sent.length, 1, 'a member message in the same channel still does');
+});
+
 test('levels, own messages, deletions and edits: who is told follows the channel and the spec', async (t) => {
   const { h, sent } = await setup();
   t.after(h.restore);
@@ -560,4 +569,31 @@ test('F13: an asked notice toasts who asked and where, every time, also while th
   assert.equal(openHandler({ category: 'teamProject', teamId: OTHER, sessionId: projects.S1, projectId: projects.P1 }), true);
   await flush();
   assert.equal(notify.shownFrame().sessionId, projects.S1, 'the click opens the conversation');
+});
+
+test('C17: a seeded project_waiting count is a Needs-you row (project, title, since); 0 removes it; a dismissed one stays gone; a notice row keeps its facts', async (t) => {
+  const { h, push, notify, notice, projects, clock } = await attentionSetup(); t.after(h.restore);
+  const since = '2026-12-07T09:30:00.000Z'; const seed = (extra = {}) => push({ kind: 'project_waiting', session_id: projects.S1, project_id: projects.P1, title: 'Palette loader cleanup', count: 1, since, ...extra });
+  seed();
+  assert.deepEqual(notify.attention().waiting.map((r) => [r.kind, r.unattended, r.sessionId, r.projectId, r.title, r.count, r.since]), [['approval', false, projects.S1, projects.P1, 'Palette loader cleanup', 1, Date.parse(since)]]);
+  push({ kind: 'project_waiting', session_id: projects.S1, count: 0 });
+  assert.deepEqual(notify.attention().waiting, [], 'count 0 removes it');
+  seed({ count: 2 }); notify.request({ kind: 'conversation', teamId: OTHER, projectId: projects.P1, sessionId: projects.S1 }); seed({ count: 2 });
+  assert.deepEqual(notify.attention().waiting, [], 'opened from anywhere, it does not come back at the same count');
+  push({ kind: 'project_waiting', session_id: projects.S2, count: 1, since: 'yesterday' }); assert.deepEqual(notify.attention().waiting, [], 'a live count (no valid since) makes no row');
+  push({ kind: 'project_waiting', session_id: projects.S2, count: 2, since }); clock.at += 3 * 24 * 60 * 60 * 1000;
+  assert.deepEqual(notify.attention().waiting.map((r) => [r.title, r.since]), [['A project conversation', Date.parse(since)]], 'untitled; a durable wait outlives the 24 h a notice lives');
+  notice('unattended');
+  seed({ title: 'Other', since: '2026-12-07T10:00:00.000Z' });
+  assert.deepEqual(notify.attention().waiting.filter((r) => r.sessionId === projects.S1).map((r) => [r.unattended, r.title, r.since]), [[true, 'Palette loader cleanup', Date.parse('2026-12-07T10:00:00.000Z')]]);
+});
+
+test('C17: the asked toast appends the asker\'s note as plain text; a tagged ask says "review an approval"', async (t) => {
+  const sent = [];
+  const { h, notice } = await attentionSetup({ controller: () => ({ notifyTeam: (c) => sent.push(c), setTeamOpenHandler: () => {} }) }); t.after(h.restore);
+  notice('asked', { asker_member_id: MAYA, approval_id: 'approval_x', note: '<b>Please check\nthe path</b>' });
+  notice('asked', { asker_member_id: MAYA, approval_id: 'approval_x', tagged: true });
+  notice('asked', { asker_member_id: MAYA, note: 'x'.repeat(300) });
+  assert.deepEqual(sent.map((c) => c.body), ['Maya asked you to decide an approval in Palette loader cleanup\n<b>Please check the path</b>',
+    'Maya asked you to review an approval in Palette loader cleanup', 'Maya asked you to look at Palette loader cleanup\n' + 'x'.repeat(199) + '…']);
 });

@@ -29,6 +29,7 @@ const ELECTRON_BRIDGE_TOOL_NAMES = new Set([
   'worktree_delete',
   'automation_list',
   'workspace_present',
+  'list_build_targets', 'lsp',
   'preview_test',
   'verify',
   'image_generate',
@@ -423,6 +424,21 @@ async function executeElectronToolRequest(
     return bridgeFailure(toolName, 'Tool is unavailable in the hosted execution policy.', TOOL_ERROR_CODES.DISABLED);
   }
 
+  // Row 224 C8a: __jenny_lsp_file_errors is an internal sidecar-originated op (the language
+  // servers' errors for a file the agent just wrote), never model-callable. Only a
+  // project-relative path is read; the project root comes from the trusted binding.
+  if (toolName === '__jenny_lsp_file_errors') {
+    const lspService = trustedExecution?.services?.workspaceLspService;
+    const relative = typeof input.path === 'string' ? input.path : '';
+    const answer = lspService && relative
+      ? await lspService.fileErrors(relative, { signal: abortSignal }).catch(() => ({ status: 'unavailable', reason: 'failed' }))
+      : { status: 'unavailable', reason: lspService ? 'bad_path' : 'no_project' };
+    return {
+      tool_name: toolName, output: JSON.stringify(answer), success: true, content_type: 'text',
+      generated_artifacts: [], error_code: null, metadata: { result_kind: 'lsp_file_errors', status: String(answer?.status || '') },
+    };
+  }
+
   // __jenny_git_checkpoint is an internal sidecar-originated op (auto-checkpoint
   // before the first repo mutation of a run), never model-callable. It routes
   // straight to WorkspaceGitService.createCheckpoint and MUST bypass
@@ -617,16 +633,15 @@ function buildManagedSidecarChatSendOptions({
     );
     const approved = result === true || result?.approved === true;
     if (!approved) return result;
+    const toolInput = params?.tool_input || params?.arguments || {};
     try {
       service.sessionExecutionAuthority.requireCurrent(executionAuthority);
       service.sessionExecutionAuthority.noteApproved(executionAuthority, {
-        operationId: params?.tool_call_id,
-        toolName: params?.tool_name,
-        arguments: params?.tool_input || params?.arguments || {},
+        operationId: params?.tool_call_id, toolName: params?.tool_name, arguments: toolInput,
         decision: result?.decision,
       });
-      // The hosted bridge dispatches a worker command only on this record (review item 6).
-      if (service.hostMode === 'server') noteHostedRunCommandApproval(executionAuthority, params);
+      // The hosted bridge dispatches a worker command only on this record (review item 6). Row 223 Phase 6: a team host keeps the file as it was before an approved write (the port never throws).
+      if (service.hostMode === 'server') { noteHostedRunCommandApproval(executionAuthority, params); await service.teamChanges?.beforeWrite?.({ sessionId: resolvedSessionId, streamId, callId: params?.tool_call_id, toolName: params?.tool_name, input: toolInput }); }
       return result;
     } catch (_error) {
       return false;

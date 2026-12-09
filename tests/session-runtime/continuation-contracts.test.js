@@ -236,15 +236,16 @@ test('position counters encode the actual pre-dispatch whole-batch reservation',
   assert.equal(normalizeContinuation(maximum).position.ordered_call_ids.length, 256);
 });
 
-test('a turn budget may reach the largest tools-per-turn setting plus the browser steps', () => {
-  // Settings offer up to 500 calls per turn and a browsing chat adds 30 (iteration_limits.py).
+test('a turn budget may reach the largest tools-per-turn setting plus the browser and computer steps', () => {
+  // Settings offer up to 1000 calls per turn; a browsing chat adds 30 and computer use 60 (iteration_limits.py).
   const { ENGINE_TUNING_FIELDS } = require('../../renderer/shared/engine-tuning-schema');
   const largest = Math.max(...ENGINE_TUNING_FIELDS
     .filter(field => /^(cloudM|m)axToolsPerTurn$/u.test(field.key)).map(field => field.max));
-  assert.equal(MAX_CONTINUATION_TOOL_CALL_LIMIT, largest + 30);
+  assert.equal(MAX_CONTINUATION_TOOL_CALL_LIMIT, largest + 30 + 60);
+  assert.equal(MAX_CONTINUATION_TOOL_CALL_LIMIT, 1090);
   const atCap = fixture();
   atCap.position.tool_call_limit = MAX_CONTINUATION_TOOL_CALL_LIMIT;
-  assert.equal(normalizeContinuation(atCap).position.tool_call_limit, 530);
+  assert.equal(normalizeContinuation(atCap).position.tool_call_limit, 1090);
   const over = fixture();
   over.position.tool_call_limit = MAX_CONTINUATION_TOOL_CALL_LIMIT + 1;
   assertCode(() => normalizeContinuation(over), 'invalid_tool_call_limit');

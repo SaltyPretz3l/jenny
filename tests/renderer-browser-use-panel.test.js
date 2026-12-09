@@ -405,3 +405,130 @@ test('a state push that keeps the page open schedules no placement pass', async 
   await settle();
   assert.ok(frames.length > 0, 'a page going away is a placement change');
 });
+
+// Row 204: in Chat the header's Close is the drawer's. It tells the panel through an event on the panel element.
+test('the drawer’s Close on the Browser view holds back the automatic open, like the header’s Close', async () => {
+  const ctx = await withOpenPanel();
+  const win = ctx.panelEl.ownerDocument.defaultView;
+  ctx.panelEl.dispatchEvent(new win.CustomEvent('jenny:drawer-view-closed', { detail: { view: 'preview' } }));
+  ctx.panelEl.dispatchEvent(new win.CustomEvent('jenny:drawer-view-closed', { detail: { view: 'browser' } }));
+  ctx.panelEl.classList.add('hidden');
+  ctx.changed(closedPage());
+  await settle();
+  ctx.changed(openPage());
+  await settle();
+  assert.equal(ctx.opens.length, 1, 'no automatic reopen after the drawer closed it');
+  ctx.chip().click();
+  await settle();
+  assert.equal(ctx.opens.length, 2, 'the chip brings it back');
+});
+
+test('the Live panel\'s shell left in the rail is not taken for the browser\'s own (gate run 2026-12-08: a throw on open)', async () => {
+  const ctx = setup();
+  // The Live run panel mounts `bu-shell lv-shell` into the same rail body; it has a status line but none of the browser's line actions.
+  ctx.surface.previewContent.innerHTML = '<div class="bu-shell lv-shell"><div class="lv-body"></div><div class="bu-status lv-line"><div class="bu-line"></div></div></div>';
+  await ctx.sync(true);
+  ctx.changed(openPage());
+  await settle();
+  assert.equal(ctx.doc.querySelector('.lv-shell'), null, 'the browser mounted its own shell');
+  assert.ok(ctx.doc.querySelector(ctx.line('take-over')), 'its line actions are there');
+});
+
+// Action cues (row 227): the frame around the page and what the page is told about motion and words.
+const stageOf = (ctx) => ctx.doc.querySelector('.bu-stage');
+
+test('the stage frame is cyan while a step runs, amber while it asks, and plain when idle', async () => {
+  const ctx = await withOpenPanel(openPage({ busy: true, action: 'click' }));
+  assert.equal(stageOf(ctx).dataset.cueTone, 'active');
+  ctx.changed(openPage({ asking: true }));
+  assert.equal(stageOf(ctx).dataset.cueTone, 'amber');
+  ctx.changed(openPage({ mode: 'user' }));
+  assert.equal(stageOf(ctx).dataset.cueTone, 'amber');
+  ctx.changed(openPage());
+  assert.equal('cueTone' in stageOf(ctx).dataset, false);
+  ctx.changed(openPage({ failed: 'https://gone.example/', busy: true }));
+  assert.equal('cueTone' in stageOf(ctx).dataset, false, 'a page that is not shown has no frame');
+});
+
+test('the page is configured with the colour, the menu words, reduced motion and the cue words', async () => {
+  const ctx = await withOpenPanel();
+  const calls = ctx.named('configure');
+  assert.equal(calls.length, 1);
+  assert.deepEqual(Object.keys(calls[0][1]).sort(), ['background', 'cueLabels', 'labels', 'reducedMotion', 'session_id']);
+  assert.equal(calls[0][1].reducedMotion, false, 'no media query to ask reads as normal motion');
+  assert.equal(Object.keys(calls[0][1].cueLabels).length, 13);
+  assert.equal(calls[0][1].cueLabels.clicking, 'Clicking');
+});
+
+function withMedia(matches) {
+  const ctx = setup();
+  ctx.panel.dispose(); // the harness bound a panel before there was a media query to give it
+  const media = {
+    matches, queries: [], listeners: new Set(),
+    addEventListener: (type, fn) => { assert.equal(type, 'change'); media.listeners.add(fn); },
+    removeEventListener: (type, fn) => { assert.equal(type, 'change'); media.listeners.delete(fn); },
+    change(next) { media.matches = next; for (const fn of [...media.listeners]) fn({ matches: next }); },
+  };
+  ctx.windowRef.matchMedia = (query) => { media.queries.push(query); return media; };
+  ctx.panel = panelModule.createBrowserUsePanel({
+    state: ctx.state, windowRef: ctx.windowRef, dom: { artifactReviewPanel: ctx.panelEl },
+    openArtifactRail: (mode, options) => { ctx.opens.push([mode, options]); ctx.showRail(mode); },
+    renderArtifactReviewPanel: () => ctx.panel.renderRailContent(ctx.surface),
+    toggleArtifactReview: () => { ctx.toggles += 1; ctx.panelEl.classList.add('hidden'); },
+    getPanelSessionId: () => ctx.panelSession,
+    isSessionStreaming: () => ctx.streaming,
+    sendPrompt: (text, id) => ctx.sent.push([text, id]),
+  });
+  ctx.panel.bind();
+  ctx.media = media;
+  return ctx;
+}
+
+test('a change in reduced motion tells the page again, and the same value is not sent twice', async () => {
+  const ctx = withMedia(false);
+  await ctx.sync(true);
+  ctx.changed(openPage());
+  await settle();
+  assert.deepEqual(ctx.media.queries.at(-1), '(prefers-reduced-motion: reduce)');
+  assert.deepEqual(ctx.named('configure').map((call) => call[1].reducedMotion), [false]);
+  ctx.media.change(true);
+  await settle();
+  assert.deepEqual(ctx.named('configure').map((call) => call[1].reducedMotion), [false, true]);
+  ctx.media.change(true);
+  await settle();
+  assert.equal(ctx.named('configure').length, 2);
+  ctx.panel.renderRailContent(ctx.surface);
+  await settle();
+  assert.equal(ctx.named('configure').length, 2, 'a render with nothing new sends nothing');
+});
+
+test('a panel that starts under reduced motion says so at once, and leaving removes the listener', async () => {
+  const ctx = withMedia(true);
+  await ctx.sync(true);
+  ctx.changed(openPage());
+  await settle();
+  assert.equal(ctx.named('configure')[0][1].reducedMotion, true);
+  assert.equal(ctx.media.listeners.size, 1);
+  ctx.panel.dispose();
+  assert.equal(ctx.media.listeners.size, 0);
+  ctx.media.change(false);
+  await settle();
+  assert.equal(ctx.named('configure').length, 1);
+});
+
+test('an older media query that only has addListener still works', async () => {
+  const ctx = setup();
+  ctx.panel.dispose();
+  const added = new Set();
+  const media = { matches: false, addListener: (fn) => added.add(fn), removeListener: (fn) => added.delete(fn) };
+  ctx.windowRef.matchMedia = () => media;
+  ctx.panel = panelModule.createBrowserUsePanel({
+    state: ctx.state, windowRef: ctx.windowRef, dom: { artifactReviewPanel: ctx.panelEl },
+    openArtifactRail: (mode) => ctx.showRail(mode), renderArtifactReviewPanel: () => ctx.panel.renderRailContent(ctx.surface),
+    toggleArtifactReview() {}, getPanelSessionId: () => ctx.panelSession,
+  });
+  ctx.panel.bind();
+  assert.equal(added.size, 1);
+  ctx.panel.dispose();
+  assert.equal(added.size, 0);
+});

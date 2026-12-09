@@ -18,20 +18,28 @@ from typing import Any
 import httpx
 import pytest
 
+from sidecar.ai.context.turn_context import build_turn_context_row, place_turn_context_row
 from sidecar.ai.engines.api_provider_anthropic import ApiProviderAnthropicEngine
 from sidecar.ai.engines.api_provider_anthropic_wire import (
     MAX_REPLAY_BYTES,
     ThinkingReplayCache,
     build_messages,
+    build_request,
     build_tools,
     model_version,
     system_blocks,
     system_parts,
+    thinking_plan,
 )
+from sidecar.ai.engines.media_input import AudioClip
 from sidecar.ai.engines.provider_descriptor_v6 import ProviderDescriptorError
 from sidecar.ai.engines.provider_http import ProviderHttpError, is_retryable_http_status
 from sidecar.ai.engines.vision_input import VisionImage
-from sidecar.ai.error_codes import CMP_CLOUD_HTTP_ERROR, CMP_CLOUD_RATE_LIMITED
+from sidecar.ai.error_codes import (
+    CMP_CLOUD_CREDIT_LOW,
+    CMP_CLOUD_HTTP_ERROR,
+    CMP_CLOUD_RATE_LIMITED,
+)
 from sidecar.ai.tools.models import StreamingEvent, ToolCallRequest
 from sidecar.runtime.chat_models import TerminalChatStateError
 from sidecar.runtime.multiplexer import TurnCancellationHandle
@@ -39,6 +47,7 @@ from sidecar.runtime.turn_diagnostics import TurnDiagnosticsStore
 
 FIXTURES = Path(__file__).parent / "fixtures" / "api_provider_anthropic"
 KEY = "sk-ant-test-0123456789abcdefXYZ"
+HOUR = {"type": "ephemeral", "ttl": "1h"}
 PROVIDER_ID = "claude-console"
 WIRE_MODEL = "claude-test-5"
 MODEL = f"api-provider/{PROVIDER_ID}/{WIRE_MODEL}"
@@ -114,9 +123,10 @@ def make_engine() -> Iterator[Callable[..., ApiProviderAnthropicEngine]]:
         limits: dict[str, Any] | None = None,
         load: bool = True,
         wire_model: str = WIRE_MODEL,
+        cache_ttl: str = "1h",
     ) -> ApiProviderAnthropicEngine:
         engine = ApiProviderAnthropicEngine(
-            descriptor=_descriptor(), api_key=KEY, limits=limits or _limits()
+            descriptor=_descriptor(), api_key=KEY, limits=limits or _limits(), cache_ttl=cache_ttl
         )
         old = engine._service._client
         engine._service._client = httpx.Client(
@@ -192,6 +202,9 @@ def test_text_stream_content_done_and_usage(make_engine) -> None:
     assert done.usage.last_request_input_tokens == 47
     assert done.usage.raw_usage["cache_read_input_tokens"] == 30
     assert done.usage.raw_usage["cache_creation_input_tokens"] == 5
+    # Row 166 P2c: the write split by lifetime, flattened for spend.
+    assert done.usage.raw_usage["cache_creation_1h_input_tokens"] == 5
+    assert done.usage.raw_usage["cache_creation_5m_input_tokens"] == 0
     assert done.usage.provider == "api-provider"
     assert done.usage.model == MODEL
 
@@ -455,9 +468,10 @@ def test_request_shape_headers_url_body_and_cache_breakpoints(make_engine) -> No
     for sampler in ("temperature", "top_p", "top_k"):
         assert sampler not in body
     assert body["system"] == [
-        {"type": "text", "text": "You are Jenny.", "cache_control": {"type": "ephemeral"}}
+        {"type": "text", "text": "You are Jenny.", "cache_control": HOUR}
     ]
-    assert body["cache_control"] == {"type": "ephemeral"}
+    # Row 166 P2a (D2): every breakpoint at one hour by default.
+    assert body["cache_control"] == HOUR
     assert body["tool_choice"] == {"type": "auto"}
     assert body["tools"] == [
         {
@@ -727,13 +741,33 @@ def test_history_mapping_system_demotion_images_and_pairing() -> None:
     assert len(messages) == 3
 
 
+def test_a_five_minute_provider_sends_markers_without_a_ttl(make_engine: Any) -> None:
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return _sse(request, "text_usage.sse")
+
+    engine = make_engine(handler, cache_ttl="5m")
+    _drain(engine.stream_with_tools("hi", [], max_tokens=300, system="You are Jenny."))
+    body = _body(sent[0])
+    assert body["cache_control"] == {"type": "ephemeral"}
+    assert body["system"][0]["cache_control"] == {"type": "ephemeral"}
+    # An unknown value is refused back to the default, never sent.
+    assert make_engine(handler, cache_ttl="7d", load=False)._cache_ttl == "1h"
+    assert system_blocks("Base.", "Run.", ttl="1h") == [
+        {"type": "text", "text": "Base.", "cache_control": HOUR},
+        {"type": "text", "text": "Run.", "cache_control": HOUR},
+    ]
+
+
 def test_base_prompt_and_leading_run_are_separately_cached_blocks() -> None:
     # A per-turn row (recalled memory) in the leading run must not cost the cached base.
     turn_one = [{"role": "system", "content": "Recalled: tea"}, {"role": "user", "content": "hi"}]
     turn_two = [{"role": "system", "content": "Recalled: cats"}, {"role": "user", "content": "yo"}]
     first = system_blocks(*system_parts("Base rules.", turn_one)[:2])
     second = system_blocks(*system_parts("Base rules.", turn_two)[:2])
-    ephemeral = {"type": "ephemeral"}
+    ephemeral = HOUR
     assert first[0] == second[0] == {"type": "text", "text": "Base rules.", "cache_control": ephemeral}
     assert first[1] == {"type": "text", "text": "Recalled: tea", "cache_control": ephemeral}
     assert second[1]["text"] == "Recalled: cats"
@@ -742,6 +776,96 @@ def test_base_prompt_and_leading_run_are_separately_cached_blocks() -> None:
         {"type": "text", "text": "Base rules.", "cache_control": ephemeral}
     ]
     assert system_blocks("", "") == []
+
+
+def test_the_turn_context_row_never_enters_a_cached_system_block() -> None:
+    # Row 166 P2f: on a first turn the row follows the leading run directly; it must
+    # end the run, so turn one and turn two send the same system blocks.
+    lead = [{"role": "system", "content": "Personality: warm."}]
+    turn_one = place_turn_context_row(
+        [*lead, {"role": "user", "content": "hi"}],
+        build_turn_context_row(["## Workspace Manifest\nsrc/a.py"]),
+    )
+    turn_two = place_turn_context_row(
+        [*lead, {"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"},
+         {"role": "user", "content": "more"}],
+        build_turn_context_row(["## Workspace Manifest\nsrc/a.py\nsrc/b.py"]),
+    )
+    base_one, run_one, rest_one = system_parts("Base rules.", turn_one)
+    base_two, run_two, rest_two = system_parts("Base rules.", turn_two)
+
+    assert system_blocks(base_one, run_one) == system_blocks(base_two, run_two)
+    assert run_one == "Personality: warm."
+    first = build_messages("", rest_one, vision=False, replay={})
+    assert len(first) == 1 and first[0]["role"] == "user"
+    assert first[0]["content"][0]["text"].startswith("## Turn Context")
+    assert "src/a.py" in first[0]["content"][0]["text"]
+    assert first[0]["content"][1] == {"type": "text", "text": "hi"}
+    last = build_messages("", rest_two, vision=False, replay={})[-1]
+    assert "src/b.py" in last["content"][0]["text"] and last["content"][1]["text"] == "more"
+
+
+def test_the_history_before_the_turn_context_row_carries_its_own_breakpoint() -> None:
+    # Row 166 P2f: the old row is not replayed, so no earlier request ended where this
+    # history ends; the block before the new row is marked so the next turn reads it.
+    row = build_turn_context_row(["## Workspace Manifest\nsrc/a.py"])
+    first_turn = place_turn_context_row([{"role": "user", "content": "hi"}], row)
+    second_turn = place_turn_context_row(
+        [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"},
+         {"role": "user", "content": "more"}],
+        row,
+    )
+    marker = {"type": "ephemeral", "ttl": "1h"}
+
+    def marked(messages: list[dict[str, Any]]) -> list[str]:
+        return [
+            str(block.get("text") or block.get("type"))
+            for message in messages for block in message["content"] if "cache_control" in block
+        ]
+
+    assert marked(build_messages("", first_turn, vision=False, replay={}, history_marker=marker)) == []
+    second = build_messages("", second_turn, vision=False, replay={}, history_marker=marker)
+    assert marked(second) == ["hello"]
+    assert second[1]["content"][-1]["cache_control"] == marker
+    # Without a marker (and without a row) nothing changes.
+    assert marked(build_messages("", second_turn, vision=False, replay={})) == []
+    # The live path: the router demotes the row to a user row before the engine sees it.
+    from sidecar.ai.routing.engine_messages import engine_messages
+
+    live = engine_messages(
+        [{"role": "system", "content": "Base."}, {"role": "system", "content": "Pers."}, *second_turn],
+        primary_system_text="Base.",
+    )
+    assert [m["role"] for m in live][-2:] == ["user", "user"]
+    payload, _headers = build_request(
+        model="claude-haiku-5-5", max_tokens=100, system="Base.", prompt="", messages=live,
+        tools=[], thinking=thinking_plan(None, supported=True, model="claude-haiku-5-5"),
+        vision=False, replay={},
+    )
+    assert marked(payload["messages"]) == ["hello"]
+
+    # A tool round that ends the history: its result carries the marker.
+    tool_turn = place_turn_context_row(
+        [{"role": "user", "content": "go"},
+         {"role": "assistant", "content": "", "tool_calls": [
+             {"id": "toolu_1", "name": "read_file", "arguments": {}}]},
+         {"role": "tool", "tool_call_id": "toolu_1", "content": "text"},
+         {"role": "user", "content": "next"}],
+        row,
+    )
+    assert marked(build_messages("", tool_turn, vision=False, replay={}, history_marker=marker)) == [
+        "tool_result"
+    ]
+    # A replayed thinking block cannot carry one: no marker rather than a refused request.
+    thinking_turn = place_turn_context_row(
+        [{"role": "user", "content": "go"},
+         {"role": "assistant", "content": "(no content)", "tool_calls": [
+             {"id": "toolu_2", "name": "read_file", "arguments": {}}]}],
+        row,
+    )
+    replay = {"toolu_2": ({"type": "thinking", "thinking": "t", "signature": "s"},)}
+    blocks = build_messages("", thinking_turn, vision=False, replay=replay, history_marker=marker)
+    assert marked(blocks) == []
 
 
 def test_history_starting_with_assistant_drops_to_the_first_user_turn() -> None:
@@ -764,6 +888,15 @@ def test_images_are_dropped_when_the_model_has_no_vision() -> None:
         "", [{"role": "user", "content": "look", "images": [png]}], vision=False, replay={}
     )
     assert messages == [{"role": "user", "content": [{"type": "text", "text": "look"}]}]
+
+
+def test_the_audio_key_is_ignored() -> None:
+    clip = AudioClip(duration_ms=1000, data=b"RIFF-clip")
+    row = {"role": "user", "content": "transcribe"}
+
+    assert build_messages(
+        "", [{**row, "audio": [clip]}], vision=True, replay={}
+    ) == build_messages("", [row], vision=True, replay={})
 
 
 # -- replay cache bounds ----------------------------------------------------
@@ -934,6 +1067,34 @@ def test_in_band_unknown_error_type_is_charset_gated_and_terminal(make_engine) -
 
     assert caught.value.retryable is False
     assert caught.value.body == {"code": "unknown_error"}
+
+
+def test_in_band_billing_error_is_out_of_credit_and_not_retryable(make_engine) -> None:
+    frame = (
+        b"event: error\n"
+        b'data: {"type":"error","error":{"type":"billing_error","message":"credit gone sk-ant-secret"}}'
+        b"\n\n"
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            request=request,
+            headers={"content-type": "text/event-stream"},
+            stream=httpx.ByteStream(frame),
+        )
+
+    engine = make_engine(handler)
+
+    with pytest.raises(ProviderHttpError) as caught:
+        list(engine.stream("hi", max_tokens=64))
+
+    error = caught.value
+    assert error.code == CMP_CLOUD_CREDIT_LOW == "CMP-CLOUD-1005"
+    assert error.classification == "credit_balance_low"
+    assert error.retryable is False
+    assert error.body == {"code": "billing_error"}
+    assert "sk-ant-secret" not in str(error) + repr(error.body)
 
 
 def test_max_tokens_with_an_unfinished_tool_input_is_truncated_and_not_executable(

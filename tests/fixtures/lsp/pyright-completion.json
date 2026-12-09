@@ -1,0 +1,76 @@
+{
+  "isIncomplete": true,
+  "itemDefaults": {
+    "editRange": {
+      "start": { "line": 4, "character": 6 },
+      "end": { "line": 4, "character": 9 }
+    },
+    "commitCharacters": ["."],
+    "insertTextFormat": 1
+  },
+  "items": [
+    {
+      "label": "append",
+      "kind": 2,
+      "sortText": "09.9999.append",
+      "detail": "(object: _T) -> None",
+      "labelDetails": { "detail": "(object)", "description": "list" },
+      "documentation": { "kind": "markdown", "value": "Append **object** to the end of the list." },
+      "data": { "id": 17 }
+    },
+    {
+      "label": "old_api",
+      "kind": 3,
+      "tags": [1],
+      "filterText": "old",
+      "preselect": true
+    },
+    {
+      "label": "for",
+      "kind": 15,
+      "insertTextFormat": 2,
+      "insertText": "for ${1:item} in ${2:items}:\n\t$0",
+      "commitCharacters": [" "]
+    },
+    {
+      "label": "os",
+      "kind": 9,
+      "textEdit": {
+        "newText": "os",
+        "range": {
+          "start": { "line": 4, "character": 5 },
+          "end": { "line": 4, "character": 9 }
+        }
+      },
+      "additionalTextEdits": [
+        {
+          "range": {
+            "start": { "line": 0, "character": 0 },
+            "end": { "line": 0, "character": 0 }
+          },
+          "newText": "import os\n"
+        }
+      ]
+    },
+    {
+      "label": "replace_me",
+      "kind": 6,
+      "textEdit": {
+        "newText": "replace_me",
+        "insert": {
+          "start": { "line": 4, "character": 6 },
+          "end": { "line": 4, "character": 8 }
+        },
+        "replace": {
+          "start": { "line": 4, "character": 6 },
+          "end": { "line": 4, "character": 12 }
+        }
+      }
+    },
+    {
+      "label": "deprecated_flag",
+      "kind": 99,
+      "deprecated": true
+    }
+  ]
+}

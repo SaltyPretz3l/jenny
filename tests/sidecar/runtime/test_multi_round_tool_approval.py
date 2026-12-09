@@ -27,6 +27,7 @@ import sidecar.runtime.request_dispatch as rd
 import sidecar.runtime.request_dispatch_chat as dispatch_chat
 from sidecar.protocol import API_VERSION
 from sidecar.runtime.approval import ApprovalResolution
+from sidecar.runtime.approval_plan_cache import ApprovalPlanCache
 from sidecar.runtime.chat_models import ChatRequestContext
 
 LOGGER = logging.getLogger("test.multi_round_tool_approval")
@@ -268,3 +269,130 @@ def test_approval_rounds_are_bounded_by_the_turn_tool_budget(monkeypatch) -> Non
     assert len(approvals_asked) == 3, (
         "the loop must terminate at the turn's tool budget rather than spinning"
     )
+
+
+class _FakeClock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@dataclass(frozen=True)
+class _CachedPlan:
+    request_id: str = "rq-late-answer"
+    call_id: str = "call-late"
+    session_id: str = "session-late"
+    approval_plan_hash: str = "hash"
+
+
+class _LiveRunMode:
+    """The slice of the live run-mode state the approval loop touches."""
+
+    def __init__(self, *, unattended: bool) -> None:
+        self.unattended = unattended
+
+    def is_paused_unattended(self) -> bool:
+        return self.unattended
+
+    def snapshot(self) -> tuple[str, bool]:
+        return ("auto_run", False)
+
+    def update(self, **_kwargs: Any) -> None:
+        self.unattended = False
+
+    def reset_auto_approvals(self) -> None:
+        return None
+
+
+def _drive_a_late_answer(
+    monkeypatch, *, live_run_mode: _LiveRunMode, answer_after_seconds: Any,
+) -> tuple[Any, list[dict[str, Any]]]:
+    """Run one approval whose answer arrives after the fake clock has moved.
+
+    The real plan cache and the dispatcher's real wait computation are in play;
+    only the waiter, the model legs and the clock are fake.
+    """
+    clock = _FakeClock()
+    plan = _CachedPlan()
+    legs: list[dict[str, Any]] = []
+
+    def _fake_build_chat_response(**kwargs: Any):
+        legs.append(kwargs)
+        if len(legs) == 1:
+            first = _response(
+                approval_request={**_approval_request("call-late", "read_file"), "request_id": plan.request_id},
+                status="awaiting_approval",
+            )
+            first.approval_plan = plan
+            return first
+        return _response(approval_request=None, status="completed")
+
+    def _fake_request_tool_approval(_request, **kwargs: Any):
+        answer_after_seconds(clock, kwargs["extra_wait_seconds"], live_run_mode)
+        return ApprovalResolution(approved=True, status="approved", decision="approved")
+
+    monkeypatch.setattr(rd, "_build_chat_response", _fake_build_chat_response)
+    monkeypatch.setattr(rd, "request_tool_approval", _fake_request_tool_approval)
+    monkeypatch.setattr(rd, "_APPROVAL_PLAN_CACHE", ApprovalPlanCache(now_fn=clock, size_fn=lambda _plan: 1))
+    monkeypatch.setattr(dispatch_chat, "current_live_run_mode_state", lambda: live_run_mode)
+    config = SimpleNamespace(
+        tools_workspace_root="/ws", agent_workspace_root=None, tools_enabled=True, feature_flags={},
+        max_tools_per_turn=20, cloud_max_tools_per_turn=200,
+    )
+    brain = SimpleNamespace(
+        stack=SimpleNamespace(config=config, engine=None, tool_observations=None),
+        request_boundary=lambda *_a, **_k: _NullContextManager(),
+    )
+    outcome = rd.process_chat_send_request(
+        message_id=1, params={"accept_version": API_VERSION, "request_id": plan.request_id}, initialized=True,
+        interactive_approval=True, brain_container=brain,  # type: ignore[arg-type]
+        logger=LOGGER, write_message=lambda _msg: None, read_message=lambda: {},
+    )
+    return outcome, legs
+
+
+def test_an_answer_after_the_extended_unattended_wait_still_finds_its_plan(monkeypatch) -> None:
+    """A wait that starts at 10 minutes and is extended to 4 hours when the stream pauses."""
+
+    def _answer(clock: _FakeClock, extra_wait_seconds: Any, live_run_mode: _LiveRunMode) -> None:
+        clock.now += 600.0  # the normal window runs out ...
+        live_run_mode.unattended = True  # ... the idle guard has paused the stream ...
+        assert extra_wait_seconds() > 0.0  # ... so the waiter extends the wait.
+        clock.now += 3600.0  # the owner answers an hour later.
+
+    outcome, legs = _drive_a_late_answer(
+        monkeypatch, live_run_mode=_LiveRunMode(unattended=False), answer_after_seconds=_answer)
+
+    assert outcome.response.get("result", {}).get("status") == "completed", outcome.response
+    assert len(legs) == 2 and legs[1]["approval_plan"] == _CachedPlan()
+
+
+def test_an_answer_late_in_a_wait_that_started_unattended_still_finds_its_plan(monkeypatch) -> None:
+    """A wait that is 4 hours from the start, answered after 700 seconds."""
+
+    def _answer(clock: _FakeClock, _extra_wait_seconds: Any, _live_run_mode: _LiveRunMode) -> None:
+        clock.now += 700.0
+
+    outcome, legs = _drive_a_late_answer(
+        monkeypatch, live_run_mode=_LiveRunMode(unattended=True), answer_after_seconds=_answer)
+
+    assert outcome.response.get("result", {}).get("status") == "completed", outcome.response
+    assert len(legs) == 2 and legs[1]["approval_plan"] == _CachedPlan()
+
+
+def test_unapproved_resolution_maps_to_its_terminal_state() -> None:
+    from sidecar.runtime import turn_state as ts
+    from sidecar.runtime.request_dispatch_chat_decision import _unapproved_terminal_state
+
+    cases = {
+        ts.TURN_STATE_DENIED: (ts.TURN_STATE_DENIED, ts.TERMINAL_SUBCODE_DENIED_USER_EXPLICIT),
+        ts.TURN_STATE_TIMEOUT: (ts.TURN_STATE_TIMEOUT, ts.TERMINAL_SUBCODE_TIMEOUT_APPROVAL),
+        ts.TURN_STATE_CANCELLED: (ts.TURN_STATE_CANCELLED, None),
+        ts.TURN_STATE_PREEMPTED: (ts.TURN_STATE_PREEMPTED, None),
+        ts.TURN_STATE_RUNTIME_ERROR: (ts.TURN_STATE_RUNTIME_ERROR, None),
+        "something_else": (ts.TURN_STATE_DENIED, ts.TERMINAL_SUBCODE_DENIED_USER_EXPLICIT),
+    }
+    for status, expected in cases.items():
+        assert _unapproved_terminal_state(status) == expected, status

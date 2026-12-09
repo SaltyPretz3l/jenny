@@ -19,7 +19,7 @@ const PERMISSIONS = { getSnapshot: () => ({ version: 1, legacy_policies: {}, rul
 const CADENCE = { type: 'daily_at', daily_at: '08:00', weekdays: [1, 2, 3, 4, 5] };
 const GOOD = { action: 'create', label: 'Morning summary', instruction: 'Tell me what finished overnight.', cadence: CADENCE,
   purpose: 'Check every weekday morning.' };
-const OK = { ok: true, check: { reminder_id: 'rem_1' }, next_fires: [] };
+const OK = { ok: true, check: { reminder_id: 'rem_1', label: 'Overnight' }, next_fires: [] };
 
 function harness({ port, featureFlags } = {}) {
   const project = { project_id: 'project_a', root_path: os.tmpdir(), root_id: 'root', root_revision: 1, device_id: 'device', inode: 'inode' };
@@ -60,7 +60,7 @@ test('schedule_change refuses bad top-level shapes before the port and strips pu
   assert.deepEqual(calls, []);
   const result = await changeTool.execute(GOOD, context);
   assert.deepEqual(output(result), OK);
-  assert.deepEqual(result.metadata, { result_kind: 'schedule_change', status: 'ok', reminder_id: 'rem_1' });
+  assert.deepEqual(result.metadata, { result_kind: 'schedule_change', status: 'ok', reminder_id: 'rem_1', label: 'Overnight' });
   const { purpose: _purpose, ...forwarded } = GOOD;
   assert.deepEqual(calls, [['change', { ...forwarded, caller_session_id: 'caller' }]]);
   assert.equal(changeTool.summarize({}), 'Scheduled checks: change');
@@ -103,7 +103,9 @@ test('schedule_list is a closed read over the port with the caller from the cont
   for (const input of [null, [], { extra: 1 }, { include_reminders: 'yes' }]) {
     assert.deepEqual(output(await listTool.execute(input, context)), { ok: false, reason: 'invalid_input' }, JSON.stringify(input));
   }
-  assert.deepEqual(output(await listTool.execute({}, context)), { ok: true, schema_version: 1, checks: [], truncated: false });
+  const listed = await listTool.execute({}, context);
+  assert.deepEqual(output(listed), { ok: true, schema_version: 1, checks: [], truncated: false });
+  assert.deepEqual(listed.metadata, { result_kind: 'schedule_list', status: 'ok', check_count: 0 }, 'row 215: the count rides in the metadata');
   await listTool.execute({ include_reminders: true }, context);
   assert.deepEqual(calls, [['list', { caller_session_id: 'caller' }], ['list', { include_reminders: true, caller_session_id: 'caller' }]]);
   assert.deepEqual(output(await listTool.execute({}, harness({ port: null }).context)), { ok: false, reason: 'disabled' });

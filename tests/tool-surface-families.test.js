@@ -31,6 +31,8 @@ test('explicit tool names win and manifest families provide the fallback', () =>
   assert.equal(surfaceFamilyForTool('image_generate', 'shell'), 'images');
   assert.equal(surfaceFamilyForTool('automation_list', 'web'), 'home');
   assert.equal(surfaceFamilyForTool('workspace_present', 'filesystem'), 'checks');
+  // Row 224 B6: the build target list rides the Terminal switch with run_command, which runs its targets.
+  assert.equal(surfaceFamilyForTool('list_build_targets', 'workspace'), 'terminal');
   assert.equal(surfaceFamilyForTool('delegate', 'shell'), 'helpers');
   // Row 69 Q6: the session directory left the always-on list for Helpers.
   for (const name of ['sessions_list', 'session_status', 'session_transcript', 'session_stop']) {
@@ -43,10 +45,10 @@ test('explicit tool names win and manifest families provide the fallback', () =>
   assert.equal(surfaceFamilyForTool('unknown'), '');
 });
 
-test('terminal off disables all six shell tools including monitors', () => {
+test('terminal off disables all six shell tools including monitors and the build target list', () => {
   // Row 114: browser is off until a chat says true, so every resolution lists it; row 196 adds computer.
   assert.deepEqual(resolveRequestToolPreferences({ families: { terminal: false } }), {
-    disabled_tools: ['browser', 'check_background_job', 'check_monitor', 'computer', 'monitor',
+    disabled_tools: ['browser', 'check_background_job', 'check_monitor', 'computer', 'list_build_targets', 'monitor',
       'run_command', 'run_temp_script', 'stop_background_job'],
   });
 });
@@ -98,8 +100,8 @@ test('catalog family members join manifest tools and always-on names cannot be d
   };
   const result = resolveRequestToolPreferences({ families: { terminal: false },
     connections: { 'plugin:shell': false } }, catalog);
-  assert.deepEqual(result, { disabled_tools: ['browser', 'check_background_job', 'check_monitor', 'computer', 'monitor',
-    'plugin_shell', 'run_command', 'run_temp_script', 'stop_background_job'] });
+  assert.deepEqual(result, { disabled_tools: ['browser', 'check_background_job', 'check_monitor', 'computer',
+    'list_build_targets', 'monitor', 'plugin_shell', 'run_command', 'run_temp_script', 'stop_background_job'] });
 });
 
 test('all-on, empty, unknown and non-boolean preferences emit no request arrays', () => {

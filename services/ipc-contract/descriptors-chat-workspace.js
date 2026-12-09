@@ -29,6 +29,10 @@ module.exports = Object.freeze({
   'chatWorkspace.setView': invokeMethod('chat-workspace:set-view'),
   'chatWorkspace.listChanges': invokeMethod('chat-workspace:list-changes'),
   'chatWorkspace.getChangeDiff': invokeMethod('chat-workspace:get-change-diff'),
+  'chatWorkspace.getFileRange': invokeMethod('chat-workspace:get-file-range'),
+  'chatWorkspace.getLinkedChatDetail': invokeMethod('chat-workspace:get-linked-chat-detail'),
+  'chatWorkspace.getInstructionFile': invokeMethod('chat-workspace:get-instruction-file'),
+  'chatWorkspace.writeInstructionFile': invokeMethod('chat-workspace:write-instruction-file'),
   'chatWorkspace.onChanged': subscribeMethod('chat-workspace:changed'),
   // changePictures.*: before and after pictures of the pages a change touched
   // (row 122). The request names a chat, a turn and that turn's change records;

@@ -13,6 +13,12 @@ const {
   readProbeCacheHit,
   recordProbeSuccess,
 } = require('./packaged-sidecar-probe-cache');
+const {
+  hashRuntimeTree,
+  hashRuntimeTreeSync,
+  readRuntimeManifest,
+  runtimeMismatch,
+} = require('./packaged-sidecar-runtime-tree');
 
 const MANIFEST_NAME = 'manifest.json';
 const DEFAULT_VERSION_TIMEOUT_MS = 45000;
@@ -228,6 +234,21 @@ function validatePackagedManifest({
     };
   }
 
+  // One-dir layout: the launcher above plus a runtime folder with its own digest.
+  const runtimeManifest = readRuntimeManifest(manifest);
+  if (!runtimeManifest.ok) {
+    return { ok: false, spec: buildFailureSpec(runtimeManifest.reason, { manifestPath, sidecarDir, artifactPath }) };
+  }
+  const runtime = runtimeManifest.runtime
+    ? { ...runtimeManifest.runtime, dirPath: path.join(resolvedSidecarDir, runtimeManifest.runtime.dirName) }
+    : null;
+  if (runtime && !fsImpl.existsSync(runtime.dirPath)) {
+    return {
+      ok: false,
+      spec: buildFailureSpec('Packaged sidecar runtime folder is missing.', { manifestPath, sidecarDir, artifactPath }),
+    };
+  }
+
   return {
     ok: true,
     context: {
@@ -236,6 +257,7 @@ function validatePackagedManifest({
       artifactPath,
       artifactName,
       manifestSha256,
+      runtime,
       apiVersion,
       manifestGeneratedAtUtc: normalizeManifestText(manifest.generated_at_utc),
     },
@@ -265,6 +287,21 @@ function buildSuccessSpec(context, artifactSha256, validationTimings) {
     // --version probe was satisfied from the probe cache (cold-start audit).
     ...(validationTimings ? { validationTimings } : {}),
   };
+}
+
+function toError(error) {
+  return error instanceof Error ? error : new Error(String(error));
+}
+
+// The runtime folder against the manifest: null when it matches, else the
+// failure spec. `actual` is the hashed tree, or the error that stopped the hash.
+function runtimeFailure(context, actual) {
+  const extras = { manifestPath: context.manifestPath, sidecarDir: context.sidecarDir, artifactPath: context.artifactPath };
+  if (actual instanceof Error) {
+    return buildFailureSpec(`Unable to hash packaged sidecar runtime folder: ${String(actual.message || actual)}`, extras);
+  }
+  const mismatch = runtimeMismatch(context.runtime, actual);
+  return mismatch ? buildFailureSpec(mismatch, extras) : null;
 }
 
 function evaluateVersionProbeResult(probeResult, context, apiVersion) {
@@ -325,6 +362,13 @@ function resolvePackagedSidecarLaunch({
       sidecarDir: context.sidecarDir,
       artifactPath: context.artifactPath,
     });
+  }
+
+  if (context.runtime) {
+    let tree;
+    try { tree = hashRuntimeTreeSync(context.runtime.dirPath, fsImpl); } catch (error) { tree = toError(error); }
+    const treeFailure = runtimeFailure(context, tree);
+    if (treeFailure) return treeFailure;
   }
 
   if (probeVersion) {
@@ -390,6 +434,17 @@ async function resolvePackagedSidecarLaunchAsync({
       sidecarDir: context.sidecarDir,
       artifactPath: context.artifactPath,
     });
+  }
+
+  // One-dir: the runtime folder is checked on every launch too (a few dozen
+  // files, about 15 ms).
+  if (context.runtime) {
+    const tree = await hashRuntimeTree(context.runtime.dirPath, fsImpl).catch(toError);
+    const treeFailure = runtimeFailure(context, tree);
+    if (treeFailure) {
+      invalidatePackagedProbeCache(probeCachePath, cacheFsImpl);
+      return treeFailure;
+    }
   }
 
   const hashMs = Math.max(Date.now() - hashStartedAt, 0);

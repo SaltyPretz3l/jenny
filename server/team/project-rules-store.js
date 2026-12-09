@@ -1,11 +1,10 @@
 'use strict';
 
 // The team host's "Always allowed" rules and the requests for them (slice 3-12, TEAM_PROJECTS_SPEC "3-12 as built"):
-// `team-project-rules.json` in the team profile, schema 1, read with a 512 KiB cap and written through
+// `team-project-rules.json` in the team profile, schema 2, read with a 512 KiB cap and written through
 // `services/host/durable-json.js` (the file mechanics are bounded-log.js's BoundedLogFile, which takes any document).
 //
-// Strict load: exact keys at every level, every bound below, and an upgrade step per older version (none yet: version
-// 1 is the first). A newer version fails closed and stays as it is; a file refused for its content is set aside at
+// Strict load: exact keys at every level, every bound below, and an upgrade step per older version. A newer version fails closed and stays as it is; a file refused for its content is set aside at
 // start (E46's rule, as the project audit) and a fresh document starts; a broken file is never rewritten in place.
 // While the store is unavailable no rule answers anything: a person is asked.
 //
@@ -23,7 +22,7 @@ const { hasExactKeys, isCleanText, isCount, isPlainObject, isProjectId } = requi
 const { isRuleTool, validateFolder } = require('./project-rules-match');
 
 const PROJECT_RULES_FILE = 'team-project-rules.json';
-const PROJECT_RULES_SCHEMA_VERSION = 1;
+const PROJECT_RULES_SCHEMA_VERSION = 2;
 const PROJECT_RULES_LIMITS = Object.freeze({
   MAX_RULES: 32,
   MAX_OPEN_REQUESTS: 16,
@@ -36,8 +35,10 @@ const PROJECT_RULES_LIMITS = Object.freeze({
 const REQUEST_STATES = Object.freeze(['open', 'allowed', 'changed', 'declined']);
 const DOCUMENT_KEYS = Object.freeze(['schema_version', 'projects']);
 const PROJECT_KEYS = Object.freeze(['project_id', 'revision', 'next_rule_seq', 'next_request_seq', 'rules', 'requests']);
+// `confirmed_at`: when an admin set or confirmed the rule on a host whose rules answer approvals; null for a rule
+// carried from schema 1 (set while no rule could answer a write), which answers nothing until an admin confirms it.
 const RULE_KEYS = Object.freeze(['rule_seq', 'tool_name', 'folder', 'set_by', 'set_at', 'from_request_seq', 'use_count',
-  'last_used_at', 'last_used_by']);
+  'last_used_at', 'last_used_by', 'confirmed_at']);
 const REQUEST_KEYS = Object.freeze(['request_seq', 'tool_name', 'asker_member_id', 'session_id', 'asked_at', 'state',
   'answered_by', 'answered_at', 'outcome_tool', 'outcome_folder', 'reason', 'rule_seq']);
 
@@ -57,7 +58,7 @@ function validRule(rule, nextSeq) {
   if (!isPlainObject(rule) || !hasExactKeys(rule, RULE_KEYS)) return false;
   return isSeq(rule.rule_seq) && rule.rule_seq < nextSeq && isTool(rule.tool_name) && isFolder(rule.folder)
     && isMember(rule.set_by) && isCount(rule.set_at) && isNullOr(isSeq)(rule.from_request_seq) && isCount(rule.use_count)
-    && isNullOr(isCount)(rule.last_used_at) && isNullOr(isMember)(rule.last_used_by)
+    && isNullOr(isCount)(rule.last_used_at) && isNullOr(isMember)(rule.last_used_by) && isNullOr(isCount)(rule.confirmed_at)
     && (rule.last_used_at === null) === (rule.last_used_by === null);
 }
 
@@ -104,12 +105,18 @@ function validDocument(doc) {
     && new Set(doc.projects.map((project) => project.project_id)).size === doc.projects.length;
 }
 
-// One step per older version, each to the next; version 1 is the first, so there is none yet. A version this host
-// does not know (newer, or not a safe integer) is refused: BoundedLogFile keeps a newer one as it is.
-const UPGRADES = Object.freeze({});
+// One step per older version, each to the next. A version this host does not know (newer, or not a safe integer) is
+// refused: BoundedLogFile keeps a newer one as it is.
+// 1 -> 2: every rule waits for an admin to confirm it (it was set while the rules were paused or could reach no
+// write). A document that is not schema 1's shape comes out refused by the check that follows.
+const UPGRADES = Object.freeze({
+  1: (doc) => ({ ...doc, schema_version: 2, projects: !Array.isArray(doc.projects) ? doc.projects : doc.projects.map((project) => (
+    !isPlainObject(project) || !Array.isArray(project.rules) ? project
+      : { ...project, rules: project.rules.map((rule) => (isPlainObject(rule) ? { ...rule, confirmed_at: null } : rule)) })) }),
+});
 function upgradeDocument(stored) {
   let doc = stored;
-  while (isPlainObject(doc) && Object.hasOwn(UPGRADES, doc.schema_version)) doc = UPGRADES[doc.schema_version](doc);
+  while (isPlainObject(doc) && Number.isSafeInteger(doc.schema_version) && Object.hasOwn(UPGRADES, doc.schema_version)) doc = UPGRADES[doc.schema_version](doc);
   return validDocument(doc) ? doc : null;
 }
 
@@ -160,14 +167,14 @@ class ProjectRulesStore {
     return copy;
   }
 
-  // The held rules for one project and tool as frozen { rule_seq, folder } pairs, with no copy of the entry (the
+  // The held, confirmed rules for one project and tool as frozen { rule_seq, folder } pairs, with no copy of the entry (the
   // port reads this on every write_file / edit_file approval; counts are not needed to match). null while the store
   // is unavailable.
   rulesFor(projectId, toolName) {
     const doc = this._file.load();
     if (!doc) return null;
     const found = doc.projects.find((project) => project.project_id === projectId);
-    return Object.freeze((found?.rules ?? []).filter((rule) => rule.tool_name === toolName)
+    return Object.freeze((found?.rules ?? []).filter((rule) => rule.tool_name === toolName && rule.confirmed_at !== null)
       .map((rule) => Object.freeze({ rule_seq: rule.rule_seq, folder: rule.folder })));
   }
 

@@ -284,20 +284,20 @@
       "expect": {
         "max_reasoning_items": 200
       },
-      "rule": "The factory sizes the cache from max(cloud_max_tools_per_turn, max_tools_per_turn) so one turn's whole tool budget fits: a smaller cache would silently drop the oldest calls' reasoning items partway through a long turn."
+      "rule": "The factory sizes the cache from max(cloud_max_tools_per_turn, max_tools_per_turn) plus the 90 browser and computer steps so one turn's whole tool budget fits: a smaller cache would silently drop the oldest calls' reasoning items partway through a long turn."
     },
     {
       "case_id": "cache_bound_is_clamped_at_the_ceiling",
       "executable": true,
       "binding": "reasoning_cache",
       "input": {
-        "requested_max_reasoning_items": 1000,
+        "requested_max_reasoning_items": 2000,
         "captures": []
       },
       "expect": {
-        "max_reasoning_items": 512
+        "max_reasoning_items": 1090
       },
-      "rule": "The admitted budget is clamped into [32, 512]; a hostile or misconfigured budget cannot uncap the cache."
+      "rule": "The admitted budget is clamped into [32, 1090]; a hostile or misconfigured budget cannot uncap the cache."
     },
     {
       "case_id": "eviction_is_fifo_by_first_capture_not_lru",

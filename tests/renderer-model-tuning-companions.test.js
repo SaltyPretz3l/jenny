@@ -95,7 +95,6 @@ test('every unavailable reason greys the button out with its reason', () => {
   const cases = [
     ['local_only', 'Local only is on, so Jenny downloads nothing.'],
     ['ollama_copy', 'This is Ollama\'s copy. Move the model into a GGUF folder to add files beside it.'],
-    ['not_in_catalog', 'Jenny doesn\'t know a drafter for this model yet. You can still put an mtp-*.gguf beside it.'],
     ['not_paired', 'Jenny wouldn\'t use this file beside the other models in this folder. Move the model into a folder of its own.'],
     ['name_taken', 'Another file already has this name beside the model. Jenny never replaces it.'],
     ['folder_rejected', 'Jenny can\'t write to this model\'s folder.'],
@@ -134,9 +133,9 @@ test('vision states: installed, available, downloading, failed, unavailable', ()
   assert.equal(failed.tone, 'warn');
   assert.equal(failed.action.label, 'Try again');
 
-  const unlisted = visionView({ state: 'unavailable', reason: 'not_in_catalog' });
-  assert.equal(unlisted.note, 'Jenny doesn\'t know a vision file for this model yet.');
-  assert.deepEqual(unlisted.action, { id: 'get', label: 'Get vision', disabled: true });
+  const gated = visionView({ state: 'unavailable', reason: 'hf_gated' });
+  assert.equal(gated.note, 'This file needs a Hugging Face sign-in.');
+  assert.deepEqual(gated.action, { id: 'get', label: 'Get vision', disabled: true });
   const space = visionView({ state: 'unavailable', reason: 'insufficient_space', neededBytes: 900000000, freeBytes: 600000000, drive: 'C:' });
   assert.equal(space.note, 'Needs 0.9 GB free on C:. 0.6 GB is free.');
 });
@@ -242,7 +241,7 @@ const clickAction = (host, key, id) => row(host, key).querySelector('[data-model
 test('the Engine section renders both rows hidden and empty, in place', () => {
   const { host } = createHost();
   const keys = [...host.querySelectorAll('[data-model-tuning-row]')].map((el) => el.dataset.modelTuningRow);
-  assert.deepEqual(keys, ['engine', 'mtp', 'drafter', 'modelPath', 'vision']);
+  assert.deepEqual(keys, ['engine', 'mtp', 'drafter', 'modelPath', 'vision', 'extraArgs']);
   for (const key of ['drafter', 'vision']) {
     assert.equal(row(host, key).hidden, true);
     assert.equal(row(host, key).classList.contains('model-tuning-row--wide'), true);
@@ -498,4 +497,101 @@ test('focus follows a re-rendered button, or falls back to the row value', async
   bridge.reply = { ok: true, drafter: status({ state: 'installed' }), projector: null, download: null };
   await timers.fire();
   assert.equal(document.activeElement.hasAttribute('data-model-tuning-companion-file'), true, 'no button left: the value holds focus');
+});
+
+// ---- Step 5: the Hugging Face lookup ----
+
+const textField = require('../renderer/inventory/text-field');
+const HUB = { source: 'huggingface', repo: 'someone/Model-7B-GGUF', fileName: 'mmproj-Model-7B-F16.gguf', bytes: 900000000 };
+
+test('a lookup row: the repo box, Look up, and each answer in its tone', () => {
+  const intro = visionView({ state: 'lookup', repo: 'someone/Model-7B-GGUF' });
+  assert.equal(intro.note, 'Jenny doesn\'t list a vision file for this model. Look in a Hugging Face repo; Jenny can\'t check what it finds.');
+  assert.equal(intro.tone, '');
+  assert.deepEqual(intro.action, { id: 'lookup', label: 'Look up', disabled: false });
+  const dom = new JSDOM('<!doctype html><body></body>');
+  dom.window.document.body.innerHTML = companions.rowControlHtml(intro, { actionButton, textField });
+  const input = dom.window.document.querySelector('input[data-model-tuning-companion-repo="vision"]');
+  assert.equal(input.value, 'someone/Model-7B-GGUF');
+  assert.equal(input.getAttribute('aria-label'), 'Hugging Face repo');
+  const cases = [
+    ['lookup_none', 'No mtp-*.gguf drafter in o/r.', 'muted'],
+    ['lookup_not_found', 'Hugging Face has no public repo o/r.', 'warn'],
+    ['lookup_failed', 'Jenny couldn\'t read o/r on Hugging Face. Try again.', 'warn'],
+    ['hf_gated', 'This file needs a Hugging Face sign-in.', 'warn'],
+  ];
+  for (const [reason, note, tone] of cases) {
+    const view = drafterView({ state: 'lookup', reason, repo: 'o/r' });
+    assert.equal(view.note, note, reason);
+    assert.equal(view.tone, tone, reason);
+    assert.equal(view.action.id, 'lookup', reason);
+  }
+});
+
+test('a file found on Hugging Face is offered as not checked by Jenny, with its repo box', () => {
+  const view = visionView(HUB);
+  assert.equal(view.note, 'Found mmproj-Model-7B-F16.gguf in someone/Model-7B-GGUF: 0.9 GB download. Not checked by Jenny; its checksum comes from Hugging Face.');
+  assert.deepEqual(view.action, { id: 'get', label: 'Get vision', disabled: false });
+  assert.equal(view.repo, 'someone/Model-7B-GGUF');
+  assert.equal(visionView({ ...HUB, state: 'failed', reason: 'sha256_mismatch' }).repo, 'someone/Model-7B-GGUF');
+  assert.equal(visionView({}).repo, null, 'a catalog file has no repo box');
+});
+
+test('Look up sends the typed repo by kind, refreshes, and a found file can be swapped for another repo', async () => {
+  const { host, dom } = createHost();
+  const bridge = createBridge({ ok: true, drafter: null, projector: projector({ state: 'lookup', repo: 'someone/Model-7B-GGUF' }), download: null });
+  bridge.lookupCompanion = async (args) => { bridge.calls.push(['lookup', args]); return { ok: true, found: true }; };
+  companions.mount(host, { ...OPTS, bridge, ...createFakeTimers() });
+  await settle();
+  const input = row(host, 'vision').querySelector('[data-model-tuning-companion-repo]');
+  input.value = '  other/Model-GGUF ';
+  bridge.reply = { ok: true, drafter: null, projector: projector({ ...HUB, repo: 'other/Model-GGUF' }), download: null };
+  clickAction(host, 'vision', 'lookup');
+  await settle();
+  assert.deepEqual(bridge.calls.find((call) => call[0] === 'lookup'),
+    ['lookup', { tag: OPTS.tag, modelPath: OPTS.modelPath, kind: 'projector', repo: 'other/Model-GGUF' }]);
+  assert.match(host.querySelector('.model-tuning-drawer-status').textContent, /^Found mmproj-Model-7B-F16\.gguf in other\/Model-GGUF/);
+  const button = () => row(host, 'vision').querySelector('[data-model-tuning-companion-action]');
+  assert.equal(button().dataset.modelTuningCompanionAction, 'get');
+  const found = row(host, 'vision').querySelector('[data-model-tuning-companion-repo]');
+  found.value = 'third/Repo-GGUF';
+  found.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  assert.equal(button().dataset.modelTuningCompanionAction, 'lookup');
+  assert.equal(button().textContent, 'Look up');
+  found.value = 'other/Model-GGUF';
+  found.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  assert.equal(button().textContent, 'Get vision');
+});
+
+test('Enter in the repo box looks up; a refused lookup is announced and the button comes back', async () => {
+  const { host, dom } = createHost();
+  const bridge = createBridge({ ok: true, drafter: status({ state: 'lookup', repo: '' }), projector: null, download: null });
+  bridge.lookupCompanion = async (args) => { bridge.calls.push(['lookup', args]); return { ok: false, reason: 'invalid_repo' }; };
+  companions.mount(host, { ...OPTS, bridge, ...createFakeTimers() });
+  await settle();
+  const input = row(host, 'drafter').querySelector('[data-model-tuning-companion-repo]');
+  input.value = 'not a repo';
+  input.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await settle();
+  assert.equal(bridge.calls.filter((call) => call[0] === 'lookup').length, 1);
+  assert.equal(host.querySelector('.model-tuning-drawer-status').textContent, 'Type a Hugging Face repo as owner/name.');
+  const button = row(host, 'drafter').querySelector('[data-model-tuning-companion-action]');
+  assert.equal(button.disabled, false);
+  assert.equal(button.textContent, 'Look up');
+});
+
+test('a superseded lookup gives its button back; Enter in a found row never starts a download', async () => {
+  const { host, dom } = createHost();
+  const bridge = createBridge({ ok: true, drafter: status({ state: 'lookup', repo: 'o/r' }), projector: projector({ ...HUB }), download: null });
+  bridge.lookupCompanion = async () => ({ ok: false, reason: 'superseded' });
+  companions.mount(host, { ...OPTS, bridge, ...createFakeTimers() });
+  await settle();
+  clickAction(host, 'drafter', 'lookup');
+  await settle();
+  const button = row(host, 'drafter').querySelector('[data-model-tuning-companion-action]');
+  assert.deepEqual([button.disabled, button.textContent], [false, 'Look up']);
+  const input = row(host, 'vision').querySelector('[data-model-tuning-companion-repo]');
+  input.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await settle();
+  assert.equal(bridge.calls.some((call) => call[0] === 'install'), false);
 });

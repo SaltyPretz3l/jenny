@@ -210,6 +210,8 @@ function buildManagedSidecarConfig(service, { telemetrySettings = null } = {}) {
       : openAiCompatibleContextLength,
     context_length_override: configuredContextLengthOverride,
     ollama_request_timeout_seconds: getConfiguredOllamaRequestTimeoutSeconds(service),
+    // The no-silent-pull rule's opt-out: load_model may download a missing model only when it is off.
+    ollama_allow_auto_pull: service.featureFlags?.no_silent_model_pull === false,
     ollama_models_dir: ollamaModelsDirState.modelsDir,
     tools_workspace_root: hasWorkspaceRoot ? workspaceRoot : null,
     desktop_execution_policy_version: service.configService?.getState?.()?.commandSandbox?.enabled === true ? 1 : null,
@@ -305,6 +307,9 @@ function buildManagedSidecarConfig(service, { telemetrySettings = null } = {}) {
     token_budget_tool_overhead: tokenBudgetTuning.toolOverhead,
     token_budget_auto_compact_ratio_by_model: Object.keys(compactionTuning.ratioByModel || {}).length
       ? compactionTuning.ratioByModel
+      : null,
+    token_budget_auto_compact_tokens_by_model: Object.keys(compactionTuning.compactTokensByModel || {}).length
+      ? compactionTuning.compactTokensByModel
       : null,
     compaction_custom_prompt: compactionTuning.customPrompt ? compactionTuning.customPrompt : null,
     generation_profiles_by_model: Object.keys(generationProfiles).length

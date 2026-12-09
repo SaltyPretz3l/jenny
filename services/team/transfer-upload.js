@@ -4,8 +4,10 @@
 // the 3-8b part route). The member's folder is only read, never changed.
 //
 // `planUpload(root)` walks the picked folder (links are skipped and counted, never followed) and checks the host's
-// caps, path rules, sensitive names (E69: refused with the name) and fold collisions before anything is sent,
-// answering the host's own reason words.
+// caps, path rules and fold collisions before anything is sent, answering the host's own reason words. A folder or
+// file on the sensitive list (E69; owner, 2026-12-08: left out, no longer a refusal) is never entered, read or sent:
+// the plan names what it left out (`leftOut`, as spelled, at most 8) and the rest travels. Only a picked folder that
+// is itself on the list is refused, with its name. The host still refuses such a path in a manifest.
 // `runUpload` then hashes each file, sends `team.project.upload.begin`, sends every file's parts in order (two files
 // at a time; a file's parts go one after another, as the host requires), and commits. A file that changes on disk
 // between its hash and its last part ends the upload (`team_upload_changed`) and the upload is discarded. A lost link
@@ -31,9 +33,10 @@ const refuseSensitive = (name) => ({ ok: false, reason: 'team_project_path_inval
 /**
  * The entries under `root`, depth first, never following a link (a link or junction is counted, not entered), with
  * one asynchronous `lstat` per regular file. `onFile(relative, abs, size)` answering false stops the walk at once.
+ * `skipDir(name)` answering true leaves a folder unentered (its entry is still counted against `limit`).
  * Answers { links, unreadable, truncated }; `truncated` when more than `limit` entries were seen.
  */
-async function walkFolder(root, { onFile, limit = LIMITS.walkEntries }) {
+async function walkFolder(root, { onFile, limit = LIMITS.walkEntries, skipDir = () => false }) {
   const totals = { links: 0, unreadable: 0, truncated: false };
   const pending = [''];
   let seen = 0;
@@ -46,7 +49,7 @@ async function walkFolder(root, { onFile, limit = LIMITS.walkEntries }) {
       if (seen > limit) { totals.truncated = true; return totals; }
       const child = relative ? path.join(relative, entry.name) : entry.name;
       if (entry.isSymbolicLink()) { totals.links += 1; continue; }
-      if (entry.isDirectory()) { pending.push(child); continue; }
+      if (entry.isDirectory()) { if (!skipDir(entry.name)) pending.push(child); continue; }
       if (!entry.isFile()) { totals.unreadable += 1; continue; }
       const abs = path.join(root, child);
       let stat;
@@ -58,26 +61,28 @@ async function walkFolder(root, { onFile, limit = LIMITS.walkEntries }) {
   return totals;
 }
 
-/** The picked folder's plan: { ok: true, folderName, files: [{ path, abs, size }], bytes, links, unreadable } or a refusal. */
-async function planUpload(root, { walk = walkFolder } = {}) {
+const LEFT_OUT_NAMES = 8;
+
+/** The picked folder's plan: { ok: true, folderName, files: [{ path, abs, size }], bytes, links, unreadable, leftOut } or a refusal. */
+async function planUpload(root, { walk = walkFolder, carried } = {}) {
   const folderName = path.basename(root);
   if (!folderNameAllowed(folderName)) return refuse('team_project_path_invalid');
   if (sensitiveFolder(folderName)) return refuseSensitive(folderName);
   const files = [];
   let tooMany = false;
-  let sensitive = null;
-  // The walk stops at the first file past the begin cap (fix 9) or under a sensitive name (E69): nothing more is
-  // read once the plan is refused.
-  const totals = await walk(root, { limit: LIMITS.walkEntries, onFile: (relative, abs, size) => {
-    if (sensitive !== null) return false;
-    const slashed = relative.split(path.sep).join('/');
-    sensitive = sensitiveName(slashed);
-    if (sensitive !== null) return false;
-    if (files.length >= LIMITS.beginFiles) { tooMany = true; return false; }
-    files.push({ path: slashed, abs, size });
-    return true;
-  } });
-  if (sensitive !== null) return refuseSensitive(sensitive);
+  const leftOut = new Set();
+  const leave = (name) => { if (leftOut.size < LEFT_OUT_NAMES) leftOut.add(name); return true; };
+  // A sensitive folder is never entered, so a large .git costs one entry; a sensitive file is passed over. The walk
+  // stops at the first file past the begin cap (fix 9): nothing more is read once the plan is refused.
+  const totals = await walk(root, { limit: LIMITS.walkEntries, skipDir: (name) => sensitiveFolder(name, carried) && leave(name),
+    onFile: (relative, abs, size) => {
+      const slashed = relative.split(path.sep).join('/');
+      const sensitive = sensitiveName(slashed, carried);
+      if (sensitive !== null) return leave(sensitive);
+      if (files.length >= LIMITS.beginFiles) { tooMany = true; return false; }
+      files.push({ path: slashed, abs, size });
+      return true;
+    } });
   if (tooMany || totals.truncated) return refuse('team_upload_file_limit');
   if (files.length === 0) return refuse('team_upload_empty');
   let bytes = 0;
@@ -89,7 +94,7 @@ async function planUpload(root, { walk = walkFolder } = {}) {
   if (bytes > LIMITS.maxUploadBytes) return refuse('team_upload_size_limit');
   if (hasCollision(files.map((file) => file.path))) return refuse('team_upload_manifest_invalid');
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  return { ok: true, folderName, files, bytes, links: totals.links, unreadable: totals.unreadable };
+  return { ok: true, folderName, files, bytes, links: totals.links, unreadable: totals.unreadable, leftOut: [...leftOut].sort() };
 }
 
 const sameFile = (stat, file) => stat.isFile() && stat.size === file.size && stat.mtimeMs === file.mtimeMs;
@@ -142,7 +147,7 @@ function receivedOf(answer, files) {
 async function runUpload({ manager, projectId, plan, signal, progress, waitReconnect, stopped }) {
   const { files } = plan;
   const totals = { files_total: files.length, bytes_total: plan.bytes, links_skipped: plan.links,
-    unreadable: plan.unreadable, folder: plan.folderName };
+    unreadable: plan.unreadable, folder: plan.folderName, left_out: plan.leftOut || [] };
   progress({ ...totals, state: 'checking', files_done: 0, bytes_done: 0 }, true);
   for (const file of files) {
     if (signal.aborted) throw new TransferEnd('aborted');
@@ -150,7 +155,9 @@ async function runUpload({ manager, projectId, plan, signal, progress, waitRecon
   }
   const ids = { project_id: projectId };
   const answer = await once(() => commandCall(manager, 'team.project.upload.begin', { ...ids,
-    folder_name: plan.folderName, files: files.map((file) => ({ path: file.path, size: file.size, sha256: file.sha256 })) }));
+    folder_name: plan.folderName, files: files.map((file) => ({ path: file.path, size: file.size, sha256: file.sha256 })),
+    // Row 225: a later part of an import goes into the folder an earlier part made.
+    ...(plan.merge === true ? { merge: true } : {}) }));
   if (answer?.ok !== true) throw new TransferEnd(failureReason(answer));
   const begun = checkedBegin(answer);
   if (!begun) throw new TransferEnd('team_answer_invalid');
@@ -185,7 +192,9 @@ async function runUpload({ manager, projectId, plan, signal, progress, waitRecon
   const committed = await once(() => commandCall(manager, 'team.project.upload.commit', { ...ids, upload_id: upload.uploadId }));
   if (committed?.ok !== true) throw new TransferEnd(failureReason(committed));
   plan.committed = true;
-  return { ok: true, files: files.length, bytes: plan.bytes };
+  // Row 225: a merge the host stopped part-way answers ok with what it placed and the reason it stopped.
+  if (typeof committed.stopped === 'string') throw new TransferEnd(failureReason({ ok: false, error: { reason: committed.stopped } }));
+  return { ok: true, files: files.length, bytes: plan.bytes, left_out: plan.leftOut || [] };
 
   // A begin or commit is sent once: no answer ends the upload (a resend could repeat it).
   async function once(run) {
@@ -253,4 +262,4 @@ async function sendFile(manager, projectId, file, index, upload, signal, report,
   }
 }
 
-module.exports = { planUpload, runUpload, walkFolder };
+module.exports = { hashFile, planUpload, runUpload, walkFolder };

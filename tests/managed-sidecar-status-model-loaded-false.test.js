@@ -115,3 +115,64 @@ test('unload override with its own local_runtime still reports idle and unloaded
   assert.equal(status.local_runtime.readiness.ready, false);
   assert.equal(status.local_runtime.model.loaded, false);
 });
+
+test('local runtime passes audio and video capability entries through unchanged', () => {
+  const runtime = normalizeLocalRuntime({
+    capabilities: {
+      text: { available: true, source: 'runtime' },
+      audio: { available: false, source: 'server_props' },
+      video: { available: true, source: 'server_props' },
+    },
+  });
+  assert.deepEqual(runtime.capabilities.audio, { available: false, source: 'server_props' });
+  assert.deepEqual(runtime.capabilities.video, { available: true, source: 'server_props' });
+});
+
+test('local runtime does not invent audio or video entries the sidecar never reported', () => {
+  const runtime = normalizeLocalRuntime({ capabilities: { text: { available: true, source: 'runtime' } } });
+  assert.equal(Object.prototype.hasOwnProperty.call(runtime.capabilities, 'audio'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(runtime.capabilities, 'video'), false);
+});
+
+test('a status snapshot lets the composer gate block an audio clip on a model without audio', () => {
+  const { evaluateComposerVisionGate } = require('../renderer/chat/renderer-composer-vision-gate');
+  const service = makeService({ currentEngineType: 'llama-server', currentModel: 'qwen4' });
+  const status = buildManagedStatusSnapshot(service, {
+    model: 'qwen4',
+    local_runtime: {
+      engine: { type: 'llama-server' },
+      model: { id: 'qwen4', loaded: true, configured: true, residency: 'local' },
+      readiness: { status: 'ready', ready: true, model_loaded: true },
+      capabilities: {
+        text: { available: true, source: 'runtime' },
+        audio: { available: false, source: 'server_props' },
+      },
+    },
+  });
+  const gate = evaluateComposerVisionGate({
+    state: { status, attachments: { queued: [{ kind: 'audio' }] } },
+    runtimePreferences: { preferredModel: 'qwen4' },
+  });
+  assert.equal(gate.blocked, true);
+  assert.equal(gate.audio.supported, false);
+});
+
+test('a status snapshot lets an audio-capable model through the composer gate', () => {
+  const { evaluateComposerVisionGate } = require('../renderer/chat/renderer-composer-vision-gate');
+  const service = makeService({ currentEngineType: 'llama-server', currentModel: 'omni' });
+  const status = buildManagedStatusSnapshot(service, {
+    model: 'omni',
+    local_runtime: {
+      engine: { type: 'llama-server' },
+      model: { id: 'omni', loaded: true, configured: true, residency: 'local' },
+      readiness: { status: 'ready', ready: true, model_loaded: true },
+      capabilities: { audio: { available: true, source: 'server_props' } },
+    },
+  });
+  const gate = evaluateComposerVisionGate({
+    state: { status, attachments: { queued: [{ kind: 'audio' }] } },
+    runtimePreferences: { preferredModel: 'omni' },
+  });
+  assert.equal(gate.blocked, false);
+  assert.equal(gate.audio.supported, true);
+});

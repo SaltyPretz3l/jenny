@@ -10,6 +10,8 @@
 // never in a log line, an error message, an event or a durable record. The route
 // may also answer the model it leased ({ id, context_length }); its valid parts
 // ride as `model_profile`, so the turn is sized for that model. That is not secret.
+// It may also answer who serves the turn (`servedBy`, opaque here). The host's context
+// block was built before the route was known, so the host's own port restates it.
 
 const { createCancellationError } = require('./chat-stream-terminal-utils');
 const { modelProfileFields, routeTokenFields } = require('./chat-send-optional-fields');
@@ -29,6 +31,21 @@ function routeError(reason, { code = '', retryable = false } = {}) {
 
 function carriesImage(params) {
   return Array.isArray(params?.attachments) && params.attachments.some((entry) => entry?.kind === 'image');
+}
+
+// Hands the route's `servedBy` to the host's turn context (`service.hostTurnContext.withServer`), which answers
+// each context block as it should now read. A port that throws or answers something else leaves the block alone.
+function nameServer(service, params, servedBy) {
+  const restate = service.hostTurnContext?.withServer;
+  if (typeof restate !== 'function' || typeof servedBy !== 'string' || !servedBy || !Array.isArray(params.context_blocks)) return;
+  params.context_blocks = params.context_blocks.map((block) => {
+    try {
+      const next = restate(block, servedBy);
+      return next && next.kind === block.kind && typeof next.content === 'string' && next.content ? next : block;
+    } catch (_error) {
+      return block;
+    }
+  });
 }
 
 function releaseOnce(handle) {
@@ -85,6 +102,7 @@ async function acquireTurnRoute(service, { params, sessionSummary, author, signa
     delete params.model_profile;
     Object.assign(params, modelProfileFields(model && typeof model === 'object' ? model : {}));
   }
+  nameServer(service, params, handle?.servedBy);
   return { release };
 }
 

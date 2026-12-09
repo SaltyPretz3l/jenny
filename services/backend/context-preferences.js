@@ -1,5 +1,6 @@
+// The retired History scope setting (row 230) is ignored and dropped here, so a session saved with
+// it still loads: every send, preview and compaction payload carries the whole session history.
 const DEFAULT_CONTEXT_PREFERENCES = Object.freeze({
-  history_scope: 'session',
   include_personality: true,
   include_memory: true,
   include_git_context: true,
@@ -14,17 +15,6 @@ function normalizeBoolean(value, fallback) {
     return value;
   }
   return fallback;
-}
-
-function normalizeHistoryScope(value) {
-  const normalized = String(value || '').trim().toLowerCase();
-  if (!normalized) {
-    return DEFAULT_CONTEXT_PREFERENCES.history_scope;
-  }
-  if (normalized === 'session' || normalized === 'recent' || normalized === 'fresh') {
-    return normalized;
-  }
-  return 'fresh';
 }
 
 // [snake_case key, camelCase alias] for every boolean preference, in warning order.
@@ -43,15 +33,8 @@ function readPreference(source, key, alias) {
 
 function inspectContextPreferences(value) {
   const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-  const rawHistoryScopeValue = readPreference(source, 'history_scope', 'historyScope');
-  const rawHistoryScope = typeof rawHistoryScopeValue !== 'undefined'
-    ? String(rawHistoryScopeValue || '').trim()
-    : '';
   const warnings = [];
-  const normalized = { history_scope: normalizeHistoryScope(rawHistoryScopeValue) };
-  if (rawHistoryScope && normalized.history_scope === 'fresh' && rawHistoryScope.toLowerCase() !== 'fresh') {
-    warnings.push(`context_preferences.history_scope:${rawHistoryScope}`);
-  }
+  const normalized = {};
   for (const [key, alias] of BOOLEAN_PREFERENCE_KEYS) {
     const raw = readPreference(source, key, alias);
     normalized[key] = normalizeBoolean(raw, DEFAULT_CONTEXT_PREFERENCES[key]);
@@ -73,5 +56,4 @@ module.exports = {
   DEFAULT_CONTEXT_PREFERENCES,
   inspectContextPreferences,
   normalizeContextPreferences,
-  normalizeHistoryScope,
 };

@@ -43,6 +43,24 @@ def _invalid() -> _contracts.ToolExecutionFailure:
     )
 
 
+def split_call_overlay(carrier: dict[str, object], host_config: Any, split: Any) -> Any:
+    """Take the per-call command overlay off the trusted envelope in ``carrier``.
+
+    ``split(envelope, hosted=...)`` returns the envelope without it and the overlay, or
+    raises ``ValueError``; the envelope left behind has the shape this module checks.
+    """
+    if TRUSTED_EXECUTION_CONTEXT_KEY not in carrier:
+        return None
+    try:
+        envelope, overlay = split(
+            carrier[TRUSTED_EXECUTION_CONTEXT_KEY], hosted=_hosted(host_config),
+        )
+    except ValueError:
+        raise _invalid() from None
+    carrier[TRUSTED_EXECUTION_CONTEXT_KEY] = envelope
+    return overlay
+
+
 def _hosted(host_config: Any) -> bool:
     mode = host_config.get("host_mode") if isinstance(host_config, dict) else getattr(
         host_config, "host_mode", None
@@ -233,4 +251,7 @@ def builtin_request_scope(
     )
 
 
-__all__ = ["TRUSTED_EXECUTION_CONTEXT_KEY", "builtin_request_scope", "normalized_path"]
+__all__ = [
+    "TRUSTED_EXECUTION_CONTEXT_KEY", "builtin_request_scope", "normalized_path",
+    "split_call_overlay",
+]

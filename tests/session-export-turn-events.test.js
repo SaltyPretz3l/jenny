@@ -98,6 +98,27 @@ describe('session export turn events', () => {
     assert.equal(target.getSessionTurnEvents(summary.id).length, 0);
   });
 
+  // Row 186 audit F3: without its turn events the chat has lost how a request ended, and an imported chat
+  // has no turn that could still ask. A trusted restore brings the events back and keeps the row as it was.
+  it('records a pending request as cancelled when the chat is rebuilt from its messages alone', () => {
+    const source = createStore();
+    const sessionId = createSessionWithTurnEvent(source);
+    source.appendMessage(sessionId, {
+      id: 'tool_use_1', role: 'assistant', kind: 'tool_use', content: '',
+      tool_call: { call_id: 'call_1', tool_name: 'write_file', parent_stream_id: 'stream_1', status: 'pending_approval', approval_state: 'pending' },
+    });
+    const payload = exportSession(source, sessionId, null, { includeTurnEvents: true });
+    const statusIn = (store, id) => {
+      const call = store.getSessionMessages(id).find((message) => message.kind === 'tool_use').tool_call;
+      return [call.status, call.approval_state];
+    };
+
+    const target = createStore();
+    assert.deepEqual(statusIn(target, importSession(target, payload, null).id), ['cancelled', 'cancelled']);
+    importSession(target, payload, null, { trustedArchive: true, restoredSessionId: 'sess_restored_pending' });
+    assert.deepEqual(statusIn(target, 'sess_restored_pending'), ['pending_approval', 'pending']);
+  });
+
   it('rejects turn events that are not an array of objects', () => {
     const source = createStore();
     const sessionId = createSessionWithTurnEvent(source);

@@ -22,7 +22,7 @@ try:
 except ImportError:  # pragma: no cover - Windows unit tests
     fcntl = None
 
-from .job import MODES, _set_no_new_privs, run_command
+from .job import MODES, OutputBuffer, _set_no_new_privs, run_command
 from .protocol import (
     CONTROLLER_KEY_BYTES,
     ERROR_RE,
@@ -272,6 +272,7 @@ class Supervisor:
         self.phase = "starting"
         self.current: dict[str, Any] | None = None
         self.previous_result: dict[str, Any] | None = None
+        self.output: OutputBuffer | None = None  # live view of the current or last job
         self._cancel = threading.Event()
         self._lock = threading.RLock()
         self._exit_func = exit_func or os._exit
@@ -425,6 +426,15 @@ class Supervisor:
             previous_result=self.previous_result,
         )
 
+    def _output(self, request: dict[str, Any]) -> dict[str, Any]:
+        """Pull live chunks of the current or last finished job of this incarnation."""
+        request_id = request["request_id"]
+        if request["incarnation"] != self.incarnation:
+            return response(request_id, ok=False, error="stale_incarnation")
+        if self.output is None or request["job_id"] != self.output.job_id:
+            return response(request_id, ok=False, error="job_mismatch")
+        return response(request_id, ok=True, **self.output.pull(request["after_seq"]))
+
     def handle_request(  # noqa: PLR0911 - each protocol rejection is an explicit fence
         self, request: dict[str, Any], *, peer_uid: int = APP_UID
     ) -> dict[str, Any]:
@@ -433,9 +443,9 @@ class Supervisor:
         if peer_uid not in (0, APP_UID):
             return response(request_id, ok=False, error="unauthorized_peer")
         op = request["operation"]
-        if op == "status":
+        if op in {"status", "output"}:
             with self._lock:
-                return self._status(request_id)
+                return self._status(request_id) if op == "status" else self._output(request)
         with self._lock:
             self._refresh_phase()
             if request["incarnation"] != self.incarnation:
@@ -454,10 +464,15 @@ class Supervisor:
                 if self.phase != "ready":
                     return response(request_id, ok=False, error="worker_not_ready")
                 self.current = args
+                # The job's variables stay in memory for this run: never in the persisted admission.
+                job_env = dict(request.get("env") or {})
+                self._output_for(args["job_id"])
                 self.phase = "running"
                 self._cancel.clear()
                 self._persist(args, None)
-                threading.Thread(target=self._run_current, args=(args,), daemon=True).start()
+                threading.Thread(
+                    target=self._run_current, args=(args, job_env), daemon=True,
+                ).start()
                 return response(request_id, ok=True, accepted=True)
             # A cancel of a ready incarnation with no job consumes that job id,
             # fencing a delayed submit after an ambiguous transport response.
@@ -479,7 +494,14 @@ class Supervisor:
             self._cancel.set()
             return response(request_id, ok=True, accepted=True)
 
-    def _run_current(self, args: dict[str, Any]) -> None:
+    def _output_for(self, job_id: str) -> OutputBuffer:
+        with self._lock:
+            if self.output is None or self.output.job_id != job_id:
+                self.output = OutputBuffer(job_id)
+            return self.output
+
+    def _run_current(self, args: dict[str, Any], job_env: dict[str, str] | None = None) -> None:
+        output = self._output_for(args["job_id"])
         try:
             if self.mode == "synced":
                 try:
@@ -487,6 +509,7 @@ class Supervisor:
                         self.sync_pending_path, value, SYNC_PENDING_LIMIT))
                 except (OSError, StartupError, ValueError, MirrorStepError,
                         subprocess.SubprocessError):
+                    output.finish()
                     with self._lock:
                         self._persist(None, _terminal(args, "failed", "mirror_apply_failed"))
                         self.phase = "recycling"
@@ -502,7 +525,10 @@ class Supervisor:
                 uid=JOB_UID,
                 gid=JOB_GID,
                 mode=self.mode,
+                on_output=output.append,
+                extra_env=job_env,
             )
+            output.finish()
             record = result.record(args["incarnation"], args["job_id"])
             with self._lock:
                 self._persist(None, record)

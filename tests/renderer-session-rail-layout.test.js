@@ -7,7 +7,7 @@
  * bridge injected, the rail hosted in one fixed element as the Chat workbench's Session view hosts it).
  * jsdom cannot run CSS transitions, so this is the contract for the disclosure motion:
  *
- *   a closed section takes no height and its rows cannot take focus; opening runs a block-size transition
+ *   a closed section takes no height and its rows cannot take focus; folding and opening run a block-size transition
  *   data arriving after "checking" settles at once, with no height or opacity motion
  *
  * Where the rail sits and how wide it is belongs to the workbench (tests/renderer-chat-workbench.test.js). */
@@ -31,11 +31,11 @@ test('session rail layout: a section disclosure animates height and a collapsed 
       const rows = [...body.querySelectorAll('button')];
       return { expanded: head.getAttribute('aria-expanded'), height: body.getBoundingClientRect().height, visibility: getComputedStyle(body).visibility, interpolate: getComputedStyle(body).getPropertyValue('interpolate-size'), focusable: rows.filter((el) => getComputedStyle(el).visibility !== 'hidden').length };
     });
-    const closed = await read();
-    assert.equal(closed.expanded, 'false');
-    assert.equal(closed.height, 0, 'a closed section takes no height');
-    assert.equal(closed.visibility, 'hidden', 'its rows cannot take focus');
-    assert.equal(closed.focusable, 0);
+    // Context is open by default (the bar and Summarize); folding it is the disclosure under test.
+    const open = await read();
+    assert.equal(open.expanded, 'true');
+    assert.ok(open.height > 40, `an open section has its rows' height (${open.height})`);
+    assert.ok(open.focusable > 0, 'its Summarize button can take focus');
     await page.click('[data-rail-section="context"]');
     // The height transition is running: sample it half way through.
     const midway = await page.evaluate(() => {
@@ -46,12 +46,14 @@ test('session rail layout: a section disclosure animates height and a collapsed 
     });
     await page.evaluate(() => { document.getAnimations().forEach((anim) => { try { anim.finish(); } catch (_e) { /* infinite */ } }); });
     await frames(page, 3);
-    const opened = await read();
-    assert.equal(opened.expanded, 'true');
-    assert.ok(opened.height > 40, `an open section has its rows' height (${opened.height})`);
-    assert.ok(midway.count > 0, 'opening runs a transition');
+    const closed = await read();
+    assert.equal(closed.expanded, 'false');
+    assert.equal(closed.height, 0, 'a closed section takes no height');
+    assert.equal(closed.visibility, 'hidden', 'its rows cannot take focus');
+    assert.equal(closed.focusable, 0);
+    assert.ok(midway.count > 0, 'folding runs a transition');
     assert.ok(midway.properties.some((property) => /block-size|height/.test(property)), `the height is what animates (${midway.properties.join(', ')})`);
-    assert.ok(midway.height > 0 && midway.height < opened.height, `half way the section is between closed and open (${midway.height} of ${opened.height})`);
+    assert.ok(midway.height > 0 && midway.height < open.height, `half way the section is between open and closed (${midway.height} of ${open.height})`);
     await page.close();
   });
 });
@@ -66,8 +68,8 @@ test('session rail layout: data arriving after "checking" settles at once, with 
       .filter((anim) => anim.effect && anim.effect.target && anim.effect.target.closest && anim.effect.target.closest('.session-rail-tray') && anim.transitionProperty)
       .map((anim) => anim.transitionProperty));
     assert.deepEqual(motion, [], 'nothing animates on load or a session switch');
-    const open = await page.evaluate(() => ['this_chat', 'running_now'].map((key) => document.querySelector(`[data-rail-section="${key}"]`).getAttribute('aria-expanded')));
-    assert.deepEqual(open, ['true', 'true'], 'the defaults applied');
+    const open = await page.evaluate(() => ['this_chat', 'context', 'running_now'].map((key) => document.querySelector(`[data-rail-section="${key}"]`).getAttribute('aria-expanded')));
+    assert.deepEqual(open, ['true', 'true', 'true'], 'the defaults applied');
     await page.close();
   });
 });

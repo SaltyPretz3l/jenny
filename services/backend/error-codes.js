@@ -65,6 +65,9 @@ const CLOUD_ERROR_CODES = Object.freeze({
   // PROVIDER_CLASSIFICATIONS.INVALID_API_KEY, which the sidecar threads through
   // ToolExecutionFailure.error_details for exactly that reason.
   HTTP_ERROR: 'CMP-CLOUD-1003',
+  // The account is out of credit (Anthropic billing_error): not retryable, and fixed on the
+  // Console's billing page, so it has its own recovery class instead of the generic provider one.
+  CREDIT_LOW: 'CMP-CLOUD-1005',
 });
 
 // Sidecar JSON-RPC protocol errors surfaced on error.rpc.data.code (not
@@ -79,6 +82,7 @@ const PROTOCOL_ERROR_CODES = Object.freeze({
 const PROVIDER_CLASSIFICATIONS = Object.freeze({
   INVALID_API_KEY: 'invalid_api_key',
   REDIRECT_REFUSED: 'redirect_refused',
+  CREDIT_BALANCE_LOW: 'credit_balance_low',
 });
 
 const LOOP_PROTOCOL_ERROR_CODES = Object.freeze({
@@ -128,6 +132,16 @@ const PERSONALITY_ERROR_CODES = Object.freeze({
 
 const APPROVAL_ERROR_CODES = Object.freeze({
   REJECTED: 'CMP-APPROVAL-REJECTED',
+});
+
+// Row 186: answering or storing an approval request that waits for the owner. The reply's `reason` is the
+// stable word; the code is the class.
+const PARKED_APPROVAL_ERROR_CODES = Object.freeze({
+  INVALID_REQUEST: 'CMP-APPROVAL-0010',
+  NOT_FOUND: 'CMP-APPROVAL-0011',
+  STALE: 'CMP-APPROVAL-0012',
+  CAPACITY: 'CMP-APPROVAL-0013',
+  UNAVAILABLE: 'CMP-APPROVAL-0014',
 });
 
 const TOOL_ERROR_CODES = Object.freeze({
@@ -556,6 +570,7 @@ module.exports = {
   SIDECAR_ERROR_CODES,
   SIDECAR_TERMINAL_SUBCODES,
   APPROVAL_ERROR_CODES,
+  PARKED_APPROVAL_ERROR_CODES,
   CLOUD_ERROR_CODES,
   INTERACTIVE_ERROR_CODES,
   CHAT_PROTOCOL_ERROR_CODES,

@@ -91,24 +91,24 @@ test('meter reads the latest request size, not the sum across an agentic loop', 
   assert.equal(usage.usedTokens, 32000, 'a later chat.done replaces, never accumulates');
 });
 
-test('ring renders a muted arc below the 80% warning threshold', (t) => {
+test('ring renders a muted arc below the 75% warning threshold', (t) => {
   withInventory(t);
   const dom = new JSDOM('<body></body>');
   seedUsage('ring-low', 500, 1000);
   const ring = renderRing(dom, 'ring-low');
   assert.ok(ring, 'ring button renders');
-  assert.ok(!ring.className.includes('inv-context-ring--warning'), 'no warning below 80%');
+  assert.ok(!ring.className.includes('inv-context-ring--warning'), 'no warning below 75%');
   assert.ok(!ring.className.includes('inv-context-ring--danger'), 'no danger below 95%');
   const arc = ring.querySelector('.inv-context-ring-arc');
   assert.match(arc.getAttribute('stroke-dasharray'), /^25\.13 50\.27$/, 'arc fills half the circumference at 50%');
 });
 
-test('ring escalates to warning at exactly 80%', (t) => {
+test('ring escalates to warning at exactly 75% of the window (row 206)', (t) => {
   withInventory(t);
   const dom = new JSDOM('<body></body>');
-  seedUsage('ring-warning', 800, 1000);
+  seedUsage('ring-warning', 750, 1000);
   const ring = renderRing(dom, 'ring-warning');
-  assert.ok(ring.className.includes('inv-context-ring--warning'), 'warning at 80%');
+  assert.ok(ring.className.includes('inv-context-ring--warning'), 'warning at 75%');
   assert.ok(!ring.className.includes('inv-context-ring--danger'), 'not yet danger');
 });
 
@@ -128,9 +128,9 @@ test('ring tooltip carries the multi-line context breakdown; aria-label keeps th
   const ring = renderRing(dom, 'ring-string');
   const title = ring.getAttribute('title');
   assert.match(title, /^Context: <1%\n/);
-  assert.match(title, /1\.2k of 131\.1k tokens before auto-compact \(last request\)/);
-  assert.match(title, /129\.9k remaining/);
-  assert.ok(!/Approaching|Nearly full/.test(title), 'no severity hint below the warning threshold');
+  assert.match(title, /1\.2k of 131\.1k token context window \(last request\)/, 'row 206: measured against the whole window');
+  assert.match(title, /129\.9k remaining in window/);
+  assert.ok(!/filling up|nearly full/.test(title), 'no severity hint below the warning threshold');
   assert.match(ring.getAttribute('aria-label'), /^Context usage: 1\.2k \/ 131\.1k last request · <1%$/);
 });
 
@@ -138,9 +138,9 @@ test('ring tooltip appends a severity hint at the warning and danger thresholds'
   withInventory(t);
   const dom = new JSDOM('<body></body>');
   seedUsage('ring-hint-warning', 850, 1000);
-  assert.match(renderRing(dom, 'ring-hint-warning').getAttribute('title'), /Approaching auto-compaction\.$/);
+  assert.match(renderRing(dom, 'ring-hint-warning').getAttribute('title'), /Context window is filling up\.$/);
   seedUsage('ring-hint-danger', 980, 1000);
-  assert.match(renderRing(dom, 'ring-hint-danger').getAttribute('title'), /Nearly full — auto-compaction is imminent\.$/);
+  assert.match(renderRing(dom, 'ring-hint-danger').getAttribute('title'), /Context window is nearly full\.$/);
 });
 
 test('danger pulse fires once per usage tick, not on every re-render', (t) => {
@@ -164,7 +164,7 @@ test('ring renders nothing when no usage data or limit is known', (t) => {
   assert.equal(contextUsageUtils.renderContextUsage('ring-unknown'), '');
 });
 
-test('click opens only the context popover and dismisses a visible tooltip', (t) => {
+test('click opens only the context glance and dismisses a visible tooltip', (t) => {
   withInventory(t, {
     tooltip: inventoryTooltip,
     popover: inventoryPopover,
@@ -192,11 +192,12 @@ test('click opens only the context popover and dismisses a visible tooltip', (t)
   assert.equal(ring.classList.contains('inv-tooltip-pin'), false, 'ring does not opt into click-to-pin');
   assert.equal(inventoryTooltip.isPinned(), false, 'tooltip remains unpinned');
   assert.ok(!tip.classList.contains('inv-tooltip--visible'), 'visible tooltip is dismissed');
-  assert.equal(popover.hidden, false, 'details popover opens');
+  assert.equal(popover.hidden, false, 'the glance opens (this host is not the Chat room)');
+  assert.equal(popover.querySelector('[data-next-turn-context-summary]'), null, 'no scope note');
   assert.equal(ring.getAttribute('aria-expanded'), 'true', 'expanded state is announced');
 });
 
-test('composer re-render preserves an open context popover and its preview', (t) => {
+test('composer re-render preserves an open context glance', (t) => {
   withInventory(t, {
     tooltip: inventoryTooltip,
     popover: inventoryPopover,
@@ -224,7 +225,7 @@ test('composer re-render preserves an open context popover and its preview', (t)
   const firstRing = slot.querySelector('#composerContextRing');
   const firstPopover = slot.querySelector('#composerContextDetailsPopover');
   inventoryPopover.open(firstPopover, { trigger: firstRing, focus: false });
-  firstPopover.querySelector('[data-next-turn-context-summary]').textContent = 'Canonical preview';
+  assert.ok(firstPopover.classList.contains('inv-context-glance'), 'the popover is the three-line glance');
 
   // Unchanged usage: the memo skips the innerHTML rewrite, preserving the node.
   controller.renderComposerEnhancements();
@@ -232,20 +233,18 @@ test('composer re-render preserves an open context popover and its preview', (t)
   assert.equal(sameRing, firstRing, 'unchanged re-render preserves the ring node');
   assert.equal(firstPopover.hidden, false, 'open popover remains open');
 
-  // Changed usage rewrites the slot and restores the open popover state.
+  // Changed usage patches the mounted ring in place and updates the open popover.
   seedUsage('ring-rerender', 950, 1000);
   controller.renderComposerEnhancements();
   const freshRing = slot.querySelector('#composerContextRing');
   const freshPopover = slot.querySelector('#composerContextDetailsPopover');
-  assert.notEqual(freshRing, firstRing, 'changed re-render replaced the ring node');
-  assert.equal(freshPopover.hidden, false, 'popover reopens after replacement');
-  assert.equal(freshRing.getAttribute('aria-expanded'), 'true', 'fresh trigger reflects open state');
-  assert.equal(
-    freshPopover.querySelector('[data-next-turn-context-summary]').textContent,
-    'Canonical preview',
-    'loaded preview survives replacement',
-  );
-  assert.equal(positionCalls, 1, 'restored popover is clamped to the current viewport');
+  assert.equal(freshRing, firstRing, 'changed re-render patches the ring node in place');
+  assert.equal(freshPopover, firstPopover, 'popover shell stays mounted in place');
+  assert.equal(freshPopover.hidden, false, 'popover stays open');
+  assert.equal(freshRing.getAttribute('aria-expanded'), 'true', 'trigger retains open state');
+  assert.ok(freshPopover.classList.contains('inv-context-glance'), 'the glance is updated from the new reading');
+  assert.equal(freshPopover.querySelector('.inv-context-details-percent').textContent, '95%', 'and shows it');
+  assert.equal(positionCalls, 1, 'updated popover is clamped to the current viewport');
 });
 
 test('ring clamps the displayed percent to 100 when an estimate overshoots the window', (t) => {
@@ -315,7 +314,7 @@ test('describeContextUsage classifies severity and clamps percent, and drops a s
   seedUsage('desc', 1500, 1000);
   assert.equal(contextUsageUtils.describeContextUsage('desc').percent, 100, 'percent clamped to 100');
   seedUsage('desc', 500, 1000);
-  assert.equal(contextUsageUtils.describeContextUsage('desc').severity, '', 'no severity below 80%');
+  assert.equal(contextUsageUtils.describeContextUsage('desc').severity, '', 'no severity below 75%');
 
   // Stored record is from model-a; once the active model is model-b a fallback
   // wins. Without an exact forwarded trigger, the honest fallback target is
@@ -329,12 +328,12 @@ test('describeContextUsage classifies severity and clamps percent, and drops a s
       model: 'model-a',
     },
   });
-  assert.equal(contextUsageUtils.describeContextUsage('switch', { activeModel: 'model-a' }).percent, 90, 'matching model keeps the stored record (810 / 900)');
+  assert.equal(contextUsageUtils.describeContextUsage('switch', { activeModel: 'model-a' }).percent, 81, 'matching model keeps the stored record (810 of the 1000 window)');
   const fallbackEstimate = { usedTokens: 1800, contextLimit: 8000, model: 'model-b', usageSource: 'estimate' };
   assert.equal(
     contextUsageUtils.describeContextUsage('switch', { activeModel: 'model-b', fallbackEstimate }).percent,
     23,
-    'a mismatched active model drops to the fallback (1800 / 8000), not the stale 90%',
+    'a mismatched active model drops to the fallback (1800 / 8000), not the stale 81%',
   );
 });
 
@@ -362,7 +361,7 @@ test('the composer announces context severity to assistive tech once per thresho
 
   seedUsage('announce', 850, 1000);
   controller.renderComposerEnhancements();
-  assert.match(live.textContent, /approaching auto-compaction/i, 'warning crossing is announced');
+  assert.match(live.textContent, /filling up/i, 'warning crossing is announced');
 
   const warnText = live.textContent;
   controller.renderComposerEnhancements();
@@ -427,12 +426,12 @@ test('zero-check: present-but-zero provider and estimate records never read as t
   assert.equal(contextUsageUtils.describeContextUsage('zero-check'), null, 'aria summary agrees');
 });
 
-test('resolveContextTarget uses exact sidecar triggers and otherwise the reported window', (t) => {
+test('resolveContextTarget uses the reported window; a sidecar trigger is only the mark (row 206)', (t) => {
   withInventory(t);
   assert.equal(
     contextUsageUtils.resolveContextTarget({ compactThresholdTokens: 12345, contextLimit: 131072 }).limit,
-    12345,
-    'forwarded sidecar trigger wins',
+    131072,
+    'the window wins over a forwarded trigger',
   );
   assert.equal(
     contextUsageUtils.resolveContextTarget({ contextLimit: 131072 }).limit,
@@ -447,9 +446,9 @@ test('resolveContextTarget uses exact sidecar triggers and otherwise the reporte
   assert.equal(contextUsageUtils.resolveContextTarget({}).limit, 0, 'nothing known → not renderable');
 });
 
-test('severity is classified against an exact forwarded compaction budget', (t) => {
+test('severity is classified against the window, not a forwarded compaction budget (row 206)', (t) => {
   withInventory(t);
-  // 86262 used of a 131072-token window and exact 95846 trigger reads 90%.
+  // 86262 used of a 131072-token window reads 66% (it read 90% of the 95846 trigger before row 206).
   contextUsageUtils.updateUsage('budget-severity', {
     usage: {
       last_request_input_tokens: 86262,
@@ -460,9 +459,9 @@ test('severity is classified against an exact forwarded compaction budget', (t) 
     },
   });
   const summary = contextUsageUtils.describeContextUsage('budget-severity');
-  assert.equal(summary.limit, 95846);
-  assert.equal(summary.percent, 90);
-  assert.equal(summary.severity, 'warning');
+  assert.equal(summary.limit, 131072);
+  assert.equal(summary.percent, 66);
+  assert.deepEqual([summary.severity, summary.compactAt], ['', 95846], 'no amber at 66%; the trigger stays the mark');
 });
 
 test('disabled auto-compaction ignores a stale trigger and uses window-pressure copy', (t) => {

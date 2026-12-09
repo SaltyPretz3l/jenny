@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { InferenceOperations } = require('../../services/session-runtime/inference-operations');
+const { InferenceOperations, MAX_REQUEST_OPERATIONS } = require('../../services/session-runtime/inference-operations');
 const { RuntimeLaneAdmission, captureRuntimeRoute } = require('../../services/session-runtime/lanes');
 
 function fixture(options = {}) {
@@ -96,6 +96,19 @@ test('operation retention is bounded without discarding settlement evidence', ()
   assert.equal(setup.admit({ operation_id: 'operation:2' }).reason, 'inference_operation_capacity');
   assert.equal(setup.gateway.snapshot().operations, 1);
   assert.equal(setup.settle().status, 'settled');
+});
+
+test('a request may make more model calls than the largest loop-iteration setting', () => {
+  // A task turn may run 1000 iterations (settings maximum), each with a model call.
+  const largestLoop = 1000;
+  assert.ok(MAX_REQUEST_OPERATIONS > largestLoop);
+  const setup = fixture();
+  for (let index = 0; index <= largestLoop; index += 1) {
+    assert.equal(setup.admit({ operation_id: `call:${index}` }).status, 'granted', `call ${index + 1}`);
+    assert.equal(setup.settle({ operation_id: `call:${index}` }).status, 'settled');
+  }
+  assert.equal(setup.gateway.snapshot().settled, largestLoop + 1);
+  setup.gateway.close({ producerSettled: true });
 });
 
 test('late uncertain settlement cannot override confirmed producer termination', () => {

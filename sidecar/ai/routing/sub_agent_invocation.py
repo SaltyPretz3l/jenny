@@ -458,13 +458,14 @@ def helper_write_admission(parent_admission: Any, write_context: Any) -> Any:
 
     Electron checks the operation against the parent's binding (Auto, policy,
     disabled tools); the returned envelope is what builtin tools bind to, so it
-    names the helper's worktree. Helpers cannot issue further worktrees.
+    names the helper's worktree. Helpers cannot issue further worktrees. The per-call command
+    overlay (the project's environment) is kept from the parent's answer.
     """
     wire = write_context.to_wire()
 
     def _admit(**fields: Any) -> dict[str, Any]:
-        parent_admission(**fields)
-        return dict(wire)
+        granted = parent_admission(**fields)
+        return _delegation_contract.with_command_overlay(dict(wire), granted)
 
     acquire = getattr(parent_admission, "acquire_resource", None)
     if callable(acquire):

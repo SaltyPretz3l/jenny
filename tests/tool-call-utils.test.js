@@ -112,8 +112,8 @@ test('file-operation settled state covers every terminal status', () => {
   }
 });
 
-test('only a call awaiting approval opens itself; finished rows stay collapsed', () => {
-  assert.equal(shouldAutoExpandToolDetails('awaiting_approval'), true);
+test('no row opens itself: a waiting call has its card in the dock, finished rows stay collapsed', () => {
+  assert.equal(shouldAutoExpandToolDetails('awaiting_approval'), false);
 
   for (const status of [
     'errored', 'denied', 'cancelled', 'blocked',
@@ -489,4 +489,26 @@ test('directory-target tools expose their path argument, never the pattern, and 
 test('a command preview shows hidden characters as markers instead of honoring them', () => {
   assert.equal(getApprovalCommandPreview('run_command', { command: 'echo a\u202Etxt.exe' }), 'echo a\u27E8U+202E\u27E9txt.exe');
   assert.equal(getApprovalCommandPreview('run_command', { command: 'echo a\n  b' }), 'echo a\n  b');
+});
+
+test('scheduled-check rows name what Jenny did by the action alone, with the check or a count beside the status (row 215)', () => {
+  const utils = require('../renderer/chat/tool-call-utils');
+  const hostile = { label: '<img src=x> HOSTILE', instruction: 'HOSTILE', purpose: 'HOSTILE', title: 'HOSTILE', path: 'HOSTILE' };
+  assert.equal(utils.getToolRowDisplayName('schedule_change'), 'Scheduled checks');
+  assert.equal(utils.getToolRowDisplayName('schedule_list'), 'Scheduled checks');
+  assert.equal(utils.getToolDisplayName('schedule_change'), 'Schedule Change', 'the approval card keeps the tool name');
+  assert.equal(utils.getToolRowDisplayName('read_file'), utils.getToolDisplayName('read_file'));
+  const words = { create: 'Added a check', update: 'Changed a check', enable: 'Turned a check on', disable: 'Turned a check off', cancel: 'Deleted a check' };
+  for (const [action, expected] of Object.entries(words)) {
+    assert.equal(utils.formatToolCallSummary('schedule_change', { action, ...hostile }), expected);
+  }
+  for (const action of ['delete', 'constructor', '__proto__', '', 7, null]) {
+    assert.equal(utils.formatToolCallSummary('schedule_change', { action, ...hostile }), 'Scheduled checks', String(action));
+  }
+  assert.equal(utils.formatToolCallSummary('schedule_list', {}), 'Looked at your checks');
+  assert.equal(utils.formatToolResultMeta('schedule_change', { result_kind: 'schedule_change', status: 'ok', label: 'What finished overnight' }), 'What finished overnight');
+  assert.equal(utils.formatToolResultMeta('schedule_change', { result_kind: 'schedule_change', status: 'refused', reason: 'denied' }), '');
+  assert.equal(utils.formatToolResultMeta('schedule_list', { result_kind: 'schedule_list', status: 'ok', check_count: 3 }), '3 checks');
+  assert.equal(utils.formatToolResultMeta('schedule_list', { result_kind: 'schedule_list', status: 'ok', check_count: 1 }), '1 check');
+  assert.equal(utils.formatToolResultMeta('schedule_list', { result_kind: 'schedule_list', status: 'ok', check_count: 'x' }), '');
 });

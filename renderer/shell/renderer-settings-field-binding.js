@@ -62,7 +62,7 @@
     return null;
   }
 
-  // ── dotted keys ──────────────────────────────────────────────────────────
+  // ── dotted keys ──
   function getPath(source, key) {
     return String(key).split('.').reduce((acc, part) => (isRecord(acc) ? acc[part] : undefined), source);
   }
@@ -79,7 +79,7 @@
   function clone(value) { return JSON.parse(JSON.stringify(value == null ? {} : value)); }
   function topKey(key) { return String(key).split('.')[0]; }
 
-  // ── copy ─────────────────────────────────────────────────────────────────
+  // ── copy ──
   function resolveSettingCopy(descriptor) {
     if (isRecord(descriptor.copy)) return descriptor.copy;
     const id = String(descriptor.copy).slice('field-copy:'.length);
@@ -87,7 +87,7 @@
     return copy || { label: descriptor.id, description: '', keywords: [] };
   }
 
-  // ── coordinator ──────────────────────────────────────────────────────────
+  // ── coordinator ──
   function createObjectCoordinator(adapter, options) {
     const log = options && typeof options.log === 'function' ? options.log : noop;
     const mode = adapter.mode === 'patch' ? 'patch' : 'object';
@@ -169,7 +169,7 @@
     return { write, current, isBusy: () => Boolean(inFlight) || pending.length > 0 };
   }
 
-  // ── registry ─────────────────────────────────────────────────────────────
+  // ── registry ──
   // Sections that bind per Settings open (Notifications, Home, Editor) keep one
   // registry per app state across bind generations: a write still in flight
   // from the previous binding settles against the baseline the new binding
@@ -213,7 +213,7 @@
     return { register, has: (id) => entries.has(id), get: (id) => (entries.get(id) || {}).adapter || null, read, write, revert };
   }
 
-  // ── render ───────────────────────────────────────────────────────────────
+  // ── render ──
   function optionsFor(descriptor, opts) {
     if (Array.isArray(descriptor.options)) return descriptor.options;
     const source = opts && opts.optionSources && String(descriptor.options).startsWith('source:')
@@ -426,7 +426,7 @@
       controlHtml: control, dataset: Object.assign({ 'setting-id': descriptor.id }, o.parentOff === true ? { 'setting-parent-off': 'true' } : {}, why.managed ? { 'setting-managed': 'true' } : {}) });
   }
 
-  // ── read ─────────────────────────────────────────────────────────────────
+  // ── read ──
   function coerceOption(descriptor, raw) {
     const options = descriptors.resolveSettingOptions(descriptor);
     if (!options) return raw;
@@ -469,7 +469,7 @@
     return null;
   }
 
-  // ── sync ─────────────────────────────────────────────────────────────────
+  // ── sync ──
   function controlElements(container, descriptor) {
     const els = [];
     const q = (selector) => container.querySelector(selector);
@@ -630,7 +630,7 @@
     });
   }
 
-  // ── bind ─────────────────────────────────────────────────────────────────
+  // ── bind ──
   // container -> field list -> teardown of the binding that paints its reasons.
   const errorPainters = new WeakMap();
 
@@ -701,8 +701,8 @@
         onError(d, error, { inline: false });
         return;
       }
-      // Stored the way the primitives show it (trimmed), or a repaint would never see it as painted.
-      errors.set(d.id, String(describeError(error) || '').trim() || jt('settings.chatUi.confirmError', 'The saved setting could not be confirmed.'));
+      // Stored trimmed, as the primitives show it (else a repaint never sees it painted), without Electron's IPC prefix.
+      errors.set(d.id, String(describeError(error) || '').replace(/^Error invoking remote method '[^']+':\s*(?:\w*Error: )?/, '').trim() || jt('settings.chatUi.confirmError', 'The saved setting could not be confirmed.'));
       // inline: the person can see the reason where they made the change, so the handler need not toast it.
       onError(d, error, { inline: onScreen(paintError(d)) });
       // Painted again after the handler: a section may repaint its rows there.

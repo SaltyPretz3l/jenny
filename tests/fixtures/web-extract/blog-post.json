@@ -1,0 +1,21 @@
+{
+  "description": "Div soup with class and id names only (no landmark tags or roles); a sidebar, related posts, newsletter box and share row sit inside the content wrapper next to the post.",
+  "expect": "main",
+  "article": true,
+  "keep": [
+    "For nine years the orders at Hollin Lane Bakery lived in one spreadsheet.",
+    "Nineteen were wrong quantities, eleven were orders that never reached the kitchen",
+    "Minutes spent on the Friday reconciliation",
+    "A delivery sheet that prints on one page and lists drops in the order the van will make them.",
+    "A copy now goes to an external drive every night and to a cloud folder every Sunday.",
+    "If they come from messages that never arrived, a shared place for orders is worth a few weekends of your time"
+  ],
+  "drop": [
+    "This site uses cookies to remember your settings and to count visitors anonymously.",
+    "Letters from the workshop",
+    "Notes on a second hand proofing cabinet",
+    "Share on Facebook",
+    "Made with a lot of tea in Hollin Lane.",
+    "Hire a developer"
+  ]
+}

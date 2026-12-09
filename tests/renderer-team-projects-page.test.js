@@ -15,40 +15,39 @@ const words = require('../renderer/shell/renderer-settings-team-strings');
 const sections = (h) => [...region(h).querySelectorAll('[data-team-project-section]')].map((el) => el.dataset.teamProjectSection);
 const text = (el) => el.textContent.replace(/\s+/g, ' ').trim();
 const act = (h, action, extra = '') => region(h).querySelector(`[data-project-action="${action}"]${extra}`);
-async function openPage(id, options = {}) {
+async function openPage(id, options = {}) { // the page opens on Home (tests/renderer-team-project-home.test.js); these cases are Settings'
   const opened = await openProjects(options);
   projectRow(opened.h, id).click();
   await flush();
+  region(opened.h).querySelector('.team-page-switch [data-value="settings"]')?.click();
   return opened;
 }
 function type(h, el, value) { el.value = value; el.dispatchEvent(new h.window.Event('input', { bubbles: true })); }
 function choose(h, el, value) { el.value = value; el.dispatchEvent(new h.window.Event('change', { bubbles: true })); }
 const MB = 1024 * 1024;
 
-test('a writer\'s page: the header, the lede, Files, Members read-only, Always allowed with the ask sentence; no activity, no delete', async (t) => {
+test('a writer\'s page: the header, the lede, Members read-only, Always allowed with the ask sentence; no activity, no delete', async (t) => {
   const { h } = await openPage(P1);
   t.after(h.restore);
   assert.equal(h.view.q('.team-head__name').textContent, 'jenny-site');
   assert.equal(h.view.q('.team-head__sub').textContent, 'Shared project · 3 members · you are a writer');
   assert.equal(region(h).querySelector('[data-project-action="rename"]'), null, 'only an admin renames');
-  assert.match(text(region(h)), /Everyone in this project sees its conversations, its channel and its files/);
-  assert.deepEqual(sections(h), ['files', 'members', 'rules']);
-  assert.match(text(pageSection(h, 'files')), /Files are kept on the team’s host, up to 2 GB a project\./);
-  assert.ok(act(h, 'upload') && act(h, 'download'));
-  assert.doesNotMatch(text(pageSection(h, 'files')), /files ·/, 'no file count or size without a download');
+  assert.match(text(region(h)), /Who is in jenny-site, what Jenny may do here without asking, and how changes are reviewed\. Admins change these; everyone can read them\./);
+  assert.deepEqual(sections(h), ['brief', 'members', 'rules', 'review', 'pulse', 'commands']); // the brain's and the settings' reads have no answer here: each its heading and the reason
   assert.equal(region(h).querySelector('select[data-project-input="member-role"]'), null, 'roles are text for a writer');
   assert.equal(act(h, 'member-add'), null);
   assert.ok(act(h, 'leave'));
   assert.match(text(pageSection(h, 'rules')), /Project admins set these; you can ask for one from an approval\./);
   assert.match(text(pageSection(h, 'rules')), /edit_file\s*in docs only · set by Maya/);
   assert.equal(act(h, 'rule-remove'), null);
-  for (const button of region(h).querySelectorAll('button')) assert.ok(button.getAttribute('title'), button.outerHTML.slice(0, 90));
+  // A switch's tooltip is its label's (the inventory switch puts it there, over the track too).
+  for (const button of region(h).querySelectorAll('button')) assert.ok(button.getAttribute('title') || (button.getAttribute('role') === 'switch' && button.closest('label[title]')), button.outerHTML.slice(0, 90));
 });
 
 test('an admin\'s page: rename, role selects (a read-only member capped), Add someone, Remove, Activity and Delete', async (t) => {
   const { h } = await openPage(P2);
   t.after(h.restore);
-  assert.deepEqual(sections(h), ['files', 'members', 'rules', 'activity', 'delete']);
+  assert.deepEqual(sections(h), ['brief', 'members', 'rules', 'review', 'pulse', 'commands', 'activity', 'delete']);
   const lena = region(h).querySelector(`select[data-member-id="${LENA}"]`);
   assert.equal(lena.disabled, true, 'a read-only member stays a reader');
   assert.match(text(pageSection(h, 'members')), /read-only in the team, so Reader here/);
@@ -120,42 +119,6 @@ test('Add someone offers the team members not in the project; Leave as the last 
   assert.ok(region(h), 'the page stays');
 });
 
-test('upload: progress from the push, Cancel names the team only, a refusal\'s sentence, a failure, done', async (t) => {
-  const { h, push } = await openPage(P1, { answers: { uploadFolder: { ok: false, error: { reason: 'team_upload_size_limit' } } } });
-  t.after(h.restore);
-  act(h, 'upload').click();
-  await flush();
-  assert.deepEqual(h.sent('uploadFolder').map((c) => c.payload), [{ team_id: OTHER, project_id: P1 }]);
-  assert.match(text(pageSection(h, 'files')), /One upload can be at most 512 MB/);
-  push({ kind: 'transfer', direction: 'upload', project_id: P1, state: 'running', folder: 'brand-assets', files_total: 1032, files_done: 1031, bytes_total: 120 * MB, bytes_done: 119 * MB });
-  assert.equal(pageSection(h, 'files').querySelector('.inv-progress--warning, .inv-progress--danger'), null, 'neutral near the end');
-  assert.ok(pageSection(h, 'files').querySelector('[role="progressbar"]'));
-  push({ kind: 'transfer', direction: 'upload', project_id: P1, state: 'running', folder: 'brand-assets', files_total: 1032, files_done: 214, bytes_total: 120 * MB, bytes_done: 38 * MB });
-  assert.match(text(pageSection(h, 'files')), /Uploading brand-assets · 214 of 1,032 files · 38 of 120 MB/);
-  assert.match(text(pageSection(h, 'files')), /It arrives as a new folder, brand-assets, once every file has been checked\./);
-  assert.equal(act(h, 'upload').disabled, true, 'one transfer at a time');
-  act(h, 'upload-cancel').click();
-  await flush();
-  assert.deepEqual(h.sent('uploadCancel').map((c) => c.payload), [{ team_id: OTHER }]);
-  push({ kind: 'transfer', direction: 'upload', project_id: P1, state: 'failed', reason: 'team_upload_hash_mismatch', folder: 'brand-assets' });
-  assert.match(text(pageSection(h, 'files')), /A file arrived different from what was sent/);
-  push({ kind: 'transfer', direction: 'upload', project_id: P1, state: 'running', folder: 'brand-assets', files_total: 1032, files_done: 1032, bytes_total: 118 * MB, bytes_done: 118 * MB });
-  // The real `done` push names no folder (services/team/transfer-upload.js): the running pushes did.
-  push({ kind: 'transfer', direction: 'upload', project_id: P1, state: 'done', files: 1032, bytes: 118 * MB });
-  assert.match(text(pageSection(h, 'files')), /Uploaded brand-assets \(1,032 files, 118 MB\)\./);
-  assert.equal(act(h, 'upload').disabled, false);
-});
-
-test('download done with skipped links; a transfer of another project greys the buttons and says why', async (t) => {
-  const { h, push } = await openPage(P1);
-  t.after(h.restore);
-  push({ kind: 'transfer', direction: 'download', project_id: P2, state: 'running', files_total: 3, files_done: 1, bytes_total: 10, bytes_done: 2 });
-  assert.equal(act(h, 'download').disabled, true);
-  assert.equal(act(h, 'download').getAttribute('title'), 'Another upload or download for this team is still running.');
-  push({ kind: 'transfer', direction: 'download', project_id: P1, state: 'done', files: 1032, bytes: 118 * MB, skipped: 3, path: 'D:\\Copies\\jenny-site' });
-  assert.match(text(pageSection(h, 'files')), /Saved a copy of jenny-site to D:\\Copies\\jenny-site \(1,032 files, 118 MB\)\. 3 links were skipped\./);
-});
-
 test('delete: the confirm with the count, the call, and the busy refusal naming the running conversation', async (t) => {
   const { h, push } = await openPage(P2, { answers: { projectDelete: { ok: false, error: { reason: 'team_project_busy' } } },
     list: listAnswer({ projects: [project(P2, 'palette-tools', 'admin')], conversations: [{ session_id: S1, project_id: P2, title: 'Contrast checker' }, { session_id: S2, project_id: P2, title: 'Other' }] }) });
@@ -169,15 +132,9 @@ test('delete: the confirm with the count, the call, and the busy refusal naming 
   assert.match(text(pageSection(h, 'delete')), /palette-tools cannot be deleted while a turn is running or an approval is waiting in it \(“Contrast checker” is running\)\. Try again when they have finished\./);
 });
 
-test('files_supported false: the sentence, no upload or download; a refusal that says deleting marks the page and the row', async (t) => {
-  const { h } = await openPage(P2, { list: listAnswer({ files_supported: false }), answers: { projectRename: { ok: false, error: { reason: 'team_project_deleting' } } } });
+test('a refusal that says deleting marks the page and the row; nothing to rename while it is being deleted', async (t) => {
+  const { h } = await openPage(P2, { answers: { projectRename: { ok: false, error: { reason: 'team_project_deleting' } } } });
   t.after(h.restore);
-  assert.match(text(pageSection(h, 'files')), /This team’s host cannot give Jenny confined access to files yet, so Jenny can talk in this project but cannot read, change, upload or download its files\. Conversations and the channel work\./);
-  assert.equal(act(h, 'upload'), null);
-  assert.equal(act(h, 'download'), null);
-  // Row 175 round 2 (D13): Browse files stays, greyed, with the same sentence as its reason.
-  assert.equal(act(h, 'browse-files').disabled, true);
-  assert.match(act(h, 'browse-files').getAttribute('title'), /^This team’s host cannot give Jenny confined access to files yet/);
   act(h, 'rename').click();
   act(h, 'rename-save').click();
   await flush();
@@ -263,6 +220,11 @@ test('activity: one sentence per kind, newest first, 20 then Show all; the newes
     [entry(4, 'files_copied_in', { actor_member_id: null, detail: { files: 2, bytes: 2048 } }), 'The host’s owner copied in 2 files (2 KB) on the host'],
     [entry(5, 'rule_requested', { session_id: S2, tool_name: 'edit_file', detail: { request_seq: 4 } }), 'Maya asked the admins to always allow edit_file, from “Blog post draft”'],
     [entry(6, 'rule_request_declined', { tool_name: 'edit_file', detail: { request_seq: 4 } }), 'Maya said no to always allowing edit_file'],
+    [entry(7, 'file_reverted', { detail: { bytes: 12 } }), 'Maya put a file back to an earlier copy.'],
+    [entry(8, 'file_edited_inline', { detail: { bytes: 12 } }), 'Maya edited a file in Files.'],
+    [entry(9, 'conversation_resolved', { session_id: S1 }), 'Maya resolved “Palette loader cleanup”.'],
+    [entry(10, 'conversation_reopened', { session_id: S2 }), 'Maya reopened “Blog post draft”.'],
+    [entry(11, 'conversation_resolved', { session_id: null }), 'Maya resolved a chat.'],
   ];
   const all = Array.from({ length: 250 }, (_v, i) => entry(i + 1, 'rule_added', { tool_name: 'write_file', detail: { rule_seq: i + 1 } }));
   for (const [e] of KINDS) all[e.seq - 1] = e;
@@ -324,28 +286,6 @@ test('Show earlier activity lists each entry once, whatever overlap a host sends
   }
 });
 
-test('fix list M3: ten transfer pushes and a rules refresh keep the scroll and write the Files section only', async (t) => {
-  const { h, push } = await openPage(P2);
-  t.after(h.restore);
-  await flush();
-  const scroller = region(h).querySelector('.team-page');
-  // The harness layout scrolls only .team-scroll; give the page scroller its own offset so a rebuilt
-  // node, or one written back to the top, reads 0.
-  let top = 0;
-  Object.defineProperty(scroller, 'scrollTop', { configurable: true, get: () => top, set: (value) => { top = Number(value) || 0; } });
-  scroller.scrollTop = 420;
-  const written = new Set();
-  const observer = new h.window.MutationObserver((list) => { for (const m of list) written.add((m.target.closest ? m.target : m.target.parentElement).closest('[data-page-part]')?.dataset.pagePart || 'frame'); });
-  observer.observe(region(h), { childList: true, subtree: true, characterData: true });
-  for (let i = 1; i <= 10; i += 1) push({ kind: 'transfer', direction: 'upload', project_id: P2, state: 'running', folder: 'art', files_total: 10, files_done: i, bytes_total: 10 * MB, bytes_done: i * MB });
-  push({ kind: 'rules_changed', project_id: P2, revision: 4 });
-  for (let i = 0; i < 4; i += 1) await flush();
-  observer.disconnect();
-  assert.equal(region(h).querySelector('.team-page'), scroller, 'the scroller is the same node');
-  assert.equal(scroller.scrollTop, 420);
-  assert.deepEqual([...written], ['files']);
-});
-
 test('fix list M2: the rename field and the rule form keep their node and value through same-team pushes', async (t) => {
   const { h, push } = await openPage(P2);
   t.after(h.restore);
@@ -385,21 +325,6 @@ test('a projects push that leaves this project\'s row alone reads no members; on
   assert.equal(h.sent('projectMembers').length, reads + 1);
 });
 
-test('every upload refusal shows its own sentence', async (t) => {
-  const REASONS = ['team_upload_empty', 'team_upload_changed', 'team_upload_file_limit', 'team_upload_size_limit', 'team_upload_manifest_invalid', 'team_upload_unreadable',
-    'team_upload_stale', 'team_upload_limit', 'team_upload_hash_mismatch', 'team_upload_staging_failed', 'team_upload_target_exists', 'team_transfer_busy', 'team_transfer_failed'];
-  let reason = '';
-  const { h } = await openPage(P1, { answers: { uploadFolder: () => ({ ok: false, error: { reason } }) } });
-  t.after(h.restore);
-  for (reason of REASONS) {
-    act(h, 'upload').click();
-    await flush();
-    const sentence = words.errorText({ reason });
-    assert.ok(text(pageSection(h, 'files')).includes(sentence), reason + ': ' + sentence);
-  }
-  assert.equal(new Set(REASONS.map((r) => words.errorText({ reason: r }))).size, REASONS.length, 'each reason its own sentence');
-});
-
 test('leave and removal close the page', async (t) => {
   const { h, push } = await openPage(P1, { answers: { projectLeave: { ok: true } } });
   t.after(h.restore);
@@ -430,79 +355,7 @@ test('the owner\'s delete of a project they are not in has no count, and the hea
   assert.equal(owner.h.window.document.activeElement, region(owner.h).querySelector('[data-project-action="delete-cancel"]'), 'the confirm\'s Cancel has the focus');
 });
 
-// Row 175 F11 (Team side): a project's boards, listed on its page, open in the Board tab.
-const BOARD_ROWS = (n) => Array.from({ length: n }, (_x, i) => ({ id: `board_${i}`, name: i === 0 ? 'Plan <b>' : `Board ${i}`, rev: 1 }));
-function boardsOn(t, { flag = true, asked = true } = {}) {
-  const calls = { requests: [], views: [] };
-  globalThis.rendererTopNavShellController = { openBoardView: (options) => { calls.views.push(options || null); return flag; } };
-  globalThis.rendererBoardTeam = { requestOpen: (request) => { calls.requests.push(request); return asked; } };
-  t.after(() => { delete globalThis.rendererTopNavShellController; delete globalThis.rendererBoardTeam; });
-  return calls;
-}
-
-test('the Boards line: the project\'s boards by name, each with Open, which asks the Board page and switches to it', async (t) => {
-  const calls = boardsOn(t);
-  const { h } = await openPage(P1, { answers: { boardList: { ok: true, boards: BOARD_ROWS(3) } } });
-  t.after(h.restore);
-  assert.deepEqual(h.sent('boardList').map((c) => c.payload), [{ team_id: OTHER, project_id: P1 }]);
-  assert.deepEqual(sections(h).slice(0, 3), ['files', 'boards', 'members']);
-  const rows = [...pageSection(h, 'boards').querySelectorAll('li')];
-  assert.deepEqual(rows.map((li) => li.querySelector('.team-set-person__name').textContent), ['Plan <b>', 'Board 1', 'Board 2'], 'names are text');
-  assert.equal(pageSection(h, 'boards').querySelector('.team-set-count').textContent, '3');
-  const open = act(h, 'board-open', '[data-board-id="board_1"]');
-  assert.deepEqual([open.textContent.trim(), open.disabled, open.title], ['Open', false, 'Open Board 1 in the Board tab']);
-  open.click();
-  await flush();
-  assert.deepEqual(calls.requests, [{ teamId: OTHER, projectId: P1, boardId: 'board_1' }]);
-  assert.deepEqual(calls.views.slice(-1), [null], 'the real switch, not the dry ask');
-  assert.equal(pageSection(h, 'boards').querySelector('.team-set-note'), null);
-});
-
-test('the Boards line: nothing without boards, with the Board tab off or past 20, and a refused open says so', async (t) => {
-  boardsOn(t);
-  const none = await openPage(P1, { answers: { boardList: { ok: true, boards: [] } } });
-  assert.equal(pageSection(none.h, 'boards'), null);
-  none.h.restore();
-  const failed = await openPage(P1, { answers: { boardList: { ok: false, error: { reason: 'team_unavailable' } } } });
-  assert.equal(pageSection(failed.h, 'boards'), null, 'an unread list shows nothing');
-  failed.h.restore();
-  const many = await openPage(P1, { answers: { boardList: { ok: true, boards: BOARD_ROWS(30) } } });
-  assert.equal(pageSection(many.h, 'boards').querySelectorAll('li').length, 20);
-  many.h.restore();
-  const off = boardsOn(t, { flag: false });
-  const closed = await openPage(P1, { answers: { boardList: { ok: true, boards: BOARD_ROWS(2) } } });
-  t.after(closed.h.restore);
-  assert.equal(pageSection(closed.h, 'boards'), null, 'the Board flag is off');
-  assert.ok(off.views.every((v) => v && v.dry === true));
-  const refused = boardsOn(t, { asked: false });
-  const page = await openPage(P1, { answers: { boardList: { ok: true, boards: BOARD_ROWS(2) } } });
-  t.after(page.h.restore);
-  act(page.h, 'board-open', '[data-board-id="board_0"]').click();
-  await flush();
-  assert.equal(refused.views.every((v) => v && v.dry === true), true, 'no switch after a refused request');
-  assert.match(text(pageSection(page.h, 'boards')), /The Board tab could not be opened\. Try again\./);
-});
-
-test('the Boards line: while the team is offline its boards are greyed with the reason', async (t) => {
-  boardsOn(t);
-  const { h, push } = await openPage(P1, { answers: { boardList: { ok: true, boards: BOARD_ROWS(2) } } });
-  t.after(h.restore);
-  assert.equal(act(h, 'board-open', '[data-board-id="board_0"]').disabled, false, 'online: usable');
-  h.store.seed({ teams: [memberTeam({ state: 'offline' })] });
-  push({ kind: 'projects', ...listAnswer() });
-  await flush();
-  const open = act(h, 'board-open', '[data-board-id="board_0"]');
-  assert.deepEqual([open.disabled, open.title], [true, 'Boards open when the team is online.']);
-  assert.match(text(pageSection(h, 'boards')), /Boards open when the team is online\./);
-});
-
-test('C20: a reader\'s Upload is greyed with its reason, never hidden; Leave is greyed with its reason for the only admin and not for anyone else', async (t) => {
-  const reader = await openPage(P1, { list: listAnswer({ projects: [project(P1, 'jenny-site', 'reader'), project(P2, 'palette-tools', 'admin')] }) });
-  t.after(reader.h.restore);
-  const upload = act(reader.h, 'upload');
-  assert.deepEqual([upload.disabled, upload.title], [true, 'Only writers can upload.']);
-  upload.dispatchEvent(new reader.h.window.MouseEvent('click', { bubbles: true, cancelable: true }));
-  assert.equal(reader.h.sent('uploadFolder').length, 0);
+test('C20: Leave is greyed with its reason for the only admin and not for anyone else', async (t) => {
   const only = await openPage(P2, { answers: { projectMembers: members([[DOT, 'admin'], [MAYA, 'writer']]) } });
   t.after(only.h.restore);
   const leave = act(only.h, 'leave');
@@ -544,13 +397,12 @@ test('C19: Remove takes effect at once and leaves "Rule removed." with Undo in t
 const fold = (h, id) => region(h).querySelector(`details[data-team-fold="${id}"]`);
 const summary = (h) => [...region(h).querySelectorAll('.team-set-summary a')].map((a) => `${a.querySelector('span').textContent}: ${a.querySelector('b').textContent}`).join(' | ');
 
-test('D2: an admin\'s page opens with a summary of three facts; Always allowed, Activity and Delete are folds, closed; Files and Members stay open', async (t) => {
+test('D2: an admin\'s page opens with a summary of three facts; Always allowed, Activity and Delete are folds, closed; Members stays open', async (t) => {
   const { h } = await openPage(P2);
   t.after(h.restore);
   assert.equal(summary(h), 'Members: 3 · you are an admin | Always allowed: 1 rule | Activity: Nothing yet');
   assert.deepEqual(['rules', 'activity', 'delete'].map((id) => [id, Boolean(fold(h, id)), fold(h, id) && fold(h, id).open]), [['rules', true, false], ['activity', true, false], ['delete', true, false]]);
   assert.deepEqual([...fold(h, 'rules').querySelector('summary').childNodes].map((n) => n.textContent), ['Always allowed', '1 rule'], 'the rule count sits beside the heading');
-  assert.equal(pageSection(h, 'files').closest('details'), null);
   assert.equal(pageSection(h, 'members').closest('details'), null);
   const reads = ['projectRules', 'projectAudit'].map((m) => h.sent(m).length);
   region(h).querySelector('[data-project-action="summary-jump"][data-jump="rules"]').click();

@@ -4,6 +4,7 @@ const { isDeepStrictEqual } = require('node:util');
 const { FileJsonStore } = require('./file-json-store');
 const { normalizeTerminalKind } = require('./chat-lifecycle-contracts');
 const { normalizeMessageFields } = require('./message-normalization');
+const { MAX_CONTINUATION_TURN_EVENTS } = require('../session-runtime/continuation-events');
 
 const TERMINAL_REPAIR_SCHEMA_VERSION = 1;
 const MAX_PENDING_TERMINAL_REPAIRS = 256;
@@ -11,7 +12,8 @@ const MAX_RETAINED_DISCARDED_REPAIRS = 64;
 const MAX_TERMINAL_REPAIR_SNAPSHOT_BYTES = 4 * 1024 * 1024;
 const MAX_TERMINAL_REPAIR_MESSAGES = 512;
 const MAX_TERMINAL_REPAIR_TOOL_REPAIRS = 512;
-const MAX_TERMINAL_REPAIR_TURN_EVENTS = 4096;
+// A repaired turn may be as long as a saved one; the snapshot byte cap still bounds it.
+const MAX_TERMINAL_REPAIR_TURN_EVENTS = MAX_CONTINUATION_TURN_EVENTS;
 
 function normalizeId(value) {
   return typeof value === 'string' ? value.trim() : '';

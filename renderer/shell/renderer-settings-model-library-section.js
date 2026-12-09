@@ -63,7 +63,7 @@
   if (!sourcesModule || typeof sourcesModule.createModelLibrarySource !== 'function'
     || typeof sourcesModule.createPullController !== 'function'
     || typeof sourcesModule.projectLibraryGgufs !== 'function'
-    || typeof sourcesModule.isLibraryTag !== 'function'
+    || typeof sourcesModule.isLibraryTag !== 'function' || typeof sourcesModule.decorateLibraryCards !== 'function'
     || !runtimeActionsModule
     || typeof runtimeActionsModule.createModelLibraryRuntimeActions !== 'function'
     || !mergeModule || typeof mergeModule.mergeModelLibrary !== 'function'
@@ -88,37 +88,26 @@
   var canonicalOllamaTag = formatUtils.canonicalOllamaTag;
   var boundedErrorMessage = formatUtils.boundedErrorMessage;
 
-  function resolveFoldersModule() { return (root && root.rendererModelLibraryFolders) || (typeof require === 'function' ? require('./renderer-model-library-folders') : null); }
-
-  function resolveEngineBlocksModule() { return (root && root.modelLibraryEngineBlocks) || (typeof require === 'function' ? require('./model-library/model-library-engine-blocks') : null); }
+  var IN_NODE = typeof module === 'object' && !!module.exports;
+  function resolveFoldersModule() { return (root && root.rendererModelLibraryFolders) || (IN_NODE ? require('./renderer-model-library-folders') : null); }
+  function resolveHfModule() { return (root && root.modelLibraryHf) || (IN_NODE ? require('./model-library/model-library-hf') : null); }
+  function resolveEngineBlocksModule() { return (root && root.modelLibraryEngineBlocks) || (IN_NODE ? require('./model-library/model-library-engine-blocks') : null); }
 
   function createModelLibrarySectionController(deps) {
     var d = deps || {};
     var state = d.state || {};
     var windowRef = d.windowRef || root;
     var documentRef = d.documentRef || windowRef.document || null;
-    var appendClientLog = typeof d.appendClientLog === 'function'
-      ? d.appendClientLog : function noop() {};
-    var showToastMessage = typeof d.showToastMessage === 'function'
-      ? d.showToastMessage : function noop() {};
-    var openModelTuning = typeof d.openModelTuning === 'function'
-      ? d.openModelTuning : function noop() {};
-    var refreshModelPickers = typeof d.refreshModelPickers === 'function'
-      ? d.refreshModelPickers : function noop() {};
+    var appendClientLog = typeof d.appendClientLog === 'function' ? d.appendClientLog : function noop() {};
+    var showToastMessage = typeof d.showToastMessage === 'function' ? d.showToastMessage : function noop() {};
+    var openModelTuning = typeof d.openModelTuning === 'function' ? d.openModelTuning : function noop() {};
+    var refreshModelPickers = typeof d.refreshModelPickers === 'function' ? d.refreshModelPickers : function noop() {};
     var stepModal = d.stepModal || inventoryStepModal;
     var contextMenu = d.inventoryContextMenu
       || windowRef.inventoryContextMenu || inventoryContextMenu;
-    var setupService = d.setupService || (setupServiceFactory
-      && typeof setupServiceFactory.createSetupService === 'function'
-      ? setupServiceFactory.createSetupService({
-          windowRef: windowRef,
-          appendClientLog: appendClientLog,
-        })
-      : null);
-    var source = sourcesModule.createModelLibrarySource({
-      windowRef: windowRef,
-      appendClientLog: appendClientLog,
-    });
+    var setupService = d.setupService || (setupServiceFactory && typeof setupServiceFactory.createSetupService === 'function'
+      ? setupServiceFactory.createSetupService({ windowRef: windowRef, appendClientLog: appendClientLog }) : null);
+    var source = sourcesModule.createModelLibrarySource({ windowRef: windowRef, appendClientLog: appendClientLog });
     var pullController = null;
     var foldersController = null;
     var engineBlocks = null;
@@ -154,7 +143,8 @@
     });
     var activeModel = mergeInputs.activeModel;
     var accelerationFlagEnabled = mergeInputs.accelerationFlagEnabled;
-    var buildMerged = mergeInputs.buildMerged;
+    // Row 205: found files and first-load contexts, which the merge does not carry (model-library-sources.js).
+    var buildMerged = function () { var built = mergeInputs.buildMerged(); return built && accelerationFlagEnabled() ? sourcesModule.decorateLibraryCards(built, Object.assign({ managed: state.localEngines?.openaiCompatible?.managed }, sourceData)) : built; };
     engineBlocks = createEngineBlocks();
 
     function hardwarePending() {
@@ -249,6 +239,13 @@
       renderRows: function () { renderRows(); }, queueRow: function (key) { renderer.queueRow(key); }, refresh: function () { return refresh({ force: true }); } };
     function share() { var mod = root.modelLibraryShareSection; if (!shareCtl && !disposed && mod) shareCtl = mod.createModelLibraryShare(shareDeps); return shareCtl; }
 
+    var hfCtl = null; // row 205: a pasted Hugging Face address lists the repo's versions and downloads one (model-library-hf.js)
+    function hf() { var mod = resolveHfModule(); if (!hfCtl && !disposed && mod && accelerationFlagEnabled()) hfCtl = mod.createHfController({ bridge: function () { return windowRef.jennyShell?.llamaServer; }, host: host, render: function () { renderRows(); }, announce: setStatusMessage, finished: finishDownload }); return accelerationFlagEnabled() ? hfCtl : null; }
+    // A finished download is saved already: the Library refreshes as after a pull, and the box clears if it still names the repo.
+    // Main wrote the saved entry itself, so the settings are read again first: without them the new file would show as a found row.
+    function finishDownload(done) { if (resolveHfModule().parseHfAddress(view.query).toLowerCase() === String(done.repo).toLowerCase()) clearSearch(false);
+      void Promise.resolve().then(function () { return windowRef.jennyShell.engines.getSettings(); }).then(function (settings) { if (settings && settings.localEngines) state.localEngines = settings.localEngines; }, function () {}).then(function () { return refresh({ force: true }); }).then(function () { refreshModelPickers(); }); }
+
     // A card's ⋯ menu and Tune options (model-library-section-menu.js).
     var menu = sectionMenuModule.createModelLibrarySectionMenu({
       windowRef: windowRef, documentRef: documentRef, state: state, contextMenu: contextMenu,
@@ -268,7 +265,7 @@
       getEngineBlocks: getEngineBlocks, renderFolders: renderFolders, hideMenu: menu.hide,
       currentPulls: currentPulls, activationState: function () { return runtimeActions.activationState(); },
       renderConfirmModal: deleteFlow.renderConfirmModal, findModel: findModel,
-      runningHost: function () { return byId('modelRunningHost'); }, activeModel: activeModel, preferredModel: mergeInputs.preferredLocalModel, share: share,
+      runningHost: function () { return byId('modelRunningHost'); }, activeModel: activeModel, preferredModel: mergeInputs.preferredLocalModel, share: share, hf: hf,
     });
     var renderRows = renderer.renderRows;
 
@@ -309,9 +306,7 @@
           loadSettled = true;
           setStatusMessage(boundedErrorMessage(error, jt('settings.modelLibrary.refreshFailed', 'Could not refresh the model library.')));
           loadStatusMessage = view.statusMessage;
-          appendClientLog('WARN', 'model_library.section_refresh_failed', {
-            message: view.statusMessage,
-          });
+          appendClientLog('WARN', 'model_library.section_refresh_failed', { message: view.statusMessage });
           render();
         }
         return null;
@@ -358,14 +353,26 @@
 
     function ensurePullController() {
       if (!pullController) {
-        pullController = sourcesModule.createPullController({
-          state: state, windowRef: windowRef,
-          setupService: setupService,
-          onChange: handlePullChange,
-          appendClientLog: appendClientLog,
-        });
+        pullController = sourcesModule.createPullController({ state: state, windowRef: windowRef, setupService: setupService, onChange: handlePullChange, appendClientLog: appendClientLog });
       }
       return pullController;
+    }
+
+    // Row 205 C8: Load or Tune on a found file saves it first (no dialog), then does what was clicked; a refusal stops there.
+    function addFound(action, tag, anchor) {
+      return Promise.resolve(folders()?.addFound(tag)).then(function (saved) {
+        if (!saved || disposed) return;
+        if (action === 'use') runtimeActions.handleUse(saved);
+        else openModelTuning(saved, host()?.querySelector('[data-model-card-action="tune"][data-model-tag="' + saved + '"]') || anchor, menu.tuneOptions(findModel(saved)));
+      });
+    }
+
+    function clearSearch(focus) {
+      view.query = '';
+      var search = toolbarHost()?.querySelector('[data-model-library-section-input="search"]');
+      if (search) search.value = '';
+      if (search && focus) sectionRenderModule.focusQuietly(search);
+      renderRows();
     }
 
     var runtimeActions = runtimeActionsModule.createModelLibraryRuntimeActions({
@@ -399,7 +406,7 @@
     function handleClick(event) {
       var target = event && event.target;
       if (!target || typeof target.closest !== 'function') return;
-      if (share() && share().handleClick(event)) return;
+      if ((share() && share().handleClick(event)) || (hf() && hf().handleClick(target))) return;
       var chip = target.closest('[data-inv-chip]');
       if (chip && card()?.contains(chip)) {
         var scope = String(chip.getAttribute('data-inv-chip') || '').replace(/^scope-/, '');
@@ -413,6 +420,7 @@
       if (modelAction && card()?.contains(modelAction)) {
         var action = modelAction.getAttribute('data-model-card-action');
         var tag = modelAction.getAttribute('data-model-tag') || '';
+        if ((action === 'use' || action === 'tune') && findModel(tag)?.foundGguf === true) { void addFound(action, tag, modelAction); return; }
         if (action === 'menu') {
           var model = findModel(tag);
           if (!model) return;
@@ -444,15 +452,7 @@
         else if (sectionActionId === 'show-catalog' || sectionActionId === 'hide-catalog') {
           view.showAllCatalog = sectionActionId === 'show-catalog';
           renderRows();
-        } else if (sectionActionId === 'clear-search') {
-          view.query = '';
-          var search = toolbarHost()?.querySelector('[data-model-library-section-input="search"]');
-          if (search) {
-            search.value = '';
-            sectionRenderModule.focusQuietly(search);
-          }
-          renderRows();
-        }
+        } else if (sectionActionId === 'clear-search') clearSearch(true);
         return;
       }
       deleteFlow.handleClick(target);
@@ -475,7 +475,7 @@
         || target.getAttribute('data-model-library-section-input') !== 'search') return;
       view.query = String(target.value || '');
       var tag = viewModule.libraryRowsModel(merged || { cards: [] }, { query: view.query, scope: view.scope }).pullRow;
-      if (!tag) return;
+      if (!tag || (hf() && hf().listed(tag))) return; // a listed Hugging Face repo: Enter adds nothing new
       event.preventDefault();
       startPull(tag);
     }
@@ -568,9 +568,7 @@
       renderer.dispose();
       documentRef.removeEventListener('keydown', handleKeydown);
       boundCard = null;
-      if (typeof unsubscribeFeatures === 'function') {
-        try { unsubscribeFeatures(); } catch (_error) { /* best-effort teardown */ }
-      }
+      if (typeof unsubscribeFeatures === 'function') { try { unsubscribeFeatures(); } catch (_error) { /* best-effort teardown */ } }
       unsubscribeFeatures = null;
       if (pullController) pullController.dispose();
       pullController = null;
@@ -581,6 +579,7 @@
       menu.hide();
       deleteFlow.removeConfirmModal();
       if (shareCtl) shareCtl.dispose();
+      if (hfCtl) hfCtl.dispose();
     }
 
     return {

@@ -10,7 +10,13 @@
  *
  * The Ask Jenny payload is the Workspace's existing send-to-Jenny `code_selection`
  * shape (renderer-ide-send-utils.js buildSendToJennyText), with `title`/`output`
- * duplicated on it, so a host can hand it straight to onSendToJenny. */
+ * duplicated on it, so a host can hand it straight to onSendToJenny.
+ *
+ * Row 224 B5: the Run view has a build slot and a run slot. Each slot's latest begun
+ * task is kept; the footer shows the task that ended most recently, named ("Build ·
+ * demo: ...") when the Run view gave it a name (a target), and Run again restarts that
+ * same task. A refused start shows its message as the footer line (setNotice) and
+ * changes nothing else. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory();
@@ -84,11 +90,15 @@
     return jt('ide.taskFooter.exited', 'Exited with code {code} after {duration}', { code: run.exitCode, duration });
   }
 
-  // `text` is plain text (escaped here); `showAsk` adds the Ask Jenny action.
+  // `text` is plain text (escaped here); `showAsk` adds the Ask Jenny action; `bare`
+  // leaves the actions out (a notice line).
   function buildFooterMarkup(options) {
     const { actionButton, escapeHtml, text, showAsk } = options;
     if (typeof actionButton !== 'function') {
       return '';
+    }
+    if (options.bare === true) {
+      return `<div class="ide-task-footer"><span class="ide-task-footer-status">${escapeHtml(text)}</span></div>`;
     }
     const button = (action, label, variant) => actionButton({
       variant, size: 'sm', label, ariaLabel: label, title: label, disabled: action === 'rerun' && options.rerunDisabled === true, dataset: { [ACTION_ATTR]: action },
@@ -118,56 +128,102 @@
     const escapeHtml = typeof options.escapeHtml === 'function' ? options.escapeHtml : String;
     const actionButton = options.actionButton;
 
-    let current = null; // { script, command, path, startedAt } of the latest begun run (path: a file run's file)
-    let lastRun = null; // { script, exitCode, stopped, durationMs } once it has really finished
+    // Per slot: { slot, script, command, path, name, targetId, kind, display, startedAt } of
+    // its latest begun task (path: a file run's file; name/targetId: a target's).
+    const currents = new Map();
+    let latest = null; // the most recently begun of those
+    let lastRun = null; // { slot, script, exitCode, stopped, durationMs, ... } once it has really finished
+    let notice = ''; // a refused start's message, shown as the footer line until the next change
 
-    // A new run is in flight: any previous footer record is stale.
+    // A new run is in flight: its slot's previous footer record is stale.
     function begin(run) {
-      current = { script: String((run && run.script) || ''), command: String((run && run.command) || ''), path: String((run && run.path) || ''), startedAt: now() };
-      lastRun = null;
+      const source = run || {};
+      const slot = source.slot === 'build' ? 'build' : 'run';
+      latest = {
+        slot,
+        script: String(source.script || ''),
+        command: String(source.command || ''),
+        path: String(source.path || ''),
+        name: String(source.name || ''),
+        targetId: String(source.targetId || ''),
+        kind: String(source.kind || ''),
+        display: String(source.display || ''),
+        startedAt: now(),
+      };
+      currents.set(slot, latest);
+      if (!lastRun || lastRun.slot === slot) lastRun = null;
+      notice = '';
     }
 
     // The workspace root changed: the old run's command is not this folder's to run again.
     function resetForRoot() {
-      current = null;
+      currents.clear();
+      latest = null;
       lastRun = null;
+      notice = '';
     }
 
-    // The run really ended (process exit, or the user's Stop).
-    function finish(outcome) {
+    // The run in `slot` really ended (process exit, or the user's Stop).
+    function finish(outcome, slot) {
+      const current = currents.get(slot === 'build' ? 'build' : 'run');
       if (!current) {
         return;
       }
       const code = outcome && outcome.exitCode != null && Number.isFinite(Number(outcome.exitCode)) ? Number(outcome.exitCode) : null;
+      const { startedAt, ...record } = current;
       lastRun = {
-        script: current.script,
+        ...record,
         exitCode: code,
         stopped: Boolean(outcome && outcome.stopped),
         startFailed: Boolean(outcome && outcome.startFailed),
-        durationMs: Math.max(0, now() - current.startedAt),
+        durationMs: Math.max(0, now() - startedAt),
       };
+      notice = '';
+    }
+
+    function setNotice(text) {
+      notice = String(text || '');
     }
 
     function getLastRun() {
-      return lastRun ? { ...lastRun } : null;
+      if (!lastRun) return null;
+      const { script, exitCode, stopped, startFailed, durationMs } = lastRun;
+      return { script, exitCode, stopped, startFailed, durationMs };
+    }
+
+    function labelOf(record) {
+      return record && record.script ? jt('ide.taskFooter.runLabel', 'Run: {script}', { script: record.script }) : jt('ide.taskFooter.runLabelBare', 'Run');
     }
 
     function getRunLabel() {
-      return current && current.script ? jt('ide.taskFooter.runLabel', 'Run: {script}', { script: current.script }) : jt('ide.taskFooter.runLabelBare', 'Run');
+      return labelOf(latest);
+    }
+
+    // What Ask Jenny calls the task: a target's name and its command, else "Run: <script>".
+    function askTitle(record) {
+      if (record.name) return jt('ide.taskFooter.targetTitle', '{name}: {command}', { name: record.name, command: record.display || record.command });
+      return labelOf(record);
     }
 
     function failed() {
       return Boolean(lastRun) && !lastRun.stopped && (lastRun.startFailed || (lastRun.exitCode != null && lastRun.exitCode !== 0));
     }
 
-    // Paints into the run view's footer host; nothing while a run is in progress.
+    const lastRunLive = () => Boolean(lastRun) && isRunning(lastRun.slot) === true;
+
+    function lastRunText() {
+      const text = statusText(lastRun);
+      return lastRun.name ? jt('ide.taskFooter.named', '{name}: {status}', { name: lastRun.name, status: text }) : text;
+    }
+
+    // Paints into the run view's footer host; nothing while that task's slot is busy again.
     function render(host) {
       if (!host) {
         return;
       }
-      const markup = lastRun && !isRunning()
-        ? buildFooterMarkup({ actionButton, escapeHtml, text: statusText(lastRun), showAsk: failed() })
-        : '';
+      let markup = '';
+      if (notice) markup = buildFooterMarkup({ actionButton, escapeHtml, text: notice, bare: true });
+      else if (lastRun && !lastRunLive()) markup = buildFooterMarkup({ actionButton, escapeHtml, text: lastRunText(), showAsk: failed() });
       if (host.__ideTaskFooterMarkup !== markup) {
         host.innerHTML = markup;
         host.__ideTaskFooterMarkup = markup;
@@ -180,18 +236,19 @@
       if (!action) {
         return false;
       }
-      if (isRunning() || !current) {
+      if (!lastRun || lastRunLive()) {
         return true;
       }
       if (action === 'rerun') {
-        onRunAgain({ script: current.script, command: current.command, path: current.path });
+        const { slot, script, command, path, name, targetId, kind, display } = lastRun;
+        onRunAgain(targetId ? { slot, script, command, path, name, targetId, kind, display } : { script, command, path });
       } else if (action === 'ask' && failed()) {
-        onAskJenny(buildAskJennyPayload(getRunLabel(), getOutput()));
+        onAskJenny(buildAskJennyPayload(askTitle(lastRun), getOutput()));
       }
       return true;
     }
 
-    return { begin, finish, resetForRoot, getLastRun, getRunLabel, render, handleClick };
+    return { begin, finish, setNotice, resetForRoot, getLastRun, getRunLabel, render, handleClick };
   }
 
   return {

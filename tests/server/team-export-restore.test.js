@@ -368,8 +368,9 @@ test('export failure paths leave no partial and each refuses with its word', asy
     const { fx } = await seeded(st);
     const dir = path.join(fx.profile, 'team-chat');
     fs.chmodSync(dir, 0o000);
-    st.after(() => fs.chmodSync(dir, 0o700));
-    const result = await run(fx);
+    let result;
+    // Restored here, not in an after hook: hooks run in the order they were added, so the fixture's removal would come first.
+    try { result = await run(fx); } finally { fs.chmodSync(dir, 0o700); }
     assert.equal(result.reason, 'team_export_unreadable_files');
   });
   for (const [marker, reason] of [['.jenny-team-deleting', 'team_delete_unfinished'], ['.jenny-team-restoring', 'team_restore_unfinished']]) {
@@ -505,4 +506,14 @@ test('the restore core\'s kept profile names are team-maintenance\'s, plus the r
   assert.equal(movable(staging), false);
   assert.equal(movable(`${STAGING_PREFIX}xyz`), STAGING.test(`${STAGING_PREFIX}xyz`) === false);
   assert.equal(movable('team-members.json'), true);
+});
+
+test('row 223 Phase 6: the Changes tab\'s pre-edit copies are never in a backup or export', async (t) => {
+  const { fx } = await seeded(t);
+  const copies = path.join(fx.profile, 'team-project-snapshots', 'project_p1', 'sess_one');
+  fs.mkdirSync(copies, { recursive: true });
+  fs.writeFileSync(path.join(copies, 'snap_1.bin'), 'earlier bytes');
+  const { entries } = await backupEntriesOf([{ top: 'profile', base: fx.profile }], 1000);
+  assert.equal(entries.some((entry) => entry.rel.startsWith('profile/team-project-snapshots')), false);
+  assert.equal(entries.some((entry) => entry.rel === 'profile/team-members.json'), true, 'the rest of the profile is there');
 });

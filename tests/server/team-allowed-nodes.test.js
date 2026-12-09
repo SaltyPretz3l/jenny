@@ -387,9 +387,6 @@ test('row 172: a model the pool does not offer, the alias, a bad shape, a reader
       control_generation: 1, expected_revision: `${BOOT}:1` });
     assert.equal(refused.ok, false, who);
   }
-  const noLease = await f.send('member', 'sessions.preferences', { team_tools: { write: false } }, { session_id: f.ids.a,
-    control_generation: 9999, expected_revision: f.router.snapshot(f.ids.a).session.revision });
-  assert.equal(reasonOf(noLease), 'control_lease_required', 'the driver\'s lease, as chat.send');
   assert.equal(JSON.stringify(f.backend.sessionStore.getSession(f.ids.a)), before, 'nothing was written');
 });
 

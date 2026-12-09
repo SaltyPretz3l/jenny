@@ -111,15 +111,20 @@ function mountControl(t, { markup = CLUSTER_MARKUP, paneClass = '', width = 900,
   return { window, doc, cluster, button: control.button, control, menuEl, rows, setViewCalls, observers, fit };
 }
 
-test('the More menu lists Runs as a ticked toggle while its panel is open', (t) => {
-  const saved = globalThis.rendererBackgroundTasksPanel;
-  globalThis.rendererBackgroundTasksPanel = { isOpen: () => true, toggle() {} };
-  t.after(() => { globalThis.rendererBackgroundTasksPanel = saved; });
-  const { button, menuEl, rows } = mountControl(t);
+test('the More menu holds transcript controls only, even when panel openers exist', (t) => {
+  const saved = { bg: globalThis.rendererBackgroundTasksPanel, term: globalThis.rendererChatTerminalPanel, live: globalThis.rendererLiveRunView, shell: globalThis.jennyShell };
+  t.after(() => { Object.assign(globalThis, { rendererBackgroundTasksPanel: saved.bg, rendererChatTerminalPanel: saved.term, rendererLiveRunView: saved.live, jennyShell: saved.shell }); });
+  globalThis.rendererBackgroundTasksPanel = { isOpen: () => false, toggle() {} };
+  globalThis.rendererChatTerminalPanel = { isOpen: () => false, toggle() {} };
+  globalThis.rendererLiveRunView = { open: () => true };
+  globalThis.jennyShell = { workspacePty: {} };
+  const markup = CLUSTER_MARKUP.replace('</div><div id="chatTimeline">', '<button data-session-bar-diff id="diff"></button></div><div id="chatTimeline">');
+  const { button, menuEl, rows } = mountControl(t, { markup, promptJump: { targetId: () => 'u1', jump() {} } });
   button.click();
-  assert.ok(rows().includes('Runs'));
-  const item = [...menuEl().querySelectorAll('[role="menuitemcheckbox"]')].find((row) => row.textContent.includes('Runs'));
-  assert.equal(item.getAttribute('aria-checked'), 'true');
+  assert.deepEqual(rows(), ['Back to prompt', '---', 'Answers', 'Thinking', 'Everything', '---', 'Wide transcript']);
+  const radios = [...menuEl().querySelectorAll('[role="menuitemradio"]')];
+  assert.deepEqual(radios.map((row) => row.getAttribute('aria-checked')), ['false', 'true', 'false']);
+  assert.equal(menuEl().querySelectorAll('[role="menuitemcheckbox"]').length, 1, 'Wide transcript is the only toggle');
 });
 
 test('Back to prompt leads the More menu and jumps to this pane\'s latest prompt', (t) => {
@@ -285,178 +290,6 @@ test('the IDE dock pane keeps its floating column: no Wide item and no compact m
   assert.equal(cluster.hasAttribute('data-session-bar-compact'), false);
   button.click();
   assert.deepEqual(rows(), ['Answers', 'Thinking', 'Everything']);
-});
-
-/* Row 138: the panel group. One ticked toggle per panel without an always-visible button. */
-
-const PANEL_MARKUP = '<div class="chat-view"><div class="chat-pane" id="pane"><div class="cluster" id="cluster" data-chat-node="chatTimelineUtilityCluster">'
-  + '<button data-chat-node="artifactSplitViewToggle" id="artifacts" aria-pressed="true"></button>'
-  + '<button id="chatTimelineTasksToggle" aria-pressed="false"></button><button id="chatTimelineNotesToggle" aria-pressed="false"></button>'
-  + '<button data-activity-open id="activity" aria-pressed="true"></button><button data-session-bar-diff id="diff" hidden></button>'
-  + '</div><div id="chatTimeline"><button data-subagent-open="k1" id="card1"></button><button data-subagent-open="k2" id="card2"></button></div></div>'
-  + '<div class="chat-pane" id="pane2"><button data-subagent-open="other" id="card3"></button></div>'
-  + '<div id="artifactReviewPanel"><div class="subagent-monitor-shell"><button data-subagent-close id="subClose"></button></div></div></div>';
-const GROUP = ['Runs', 'Change pictures'];
-const HIDDEN_KEY = 'jenny.changesPictures.hidden.v1';
-
-/* A compact bar with fakes for the rail, the Background tasks panel and the Changes opener. */
-function mountPanels(t, { flags = {}, bg = true, detailCloses = true, withPanels = true, ...rest } = {}) {
-  const rail = { mode: '' };
-  const calls = { bg: [], open: [], close: 0, closeRail: 0, flag: [] };
-  const saved = { bg: globalThis.rendererBackgroundTasksPanel, detail: globalThis.rendererChatWorkspaceDetail };
-  globalThis.rendererBackgroundTasksPanel = bg ? { isOpen: () => rail.mode === 'bg', toggle: (arg) => calls.bg.push(arg) } : undefined;
-  globalThis.rendererChatWorkspaceDetail = {
-    open: (arg) => { calls.open.push(arg); rail.mode = 'code_review'; return true; },
-    close: () => { calls.close += 1; if (detailCloses) rail.mode = ''; },
-  };
-  t.after(() => { globalThis.rendererBackgroundTasksPanel = saved.bg; globalThis.rendererChatWorkspaceDetail = saved.detail; });
-  const panels = withPanels ? {
-    railMode: () => rail.mode,
-    closeRail: () => { calls.closeRail += 1; rail.mode = ''; },
-    featureEnabled: (key) => { calls.flag.push(key); return flags[key] !== false; },
-  } : undefined;
-  const ctx = mountControl(t, { markup: PANEL_MARKUP, width: 400, panels, ...rest });
-  const menuItem = (label) => [...ctx.menuEl().querySelectorAll('[role="menuitemcheckbox"]')].find((row) => row.textContent.includes(label));
-  const open = () => { ctx.button.click(); };
-  return { ...ctx, rail, calls, menuItem, open };
-}
-
-test('the panel group leads the menu as ticked toggles in order, after Back to prompt', (t) => {
-  const { menuEl, rows, open, doc } = mountPanels(t, { promptJump: { targetId: () => 'u1', jump() {} } });
-  open();
-  assert.deepEqual(rows(), ['Back to prompt', '---', ...GROUP, '---', 'Answers', 'Thinking', 'Everything', '---', 'Wide transcript']);
-  const checkboxes = [...menuEl().querySelectorAll('[role="menuitemcheckbox"]')];
-  assert.equal(checkboxes.length, GROUP.length + 1, 'the group and Wide transcript');
-  for (const row of checkboxes) assert.ok(['true', 'false'].includes(row.getAttribute('aria-checked')), 'a boolean tick');
-  const ticked = (label) => checkboxes.find((row) => row.textContent.includes(label)).getAttribute('aria-checked');
-  assert.equal(ticked('Runs'), 'false', 'the panel is not open');
-  assert.equal(doc.querySelectorAll('.inv-context-menu-item[role="menuitem"]').length, 1, 'only Back to prompt is a plain item');
-});
-
-test('each panel item is listed only when its panel can open; Changes and Subagents have no entry (helpers are part of Runs)', (t) => {
-  const { cluster, doc, open, rows, fit, calls } = mountPanels(t, { flags: { change_pictures: false } });
-  open();
-  assert.ok(!rows().includes('Change pictures'), 'the feature flag off hides Change pictures');
-  assert.deepEqual(calls.flag, ['change_pictures']);
-  doc.getElementById('diff').hidden = false;
-  for (const gone of ['Changes', 'Subagents', 'Helpers', 'Activity', 'Tasks', 'Notes', 'Artifacts', 'Background tasks']) assert.ok(!rows().includes(gone), `no ${gone}`);
-  doc.getElementById('diff').remove();
-  fit(900);
-  open();
-  assert.equal(cluster.hasAttribute('data-session-bar-compact'), false);
-  assert.deepEqual(rows(), ['Runs', '---', 'Answers', 'Thinking', 'Everything', '---', 'Wide transcript']);
-});
-
-test('Runs is absent without the panel object', (t) => {
-  const { open, rows } = mountPanels(t, { bg: false });
-  open();
-  assert.ok(!rows().includes('Runs'));
-});
-
-test('Runs toggles the panel for this pane with the button as opener', (t) => {
-  const { open, menuItem, calls, button } = mountPanels(t);
-  open();
-  assert.equal(menuItem('Runs').getAttribute('aria-checked'), 'false');
-  menuItem('Runs').click();
-  assert.deepEqual(calls.bg, [{ sessionId: 's1', opener: button }]);
-});
-
-function mountTerminalMenu(t, { panel = true, pty = true, flags } = {}) {
-  const saved = { panel: globalThis.rendererChatTerminalPanel, shell: globalThis.jennyShell };
-  t.after(() => { globalThis.rendererChatTerminalPanel = saved.panel; globalThis.jennyShell = saved.shell; });
-  const toggles = [];
-  globalThis.rendererChatTerminalPanel = panel ? { isOpen: () => true, toggle: (arg) => toggles.push(arg) } : undefined;
-  globalThis.jennyShell = pty ? { workspacePty: {} } : {};
-  const ctx = mountPanels(t, { flags });
-  ctx.open();
-  return { ...ctx, toggles };
-}
-
-test('the More menu lists a ticked Terminal toggle after Runs, with its shortcut', (t) => {
-  const { rows, menuItem, toggles, button } = mountTerminalMenu(t);
-  assert.equal(rows().indexOf('Terminal'), rows().indexOf('Runs') + 1);
-  assert.equal(menuItem('Terminal').getAttribute('aria-checked'), 'true');
-  assert.match(menuItem('Terminal').textContent, /Ctrl\+`/);
-  menuItem('Terminal').click();
-  assert.deepEqual(toggles, [{ sessionId: 's1', opener: button }]);
-});
-
-test('the Terminal entry is absent with the flag off, without the pty bridge, or without the panel', async (t) => {
-  for (const [name, options] of [['flag off', { flags: { chat_terminal_panel: false } }], ['no pty bridge', { pty: false }], ['no panel', { panel: false }]]) {
-    await t.test(name, (sub) => { assert.ok(!mountTerminalMenu(sub, options).rows().includes('Terminal')); });
-  }
-});
-
-test('row 197: a Live toggle opens the Live tab, is ticked while it shows, and closes it', (t) => {
-  const saved = globalThis.rendererLiveRunView;
-  t.after(() => { globalThis.rendererLiveRunView = saved; });
-  let opened = 0;
-  globalThis.rendererLiveRunView = { open: () => { opened += 1; return true; } };
-  const ctx = mountPanels(t);
-  ctx.open();
-  assert.equal(ctx.rows().indexOf('Live'), ctx.rows().indexOf('Runs') + 1);
-  assert.equal(ctx.menuItem('Live').getAttribute('aria-checked'), 'false');
-  ctx.menuItem('Live').click();
-  assert.equal(opened, 1);
-  ctx.rail.mode = 'live';
-  ctx.open();
-  assert.equal(ctx.menuItem('Live').getAttribute('aria-checked'), 'true');
-  ctx.menuItem('Live').click();
-  assert.equal(ctx.calls.closeRail, 1);
-  assert.equal(opened, 1);
-});
-
-test('row 197: the Live toggle is absent with its flag off', (t) => {
-  const saved = globalThis.rendererLiveRunView;
-  t.after(() => { globalThis.rendererLiveRunView = saved; });
-  globalThis.rendererLiveRunView = { open: () => true };
-  const off = mountPanels(t, { flags: { live_run_view: false } });
-  off.open();
-  assert.ok(!off.rows().includes('Live'));
-});
-
-test('Change pictures opens Changes with the pictures on, or flips the view preference while Changes is open', (t) => {
-  const { window, doc, open, menuItem, rail, calls } = mountPanels(t, {
-    prepare: ({ window: win }) => win.localStorage.setItem(HIDDEN_KEY, '1'),
-  });
-  const root = doc.documentElement;
-  assert.equal(root.hasAttribute('data-change-pictures-hidden'), true, 'applied at mount from storage');
-  open();
-  assert.equal(menuItem('Change pictures').getAttribute('aria-checked'), 'false');
-  menuItem('Change pictures').click();
-  assert.equal(window.localStorage.getItem(HIDDEN_KEY), null, 'closed Changes: the bit is cleared');
-  assert.equal(root.hasAttribute('data-change-pictures-hidden'), false);
-  assert.equal(calls.open.length, 1);
-  assert.equal(rail.mode, 'code_review');
-  open();
-  assert.equal(menuItem('Change pictures').getAttribute('aria-checked'), 'true');
-  menuItem('Change pictures').click();
-  assert.equal(window.localStorage.getItem(HIDDEN_KEY), '1', 'open Changes: the bit flips on');
-  assert.equal(root.hasAttribute('data-change-pictures-hidden'), true);
-  assert.equal(calls.open.length, 1, 'Changes stays as it is');
-  open();
-  assert.equal(menuItem('Change pictures').getAttribute('aria-checked'), 'false');
-  menuItem('Change pictures').click();
-  assert.equal(window.localStorage.getItem(HIDDEN_KEY), null, 'and back off');
-  assert.equal(root.hasAttribute('data-change-pictures-hidden'), false);
-});
-
-test('storage that throws does not break the menu or the Change pictures toggle', (t) => {
-  const { doc, open, menuItem, rail, rows } = mountPanels(t, {
-    prepare: ({ window: win }) => Object.defineProperty(win, 'localStorage', { configurable: true, get() { throw new Error('denied'); } }),
-  });
-  open();
-  assert.ok(rows().includes('Change pictures'));
-  rail.mode = 'code_review';
-  open();
-  menuItem('Change pictures').click();
-  assert.equal(doc.documentElement.hasAttribute('data-change-pictures-hidden'), true, 'the attribute still follows the click');
-});
-
-test('mounting without panels still builds the menu, minus the rail-backed items', (t) => {
-  const { open, rows } = mountPanels(t, { withPanels: false });
-  open();
-  assert.deepEqual(rows(), ['Runs', '---', 'Answers', 'Thinking', 'Everything', '---', 'Wide transcript']);
 });
 
 /* Row 92: the Wide transcript toggle (Chat width `full`). */

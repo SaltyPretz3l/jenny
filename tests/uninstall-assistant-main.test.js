@@ -53,6 +53,7 @@ test('removal payload normalization rejects arbitrary choices and paths', () => 
     archive: null,
     removeWorkspaceData: true,
     removeSkills: false,
+    removeStorageModels: false,
   });
   // Row 103: only an explicit boolean true selects ~/.companion/skills.
   for (const value of [true, 'true', 1, undefined]) {

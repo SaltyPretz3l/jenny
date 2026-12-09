@@ -94,6 +94,10 @@ class LoopRuntime:
     # instead of letting it overwrite the first iteration's durable
     # tool_use/tool_result rows.
     turn_call_ids: set[str] = field(default_factory=set)
+    # Set once the ids already in the conversation joined ``turn_call_ids`` (row 230 audit):
+    # an id-less engine minted ``call_1`` every turn, so a later turn's id matched an older
+    # row's and the cold-trim mark and the mid-turn snapshot cut resolved to the wrong one.
+    history_call_ids_seeded: bool = False
     dependency_resume: dict[str, Any] | None = field(default=None, repr=False)
     emitted_tool_calls: dict[str, dict[str, Any]] = field(default_factory=dict)
     tool_result_emitted_call_ids: set[str] = field(default_factory=set)

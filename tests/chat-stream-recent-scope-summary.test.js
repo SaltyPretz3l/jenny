@@ -1,6 +1,6 @@
 'use strict';
 
-// Recent history scope and a persisted compaction summary (CMC-001): the
+// The recent frame-budget fallback and a persisted compaction summary (CMC-001): the
 // summary row a snapshot puts ahead of the first user turn rides along with
 // the last six turn groups; nothing else before the first user turn does.
 
@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 
 const { selectContextHistoryMessages } = require('../services/backend/chat-stream-reasoning');
 
-test('selectContextHistoryMessages keeps a leading compaction summary ahead of the recent groups', () => {
+test('selectContextHistoryMessages keeps a leading compaction summary ahead of the recent fallback groups', () => {
   const summary = { role: 'system', content: '## Compacted Conversation Summary\nEarlier turns.' };
   const messages = [summary];
   for (let index = 1; index <= 8; index += 1) {
@@ -17,7 +17,7 @@ test('selectContextHistoryMessages keeps a leading compaction summary ahead of t
     messages.push({ role: 'assistant', content: `Answer ${index}` });
   }
 
-  const selected = selectContextHistoryMessages(messages, { history_scope: 'recent' });
+  const selected = selectContextHistoryMessages(messages, 'recent');
 
   assert.equal(selected.length, 13);
   assert.equal(selected[0], summary);
@@ -25,7 +25,7 @@ test('selectContextHistoryMessages keeps a leading compaction summary ahead of t
   assert.equal(selected.at(-1).content, 'Answer 8');
 });
 
-test('selectContextHistoryMessages still drops a leading non-summary system row in recent mode', () => {
+test('selectContextHistoryMessages still drops a leading non-summary system row in the recent fallback', () => {
   const messages = [
     { role: 'system', content: 'Persona note, not a compaction summary.' },
     { role: 'assistant', content: 'Orphan reply before any user turn.' },
@@ -35,7 +35,7 @@ test('selectContextHistoryMessages still drops a leading non-summary system row 
     messages.push({ role: 'assistant', content: `Answer ${index}` });
   }
 
-  const selected = selectContextHistoryMessages(messages, { history_scope: 'recent' });
+  const selected = selectContextHistoryMessages(messages, 'recent');
 
   assert.deepEqual(selected.map((message) => message.content), [
     'Question 1', 'Answer 1', 'Question 2', 'Answer 2',

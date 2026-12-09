@@ -687,6 +687,7 @@
       dispose() {
         if (state.streamWaits === streamActivityRow) state.streamWaits = null;
         streamActivityRow.dispose?.();
+        globalThis.rendererSteadyLine?.dispose?.(); // row 206 C3: its observers and clock subscription
         followWiring.dispose();
         liveToolPatchController.dispose?.();
         toolLiveTail.dispose();

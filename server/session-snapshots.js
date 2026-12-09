@@ -2,6 +2,7 @@
 
 const { API_VERSION } = require('./api-contract');
 const { messageAuthorFor } = require('../services/backend/message-author');
+const { TEAM_MESSAGE_KEYS, TEAM_MESSAGE_KIND, applyTeamMessageRule } = require('../services/backend/team-message-fields');
 
 const DEFAULT_MAX_MESSAGES = 40;
 const MAX_MESSAGES = 100;
@@ -37,11 +38,17 @@ const MESSAGE_FIELDS = Object.freeze([
   'interactive_round_recap', 'plan_object', 'plan_document',
 ]);
 
-function projectMessage(value) {
-  if (!record(value) || typeof value.id !== 'string' || !value.id) return null;
+function projectMessage(source) {
+  if (!record(source) || typeof source.id !== 'string' || !source.id) return null;
+  // Row 223: a team_message row is admitted by the one rule first; a row that claims the kind without it projects as an ordinary row.
+  const value = source.kind === TEAM_MESSAGE_KIND ? applyTeamMessageRule(source) : source;
   const result = {};
   for (const key of MESSAGE_FIELDS) {
     if (Object.hasOwn(value, key)) result[key] = structuredClone(value[key]);
+  }
+  if (value.kind === TEAM_MESSAGE_KIND) {
+    for (const key of TEAM_MESSAGE_KEYS) result[key] = structuredClone(value[key]);
+    delete result.turn_id;
   }
   // Team slice 3-5: the member who wrote a user row; clients resolve the name.
   const author = messageAuthorFor(value.role, value.author);
@@ -194,8 +201,11 @@ function receiptsPart(receiptsOf, sessionId) {
 // tool switches, change log and file-tool availability to `session`; any other host's snapshot is unchanged.
 // `receiptsOf(sessionId)` (team host only, row 175 item 11) adds `receipts`: the conversation's decisions as the project
 // audit holds them (server/team/team-approvals.js `receiptsFor`); a snapshot without it carries no such key.
+// `reviewOf(sessionId)` (team host with the review wiring, row 223 Phase 5) answers { decorate(entry), parked_approvals,
+// review }: each pending approval gains `requested_reviewer` and `protected_path`, and the snapshot carries the cards that
+// wait durably and the project's review mode. A snapshot without it carries none of these keys.
 function buildSessionSnapshot({ backend, eventStream, decisionAdapter, sessionId, revision, options = {}, prompterOf,
-  teamFields, receiptsOf } = {}) {
+  teamFields, receiptsOf, reviewOf } = {}) {
   const normalizedSessionId = String(sessionId || '').trim();
   const session = canonicalSession(backend, normalizedSessionId);
   if (!normalizedSessionId || !session) return null;
@@ -212,6 +222,9 @@ function buildSessionSnapshot({ backend, eventStream, decisionAdapter, sessionId
     approvals = approvals.map((entry) => ({ ...entry, prompter_member_id: prompter }));
     questions = questions.map((entry) => ({ ...entry, prompter_member_id: prompter }));
   }
+  let review;
+  try { review = typeof reviewOf === 'function' ? reviewOf(normalizedSessionId) : null; } catch (_error) { review = null; }
+  if (review) approvals = approvals.map(review.decorate);
   let liveProjection;
   try {
     const raw = eventStream?.snapshot?.(normalizedSessionId);
@@ -238,6 +251,7 @@ function buildSessionSnapshot({ backend, eventStream, decisionAdapter, sessionId
     pending_questions: questions,
     live_projection: liveProjection,
     ...receiptsPart(receiptsOf, normalizedSessionId),
+    ...(review ? { parked_approvals: review.parked_approvals, review: review.review } : {}),
   };
 }
 

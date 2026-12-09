@@ -18,6 +18,7 @@ const { parseSummaryBounded } = require('./workspace-test-runner-summary');
 const { WORKSPACE_TEST_RUNNER_ERROR_CODES } = require('./backend/error-codes');
 const { isChildPath, resolveRealPathSafe } = require('./backend/path-utils');
 const { createWorkspaceTestRunnerResources } = require('./workspace-test-runner-resources');
+const { createExecContextResolver, setVar } = require('./workspace-exec-context');
 
 const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 // S18: an upper bound on stored configurations per workspace, so a malformed or
@@ -52,6 +53,31 @@ function cwdInsideRoot(root, effectiveCwd) {
     return true;
   }
   return isChildPath(root, effectiveCwd);
+}
+
+// What both runners accept: the Windows contained runner refuses more than 128 keys and
+// any message over 1 MiB (sidecar/ai/tools/builtins/contained_process_helper.py).
+const MAX_RUN_ENV_KEYS = 128;
+const MAX_RUN_OVERLAY_BYTES = 256 * 1024;
+
+// The run's userEnv: the project overlay first, then the config's own string keys, which
+// win (on Windows by any spelling of the name). The overlay fills only the room left.
+function buildRunUserEnv(context, configEnv, platform = process.platform) {
+  const config = configEnv && typeof configEnv === 'object' && !Array.isArray(configEnv)
+    ? Object.entries(configEnv).filter(([, value]) => typeof value === 'string')
+    : [];
+  const merged = {};
+  const room = MAX_RUN_ENV_KEYS - config.length;
+  let count = 0;
+  let bytes = 0;
+  for (const [name, value] of Object.entries(context?.overlayVars || {})) {
+    bytes += name.length + value.length;
+    if (count >= room || bytes > MAX_RUN_OVERLAY_BYTES) break;
+    merged[name] = value;
+    count += 1;
+  }
+  for (const [key, value] of config) setVar(merged, key, value, platform);
+  return merged;
 }
 
 function envelope(code, message = MESSAGES[code]) {
@@ -98,6 +124,9 @@ function createWorkspaceTestRunnerService(deps = {}) {
   const configWriter = typeof deps.configWriter === 'function' ? deps.configWriter : null;
   const summaryParser = typeof deps.summaryParser === 'function' ? deps.summaryParser : parseSummaryBounded;
   const log = typeof deps.log === 'function' ? deps.log : null;
+  const execContext = deps.execContext && typeof deps.execContext.resolve === 'function'
+    ? deps.execContext
+    : createExecContextResolver({ baseEnv: process.env });
   const resources = createWorkspaceTestRunnerResources({
     resourceAdmissionProvider: deps.resourceAdmissionProvider ?? null,
   });
@@ -309,11 +338,19 @@ function createWorkspaceTestRunnerService(deps = {}) {
       activeResourceAdmission?.assertCurrent();
       scope?.assertCurrent();
       if (activeResourceAdmission) terminationConfirmed = false;
+      const context = execContext.resolve({ root, purpose: 'test-run' });
+      // Row 224 D2: in the project's open dev container the run is the dev container tool,
+      // started on this PC in the project with no shell of this PC in between; the command, its
+      // folder and the config's variables go inside (the project's `.env` is already in the wrapper).
+      const inContainer = context?.location === 'devcontainer';
+      const userEnv = buildRunUserEnv(inContainer ? null : context, config.env);
+      const wrapped = inContainer ? context.wrapSpawn('sh', ['-c', config.command], { cwd: validatedCwd, remoteEnv: userEnv }) : null;
       const result = await runner.runTestCommand({
         command: config.command,
         // S16: the runner receives the VALIDATED ABSOLUTE cwd, never the raw value.
-        cwd: validatedCwd,
-        userEnv: config.env,
+        cwd: inContainer ? context.cwd : validatedCwd,
+        userEnv: inContainer ? {} : userEnv,
+        ...(wrapped ? { argv: [wrapped.file, ...wrapped.args] } : {}),
         timeoutMs: config.timeoutMs || defaultTimeoutMs,
         // S14: the runner kills the tree + resolves status:'aborted' when this fires.
         abortSignal: controller.signal,
@@ -509,5 +546,7 @@ function createWorkspaceTestRunnerService(deps = {}) {
 
 module.exports = {
   createWorkspaceTestRunnerService,
+  buildRunUserEnv,
+  MAX_RUN_ENV_KEYS,
   DEFAULT_TIMEOUT_MS,
 };

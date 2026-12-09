@@ -51,6 +51,7 @@
   let decorationRoot = null;
   let monacoApi = null;
   let warmPromise = null;
+  let armedOptions = null;
   let lifecycleGeneration = 0;
   let disposed = false;
   let loggedFailure = false;
@@ -158,6 +159,7 @@
   function highlightLine(textInput, languageIdInput) {
     const text = String(textInput == null ? '' : textInput);
     const languageId = normalize(languageIdInput);
+    if (armedOptions) requestArmedWarm();
     if (!monacoApi?.editor?.tokenize || !languageId || !knownLanguages.has(languageId) || text.length > MAX_LINE_CHARS
       || !grammarReady(languageId)) {
       return defaultTokens(text);
@@ -182,6 +184,7 @@
     const lines = (Array.isArray(linesInput) ? linesInput : []).map((line) => String(line == null ? '' : line));
     const languageId = normalize(languageIdInput);
     const lineByLine = () => lines.map((line) => highlightLine(line, languageId));
+    if (armedOptions) requestArmedWarm();
     if (!monacoApi?.editor?.tokenize || !languageId || !knownLanguages.has(languageId)
       || !blockGrammarsReady(languageId)) {
       return lineByLine();
@@ -273,6 +276,7 @@
   function decorateLineBlock(block) {
     const nodes = Array.from(block.querySelectorAll('[data-code-highlight-line]'));
     if (nodes.length === 0 || nodes.every(isSettled)) return 0;
+    if (armedOptions) requestArmedWarm();
     const languageId = normalize(block.dataset?.languageId || nodes[0].dataset?.languageId || '');
     // The rows already show their plain text. Leave them until Monaco and every
     // grammar the block needs are loaded (each load re-runs this pass) rather
@@ -323,7 +327,9 @@
       if (decorateCodeNode(codeNode, languageId)) decorated += 1;
       const wrapper = codeNode.closest?.('.markdown-code-block');
       const label = wrapper?.querySelector?.('.markdown-code-language');
-      if (label) {
+      // A streaming bubble re-runs this pass every frame over every block it
+      // holds: leave a label already stamped for this language unwritten.
+      if (label && label.getAttribute('data-language-id') !== languageId) {
         label.style.setProperty('--lang-dot', getLanguageDot(languageId));
         label.setAttribute('data-language-id', languageId);
       }
@@ -441,7 +447,28 @@
     return warmPromise;
   }
 
+  // Boot arms the warm-up instead of running it: Monaco (3.8 MB) loads when code
+  // first shows, at once when the restored chat already shows some. Until then
+  // code keeps its plain fallback, which the load's decoration pass replaces.
+
+  function requestArmedWarm() {
+    if (!armedOptions || monacoApi) return null;
+    const options = armedOptions;
+    armedOptions = null;
+    return warmCodeHighlighting(options);
+  }
+
+  function armCodeHighlighting(options) {
+    const settings = options || {};
+    armedOptions = settings;
+    const root = typeof settings.root?.querySelector === 'function' ? settings.root : null;
+    const hasCode = Boolean(root && (root.querySelector('.markdown-code-block code')
+      || root.querySelector('.tool-call-section code[data-language-id]') || root.querySelector('[data-code-highlight-line]')));
+    return (hasCode && requestArmedWarm()) || Promise.resolve(false);
+  }
+
   function disposeCodeHighlighting() {
+    armedOptions = null;
     disposed = true;
     lifecycleGeneration += 1;
     monacoApi = null;
@@ -457,7 +484,7 @@
 
   return {
     MAX_LANGUAGE_ENTRIES, MAX_MEMO_ENTRIES, MAX_LINE_CHARS, MAX_BODY_LINES, MAX_BLOCK_CHARS,
-    warmCodeHighlighting, getLanguageId, getLanguageDot, mapTokenClass, highlightLine, highlightLines,
+    warmCodeHighlighting, armCodeHighlighting, getLanguageId, getLanguageDot, mapTokenClass, highlightLine, highlightLines,
     decorateCodeNode, decorateCodeBlocks, decorateStreamModel, disposeCodeHighlighting,
   };
 });

@@ -9,7 +9,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { P1, P2, S1, S2, OTHER, DOT, message, snapshot, openProjects, flush, listAnswer } = require('./helpers/team-project-renderer-host');
+const { P1, P2, S1, S2, OTHER, DOT, MAYA, message, snapshot, openProjects, flush, listAnswer } = require('./helpers/team-project-renderer-host');
 const panes = require('../renderer/team/renderer-team-project-file-pane');
 
 const file = (path, size = 2048) => ({ path, size, kind: 'file' });
@@ -30,10 +30,12 @@ const TURN = [ask('u1', 'What changed?', 'turn_1'), toolUse('t1', 'turn_1', 'rea
 
 const click = (h, el) => el.dispatchEvent(new h.window.MouseEvent('click', { bubbles: true, cancelable: true }));
 const key = (h, el, name, extra = {}) => el.dispatchEvent(new h.window.KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...extra }));
-const column = (h) => h.view.q('aside.team-preview');
+// Row 223 Phase 2: in a conversation, Files is the Files tab of its right-hand column (renderer-team-project-side.js).
+const column = (h) => h.view.q('.team-col-files:not([hidden])');
 const logChips = (h) => [...h.view.qa('[data-conv-region="log"] .team-msg__text [data-team-path]')];
 const popChips = (h) => [...h.view.qa('[id$="teamTurnPop"] [data-team-path]')];
 const leave = (h) => click(h, h.view.q('[data-team-channel="chan_team"]'));
+const type = (h, field, value) => { field.value = value; field.setSelectionRange(value.length, value.length); field.dispatchEvent(new h.window.Event('input', { bubbles: true })); };
 const menuItems = (h) => [...h.window.document.querySelectorAll('.inv-context-menu [role="menuitem"]')];
 
 // The Team tab on the project's first conversation, with the files list answered.
@@ -49,14 +51,15 @@ async function conversation(t, { answers = {}, files = true, ...options } = {}) 
   return opened;
 }
 async function popover(h) {
-  click(h, h.view.q('.team-turn-chip[data-turn-id="turn_1"]'));
+  click(h, h.view.q('.team-steps__more[data-turn-id="turn_1"]'));
   await flush();
   return h.view.q('[id$="teamTurnPop"]');
 }
 
-test('path chip opens the explorer: a tool row in Jenny\'s work opens the file in the preview column', async (t) => {
+test('path chip opens the explorer: a tool row in Jenny\'s work opens the file in the column\'s Files tab', async (t) => {
   const { h } = await conversation(t);
   await popover(h);
+  assert.equal(h.view.q('.team-conv').hasAttribute('data-work'), true, 'the panel is open beside the chat');
   const chips = popChips(h).filter((el) => el.classList.contains('tool-path-chip'));
   assert.deepEqual(chips.map((el) => el.dataset.teamPath), ['src/app.js'], 'only the tool row whose path is inside the project is a chip');
   assert.equal(popChips(h).filter((el) => el.localName === 'code').length, 1, "and the answer's path in the popover is one too");
@@ -64,11 +67,18 @@ test('path chip opens the explorer: a tool row in Jenny\'s work opens the file i
   assert.equal(chips[0].getAttribute('role'), 'link');
   assert.equal(chips[0].getAttribute('tabindex'), '0');
   assert.equal(chips[0].hasAttribute('data-chat-path-open'), false, 'nothing the local chat\'s path controller would act on');
+  chips[0].focus();
   click(h, chips[0]);
   await flush();
   assert.equal(column(h).querySelector('.team-preview__name').textContent, 'app.js');
   assert.deepEqual(h.sent('projectFileRead').map((c) => c.payload), [{ team_id: OTHER, project_id: P1, path: 'src/app.js' }]);
-  assert.equal(h.view.q('[id$="teamTurnPop"] .team-turn-pop__scroll') !== null, true, 'the popover stays beside it');
+  // Row 223 Phase 2: Work and Files are tabs of one column; the Team tab's own Files column stays shut.
+  assert.deepEqual([h.view.q('[data-col-pane="work"]').hidden, h.view.q('.team-conv').hasAttribute('data-work'), h.view.q('aside.team-preview:not([hidden])')], [true, true, null],
+    'Files took the column\'s place; the chat keeps the column beside it');
+  assert.equal(h.view.q('.team-col__tabs [aria-checked="true"]').dataset.value, 'files', 'the strip says Files');
+  // The chip was in Work: closing the column gives the focus to that turn's "Details", not to nothing.
+  click(h, h.view.q('.team-col__strip [data-col-action="close"]'));
+  assert.equal(h.window.document.activeElement, h.view.q('.team-steps__more[data-turn-id="turn_1"]'));
 });
 
 test('a path in Jenny\'s answer is a chip; a path outside the project, a drive, a hidden folder and a bare word stay code', async (t) => {
@@ -104,9 +114,36 @@ test('no chips when the host serves no files: the popover row and the answer sta
   const files = h.view.q('[data-project-action="files-open"]');
   assert.equal(files.disabled, true, 'greyed, not hidden');
   assert.match(files.getAttribute('title'), /cannot give Jenny access to files/);
-  assert.equal(h.view.q('[data-project-action="at-file"]'), null);
-  const mention = [...h.view.qa('.team-icon-btn')].find((el) => el.getAttribute('aria-label') === 'Mention someone');
-  assert.equal(mention.disabled, true, 'the @ button stays greyed, with its old reason');
+  assert.equal(h.view.q('[data-project-action="at-file"]').disabled, false, 'row 223 C7: the @ button still mentions people');
+  const field = h.view.q('[id$="teamConversationInput"]');
+  type(h, field, '@');
+  await flush();
+  const options = [...h.view.qa('.team-menu--files [role="option"]')].map((el) => el.textContent);
+  assert.deepEqual(options, ['@Jenny', '@Maya', '@Lena'], 'people only, no file');
+  assert.equal(h.sent('projectFiles').length, 0, 'no list is read');
+});
+
+test("row 223 C7: the @ list starts with Jenny, then the project's members, then files; a picked teammate goes in the next post's mentions", async (t) => {
+  const { h } = await conversation(t, { answers: { conversationMessagePost: { ok: true } } });
+  const field = h.view.q('[id$="teamConversationInput"]');
+  type(h, field, '@');
+  await flush();
+  const options = [...h.view.qa('.team-menu--files [role="option"]')];
+  assert.deepEqual(options.slice(0, 4).map((el) => el.textContent), ['@Jenny', '@Maya', '@Lena', 'README.md'], 'the viewer is not offered');
+  type(h, field, '@ma');
+  await flush();
+  const maya = h.view.q('.team-menu--files [role="option"]');
+  assert.equal(maya.textContent, '@Maya');
+  maya.dispatchEvent(new h.window.MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+  click(h, maya);
+  assert.equal(field.value, '@Maya ');
+  field.value += 'can you look?';
+  key(h, field, 'Enter');
+  await flush();
+  const [post] = h.sent('conversationMessagePost').map((c) => c.payload);
+  assert.deepEqual([post.text, post.mentions], ['<@' + MAYA + '> can you look?', [MAYA]]);
+  assert.match(post.client_message_id, /^[A-Za-z0-9_-]{8,64}$/);
+  assert.equal(h.sent('conversationSend').length, 0, 'Enter posts to the team; it does not ask Jenny');
 });
 
 test('the head\'s Files button opens the explorer for the conversation\'s project', async (t) => {
@@ -154,17 +191,19 @@ test('a chip answers Enter and Space like a click, and a popover chip does not t
   const { h } = await conversation(t);
   await popover(h);
   const chip = popChips(h)[0];
-  const row = chip.closest('.tool-call-row');
-  const was = row.getAttribute('data-expanded');
+  const was = chip.closest('.tool-call-row').getAttribute('data-expanded');
   chip.focus();
   key(h, chip, 'Enter');
   await flush();
   assert.equal(column(h).querySelector('.team-preview__name').textContent, 'app.js');
+  assert.equal(h.view.q('[data-col-pane="work"]').hidden, true, 'opening a file switches the column to Files');
+  await popover(h);
   assert.equal(popChips(h)[0].closest('.tool-call-row').getAttribute('data-expanded'), was, 'the row stayed as it was');
   const again = h.sent('projectFileRead').length;
   key(h, popChips(h)[0], ' ');
   await flush();
   assert.equal(h.sent('projectFileRead').length >= again, true);
+  await popover(h);
   assert.equal(popChips(h)[0].closest('.tool-call-row').getAttribute('data-expanded'), was);
 });
 
@@ -215,7 +254,7 @@ test('the box\'s @ button opens the same picker; a click on an option inserts at
   field.setSelectionRange(4, 4);
   const at = h.view.q('[data-project-action="at-file"]');
   assert.equal(at.disabled, false);
-  assert.equal(at.getAttribute('aria-label'), 'Insert a project file');
+  assert.equal(at.getAttribute('aria-label'), 'Mention or insert a file');
   click(h, at);
   await flush();
   assert.equal(field.value, 'see @');
@@ -289,7 +328,7 @@ test('file names from the host are text in the picker; the Board\'s column (off)
   field.setSelectionRange(1, 1);
   field.dispatchEvent(new h.window.Event('input', { bubbles: true }));
   await flush();
-  const first = h.view.q('.team-menu--files [role="option"]');
+  const first = [...h.view.qa('.team-menu--files [role="option"]')].find((el) => !el.textContent.startsWith('@'));
   assert.equal(h.view.q('.team-menu--files img'), null, 'no markup from a name');
   assert.match(first.querySelector('.team-row__name').textContent, /<img src=x/);
   assert.equal(first.querySelector('.team-row__name').getAttribute('dir'), 'auto');
@@ -300,5 +339,6 @@ test('file names from the host are text in the picker; the Board\'s column (off)
   const root = new JSDOM('<div></div>').window.document.body;
   const off = createPaths({ root, teamId: OTHER, projectId: P1, projectName: () => 'p', files: () => true, call: () => Promise.resolve({ ok: true }), field: () => null, shell: () => null, off: true });
   assert.deepEqual([off.enabled(), off.headButton(), off.adopt(root)], [false, '', false]);
+  assert.equal(off.headButton('<b>lead</b>'), '<div class="team-head__actions"><b>lead</b></div>', 'on the Board, Catch me up stays; no Files button');
   off.dispose();
 });

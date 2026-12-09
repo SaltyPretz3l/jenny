@@ -74,7 +74,7 @@
       var hasFiles = Boolean(sessionId) && ((call('getQueuedAttachments', sessionId) || []).length > 0);
       var queued = Number(call('countQueuedSends', sessionId)) || 0;
       var lifecycle = normalizeId(call('getSendLifecycle', sessionId)) || 'idle';
-      setProp(pane.dom.chatInput, 'disabled', offline || !authenticated || approvalPending);
+      setProp(pane.dom.chatInput, 'disabled', offline || !authenticated); // row 206 C11: usable while an approval waits, as in pane 0; Send waits
       var v2 = composerV2Render();
       if (pane.sendButton) {
         setProp(pane.sendButton, 'disabled', !authenticated || !usable || !(hasDraft || hasFiles) || approvalPending);
@@ -82,12 +82,10 @@
       }
       // Row 192 C11: the status line in the pane's own mode-chips row (the loading line keeps priority).
       if (v2) {
-        pane.liveTurnList = streaming ? v2.findLiveTurnList(pane.dom.chatTimeline, pane.liveTurnList) : null;
         var modeLabel = pane.root && pane.root.querySelector('[data-inv-chip="composer-run-mode"] .inv-chip-label');
         v2.syncComposerStatusLine(pane.root, v2.describeComposerStatus({
           running: streaming,
           waiting: approvalPending,
-          liveStep: pane.liveTurnList ? v2.readLiveStep(pane.liveTurnList) : null,
           queueHint: streaming && (hasDraft || hasFiles),
           runModeLabel: (modeLabel && String(modeLabel.textContent || '').trim()) || jt('composer.runMode.ask', 'Ask'),
         }));

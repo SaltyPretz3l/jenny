@@ -619,12 +619,13 @@ test('turn row renderer folds a paired tool_result into one combined tool card',
   // Duration + an accessible copy action on the output region.
   assert.match(html, /2\.1s/);
   assert.match(html, /aria-label="Copy output"/);
-  // Result body: flat Output detail section + artifact teaser.
+  // Result body: flat Output detail section; the artifact opens from the row's line.
   assert.match(html, /data-tool-detail-body="true"/);
   assert.match(html, /<div class="tool-call-section-kicker">Output<\/div>/);
   assert.match(html, /<pre class="tool-call-output">/);
   assert.doesNotMatch(html, /<details/);
-  assert.match(html, /inv-artifact-card/);
+  assert.match(html, /class="tool-call-artifact-open"[^>]*data-artifact-id="artifact_combined"/);
+  assert.doesNotMatch(html, /inv-artifact-card/);
   // The Input detail section stays on the combined card.
   assert.match(html, /<div class="tool-call-section-kicker">Input<\/div>/);
 });

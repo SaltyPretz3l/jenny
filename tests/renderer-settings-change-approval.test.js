@@ -70,7 +70,8 @@ test('a ready card lists each setting as name, before, arrow, after, with the ap
   assert.ok(!root.textContent.includes('"key"'), 'the model\'s input text is not shown');
   assert.equal(root.querySelector('[data-approval-fact="scope"]').textContent, 'App settings');
   assert.equal(root.querySelector('[data-approval-fact="settings"]').textContent, '3 settings');
-  assert.match(root.querySelector('.tool-approval-prompt').textContent, /^Jenny says/);
+  assert.equal(root.querySelector('.tool-approval-prompt').textContent, 'Allow Settings Change?');
+  assert.match(root.querySelector('.tool-approval-jenny').textContent, /^Jenny: The user asked for plan mode/);
 });
 
 test('the note and the count chip follow the number of rows', () => {

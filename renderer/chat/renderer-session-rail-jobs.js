@@ -1,9 +1,11 @@
-/* renderer/chat/renderer-session-rail-jobs.js - the run rows of the session rail's Running now section (UMD).
+/* renderer/chat/renderer-session-rail-jobs.js - the run rows of the session rail's Background tasks section (UMD).
 
    Owner pick 2026-11-01: run_command background jobs live in the rail (the chip strip above the composer is
-   gone); row 195 moved them to "Running now". The rail controller paints the rows from the model; this helper
-   owns what a row does once painted, for ONE rail tray:
-     - a live row's elapsed time ticks once a second while any is on screen;
+   gone); row 195 moved them to "Running now", row 206 renamed it Background tasks. The rail controller paints the
+   rows from the model; this helper owns what a row does once painted, for ONE rail tray:
+     - a row's elapsed time (any row with a start time) ticks once a second while any is on screen;
+     - a linked chat's Stop (data-rail-run-stop="chat:<id>") asks stopRun(runId) and stays disabled while it runs;
+       an answer that is not true re-enables it with "Could not stop this chat." in its tooltip;
      - Stop (data-rail-job-stop) calls backgroundJobs.kill and disables itself until the next paint (a
        refused stop re-enables it and says so in its tooltip);
      - a live job other chats wait on (row 100 P2 work leases) reads "N waiting · " before its time, and
@@ -46,7 +48,7 @@
     return Boolean(shown);
   }
 
-  function createRailJobs({ tray, win, jt, getSessionId = () => '', trayShown = () => true, getBackgroundJobs, getJobWaiters = null, getBrowserUse = () => win?.jennyShell?.browserUse, onBrowserChange = null } = {}) {
+  function createRailJobs({ tray, win, jt, getSessionId = () => '', trayShown = () => true, getBackgroundJobs, getJobWaiters = null, getBrowserUse = () => win?.jennyShell?.browserUse, onBrowserChange = null, stopRun = null } = {}) {
     if (!tray || !win) return { handleClick: () => false, getBrowser: () => null, syncBrowser: () => {}, dispose: () => {} };
     let ticker = 0;
     let disposed = false;
@@ -147,13 +149,27 @@
       Promise.resolve().then(call).then((result) => { if (!result || result.ok !== true) refused(); }).catch(refused);
     }
 
+    // A linked chat's Stop: the Runs page's own stop through the rail's stopRun port.
+    function stopChat(button) {
+      const refused = () => {
+        if (!button.isConnected) return;
+        button.disabled = false;
+        button.title = jt('sessionRail.stopChatFailed', 'Could not stop this chat.');
+      };
+      button.disabled = true;
+      const runId = button.getAttribute('data-rail-run-stop');
+      Promise.resolve().then(() => (typeof stopRun === 'function' ? stopRun(runId) : false)).then((stopped) => { if (stopped !== true) refused(); }).catch(refused);
+    }
+
     // The rail's tray click listener asks first; true means the click was Stop (a row's click opens the panel).
     function handleClick(event) {
       const target = event?.target?.closest ? event.target : null;
-      const control = target && target.closest('[data-rail-job-stop], [data-rail-server-stop]');
+      const control = target && target.closest('[data-rail-job-stop], [data-rail-server-stop], [data-rail-run-stop]');
       if (!control || !tray.contains(control)) return false;
       event.preventDefault();
+      if (control.disabled) return true;
       if (control.hasAttribute('data-rail-server-stop')) stopServer(control);
+      else if (control.hasAttribute('data-rail-run-stop')) stopChat(control);
       else stop(control);
       return true;
     }

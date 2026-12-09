@@ -148,7 +148,7 @@
       : null;
     const renderArtifactTeaser = typeof settings.renderArtifactTeaser === 'function'
       ? settings.renderArtifactTeaser
-      : function fallbackRenderArtifactTeaser(artifact) {
+      : function fallbackRenderArtifactTeaser(artifact, teaserOptions) {
         const safeArtifact = artifact && typeof artifact === 'object' ? artifact : {};
         const artifactId = String(safeArtifact.artifact_id || '').trim();
         if (!artifactId) {
@@ -159,6 +159,23 @@
           : null;
         const kindAttr = pres ? pres.kind : 'tool';
         const title = pres ? pres.title : String(safeArtifact.title || 'Artifact');
+        // On a step's own line (its header) the artifact is one quiet Open button beside the
+        // step's words, like Review changes on an edit: the step already names what it made.
+        const actionButton = teaserOptions && teaserOptions.placement === 'header'
+          ? resolveTurnRowModule('inventoryActionButton', '../inventory/action-button') : null;
+        if (typeof actionButton === 'function') {
+          const label = teaserOptions.count > 1 ? title : jt('chat.artifactTeaser.open', 'Open');
+          const openTitle = jt('chat.artifactTeaser.openTitle', 'Open {title} beside the chat', { title });
+          return actionButton({
+            plain: true,
+            className: 'tool-call-artifact-open',
+            label,
+            ariaLabel: openTitle,
+            title: openTitle,
+            dataset: { 'inv-artifact-action': 'panel', 'artifact-id': artifactId, 'artifact-kind': kindAttr },
+            trustedHtml: escapeHtml(label),
+          });
+        }
         // W1-5: the title button routes straight to the review panel (studio
         // retired), so the extra ⤢ affordance is redundant here.
         return `
@@ -297,7 +314,7 @@
       buildToolMarkerBannerMarkup,
       renderApprovalBlock,
       getFeatureFlags,
-      getApprovalCardState: settings.getApprovalCardState,
+      getApprovalCardState: settings.getApprovalCardState, isApprovalDocked: settings.isApprovalDocked,
     });
 
     const {
@@ -486,7 +503,7 @@
         // A phase the thinking guard cut off collapses like any finished
         // phase: held open, each cut-off stacked another capped box that took
         // the wheel from the timeline (owner pick, 2026-11-11).
-        { transcriptView: options && options.transcriptView }
+        { transcriptView: options && options.transcriptView, onSteadyLine: Boolean(globalThis.rendererSteadyLine && options && options.projectionContext) && options.turnLive === true } // row 206 C4
       );
       if (String(widgetHtml || '').trim()) {
         return widgetHtml;

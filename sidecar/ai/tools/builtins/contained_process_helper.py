@@ -29,6 +29,7 @@ MAX_PATH_CHARS = 32 * 1024
 MAX_TIMEOUT_MS = 24 * 60 * 60 * 1000
 MAX_OUTPUT_LIMIT = 64 * 1024
 MAX_ENV_KEYS = 128
+MAX_ARGV_ITEMS = 512
 MAX_ENV_KEY_CHARS = 256
 
 
@@ -65,11 +66,27 @@ def _validate_run(message: dict[str, Any]) -> tuple[str | int, dict[str, Any]]:
     timeout_ms = params.get("timeout_ms")
     output_limit = params.get("output_limit")
     user_env = params.get("user_env")
+    # Optional: the exact program and arguments to start instead of a shell line (a run inside
+    # an open dev container goes through the dev container tool, whose arguments must not be
+    # re-read by cmd.exe). `command` stays required: it is what the run is called.
+    argv = params.get("argv")
     if (
         envelope.kind != "request"
         or envelope.method != WORKSPACE_TEST_RUN_METHOD
         or envelope.message_id != operation_id
-        or set(params) != expected
+        or set(params) - {"argv"} != expected
+        or (
+            argv is not None
+            and (
+                not isinstance(argv, list)
+                or not 1 <= len(argv) <= MAX_ARGV_ITEMS
+                or any(
+                    not isinstance(item, str) or len(item) > MAX_COMMAND_CHARS or "\x00" in item
+                    for item in argv
+                )
+                or not argv[0]
+            )
+        )
         or params.get("accept_version") != API_VERSION
         or not operation_id
         or not command
@@ -101,6 +118,7 @@ def _validate_run(message: dict[str, Any]) -> tuple[str | int, dict[str, Any]]:
         "timeout_ms": timeout_ms,
         "output_limit": output_limit,
         "user_env": user_env,
+        "argv": list(argv) if argv is not None else None,
     }
 
 
@@ -188,7 +206,7 @@ def run_workspace_test_helper(
     )
     try:
         result = service.run(
-            _shell_argv(request["command"]),
+            request["argv"] or _shell_argv(request["command"]),
             cwd=Path(request["cwd"]),
             timeout_seconds=request["timeout_ms"] / 1000,
             env=env,

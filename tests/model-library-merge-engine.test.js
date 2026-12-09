@@ -248,6 +248,24 @@ test('serving status matches the managed key including the model size tag', () =
   assert.equal(byTag.get('gemma4:27b').servingPort, 0);
 });
 
+// Found 2026-11-25: a server started by JENNY_LLAMA_SERVER_MODEL_PATH keeps the default model's alias, so
+// Settings named that model as running. The card now carries the file that is really served.
+test('a server that serves another file under a model\'s alias names that file on the card', () => {
+  const merge = (modelPath) => mergeLibrary({
+    recommendations: [recommendation(0, { pullTag: 'gemma4:12b' })],
+    localGgufs: [{ tag: 'gemma4:12b', dir: 'C:\\models\\gemma4-12b', mainGguf: 'gemma4-12b.gguf' }],
+    llamaServer: { state: 'ready', alias: 'gemma4:12b', port: 8033, modelPath },
+  }).cards[0];
+  assert.equal(merge('D:\\elsewhere\\Other-Model-Q4.gguf').servedFile, 'Other-Model-Q4.gguf');
+  assert.equal(merge('c:/models/gemma4-12b/GEMMA4-12B.gguf').servedFile, '', 'its own file, whatever the slashes or case');
+  assert.equal(merge('').servedFile, '', 'no path reported: nothing to say');
+  const stopped = mergeLibrary({
+    recommendations: [recommendation(0, { pullTag: 'gemma4:12b' })],
+    llamaServer: { state: 'stopped', alias: 'gemma4:12b', port: 8033, modelPath: 'D:\\elsewhere\\Other-Model-Q4.gguf' },
+  }).cards[0];
+  assert.equal(stopped.servedFile, '');
+});
+
 // Owner gate P2: the chat GPU handoff parks llama-server for an image render
 // (stopped, identity retained). Its card reads paused, not serving; a plain
 // stop or another model's parked server leaves the card neither.

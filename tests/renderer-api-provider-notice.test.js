@@ -123,3 +123,29 @@ test('the send boundary asks the notice right after the Auto-run gate', () => {
   assert.ok(auto > 0 && notice > auto && outbox > notice);
   assert.match(source.slice(notice, notice + 200), /if \(providerNotice !== true && await providerNotice !== true\) return null;/);
 });
+
+test('the credit reader answers per model, lists credits lowest first and tells subscribers about changes', async () => {
+  let push = null;
+  const state = { instances: [
+    { id: 'anthropic', label: 'Anthropic', credit: { amountUsd: 50, estimateUsd: 35.83, warnUsd: 5, low: false, outAt: null } },
+    { id: 'work', label: 'Work key', credit: { amountUsd: 10, estimateUsd: 3.62, warnUsd: 5, low: true, outAt: null } },
+    { id: 'lab-box', label: 'Lab box', credit: null },
+  ] };
+  const notice = createApiProviderNotice({ getBridge: () => ({ getState: async () => state, onChanged: (fn) => { push = fn; } }) });
+  let calls = 0;
+  const unsubscribe = notice.subscribe(() => { calls += 1; });
+  await notice.load();
+  assert.equal(calls, 1);
+  assert.deepEqual(notice.creditForModel('api-provider/anthropic/claude-sonnet-4-5'),
+    { instanceId: 'anthropic', label: 'Anthropic', amountUsd: 50, estimateUsd: 35.83, warnUsd: 5, low: false, outAt: null });
+  assert.equal(notice.creditForModel('api-provider/lab-box/m'), null);
+  assert.equal(notice.creditForModel('qwen3.8:27b'), null);
+  assert.deepEqual(notice.credits().map((credit) => credit.instanceId), ['work', 'anthropic']);
+  assert.equal(notice.getInstance('lab-box').label, 'Lab box');
+  push({ instances: [{ id: 'anthropic', label: 'Anthropic', credit: { estimateUsd: 0, outAt: '2026-12-06T10:00:00.000Z' } }] });
+  assert.equal(calls, 2);
+  assert.equal(notice.creditForModel('api-provider/anthropic/x').estimateUsd, 0);
+  unsubscribe();
+  push({ instances: [] });
+  assert.equal(calls, 2);
+});

@@ -75,3 +75,42 @@ def test_dependency_refuses_inconsistent_or_unsupported_outcome_evidence(mixed, 
             payload["trusted_attachment_refs"] = [{"id": "unrestored"}]
     with pytest.raises(ValueError):
         HydratedBeforeToolDispatchResume.from_artifacts(**artifacts(mixed=mixed, mutate=mutate))
+
+
+def _bounded_body(events):
+    body = json.dumps(events, separators=(",", ":")).encode()
+    return body, {"canonical_refs": {"turn_ref": {"sha256": hashlib.sha256(body).hexdigest()}}}
+
+
+def test_outcome_carrier_bounds_match_the_saved_turn_ceiling():
+    from sidecar.runtime import continuation_outcomes as outcomes
+
+    # Lockstep with MAX_CONTINUATION_TURN_EVENTS / MAX_CONTINUATION_EVENTS_BYTES in
+    # services/session-runtime/continuation-events.js.
+    assert outcomes._MAX_EVENTS == 16_384
+    assert outcomes.MAX_CANONICAL_EVENTS_BYTES == 4 * 1024 * 1024
+    body, checkpoint = _bounded_body([{"kind": "reasoning_phase"}] * (outcomes._MAX_EVENTS + 1))
+    with pytest.raises(ValueError, match="decision_canonical_events_invalid"):
+        outcomes.decode_continuation_outcomes(body, checkpoint)
+    big = [{"kind": "reasoning_phase", "text": "x" * (outcomes.MAX_CANONICAL_EVENTS_BYTES // 2)}] * 2
+    body, checkpoint = _bounded_body(big)
+    assert len(body) > outcomes.MAX_CANONICAL_EVENTS_BYTES
+    with pytest.raises(ValueError, match="decision_canonical_events_invalid"):
+        outcomes.decode_continuation_outcomes(body, checkpoint)
+
+
+def test_resume_carrier_admits_a_saved_turn_events_body_above_one_mebibyte():
+    import base64
+
+    from sidecar.runtime.chat_continuation_input import _bytes
+    from sidecar.runtime.continuation_codec_fields import (
+        MAX_CANONICAL_EVENTS_BYTES,
+        MAX_CONTINUATION_BODY_BYTES,
+    )
+
+    body = b"[" + b" " * (2 * 1024 * 1024) + b"]"
+    encoded = base64.b64encode(body).decode("ascii")
+    assert _bytes(encoded, "canonical_events_bytes", MAX_CANONICAL_EVENTS_BYTES) == body
+    with pytest.raises(ValueError, match="bounded canonical base64"):
+        _bytes(encoded, "checkpoint_body")  # the other artifacts keep the 1 MiB bound
+    assert len(body) > MAX_CONTINUATION_BODY_BYTES

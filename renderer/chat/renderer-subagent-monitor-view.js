@@ -26,7 +26,7 @@
 
   const ICON_CLOSE = '<svg class="subagent-monitor-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
   const ICON_CHEVRON = '<svg class="subagent-monitor-icon subagent-monitor-icon--muted" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg>';
-  const ICON_BACK = '<svg class="subagent-monitor-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 4L6 8l4 4"/></svg>';
+  const ICON_BACK = activity.ICON_BACK;
   const ICON_TREE = '<svg class="subagent-monitor-icon subagent-monitor-icon--muted" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v3M3.5 13.5v-3h9v3M8 5.5v5"/></svg>';
 
   function stateDot(tone) {
@@ -59,7 +59,7 @@
       + `${escapeHtml(countLabel)} · ${escapeHtml(stateLabel)}`
       + (elapsed ? ` · <span data-subagent-elapsed>${escapeHtml(elapsed)}</span>` : '')
       + '</span>'
-      + '<span class="subagent-summary-open-label">Open</span>';
+      + '<span class="subagent-summary-open-label" aria-hidden="true">Open</span>';
     return actionButton({
       id: 'subagent-open',
       plain: true,
@@ -137,44 +137,6 @@
   function backButton() {
     const html = ICON_BACK + `<span>${escapeHtml(jt('chat.subagentMonitor.subagents', 'Helpers'))}</span>`;
     return iconButton('subagent-back', 'subagent-monitor-back', html, jt('chat.subagentMonitor.backAriaLabel', 'Back to helper list'));
-  }
-
-  // Inside the Runs tab the monitor has no header of its own: one back control, "Runs", that carries the run it
-  // came from so the list can put focus on that helper's row. The id format is the one helperRuns() lists.
-  const helperRunId = (key, childKey) => `helper:${key}:${childKey}`;
-  function runsHeader(viewModel) {
-    const html = ICON_BACK + `<span>${escapeHtml(jt('runs.back', 'Runs'))}</span>`;
-    return '<div class="subagent-monitor-header">' + actionButton({
-      id: 'subagent-runs-back', plain: true, className: 'subagent-monitor-back', trustedHtml: html,
-      ariaLabel: jt('runs.backAria', 'Back to Runs'), title: jt('runs.backAria', 'Back to Runs'),
-      dataset: { 'subagent-runs-back': helperRunId(viewModel?.key, viewModel?.selectedKey) },
-    }) + '</div>';
-  }
-
-  // The helpers a chat's messages hold, as plain rows for the Runs list: one per child of every delegation
-  // (the same keys and model the transcript cards and the monitor open with). Running ones carry no end time.
-  function helperRuns(messages) {
-    const list = (Array.isArray(messages) ? messages : []).filter((message) => modelUtils.hasDelegationData?.(message) || message?.tool_result?.metadata?._externalized === true);
-    const keys = new Set();
-    for (const message of list) {
-      for (const step of [].concat(message.agent_status_steps || [], message.agent_progress_snapshot || [])) {
-        const key = String(step?.toolCallId || step?.tool_call_id || step?.childTaskId || step?.taskId || '').trim().slice(0, 200);
-        if (key) keys.add(key);
-      }
-      const callId = String(message.tool_result?.call_id || '').trim().slice(0, 200);
-      if (callId) keys.add(callId);
-    }
-    const rows = [];
-    for (const key of keys) {
-      for (const child of modelUtils.buildMonitorFromMessages?.(list, key, '')?.children || []) {
-        rows.push({
-          id: helperRunId(key, child.key), delegationKey: key, childKey: child.key, label: child.label, live: !child.terminal,
-          failed: child.status === 'failed', statusLabel: child.statusLabel, startedAtMs: child.startedAt || 0,
-          endedAtMs: child.terminal ? child.updatedAt || 0 : 0,
-        });
-      }
-    }
-    return rows;
   }
 
   function emptyBody() {
@@ -401,7 +363,7 @@
   }
 
   // The pieces the activity module (Steps, Transcript) shares with this view.
-  const helpers = { stateDot, disclosure, section, renderEvidence, renderMarkdown: markdownHtml, renderAnswer: renderAnswerSection };
+  const helpers = { stateDot, statusParts, disclosure, section, renderEvidence, renderMarkdown: markdownHtml, renderAnswer: renderAnswerSection };
 
   // Overview | Transcript, for a child that recorded a transcript.
   function viewSwitch(child, transcript) {
@@ -448,14 +410,12 @@
     // A running child gets the switch before its first entry, so it does not appear mid-run.
     const hasTranscript = child.transcript?.length > 0 || !child.terminal;
     const showTranscript = hasTranscript && transcriptKeys?.has?.(child.key) === true;
-    const status = statusParts(child, [child.model, child.reasoningEffort].filter(Boolean).join(' · '));
     const uncertainties = child.uncertainties?.length
       ? `<ul class="subagent-uncertainty-list">${child.uncertainties.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>`
       : '';
     return '<div class="subagent-monitor-body" data-subagent-page="detail">'
       + '<div class="subagent-detail-head">'
-      + `<h2 class="subagent-detail-title" id="subagentInspectorTitle${escapeHtml(idSuffix)}">${escapeHtml(child.label)}</h2>`
-      + `<div class="subagent-detail-status">${stateDot(child.tone)}<span>${status.join(' · ')}</span></div>`
+      + activity.detailHead(child, idSuffix, helpers)
       + stepLimitNote(child)
       + detailsUnavailableNote(viewModel)
       + (hasTranscript ? viewSwitch(child, showTranscript) : '')
@@ -514,13 +474,14 @@
   // id unique.
   function renderMonitor(viewModel, options = {}) {
     if (!viewModel || !viewModel.childCount) {
-      return { header: `<div class="subagent-monitor-header">${headerActions()}</div>`, runsHeader: runsHeader(viewModel), body: emptyBody(), footer: '' };
+      return { header: `<div class="subagent-monitor-header">${headerActions()}</div>`, runsHeader: activity.runsHeader(viewModel), backHeader: activity.backHeader(), body: emptyBody(), footer: '' };
     }
     const idSuffix = String(options.idSuffix || '');
     const parts = options.page === 'detail'
-      ? { header: renderDetailHeader(), body: renderDetailBody(viewModel, idSuffix, options.transcriptKeys), footer: renderDetailFooter(viewModel, idSuffix) }
+      ? { header: renderDetailHeader(), body: renderDetailBody(viewModel, idSuffix, options.transcriptKeys), footer: renderDetailFooter(viewModel, idSuffix) + (viewModel.selected && !viewModel.selected.terminal ? activity.messageBox(idSuffix) : '') }
       : { header: renderTreeHeader(viewModel, idSuffix), body: renderTreeBody(viewModel), footer: renderTreeFooter(viewModel) };
-    return { ...parts, runsHeader: runsHeader(viewModel) }; // the Runs tab paints runsHeader; the dock's aside paints header
+    // The panel paints runsHeader (opened from Runs) or backHeader (a chat row, Session); the dock's aside paints header.
+    return { ...parts, runsHeader: activity.runsHeader(viewModel), backHeader: activity.backHeader() };
   }
 
   // Keep unchanged nodes (including selected live text) through activity frames.
@@ -557,7 +518,7 @@
     const page = body?.getAttribute?.('data-subagent-page');
     const scrollTop = Number(body?.scrollTop || 0);
     const active = host?.ownerDocument?.activeElement;
-    const focusAttribute = ['data-inv-collapsible', 'data-subagent-select', 'data-subagent-back', 'data-subagent-runs-back', 'data-subagent-close', 'data-subagent-copy'].find((name) => host?.contains?.(active) && active?.hasAttribute?.(name));
+    const focusAttribute = ['data-inv-collapsible', 'data-subagent-select', 'data-subagent-back', 'data-subagent-runs-back', 'data-subagent-panel-back', 'data-subagent-stop', 'data-subagent-close', 'data-subagent-copy'].find((name) => host?.contains?.(active) && active?.hasAttribute?.(name));
     const focusedId = focusAttribute ? active.getAttribute(focusAttribute) : null;
     const open = new Set([...(host?.querySelectorAll?.('[data-inv-collapsible][aria-expanded="true"]') || [])]
       .map((el) => el.getAttribute('data-inv-collapsible')));
@@ -583,7 +544,7 @@
 
   return {
     copyAnswer,
-    helperRuns,
+    helperRuns: activity.helperRuns,
     inlineSummaryMarkup,
     renderLiveSummary,
     renderMonitor,

@@ -21,17 +21,16 @@ test('next-send estimate: the head counts the local draft, and a failed read kee
   }) });
   const f = await docked({ bridge });
   t.after(() => { f.api.dispose(); f.window.close(); });
-  f.head('context').click();
-  assert.equal(f.section('context').querySelectorAll('.session-context-category').length, 0, 'the token ledger is not in the rail');
-  assert.equal(f.value('context'), '10% full');
+  assert.equal(f.section('context').querySelectorAll('[data-row-key="context:row:messages"]').length, 0, 'no category rows without the nested breakdown');
+  assert.equal(f.value('context'), '10%');
   const input = f.doc.getElementById('chatInput');
   input.value = 'a'.repeat(400);
   input.dispatchEvent(new f.window.Event('input', { bubbles: true }));
-  assert.equal(f.value('context'), '20% full');
+  assert.equal(f.value('context'), '20%');
   failed = true;
   f.api.refresh();
   await flush();
-  assert.match(f.value('context'), /20% full.*stale/);
+  assert.match(f.value('context'), /20%.*stale/);
   assert.equal(f.head('context').getAttribute('aria-expanded'), 'true');
 });
 
@@ -44,14 +43,14 @@ test('the rail paints a newer shared estimate and never republishes a stale read
     summary: summaryFor(session_id, { context: { state: failed ? 'checking' : 'available', data: failed ? null : estimate(100) } }) }) });
   const f = await docked({ bridge });
   t.after(() => { f.api.dispose(); f.window.close(); contextPreview.resetForTests(); });
-  assert.equal(f.value('context'), '10% full');
+  assert.equal(f.value('context'), '10%');
   contextPreview.remember('sess_a', estimate(300)); // the ring's popover fetched a newer estimate
   await sleep(50);
-  assert.equal(f.value('context'), '30% full');
+  assert.equal(f.value('context'), '30%');
   failed = true;
   f.api.refresh();
   await flush();
-  assert.match(f.value('context'), /10% full.*stale/);
+  assert.match(f.value('context'), /10%.*stale/);
   assert.equal(contextPreview.latest('sess_a').data.used_tokens, 300, 'the carried-forward reading is not republished');
 });
 
@@ -74,21 +73,22 @@ test('an invalidation during a summary read rejects the obsolete response', asyn
   assert.equal(requests, 2);
 });
 
-test('mount: asks for this pane\u2019s own session and paints This chat, Context and Running now in order', async () => {
+test('mount: asks for this pane\u2019s own session and paints Environment, Context, Outputs, Changes and Background tasks in order', async () => {
   const f = await docked({ sessionId: 'sess_a' });
   assert.deepEqual(f.bridge.summaryCalls, [{ schema_version: 1, session_id: 'sess_a' }]);
-  assert.deepEqual([...f.doc.querySelectorAll('[data-section]')].map((node) => node.dataset.section), ['this_chat', 'context', 'running_now']);
+  assert.deepEqual([...f.doc.querySelectorAll('[data-section]')].map((node) => node.dataset.section), ['this_chat', 'context', 'outputs', 'changes', 'running_now']);
   assert.equal(f.pane.dataset.sessionRail, 'hosted');
   assert.equal(f.rail().hidden, false);
   assert.equal(f.rail().parentNode, f.doc.getElementById('railHost'), 'the rail sits in the workbench host');
   assert.equal(f.rail().querySelector('.session-rail-tray') !== null, true, 'the tray lives in the hosted rail');
-  assert.equal(f.value('this_chat'), 'Local');
-  assert.equal(f.value('context'), '64% full');
+  assert.equal(f.head('this_chat').querySelector('.session-rail-section-title').textContent, 'Environment');
+  assert.equal(f.value('this_chat'), '', 'open: no head value');
+  assert.equal(f.value('context'), '64%');
   assert.equal(f.value('running_now'), '1');
-  assert.match(f.text('running_now'), /Workspace testsRunning.*All runs/);
-  assert.match(f.text('this_chat'), /Some sources aren't connected yet\./, 'a really partial summary keeps its one note');
-  assert.match(f.text('this_chat'), /project of sess_a/);
-  assert.match(f.text('context'), /Used20\.5k of 32kJenny summarises older messages when this fills\.Context details/);
+  assert.equal(f.text('running_now'), 'Background tasks1Workspace tests', 'no Running word and no All runs row');
+  assert.doesNotMatch(f.text('this_chat'), /Some sources/, 'a partial summary no longer says so');
+  assert.match(f.text('this_chat'), /^Environmentproject of sess_a · Local/);
+  assert.match(f.text('context'), /64% used.*20\.5k \/ 32k.*Auto-compact at/);
   f.api.dispose();
 });
 
@@ -98,10 +98,10 @@ test('first paint is checking words, never zeros', async () => {
   const f = createFixture({ bridge });
   assert.equal(f.value('context'), 'Checking\u2026');
   assert.equal(f.value('this_chat'), 'Checking\u2026');
-  assert.doesNotMatch(f.doc.querySelector('.session-rail-tray').textContent, /\d/);
+  assert.doesNotMatch(f.section('this_chat').textContent + f.section('context').textContent, /\d/);
   gate.resolve({ schema_version: 1, ok: true, summary: summaryFor('sess_a'), workspace_view: bridge.view, coordination_revision: 0 });
   await flush();
-  assert.equal(f.value('context'), '64% full');
+  assert.equal(f.value('context'), '64%');
   f.api.dispose();
 });
 
@@ -120,11 +120,11 @@ test('a failed first fetch reads unavailable; a failed refetch keeps the last va
   mode = 'ok';
   f.api.refresh();
   await flush();
-  assert.equal(f.value('context'), '64% full');
+  assert.equal(f.value('context'), '64%');
   mode = 'bad';
   f.api.refresh();
   await flush();
-  assert.equal(f.value('context'), '64% full \u00b7 stale', 'the last reading stays, labelled stale');
+  assert.equal(f.value('context'), '64% \u00b7 stale', 'the last reading stays, labelled stale');
   assert.equal(f.section('context').dataset.state, 'stale');
   f.api.dispose();
 });
@@ -132,7 +132,8 @@ test('a failed first fetch reads unavailable; a failed refetch keeps the last va
 test('disclosures: defaults where null, one control per section with aria-expanded', async () => {
   const f = await docked();
   const expanded = (key) => f.head(key).getAttribute('aria-expanded');
-  assert.deepEqual(['this_chat', 'context', 'running_now'].map(expanded), ['true', 'false', 'true']);
+  assert.deepEqual(['this_chat', 'context', 'outputs', 'running_now'].map(expanded), ['true', 'true', 'true', 'true']);
+  assert.equal(f.head('changes'), null, 'Changes is one row with no fold');
   assert.equal(f.head('context').getAttribute('aria-controls'), f.section('context').querySelector('[data-rail-body]').id);
   f.api.dispose();
 });
@@ -148,16 +149,16 @@ test('toggling a section is optimistic, writes the disclosure with the current r
   };
   const f = await docked({ bridge });
   f.head('context').click();
-  assert.equal(f.head('context').getAttribute('aria-expanded'), 'true', 'optimistic: open before the write returns');
+  assert.equal(f.head('context').getAttribute('aria-expanded'), 'false', 'optimistic: folded before the write returns');
   await flush();
-  assert.deepEqual(bridge.setViewCalls, [{ schema_version: 1, session_id: 'sess_a', expected_revision: 7, patch: { disclosures: { context: true } } }]);
+  assert.deepEqual(bridge.setViewCalls, [{ schema_version: 1, session_id: 'sess_a', expected_revision: 7, patch: { disclosures: { context: false } } }]);
   gate.resolve();
   await flush();
-  assert.equal(f.head('context').getAttribute('aria-expanded'), 'true');
+  assert.equal(f.head('context').getAttribute('aria-expanded'), 'false');
   f.head('context').click();
   await flush();
   assert.equal(bridge.setViewCalls[1].expected_revision, 8, 'the next write uses the revision the last one returned');
-  assert.deepEqual(bridge.setViewCalls[1].patch, { disclosures: { context: false } });
+  assert.deepEqual(bridge.setViewCalls[1].patch, { disclosures: { context: true } });
   f.api.dispose();
 });
 
@@ -177,7 +178,7 @@ test('a summary read before a later write landed never rolls the view or the rev
   assert.equal(bridge.setViewCalls.length, 1);
   slow.resolve();
   await flush();
-  assert.equal(f.head('context').getAttribute('aria-expanded'), 'true', 'the late summary carried the older view');
+  assert.equal(f.head('context').getAttribute('aria-expanded'), 'false', 'the late summary carried the older view');
   f.head('context').click();
   await flush();
   assert.equal(bridge.setViewCalls[1].expected_revision, 1, 'the next write still uses the newer revision');
@@ -192,7 +193,7 @@ test('a write that conflicts twice refetches once and reverts the toggle', async
   f.head('this_chat').click();
   assert.equal(f.head('this_chat').getAttribute('aria-expanded'), 'false', 'optimistic collapse');
   await flush(10);
-  assert.equal(bridge.setViewCalls[0].patch.disclosures.environment, false, 'This chat persists under the service\u2019s own key');
+  assert.equal(bridge.setViewCalls[0].patch.disclosures.environment, false, 'Environment persists under the service\u2019s own key');
   assert.equal(bridge.setViewCalls.length, 2, 'one re-send at the current revision, then give up');
   assert.equal(bridge.setViewCalls[1].expected_revision, 9);
   assert.equal(bridge.summaryCalls.length, before + 1, 'exactly one refetch');
@@ -225,16 +226,16 @@ test('a thrown write reverts too', async () => {
   const f = await docked({ bridge });
   f.head('context').click();
   await flush(10);
-  assert.equal(f.head('context').getAttribute('aria-expanded'), 'false');
+  assert.equal(f.head('context').getAttribute('aria-expanded'), 'true', 'reverted to the default');
   f.api.dispose();
 });
 
 test('persisted disclosures from the profile win over the defaults', async () => {
   const bridge = createBridge();
-  bridge.view = { schema_version: 1, disclosures: { environment: false, context: true }, children_expanded: null };
+  bridge.view = { schema_version: 1, disclosures: { environment: false, context: false }, children_expanded: null };
   const f = await docked({ bridge });
   assert.equal(f.head('this_chat').getAttribute('aria-expanded'), 'false');
-  assert.equal(f.head('context').getAttribute('aria-expanded'), 'true');
+  assert.equal(f.head('context').getAttribute('aria-expanded'), 'false');
   assert.equal(f.head('running_now').getAttribute('aria-expanded'), 'true', 'an unset key keeps its default');
   f.api.dispose();
 });
@@ -290,13 +291,13 @@ test('a session switch paints "Checking..." with data-no-motion on the tray, and
 
 test('a session change also drops unconfirmed toggles and the persisted view of the old session', async () => {
   const bridge = createBridge();
-  bridge.view = { schema_version: 1, disclosures: { context: true }, children_expanded: null };
+  bridge.view = { schema_version: 1, disclosures: { context: false }, children_expanded: null };
   const f = await docked({ bridge });
-  assert.equal(f.head('context').getAttribute('aria-expanded'), 'true');
+  assert.equal(f.head('context').getAttribute('aria-expanded'), 'false');
   bridge.view = { schema_version: 1, disclosures: {}, children_expanded: null };
   f.changeSession('sess_b');
   await flush();
-  assert.equal(f.head('context').getAttribute('aria-expanded'), 'false');
+  assert.equal(f.head('context').getAttribute('aria-expanded'), 'true');
   f.api.dispose();
 });
 
@@ -367,7 +368,7 @@ test('a rail nobody can see does not refetch on invalidations; it catches up whe
   f.api.dispose();
 });
 
-/* Row 176 / row 195: the chat's browser page is a row of Running now (renderer-session-rail.js with the jobs helper). */
+/* Row 176 / row 195 / row 206: the chat's browser page is a row of Background tasks (renderer-session-rail.js with the jobs helper). */
 function browserBridge(states = {}) {
   const bridge = {
     closes: [], listeners: new Set(), states, stateCalls: 0,
@@ -379,7 +380,7 @@ function browserBridge(states = {}) {
   return bridge;
 }
 
-test('Running now: the chat\'s open browser page is a row that opens the Browser panel and closes itself; the section leaves with the last run', async (t) => {
+test('Background tasks: the chat\'s open browser page is a row that opens the Browser panel and closes itself; the section leaves with the last run', async (t) => {
   const bu = browserBridge({ sess_a: { ok: true, open: true, url: 'https://example.com/docs', title: 'Example docs' } });
   const f = await docked({ mountOptions: { getBrowserUse: () => bu, getRunningRows: () => [] } });
   t.after(() => { f.api.dispose(); f.window.close(); });
@@ -394,8 +395,8 @@ test('Running now: the chat\'s open browser page is a row that opens the Browser
   await flush();
   assert.deepEqual(bu.closes, [{ session_id: 'sess_a' }]);
   bu.push({ session_id: 'sess_a', open: false });
-  assert.equal(f.section('running_now'), null, 'nothing runs, so no Running now');
-  assert.deepEqual([...f.rail().querySelectorAll('[data-section]')].map((node) => node.getAttribute('data-section')), ['this_chat', 'context']);
+  assert.equal(f.section('running_now'), null, 'nothing runs, so no Background tasks');
+  assert.deepEqual([...f.rail().querySelectorAll('[data-section]')].map((node) => node.getAttribute('data-section')), ['this_chat', 'context', 'outputs', 'changes']);
 });
 
 test('the browser subscription is released on dispose, and a missing browser bridge is simply no page', async () => {
@@ -417,16 +418,15 @@ const RUN_ROWS = [
   { id: 'chat:h1', kind: 'helper', label: 'Helper: summarise', startedAt: 2000, canStop: false },
 ];
 
-test('Running now: rows come from getRunningRows, a row opens its run and All runs opens the list; unwired they open the task detail', async (t) => {
+test('Background tasks: rows come from getRunningRows and a row opens its run; unwired they open the task detail', async (t) => {
   const opened = [];
   const f = await docked({ mountOptions: { getRunningRows: (sid) => (sid === 'sess_a' ? RUN_ROWS : []), openRun: (id, ctx) => opened.push(['run', id, ctx.ownerSessionId, ctx.pane]), openRuns: (ctx) => opened.push(['runs', ctx.ownerSessionId]) } });
   t.after(() => { f.api.dispose(); f.window.close(); });
   assert.equal(f.value('running_now'), '2');
   const body = f.section('running_now');
-  assert.match(body.textContent.replace(/\s+/g, ' '), /localhost:5173Up · [\d:]+StopHelper: summariseRunningAll runs/);
+  assert.match(body.textContent.replace(/\s+/g, ' '), /localhost:5173Up · [\d:]+Helper: summarise[\d:]+$/);
   body.querySelector('[data-rail-run="chat:h1"]').click();
-  body.querySelector('[data-rail-runs]').click();
-  assert.deepEqual(opened, [['run', 'chat:h1', 'sess_a', f.pane], ['runs', 'sess_a']]);
+  assert.deepEqual(opened, [['run', 'chat:h1', 'sess_a', f.pane]]);
   assert.deepEqual(f.detail.calls, [], 'a wired port takes the click');
   const bare = await docked({ mountOptions: { getRunningRows: () => RUN_ROWS } });
   t.after(() => { bare.api.dispose(); bare.window.close(); });
@@ -436,7 +436,7 @@ test('Running now: rows come from getRunningRows, a row opens its run and All ru
   assert.equal(body.querySelector('[data-rail-job-stop], [data-rail-server-stop]').disabled, false, 'a server that can stop has a live Stop');
 });
 
-test('Running now follows the runs: syncHosts repaints it, and it is gone when the list is empty', async (t) => {
+test('Background tasks follows the runs: syncHosts repaints it, and it is gone when the list is empty', async (t) => {
   let list = RUN_ROWS;
   const f = await docked({ mountOptions: { getRunningRows: () => list } });
   t.after(() => { f.api.dispose(); f.window.close(); });
@@ -470,7 +470,8 @@ test('Jenny\'s checklist: from getChecklist with "1 of 3 done"; absent without i
 test('full auto is named as the run mode when it is armed', async (t) => {
   const f = await docked({ mountOptions: { isFullAuto: (sid) => sid === 'sess_a' } });
   t.after(() => { f.api.dispose(); f.window.close(); });
-  assert.match(f.text('this_chat'), /project of sess_aFull auto/);
+  assert.equal(f.section('this_chat').querySelector('.session-hub-pill').textContent, 'Full auto');
+  assert.equal(f.section('this_chat').querySelector('[data-rail-runmode]'), null, 'no segment is pressed while full auto is armed');
 });
 
 test('a closed tab costs nothing: a rail that is not shown sets no timer, fetches nothing, and refreshes once when shown', async (t) => {
@@ -499,4 +500,36 @@ test('a closed tab costs nothing: a rail that is not shown sets no timer, fetche
   rails.syncHosts();
   await flush();
   assert.equal(f.bridge.summaryCalls.length, 2, 'every return to the tab refreshes once, even with no event in between');
+});
+
+test('the composer ring (row 230 C6) opens a folded Context through the head toggle, scrolls to it and focuses it', async (t) => {
+  const details = require('../renderer/chat/renderer-context-meter-details.js');
+  const bridge = createBridge();
+  bridge.view = { ...bridge.view, disclosures: { context: false } };
+  const f = await docked({ bridge });
+  const chip = f.doc.createElement('button');
+  chip.setAttribute('data-inv-chip', 'composer-context-ring');
+  f.doc.getElementById('composerWrap').append(chip);
+  let shown = false;
+  global.rendererChatWorkbenchController = { isMounted: () => true, isViewVisible: () => shown, openView: () => { shown = true; return true; } };
+  global.rendererSessionRail = rails;
+  t.after(() => { f.api.dispose(); f.window.close(); delete global.rendererChatWorkbenchController; delete global.rendererSessionRail; details.dispose(); });
+  assert.equal(f.head('context').getAttribute('aria-expanded'), 'false', 'persisted folded');
+  const scrolled = [];
+  f.head('context').scrollIntoView = (options) => scrolled.push(options);
+  const click = () => details.handleClick({ event: { target: chip, preventDefault() {} }, composerWrap: f.doc.getElementById('composerWrap'), state: { currentSessionId: 'sess_a' } });
+  assert.equal(click(), true);
+  assert.equal(shown, true, 'the Session column was opened first');
+  assert.equal(f.head('context').getAttribute('aria-expanded'), 'true');
+  assert.equal(f.doc.activeElement, f.head('context'));
+  assert.equal(scrolled.length, 1);
+  await flush();
+  assert.deepEqual(bridge.setViewCalls.at(-1).patch, { disclosures: { context: true } }, 'persisted like a click on the head');
+  // Already open: nothing is toggled, the head still takes the focus.
+  f.doc.getElementById('other').focus();
+  const writes = bridge.setViewCalls.length;
+  click();
+  assert.equal(f.head('context').getAttribute('aria-expanded'), 'true');
+  assert.equal(f.doc.activeElement, f.head('context'));
+  assert.equal(bridge.setViewCalls.length, writes);
 });

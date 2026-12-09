@@ -15,18 +15,25 @@
 // Row 173 gives the channel document version 3: `name`, `topic`, `created_by`, `changes`, and `archived` as
 // `{ at, by }` (TEAM_CHANNELS_2026-11-16.md "Channel record, schema 3"). Versions 1 and 2 are read and carried
 // forward as version 3, the team channel named `team`, every other channel with no profile.
+// Row 223 gives the channel document version 4: `project_id`, the owning project of a `project_sub` channel (a
+// project's own sub-channel, `chan_psub_<project_id>_<16 base32>`) and null for every other kind. Versions 1 to 3 are
+// read and carried forward as version 4 with `project_id` null; no sub-channel is visible or creatable before Phase 3.
+// Row 226 gives the channel document version 5: `jenny` and `jenny_log`, the channel's own Jenny settings and their
+// bounded log (team-chat-jenny-prefs.js). Versions 1 to 4 are read and carried forward with the defaults and no log.
 
 const crypto = require('node:crypto');
 
 const { isId } = require('../../server/team/ids');
 const { isCount, isPlainObject } = require('../../server/team/member-schema');
 const names = require('./team-chat-names');
+const { extrasValid, messageKeysFor } = require('./team-chat-extras');
+const { isJennyFields, jennyDefaults } = require('./team-chat-jenny-prefs');
 
 const SCHEMA_VERSION = 1;
-// The channel document's version (row 173): versions 1 and 2 are read and carried forward as version 3 when the
-// document is next written.
-const CHANNEL_SCHEMA_VERSION = 3;
-const CHANNEL_V2 = 2;
+// The channel document's version (row 226): versions 1 to 4 are read and carried forward as version 5 when the
+// document is next written. Version 3 (row 173) added the profile; version 4 `project_id`; version 5 the Jenny settings.
+const CHANNEL_SCHEMA_VERSION = 5;
+const [CHANNEL_V2, CHANNEL_V3, CHANNEL_V4] = [2, 3, 4];
 // The read state's version (E59), carried forward the same way.
 const READ_SCHEMA_VERSION = 2;
 const MIB = 1024 * 1024;
@@ -78,7 +85,9 @@ const LIMITS = Object.freeze({
 });
 
 const NOTIFY_LEVELS = Object.freeze(['all', 'mentions', 'none']);
-const AUTHOR_KINDS = Object.freeze(['member', 'jenny']);
+// Row 223 Phase 3: `system`, a milestone pulse row or (row 226) a daily brief's quiet line (team-chat-extras.js), whose
+// member id is the member it is about.
+const AUTHOR_KINDS = Object.freeze(['member', 'jenny', 'system']);
 const ATTACHMENT_KINDS = Object.freeze(['image', 'file']);
 
 const PATTERNS = Object.freeze({
@@ -93,14 +102,18 @@ const PATTERNS = Object.freeze({
 });
 
 // The only channel ids that may become a directory name: the team channel, a
-// project channel, a direct conversation (a 64-hex hash of its participants).
+// project channel, a direct conversation (a 64-hex hash of its participants), a custom channel and a project's
+// sub-channel.
 const CHANNEL_PATTERNS = Object.freeze([
   ['team', /^chan_team$/u],
   ['project', /^chan_project_[A-Za-z0-9_-]{1,128}$/u],
   ['dm', /^chan_dm_[a-f0-9]{64}$/u],
   // Row 173: a channel a member made; the suffix is host-generated base32 (10 random bytes).
   ['channel', /^chan_c_[a-z2-7]{16}$/u],
+  // Row 223: a project's sub-channel; the project id sits between `chan_psub_` and the final `_<16 base32>`.
+  ['project_sub', /^chan_psub_project_[A-Za-z0-9_-]{1,128}_[a-z2-7]{16}$/u],
 ]);
+const SUB_CHANNEL_PREFIX = 'chan_psub_';
 
 const CHANNEL_KEYS_V1 = ['schema_version', 'channel_id', 'kind', 'created_at', 'archived', 'rev', 'next_seq', 'floor_seq',
   'bytes', 'pins', 'segments', 'requests'];
@@ -115,7 +128,9 @@ const KEYS = Object.freeze({
   indexEntry: ['channel_id', 'kind', 'created_at'],
   channelV1: CHANNEL_KEYS_V1,
   channelV2: CHANNEL_KEYS_V2,
-  channel: [...CHANNEL_KEYS_V2, 'name', 'topic', 'created_by', 'changes', 'profile_rev'],
+  channelV3: [...CHANNEL_KEYS_V2, 'name', 'topic', 'created_by', 'changes', 'profile_rev'],
+  channelV4: [...CHANNEL_KEYS_V2, 'name', 'topic', 'created_by', 'changes', 'profile_rev', 'project_id'],
+  channel: [...CHANNEL_KEYS_V2, 'name', 'topic', 'created_by', 'changes', 'profile_rev', 'project_id', 'jenny', 'jenny_log'],
   change: ['kind', 'by', 'at', 'seq_after'],
   renamed: ['kind', 'by', 'at', 'seq_after', 'from', 'to'],
   segmentMeta: ['n', 'first_seq', 'last_seq', 'count', 'bytes', 'newest_at'],
@@ -158,6 +173,24 @@ function channelKind(channelId) {
   if (typeof channelId !== 'string' || channelId.length > 160) return null;
   for (const [kind, pattern] of CHANNEL_PATTERNS) if (pattern.test(channelId)) return kind;
   return null;
+}
+
+// The project of a project channel (`chan_<project_id>`) or a sub-channel, else null: the one parser. `subChannelProject`: sub-channels only.
+function channelProject(channelId) {
+  const kind = channelKind(channelId);
+  return kind === 'project_sub' ? channelId.slice(SUB_CHANNEL_PREFIX.length, channelId.length - 17) : kind === 'project' ? channelId.slice(5) : null;
+}
+const subChannelProject = (channelId) => (channelKind(channelId) === 'project_sub' ? channelProject(channelId) : null);
+
+// A sub-channel's id from its project id and a 16-character base32 suffix; the only place one is built.
+function subChannelId(projectId, suffix) {
+  if (!matches(PATTERNS.project, projectId) || !matches(/^[a-z2-7]{16}$/u, suffix)) {
+    throw new TypeError('A sub-channel id needs a project id and a 16-character base32 suffix.');
+  }
+  const channelId = `${SUB_CHANNEL_PREFIX}${projectId}_${suffix}`;
+  // A project id near its 136-character bound would give an id over channelKind's 160 cap.
+  if (channelKind(channelId) !== 'project_sub') throw new TypeError('A sub-channel id must stay within 160 characters.');
+  return channelId;
 }
 
 // A direct conversation's id: `chan_dm_` plus the SHA-256 hex of its participants' member ids sorted by code
@@ -204,9 +237,22 @@ function isMentionList(value) {
     && new Set(value).size === value.length;
 }
 
+// Refs schema 2 (row 223 Phase 7): `board`, `decision` and a conversation's `message_id` join; older refs stay valid.
+const REFS_SCHEMA_VERSION = 2;
+const REF_PATTERNS = Object.freeze({ board: /^board_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u,
+  card: /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u, decision: /^dec_[0-9A-HJKMNP-TV-Z]{26}$/u });
+const optional = (ref, key) => (Object.hasOwn(ref, key) ? [key] : []);
 function isRef(ref) {
   if (!isPlainObject(ref)) return false;
-  if (ref.kind === 'conversation') return hasExactKeys(ref, ['kind', 'session_id']) && matches(PATTERNS.token, ref.session_id);
+  if (ref.kind === 'conversation') {
+    return hasExactKeys(ref, ['kind', 'session_id', ...optional(ref, 'message_id')]) && matches(PATTERNS.token, ref.session_id)
+      && (!Object.hasOwn(ref, 'message_id') || matches(PATTERNS.token, ref.message_id));
+  }
+  if (ref.kind === 'board') {
+    return hasExactKeys(ref, ['kind', 'project_id', 'board_id', ...optional(ref, 'card_id')]) && matches(PATTERNS.project, ref.project_id)
+      && matches(REF_PATTERNS.board, ref.board_id) && (!Object.hasOwn(ref, 'card_id') || matches(REF_PATTERNS.card, ref.card_id));
+  }
+  if (ref.kind === 'decision') return hasExactKeys(ref, ['kind', 'project_id', 'decision_id']) && matches(PATTERNS.project, ref.project_id) && matches(REF_PATTERNS.decision, ref.decision_id);
   if (ref.kind === 'file') {
     return hasExactKeys(ref, ['kind', 'project_id', 'path', 'line']) && matches(PATTERNS.project, ref.project_id)
       && isSafeLabel(ref.path, LIMITS.REF_PATH_MAX_CHARS) && (ref.line === null || isPositive(ref.line));
@@ -223,7 +269,9 @@ const isRefList = (value) => Array.isArray(value) && value.length <= LIMITS.REFS
 // A valid ref list rebuilt in a fixed key order, so equal payloads hash equal.
 function normalizeRefs(refs) {
   return refs.map((ref) => {
-    if (ref.kind === 'conversation') return { kind: ref.kind, session_id: ref.session_id };
+    if (ref.kind === 'conversation') return { kind: ref.kind, session_id: ref.session_id, ...(ref.message_id ? { message_id: ref.message_id } : {}) };
+    if (ref.kind === 'board') return { kind: ref.kind, project_id: ref.project_id, board_id: ref.board_id, ...(ref.card_id ? { card_id: ref.card_id } : {}) };
+    if (ref.kind === 'decision') return { kind: ref.kind, project_id: ref.project_id, decision_id: ref.decision_id };
     if (ref.kind === 'file') return { kind: ref.kind, project_id: ref.project_id, path: ref.path, line: ref.line };
     return { kind: ref.kind, channel_id: ref.channel_id, message_id: ref.message_id };
   });
@@ -269,7 +317,8 @@ function isAuthor(author) {
 }
 
 function validateMessage(message, channelId) {
-  if (!hasExactKeys(message, KEYS.message)) return false;
+  if (!isPlainObject(message) || !isPlainObject(message.author)
+    || !hasExactKeys(message, messageKeysFor(KEYS.message, message.author.kind, message))) return false;
   if (!isMessageId(message.id) || message.channel_id !== channelId) return false;
   if (!isPositive(message.seq) || !isPositive(message.rev) || !isAuthor(message.author)) return false;
   if (!isIso(message.created_at) || !isNullOrIso(message.edited_at)) return false;
@@ -281,6 +330,7 @@ function validateMessage(message, channelId) {
     || !message.attachments.every(isAttachment)) return false;
   if (!isReactions(message.reactions) || !isStamp(message.pinned) || !isStamp(message.deleted)) return false;
   if (message.served_by !== null && !isMemberId(message.served_by)) return false;
+  if (!extrasValid(message)) return false;
   if (message.deleted !== null) {
     return message.text === '' && message.edits.length === 0 && Object.keys(message.reactions).length === 0
       && message.attachments.length === 0 && message.refs.length === 0 && message.pinned === null;
@@ -357,10 +407,11 @@ function isChange(change, nextSeq) {
   return change.kind !== 'renamed' || (isChannelName(change.from) && isChannelName(change.to));
 }
 
-// Version 3's profile: `team` is named `team`; a custom channel has a name and its creator; a project or direct
-// channel has neither. Every channel has a topic ('' where none) and at most 10 change records.
+// The profile (version 3, and 4 for `project_sub`): `team` is named `team`; a custom channel and a project's
+// sub-channel have a name and their creator; a project or direct channel has neither. Every channel has a topic
+// ('' where none) and at most 10 change records.
 function isProfile(doc) {
-  const custom = doc.kind === 'channel';
+  const custom = doc.kind === 'channel' || doc.kind === 'project_sub';
   const nameOk = doc.kind === 'team' ? doc.name === 'team' : custom ? isChannelName(doc.name) : doc.name === null;
   return nameOk && (custom ? isMemberId(doc.created_by) : doc.created_by === null)
     && names.isStoredTopic(doc.topic, LIMITS.CHANNEL_TOPIC_MAX) && Array.isArray(doc.changes)
@@ -368,28 +419,33 @@ function isProfile(doc) {
     && isCount(doc.profile_rev) && doc.profile_rev <= doc.rev;
 }
 
-// Versions 1 and 2 archive as `{ at }`; version 3 as `{ at, by }`, `by` null when the host archived it.
+// Versions 1 and 2 archive as `{ at }`; versions 3 and 4 as `{ at, by }`, `by` null when the host archived it.
 function isArchived(value, version) {
   if (value === null) return true;
-  if (version !== CHANNEL_SCHEMA_VERSION) return hasExactKeys(value, ['at']) && isIso(value.at);
+  if (version < CHANNEL_V3) return hasExactKeys(value, ['at']) && isIso(value.at);
   return hasExactKeys(value, ['at', 'by']) && isIso(value.at) && (value.by === null || isMemberId(value.by));
 }
 
 // Version 1 has no `participants`; version 2 has it: an array for a direct conversation that stores its
 // participants, null otherwise (a direct channel created before 2d, or one made without participants, has none and
-// shows to nobody). Version 3 adds the profile (row 173); a custom channel exists only from version 3.
+// shows to nobody). Version 3 adds the profile (row 173); a custom channel exists only from version 3. Version 4 adds
+// `project_id` (row 223): a `project_sub` channel's own project, null for every other kind; a sub-channel exists only
+// from version 4. Version 5 adds `jenny` and `jenny_log` (row 226), the defaults and no log for a direct conversation.
 function validateChannelDoc(doc, channelId) {
-  const head = checkVersion(doc, [SCHEMA_VERSION, CHANNEL_V2, CHANNEL_SCHEMA_VERSION]);
+  const head = checkVersion(doc, [SCHEMA_VERSION, CHANNEL_V2, CHANNEL_V3, CHANNEL_V4, CHANNEL_SCHEMA_VERSION]);
   if (head) return head;
   const version = doc.schema_version;
-  const keys = version === SCHEMA_VERSION ? KEYS.channelV1 : version === CHANNEL_V2 ? KEYS.channelV2 : KEYS.channel;
+  const keys = [KEYS.channelV1, KEYS.channelV2, KEYS.channelV3, KEYS.channelV4, KEYS.channel][version - 1];
   if (!hasExactKeys(doc, keys) || doc.channel_id !== channelId || channelKind(channelId) !== doc.kind) {
     return fail('channel_invalid');
   }
   if (doc.participants !== undefined && doc.participants !== null
     && !(doc.kind === 'dm' && isParticipants(doc.participants, channelId))) return fail('channel_invalid');
   if (!isIso(doc.created_at) || !isArchived(doc.archived, version)) return fail('channel_invalid');
-  if (version === CHANNEL_SCHEMA_VERSION ? !isProfile(doc) : doc.kind === 'channel') return fail('channel_invalid');
+  if (version >= CHANNEL_V3 ? !isProfile(doc) : doc.kind === 'channel') return fail('channel_invalid');
+  if (version < CHANNEL_V4 ? doc.kind === 'project_sub'
+    : doc.project_id !== (doc.kind === 'project_sub' ? subChannelProject(channelId) : null)) return fail('channel_invalid');
+  if (version === CHANNEL_SCHEMA_VERSION && !isJennyFields(doc, doc.kind)) return fail('channel_invalid');
   if (!isCount(doc.rev) || !isPositive(doc.next_seq) || !isPositive(doc.floor_seq) || doc.floor_seq > doc.next_seq
     || !isCount(doc.bytes)) return fail('channel_counters_invalid');
   if (!Array.isArray(doc.pins) || doc.pins.length > LIMITS.PINS_MAX || !doc.pins.every(isMessageId)
@@ -467,23 +523,28 @@ function newMessageId(nowMs, randomBytes) {
 }
 
 // A new channel document. The team channel is named `team`; a custom channel's profile comes from its creator
-// (team-chat-manage.js); every other channel has none.
+// (team-chat-manage.js); every other channel has none. `project_id` is a sub-channel's own project, else null.
 function emptyChannelDoc(channelId, kind, createdAt, participants = null) {
   return {
     schema_version: CHANNEL_SCHEMA_VERSION, channel_id: channelId, kind, created_at: createdAt, archived: null, rev: 0,
     next_seq: 1, floor_seq: 1, bytes: 0, pins: [], segments: [], requests: [], participants: freezeList(participants),
     name: kind === 'team' ? 'team' : null, topic: '', created_by: null, changes: [], profile_rev: 0,
+    project_id: kind === 'project_sub' ? subChannelProject(channelId) : null, jenny: jennyDefaults(), jenny_log: [],
   };
 }
 
 // A validated channel document in the current shape. Version 1 gains no participants; versions 1 and 2 gain the
 // team channel's name `team` (every other channel null), an empty topic, no creator and no change records, and an
-// archive stamp `{ at }` becomes `{ at, by: null }`. Nothing else changes. The participants are frozen once, here and
-// at creation, so the audience rule can hand the list out as it is.
+// archive stamp `{ at }` becomes `{ at, by: null }`; versions 1 to 3 gain `project_id` null; versions 1 to 4 gain the
+// Jenny defaults and an empty log. Nothing else changes. The participants are frozen once, here and at creation, so
+// the audience rule can hand the list out as it is.
 function currentChannelDoc(doc) {
   const current = { ...doc, schema_version: CHANNEL_SCHEMA_VERSION, participants: freezeList(doc.participants) };
   if (doc.schema_version === CHANNEL_SCHEMA_VERSION) return current;
-  return { ...current, archived: doc.archived === null ? null : { at: doc.archived.at, by: null },
+  Object.assign(current, { jenny: jennyDefaults(), jenny_log: [] });
+  if (doc.schema_version === CHANNEL_V4) return current;
+  if (doc.schema_version === CHANNEL_V3) return { ...current, project_id: null };
+  return { ...current, project_id: null, archived: doc.archived === null ? null : { at: doc.archived.at, by: null },
     name: doc.kind === 'team' ? 'team' : null, topic: '', created_by: null, changes: [], profile_rev: 0 };
 }
 
@@ -504,37 +565,9 @@ function defaultNotify(kind) {
 }
 
 module.exports = {
-  SCHEMA_VERSION,
-  CHANNEL_SCHEMA_VERSION,
-  READ_SCHEMA_VERSION,
-  LIMITS,
-  NOTIFY_LEVELS,
-  AUTHOR_KINDS,
-  CHANGE_KINDS,
-  PATTERNS,
-  channelKind,
-  channelName,
-  channelTopic,
-  currentChannelDoc,
-  currentReadDoc,
-  defaultNotify,
-  dmChannelId,
-  emptyChannelDoc,
-  isCount,
-  isDeviceId,
-  isIso,
-  isMemberId,
-  isParticipantList,
-  isMentionList,
-  isMessageId,
-  isMessageText,
-  isPositive,
-  isRefList,
-  newMessageId,
-  normalizeRefs,
-  validateChannelDoc,
-  validateIndexDoc,
-  validateMessage,
-  validateReadDoc,
-  validateSegmentDoc,
+  SCHEMA_VERSION, CHANNEL_SCHEMA_VERSION, READ_SCHEMA_VERSION, LIMITS, NOTIFY_LEVELS, AUTHOR_KINDS, CHANGE_KINDS, PATTERNS,
+  channelKind, channelName, channelProject, channelTopic, currentChannelDoc, currentReadDoc, defaultNotify, dmChannelId,
+  emptyChannelDoc, isCount, isDeviceId, isIso, isMemberId, isParticipantList, isMentionList, isMessageId, isMessageText,
+  isPositive, isReactions, isRef, isRefList, REFS_SCHEMA_VERSION, isStamp, newMessageId, normalizeRefs, subChannelId,
+  subChannelProject, validateChannelDoc, validateIndexDoc, validateMessage, validateReadDoc, validateSegmentDoc,
 };

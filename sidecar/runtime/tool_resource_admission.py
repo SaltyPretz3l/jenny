@@ -36,20 +36,30 @@ _RESULT_FIELDS = frozenset(
 _REQUIRED_RESULT_FIELDS = frozenset({"schema_version", "operation_id", "status"})
 _ADMIT_TIMEOUT_SECONDS = 30.0
 _SETTLE_TIMEOUT_SECONDS = 5.0
-# What the reason codes the model used to see bare mean, and what to do (row 129, A9).
-_REJECTION_SENTENCES = {
+# What the reason codes the model used to see bare mean (row 129, A9), as (what
+# happened, what to do). None clears within the turn, so the envelope says "retry: never"
+# with the second part as its fix line, not internal_error's "change it and call again".
+_REJECTIONS = {
     "tool_resource_own_cleanup_unconfirmed": (
         "This call did not start: an earlier call in this turn timed out and is still being "
-        "cleaned up, so the workspace is locked (tool_resource_own_cleanup_unconfirmed). "
-        "Do not call workspace tools again this turn; answer from what you have."
+        "cleaned up, so the workspace is locked (tool_resource_own_cleanup_unconfirmed).",
+        "Do not call workspace tools again this turn; answer from what you have.",
     ),
     "tool_resource_request_closed": (
-        "This call did not start: the turn is ending (tool_resource_request_closed). "
-        "Do not call more tools; answer from what you have."
+        "This call did not start: the turn is ending (tool_resource_request_closed).",
+        "Do not call more tools; answer from what you have.",
     ),
     "project_authority_stale": (
         "This call did not start: the project or workspace changed while the turn was "
-        "running (project_authority_stale). Do not repeat it this turn; tell the user."
+        "running (project_authority_stale).",
+        "Do not repeat it this turn; tell the user the project changed.",
+    ),
+    # Records stay until the request ends: a lifetime allowance, not a busy slot.
+    "tool_resource_operation_capacity": (
+        "This call did not start: this turn has used every tool operation one request "
+        "can hold (tool_resource_operation_capacity). Retrying will not help in this "
+        "turn; the next turn starts with a fresh allowance.",
+        "Do not call more tools this turn; answer from what you have and say what is left.",
     ),
 }
 
@@ -65,17 +75,21 @@ def _failure(
     cls: type[ToolExecutionFailure] = ToolExecutionFailure,
 ) -> ToolExecutionFailure:
     normalized = _reason(reason, "tool_resource_rejected")
+    if waiting:
+        message = resource_busy_message(normalized)
+        details: dict[str, Any] | None = {"failure_class": "transient"}
+    elif normalized in _REJECTIONS:
+        happened, fix = _REJECTIONS[normalized]
+        message = f"{happened} {fix}"
+        # The call never started: "unknown" effects sent a model checking for a write.
+        details = {"failure_class": "unavailable", "remediation": fix, "effects": "none"}
+    else:
+        message, details = f"Tool resource admission failed: {normalized}", None
     return cls(
         code=CMP_RESOURCE_EXCEEDED if waiting else CMP_TOOL_EXECUTION_FAILED,
-        message=(
-            resource_busy_message(normalized)
-            if waiting
-            else _REJECTION_SENTENCES.get(
-                normalized, f"Tool resource admission failed: {normalized}"
-            )
-        ),
+        message=message,
         retryable=waiting,
-        error_details={"failure_class": "transient"} if waiting else None,
+        error_details=details,
     )
 
 

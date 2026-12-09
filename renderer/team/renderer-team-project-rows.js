@@ -1,9 +1,18 @@
 /* Team tab: a shared conversation's log drawn as a channel (row 171). Every member message is a #team row
  * (renderer-team-message-row.js `rowInnerHtml`: avatar, name, time, Markdown body, runs of one author within 5 minutes
  * grouped, day dividers), and Jenny has one row per turn (renderer-team-project-timeline.js `groupTurns`): her avatar,
- * her name with the "model" tag, the controller's working chip line in the row's `lead` slot, and the turn's last text
- * as the body. The hover toolbar has Copy on a row with saved text and "Show work" on Jenny's rows; reactions, pins,
- * replies and edit are not here (the host has no route for them on a project conversation's messages).
+ * her name with the "model" tag, the turn's last text as the body, and under it the controller's steps and working line
+ * (the row's `after` slot, row 221 C3: what she said, then what she did). The hover toolbar has Copy on a row with saved text and "Show work" on Jenny's rows.
+ *
+ * Row 223 C9 (D3 A): a teammate's message (`kind: 'team_message'`) is #team's row: its mentions, "edited", the deleted line
+ * that keeps its place, the reaction chips and the toolbar's smiley (`marks(message)`: #team's renderer-team-marks.js parts,
+ * handed in by the controller). A prompt row (a member's message that asked Jenny) always shows its name, followed by the small
+ * grey word "asked Jenny" in the "model" tag's style; a teammate's message carries nothing. The name's tooltip says
+ * "{name} · {project role}" (`roleOf(memberId)`: the role's word, or '').
+ *
+ * Row 223 Phase 2 (D2 A): `threads()` is the conversation's column (renderer-team-project-side.js). A row that can hold a
+ * side-thread (a teammate message, a prompt, a Jenny turn with its `turn_id`) shows #team's "N replies, last HH:MM" link
+ * once its thread has replies, and a writer's toolbar starts with Reply in thread.
  *
  * Keyboard (C10.1): the rows are one tab stop with a roving index, as the #team timeline's are: `rove(scroll)` leaves
  * exactly one `.team-msg` at tabindex 0 (the one the reader was on, else the last), `key(event, scroll)` moves it with
@@ -12,9 +21,9 @@
  * row opens the message menu (renderer-team-project-actions.js): Branch, Regenerate, Edit and resend.
  *
  * Text from the host is untrusted: names are cleaned of control, bidi and zero-width characters and escaped; a body
- * reaches the page only through the `markdown` the controller passes (the app's sanitized rendering). `lead` and `foot`
- * come from the controller as trusted markup. Each row's markup is kept by its id while what it draws stays the same,
- * and each body's Markdown by its text, so a chip that ticks every second does not render the text again. */
+ * reaches the page only through the `markdown` the controller passes (the app's sanitized rendering). The turn's line
+ * (`leadOf`, drawn under the text) and `foot` come from the controller as trusted markup. Each row's markup is kept by its id while what it draws stays the same,
+ * and each body's Markdown by its text, so a line that ticks every second does not render the text again. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('./renderer-team-message-row'), require('./renderer-team-project-timeline'));
@@ -40,9 +49,15 @@
   const str = (v) => (typeof v === 'string' ? v : '');
   const when = (v) => (typeof v === 'string' || typeof v === 'number' ? v : '');
 
-  // `nameOf(memberId)`: the person's name ('' when not on the team); `markdown(text)`: the app's sanitized rendering;
-  // `timeText(value)` and `dayLabel(dayKey)`: the #team row's words for a time and a day.
-  function createRows({ nameOf, markdown, liveMarkdown = markdown, timeText, dayLabel }) {
+  const TEAM = 'team_message';
+
+  // `nameOf(memberId)`: the person's name ('' when not on the team); `markdown(text, mentions)`: the app's sanitized rendering;
+  // `timeText(value)` and `dayLabel(dayKey)`: the #team row's words for a time and a day; `roleOf(memberId)`: the project role's
+  // word ('' when unknown); `marks(message)`: a teammate message's { chips, facts, note, sig, smiley } (null: none); `online()`.
+  const NO_THREADS = { rootOfItem: () => null, threadOf: () => null, mayReply: () => false, replyButton: () => '' };
+  // `refChips`: { rowHtml(message) } (renderer-team-project-refs.js), the chips under a sent teammate message, or null.
+  // `files`: { html(ownerKey, attachments) } (renderer-team-project-attachments.js), the files of a sent ask, under its text, or null.
+  function createRows({ nameOf, markdown, liveMarkdown = markdown, timeText, dayLabel, roleOf = () => '', marks = () => null, online = () => true, threads = () => NO_THREADS, refChips = null, files = null }) {
     const cache = new Map(); // 'm:' or 't:' + id -> { key, html }
     const bodies = new Map(); // the same key -> { text, html }
     let active = ''; // the key of the row that holds the tab stop
@@ -54,44 +69,61 @@
       const name = a && str(a.member_id) ? nameFor(a.member_id) : '';
       return name ? { name, initial: Array.from(name)[0] || '' } : { name: jt('team.chat.formerMember', 'Former member'), initial: '', former: true };
     }
-    const ctx = { author, nameOf: nameFor };
+    const ctx = { author, nameOf: nameFor, get online() { return online(); } };
 
     // An item as the row `rowInnerHtml` draws: the host message's `content` and `timestamp` as `text` and `created_at`.
     function shape(item, bodyOf) {
+      const side = threads() || NO_THREADS;
+      const root = side.rootOfItem(item);
+      const count = root ? side.threadOf(root.id) : null;
+      const replies = count || { reply_count: 0 };
+      const thread = root ? { root, reply: side.mayReply() } : null;
       if (item.kind === 'turn') {
         const messages = Array.isArray(item.messages) ? item.messages : [];
         const live = typeof bodyOf === 'function' ? bodyOf(item) : null;
         const text = typeof live === 'string' ? live : str(item.text);
-        // Copy reads a saved message: the one whose words the row shows, not a live stream's.
-        const spoken = text && text === item.text ? messages.findLast((m) => m && m.role === 'assistant' && m.content === text) : null;
-        return { key: 't:' + str(item.id), id: str(item.id), attr: 'data-turn-id', turn: true, live: typeof live === 'string', copyId: spoken ? str(spoken.id) : '',
-          message: { id: str(item.id), author: { kind: 'jenny' }, created_at: when((messages[0] || {}).timestamp) || when(item.startedAt), text, reply_count: 0 } };
+        // Copy reads the saved turn (by its last saved words: the controller copies all of them), not a live stream's.
+        const spoken = text && text === item.text ? tl.spokenOf(messages).pop() : null;
+        return { key: 't:' + str(item.id), id: str(item.id), attr: 'data-turn-id', turn: true, team: false, asked: false, mentions: [], live: typeof live === 'string', copyId: spoken ? str(spoken.id) : '', thread,
+          message: { id: str(item.id), author: { kind: 'jenny' }, created_at: when((messages[0] || {}).timestamp) || when(item.startedAt), text, ...replies } };
       }
       const m = item.message;
-      const text = str(m.content);
+      const team = m.kind === TEAM;
+      const deleted = team && m.deleted && typeof m.deleted === 'object' ? { by: str(m.deleted.by), at: when(m.deleted.at) } : null;
+      const text = deleted ? '' : str(m.content);
       const by = m.author && m.author.kind === 'member' ? str(m.author.member_id) : '';
-      return { key: 'm:' + str(m.id), id: str(m.id), attr: 'data-message-id', turn: false, copyId: text ? str(m.id) : '',
-        message: { id: str(m.id), author: { kind: 'member', member_id: by }, created_at: when(m.timestamp), text, reply_count: 0 } };
+      const mentions = team && Array.isArray(m.mentions) ? m.mentions.filter((id) => typeof id === 'string') : [];
+      return { key: 'm:' + str(m.id), id: str(m.id), attr: 'data-message-id', turn: false, copyId: text ? str(m.id) : '', team, asked: !team && m.role === 'user', mentions, raw: m, thread,
+        message: { id: str(m.id), author: { kind: 'member', member_id: by }, created_at: when(m.timestamp), text, ...replies,
+          ...(team && !deleted && m.edited_at ? { edited_at: when(m.edited_at) } : {}), ...(deleted ? { deleted } : {}) } };
     }
 
-    function body(key, text, live) {
+    function body(key, text, live, mentions = []) {
       if (!text) return '';
+      const seen = mentions.length ? text + SEP + mentions.join(',') : text;
       const hit = bodies.get(key);
-      if (hit && hit.text === text) return hit.html;
-      const html = String((live ? liveMarkdown : markdown)(text) || '');
-      bodies.set(key, { text, html });
+      if (hit && hit.text === seen) return hit.html;
+      const html = String((live ? liveMarkdown(text) : markdown(text, mentions)) || '');
+      bodies.set(key, { text: seen, html });
       return html;
     }
+    // The name's tooltip ("Dot · Writer") and, on a prompt row, the "asked Jenny" tag after the name (row 223 D3 A), drawn by the row builder (L41).
+    function tags(s, who, role) {
+      if (s.turn || who.former) return null;
+      return { title: role ? jt('team.conv.nameRole', '{name} · {role}', { name: who.name, role }) : who.name, tag: s.asked ? jt('team.conv.askedJenny', 'asked Jenny') : '' };
+    }
 
-    function actsHtml(s) {
+    function actsHtml(s, mark) {
       const copyLabel = jt('team.conv.copy', 'Copy message');
       const workLabel = jt('team.turn.showWorkTitle', 'Show Jenny’s work');
       const work = s.turn ? actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: workLabel, title: workLabel,
         dataset: { 'project-action': 'turn-open', 'turn-id': s.id }, trustedHtml: WORK_ICON }) : '';
       const copy = s.copyId ? actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: copyLabel, title: copyLabel,
         dataset: { 'project-action': 'copy', 'message-id': s.copyId }, trustedHtml: COPY_ICON }) : '';
-      if (!work && !copy) return '';
-      return '<div class="team-acts" role="toolbar" aria-label="' + escapeHtml(jt('team.acts.label', 'Message actions')) + '">' + work + copy + '</div>';
+      const smiley = mark && !s.message.deleted ? mark.smiley || '' : '';
+      const reply = s.thread && s.thread.reply ? (threads() || NO_THREADS).replyButton(s.thread.root) : '';
+      if (!reply && !work && !copy && !smiley) return '';
+      return '<div class="team-acts" role="toolbar" aria-label="' + escapeHtml(jt('team.acts.label', 'Message actions')) + '">' + reply + smiley + work + copy + '</div>';
     }
 
     return {
@@ -101,9 +133,12 @@
       html(items, { leadOf, footOf, bodyOf, after } = {}) {
         let out = '';
         let prev = null;
+        let prevAsked = false;
         let day = '';
         if (after && (after.kind === 'turn' || (after.kind === 'member' && after.message))) {
-          prev = shape(after, null).message;
+          const was = shape(after, null);
+          prev = was.message;
+          prevAsked = was.asked;
           day = row.dayKey(prev.created_at);
         }
         for (const item of Array.isArray(items) ? items : []) {
@@ -119,21 +154,33 @@
           const s = shape(item, bodyOf);
           const dayKey = row.dayKey(s.message.created_at);
           if (dayKey && dayKey !== day) { out += '<div class="team-day" role="separator">' + escapeHtml(dayLabel(dayKey)) + '</div>'; day = dayKey; prev = null; }
-          // Jenny's row always starts a run.
-          const first = s.turn || !row.sameRun(prev, s.message);
+          // Jenny's row always starts a run; so does a prompt row after a teammate message (its "asked Jenny" tag stands by
+          // the name) and a teammate message after a prompt.
+          const first = s.turn || s.asked !== prevAsked || !row.sameRun(prev, s.message);
           const lead = typeof leadOf === 'function' ? String(leadOf(item) || '') : '';
-          const foot = typeof footOf === 'function' ? String(footOf(item) || '') : '';
+          const mark = s.team ? marks(s.raw) : null;
+          const foot = (typeof footOf === 'function' ? String(footOf(item) || '') : '') + (mark ? mark.note || '' : '');
           const who = author(s.message.author);
-          const key = [first, who.name, who.former ? 1 : 0, s.message.created_at, timeText(s.message.created_at), s.message.text, s.copyId, lead, foot].join(SEP);
+          const role = s.turn ? '' : roleOf(s.message.author.member_id);
+          // Row 223 Phase 7 (C12): a teammate message's links, under its text (the chips' markup carries their names, so it keys the row).
+          const links = s.team && refChips && !s.message.deleted ? String(refChips.rowHtml(s.raw) || '') : '';
+          // Row 223 L74.2: a sent ask's files, under its text (the markup carries their ids, so it keys the row; the bytes never enter it).
+          const sent = !s.turn && files && !s.message.deleted ? String(files.html('msg:' + s.id, s.raw.attachments) || '') : '';
+          const key = [first, who.name, who.former ? 1 : 0, role, s.message.created_at, timeText(s.message.created_at), s.message.text, s.copyId, lead, foot, s.mentions.join(','),
+            s.message.edited_at || '', s.message.deleted ? s.message.deleted.by : '', mark ? mark.sig + '|' + (mark.smiley || '') : '', online(),
+            s.message.reply_count, s.message.last_reply_at || '', s.thread ? s.thread.reply : '', links, sent].join(SEP);
           const hit = cache.get(s.key);
           if (hit && hit.key === key) out += hit.html;
           else {
-            const inner = row.rowInnerHtml({ message: s.message, first, lead, body: body(s.key, s.message.text, s.live), foot, acts: actsHtml(s) }, ctx);
-            const html = '<div class="team-msg" data-first="' + first + '" ' + s.attr + '="' + escapeHtml(s.id) + '" tabindex="-1">' + inner + '</div>';
+            const parts = { message: s.message, first, after: lead, body: body(s.key, s.message.text, s.live, s.mentions), foot, acts: actsHtml(s, mark), author: tags(s, who, role),
+              ...(links || sent ? { files: sent + links } : {}), ...(mark ? { chips: mark.chips, facts: mark.facts } : {}) };
+            const inner = row.rowInnerHtml(parts, ctx);
+            const html = '<div class="team-msg" data-first="' + first + '" ' + s.attr + '="' + escapeHtml(s.id) + '"' + (s.team ? ' data-team-message="true"' : '') + ' tabindex="-1">' + inner + '</div>';
             cache.set(s.key, { key, html });
             out += html;
           }
           prev = s.message;
+          prevAsked = s.asked;
         }
         return out;
       },

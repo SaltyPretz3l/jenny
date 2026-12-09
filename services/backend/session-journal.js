@@ -1,6 +1,7 @@
 'use strict';
 
 const zlib = require('node:zlib');
+const { isRecord: isPlainObject } = require('../value-utils');
 
 const JOURNAL_VERSION = 1;
 const MAX_LINE_BYTES = 256 * 1024 * 1024;
@@ -21,10 +22,6 @@ const ARRAY_KEYS = new Set(ARRAYS.map((entry) => entry.key));
 const FORM_ARRAY = 'a';
 const FORM_ABSENT = 'x';
 const FORM_OTHER_PREFIX = 'o';
-
-function isPlainObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function isPositiveSafeInteger(value) {
   return Number.isSafeInteger(value) && value > 0;

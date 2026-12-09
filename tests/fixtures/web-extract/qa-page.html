@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My Python script prints nothing until it finishes when its output is piped. How do I flush? | Codecorner Answers</title>
+<meta name="description" content="Python switches to block buffering when stdout is a pipe. Use the unbuffered flag, an environment variable or flush=True.">
+<meta name="author" content="Dariusz Wren">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<link rel="canonical" href="https://answers.codecorner.example.test/questions/71204/python-prints-nothing-until-exit-when-piped">
+<link rel="stylesheet" href="/assets/css/site.min.css?v=8841">
+<meta property="og:site_name" content="Codecorner Answers">
+<meta property="og:type" content="website">
+<meta property="og:title" content="My Python script prints nothing until it finishes when its output is piped. How do I flush?">
+<meta property="og:description" content="Python switches to block buffering when stdout is a pipe. Use the unbuffered flag, an environment variable or flush=True.">
+<meta property="og:url" content="https://answers.codecorner.example.test/questions/71204/python-prints-nothing-until-exit-when-piped">
+<meta property="article:published_time" content="2023-09-14T10:02:00Z">
+<meta property="article:author" content="Dariusz Wren">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"My Python script prints nothing until it finishes when its output is piped. How do I flush?","author":{"@type":"Person","name":"Dariusz Wren"},"datePublished":"2023-09-14T10:02:00Z","publisher":{"@type":"Organization","name":"Codecorner Answers"}}</script>
+<script>
+window.dataLayer = window.dataLayer || [];
+function gtag(){dataLayer.push(arguments);}
+gtag('js', new Date());
+gtag('config', 'G-TEST000000', { anonymize_ip: true });
+window.__SITE_STATE__ = {"experiments":{"hero":"b","paywall":"off"},"consent":null,"build":"2026.11.3-4471"};
+</script>
+<style>
+body{margin:0;font:16px/1.55 Georgia,serif;color:#222;background:#fff}
+a{color:#0b5cad;text-decoration:none}
+.cookie-banner,.cookie-consent,.cookie-notice{position:fixed;bottom:0;left:0;right:0;background:#222;color:#fff;padding:12px}
+.site-header,.masthead{border-bottom:1px solid #ddd}
+.sidebar,.widget-area{float:right;width:300px}
+.share-bar a,.share-buttons a{display:inline-block;margin-right:8px}
+.offcanvas{transform:translateX(-100%)}
+
+</style>
+<noscript><style>.js-only{display:none}</style><img height="1" width="1" alt="" src="https://stats.example.test/pixel.gif?id=T-1"></noscript>
+</head>
+<body class="question-page-body">
+<div id="cookie-banner" class="js-consent-banner cookie-banner"><p>Codecorner Answers and its partners use cookies to store and access information on your device.</p><button type="button" data-consent-accept>Accept all cookies</button> <button type="button">Necessary cookies only</button></div>
+<div class="top-bar" id="top-bar">
+<a class="site-logo" href="/"><img src="/assets/cc-logo.svg" alt="Codecorner Answers" width="170" height="30"></a>
+<ul class="top-nav">
+<li><a href="/questions/">Questions</a></li>
+<li><a href="/tags/">Tags</a></li>
+<li><a href="/users/">Users</a></li>
+<li><a href="/unanswered/">Unanswered</a></li>
+<li><a href="/jobs/">Jobs</a></li>
+<li><a href="/companies/">Companies</a></li>
+<li><a href="/collectives/">Collectives</a></li>
+<li><a href="/teams/">Teams</a></li>
+<li><a href="/chat/">Chat</a></li>
+<li><a href="/badges/">Badges</a></li>
+<li><a href="/leaderboard/">Leaderboard</a></li>
+<li><a href="/bounties/">Bounties</a></li>
+<li><a href="/ask-a-question/">Ask a question</a></li>
+<li><a href="/help-centre/">Help centre</a></li>
+<li><a href="/meta/">Meta</a></li>
+<li><a href="/products/">Products</a></li>
+<li><a href="/reputation/">Reputation</a></li>
+<li><a href="/review-queues/">Review queues</a></li>
+<li><a href="/edits/">Edits</a></li>
+<li><a href="/close-votes/">Close votes</a></li>
+<li><a href="/log-in/">Log in</a></li>
+<li><a href="/sign-up/">Sign up</a></li>
+</ul>
+<form class="top-search" action="/search"><input type="text" name="q" placeholder="Search..."></form>
+</div>
+<div class="container">
+<div class="left-nav" id="left-nav"><ul>
+<li><a href="/home/">Home</a></li>
+<li><a href="/questions/">Questions</a></li>
+<li><a href="/tags/">Tags</a></li>
+<li><a href="/users/">Users</a></li>
+<li><a href="/companies/">Companies</a></li>
+<li><a href="/collectives/">Collectives</a></li>
+<li><a href="/explore-teams/">Explore Teams</a></li>
+</ul></div>
+<div id="content">
+<div class="question-actions"><a class="ask-button" href="/questions/ask">Ask Question</a></div>
+<div id="mainbar" class="question-page">
+<div class="question-header"><h1 class="question-title"><a href="/questions/71204/python-prints-nothing-until-exit-when-piped">My Python script prints nothing until it finishes when its output is piped. How do I flush?</a></h1>
+<div class="question-meta"><span>Asked 3 years, 2 months ago</span> <span>Modified 4 days ago</span> <span>Viewed 218k times</span></div></div>
+<div class="question post-layout" id="question">
+<div class="votecell"><button class="vote-up" title="This question shows research effort">Up</button><div class="vote-count">142</div><button class="vote-down" title="This question does not show research effort">Down</button></div>
+<div class="postcell">
+<div class="post-text">
+<p>I have a small Python script that processes a list of files and prints a line for each one as it goes. When I run it in a terminal the lines appear immediately, which is exactly what I want. When I pipe it through another program, for example to write the output to a log, nothing shows up until the script has completely finished, even though the script runs for twenty minutes.</p>
+<p>I tried adding a sleep between the prints in case it was a timing issue, and I checked that the script is not stuck, because the files it processes do appear in the output folder while I wait. It looks as if the output is being held back somewhere.</p>
+<p>Here is a cut down version that shows the problem:</p>
+<pre><code>import time
+
+for name in ["a.txt", "b.txt", "c.txt"]:
+    print("processing", name)
+    time.sleep(5)
+</code></pre>
+<p>Running <code>python job.py | tee run.log</code> prints all three lines at once after fifteen seconds. How do I make each line appear as soon as it is printed?</p>
+</div>
+<div class="post-taglist"><a class="post-tag" href="/questions/tagged/python">python</a> <a class="post-tag" href="/questions/tagged/buffering">buffering</a> <a class="post-tag" href="/questions/tagged/stdout">stdout</a> <a class="post-tag" href="/questions/tagged/pipe">pipe</a></div>
+<div class="post-signature"><span>asked by </span><a href="/users/5521/dariusz-wren">Dariusz Wren</a></div>
+<ul class="comments">
+<li class="comment"><span class="comment-copy">Does the same thing happen if you redirect to a file instead of a pipe?</span> <a class="comment-user" href="/users/8830/lin-akerman">Lin Akerman</a></li>
+<li class="comment"><span class="comment-copy">Yes, it does. I only see the lines once the script exits.</span> <a class="comment-user" href="/users/5521/dariusz-wren">Dariusz Wren</a></li>
+</ul>
+</div>
+</div>
+<h2 class="answers-heading">3 Answers</h2>
+<div class="answer accepted-answer" id="answer-71230">
+<div class="votecell"><button class="vote-up">Up</button><div class="vote-count">218</div><button class="vote-down">Down</button><div class="accepted-mark" title="The question owner accepted this answer">Accepted</div></div>
+<div class="postcell">
+<div class="post-text">
+<p>This is output buffering. When Python writes to a terminal it uses line buffering, so every newline pushes the text out immediately. When the output goes to a pipe or a file it switches to block buffering, and the text is held in memory until the buffer fills up or the program exits.</p>
+<p>You have three straightforward ways to change that. The first is to tell the interpreter not to buffer at all by running the script with the unbuffered flag:</p>
+<pre><code>python -u job.py | tee run.log</code></pre>
+<p>The second is to set an environment variable, which is handy when you cannot change the command line, for example in a scheduled job or a container:</p>
+<pre><code>export PYTHONUNBUFFERED=1
+python job.py | tee run.log</code></pre>
+<p>The third is to flush from inside the script. Pass <code>flush=True</code> to the calls that matter and everything else stays buffered, which keeps your performance intact for the noisy parts of the program.</p>
+<pre><code>print("processing", name, flush=True)</code></pre>
+<p>I would use the second option for anything that runs unattended, because it needs no change to the script itself and it applies to every Python process the job starts.</p>
+</div>
+<ul class="comments">
+<li class="comment"><span class="comment-copy">Thanks, the environment variable fixed it for the cron job as well.</span> <a class="comment-user" href="/users/5521/dariusz-wren">Dariusz Wren</a></li>
+</ul>
+</div>
+</div>
+<div class="answer" id="answer-71301">
+<div class="votecell"><button class="vote-up">Up</button><div class="vote-count">37</div><button class="vote-down">Down</button></div>
+<div class="postcell">
+<div class="post-text">
+<p>If you would rather keep the interpreter flags out of it, you can switch the stream to line buffering once at the top of the program. This works on Python 3.7 and later and affects every print that follows:</p>
+<pre><code>import sys
+
+sys.stdout.reconfigure(line_buffering=True)</code></pre>
+<p>It has the same effect as running in a terminal, so the behaviour stays the same whether the script is attached to a terminal or a pipe. Remember that standard error is unbuffered by default, which is why warnings can seem to arrive before the normal output they belong to.</p>
+</div>
+</div>
+</div>
+<div class="answer" id="answer-71377">
+<div class="votecell"><button class="vote-up">Up</button><div class="vote-count">9</div><button class="vote-down">Down</button></div>
+<div class="postcell">
+<div class="post-text">
+<p>A related trap: the program on the other side of the pipe can buffer as well. If you pipe into a tool that collects its input in blocks, you will still see delays after you have fixed Python. Check the documentation of the second program for a line buffered mode, and test with a plain pipe to a terminal first to find out which side is holding the text.</p>
+<p>When you are writing a long running tool, consider using the logging module with a stream handler. Handlers flush after each record by default, so you get timely output without thinking about it, and you also get timestamps and levels for free.</p>
+</div>
+<ul class="comments">
+<li class="comment"><span class="comment-copy">Good point about the second program. Mine was fine, but a colleague hit exactly this.</span> <a class="comment-user" href="/users/9042/hana-vogel">Hana Vogel</a></li>
+</ul>
+</div>
+</div>
+</div>
+<div class="your-answer"><h2>Your Answer</h2><form action="/answer" method="post"><textarea name="body" rows="8"></textarea><button type="submit">Post Your Answer</button></form></div>
+<div class="share-links"><a href="https://social.example.test/s?q=71204">Share</a> <a href="/posts/71204/edit">Improve this question</a> <a href="/posts/71204/follow">Follow</a></div>
+<div class="newsletter-banner"><h3>Get the weekly tech roundup</h3><p>Join 400,000 developers who read our Friday email about the tools they use every day.</p><form action="/newsletter" method="post"><input type="email" name="email"><button type="submit">Subscribe</button></form></div>
+</div>
+<div id="sidebar" class="sidebar">
+<div class="module"><h4>The Overflow Blog</h4><ul><li>How to keep your logs readable at three in the morning</li><li>Podcast: building a test suite that people trust</li></ul></div>
+<div class="module"><h4>Linked</h4><ul>
+<li><a href="/questions/300/linked">Python print does not show output until the program exits in a Docker container</a></li>
+<li><a href="/questions/301/linked">How to force flush output in a scheduled job</a></li>
+<li><a href="/questions/302/linked">Real time log output when running under a process manager</a></li>
+<li><a href="/questions/303/linked">Why does stderr appear immediately but stdout does not</a></li>
+</ul></div>
+<div class="module hot-questions"><h4>Hot questions</h4><ul>
+<li><a href="/questions/100/why-does-my-loop-run">Why does my loop run slower after I add a print statement?</a></li>
+<li><a href="/questions/101/is-it-safe-to-share-">Is it safe to share a database connection between threads?</a></li>
+<li><a href="/questions/102/how-do-i-find-which-">How do I find which process is holding a port open?</a></li>
+<li><a href="/questions/103/difference-between-a">Difference between a shallow copy and a deep copy of a list of lists</a></li>
+<li><a href="/questions/104/why-does-sorting-a-l">Why does sorting a list of mixed strings and numbers raise an error?</a></li>
+<li><a href="/questions/105/what-does-the-unders">What does the underscore before a method name mean?</a></li>
+<li><a href="/questions/106/can-a-regular-expres">Can a regular expression match balanced parentheses?</a></li>
+<li><a href="/questions/107/how-do-i-stop-a-cont">How do I stop a container from running as root?</a></li>
+<li><a href="/questions/108/why-is-my-recursive-">Why is my recursive function hitting the recursion limit at 1000?</a></li>
+<li><a href="/questions/109/best-way-to-read-a-v">Best way to read a very large file line by line without loading it</a></li>
+</ul></div>
+</div>
+</div>
+<div class="site-footer" id="footer">
+<ul>
+<li><a href="/codecorner-answers/">Codecorner Answers</a></li>
+<li><a href="/questions/">Questions</a></li>
+<li><a href="/help/">Help</a></li>
+<li><a href="/products/">Products</a></li>
+<li><a href="/teams/">Teams</a></li>
+<li><a href="/advertising/">Advertising</a></li>
+<li><a href="/talent/">Talent</a></li>
+<li><a href="/company/">Company</a></li>
+<li><a href="/about/">About</a></li>
+<li><a href="/press/">Press</a></li>
+<li><a href="https://partners.example.test/work-here">Work here</a></li>
+<li><a href="/legal/">Legal</a></li>
+<li><a href="/privacy-policy/">Privacy Policy</a></li>
+<li><a href="/terms-of-service/">Terms of Service</a></li>
+<li><a href="/contact-us/">Contact us</a></li>
+<li><a href="/cookie-settings/">Cookie Settings</a></li>
+<li><a href="/cookie-policy/">Cookie Policy</a></li>
+<li><a href="/technology/">Technology</a></li>
+<li><a href="/culture-and-recreation/">Culture and recreation</a></li>
+<li><a href="/life-and-arts/">Life and arts</a></li>
+<li><a href="/science/">Science</a></li>
+<li><a href="https://partners.example.test/professional">Professional</a></li>
+<li><a href="/business/">Business</a></li>
+<li><a href="/api/">API</a></li>
+<li><a href="/data/">Data</a></li>
+<li><a href="/blog/">Blog</a></li>
+<li><a href="/facebook/">Facebook</a></li>
+<li><a href="/twitter/">Twitter</a></li>
+<li><a href="/linkedin/">LinkedIn</a></li>
+<li><a href="/instagram/">Instagram</a></li>
+</ul>
+<p>Site design and logo 2026 Codecorner Answers Inc. User contributions are licensed under the Open Answers licence, with attribution required.</p>
+</div>
+<script src="/assets/js/vendor.min.js" defer></script>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  var btn = document.querySelector('[data-consent-accept]');
+  if (btn) { btn.addEventListener('click', function () { document.cookie = 'consent=1; max-age=31536000'; }); }
+});
+</script>
+</body>
+</html>

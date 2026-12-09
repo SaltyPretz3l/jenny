@@ -67,7 +67,6 @@ function fixture(t) {
   store.createSessionWithId(sessionId, { title: 'Continuation integration' });
   const historySelector = captureRuntimeContinuationHistory({
     canonicalSessionMessages: store.getSessionMessages(sessionId),
-    contextPreferences: { history_scope: 'session' },
     frameOutcome: { fitsBudget: true }, compactedHistory: { applied: false },
     sessionSummary: store.getSession(sessionId),
   });

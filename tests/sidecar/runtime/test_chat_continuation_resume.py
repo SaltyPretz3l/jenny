@@ -22,7 +22,7 @@ from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.ai.tools.models import GenerationResult
 from sidecar.runtime import chat_resume_admission as admission_module
 from sidecar.runtime.approval_input_bundle import encode_approval_inputs
-from sidecar.runtime.approval_plan import stable_hash
+from sidecar.runtime.approval_plan import FrozenExecutionInputs, stable_hash
 from sidecar.runtime.chat import build_chat_send_response
 from sidecar.runtime.chat_continuation_input import runtime_continuation_resume_from_params
 from sidecar.runtime.chat_models import ChatRequestContext
@@ -33,6 +33,7 @@ from sidecar.runtime.continuation_context import (
     RouteReference,
     SourceAttempt,
 )
+from sidecar.runtime.decision_restore import frozen_input_changed
 from sidecar.runtime.execution_context import ExecutionContext
 from tests.sidecar.ai.routing.test_tool_loop import _build_router, _ToolLoopEngine
 from tests.sidecar.runtime.test_chat import _build_brain_container
@@ -860,6 +861,33 @@ def _approval_bundle_artifacts():
                      canonical_events_bytes=b"[]", approval_inputs_bytes=base64.b64decode(bundle))
     artifacts["checkpoint_ref"].update(sha256=encoded.sha256, bytes=len(encoded.body))
     return artifacts
+
+
+def _frozen_edit(mtime_ns: int, *, sha256: str = "d" * 64, old: str = "Saved") -> FrozenExecutionInputs:
+    snapshot = {"path": "notes.md", "scope": "full", "size_bytes": 22, "mtime_ns": mtime_ns, "sha256": sha256}
+    effective = {"file_path": "notes.md", "old_string": old, "new_string": "Stored", "expected_read_snapshot": snapshot}
+    return FrozenExecutionInputs(call_id="call_1", tool_name="edit_file",
+        visible_tool_arguments={"file_path": "notes.md", "old_string": old, "new_string": "Stored"},
+        effective_tool_arguments=effective, injected_arg_keys=("expected_read_snapshot",),
+        effective_args_fingerprint=stable_hash(effective),
+        execution_context_payload={"session_id": _SESSION_ID, "expected_read_snapshot": dict(snapshot)})
+
+
+def test_resume_compares_a_read_snapshot_at_the_precision_the_canonical_store_keeps() -> None:
+    # Electron keeps an outcome's numbers as doubles: the nanosecond mtime of the file the model read
+    # comes back rounded (JSON.parse then JSON.stringify of 1796055570657327200 gives ...327000).
+    saved = _frozen_edit(1796055570657327200)
+    assert frozen_input_changed(_frozen_edit(1796055570657327000), saved) is False
+    assert frozen_input_changed(_frozen_edit(1796055570657327200), saved) is False
+    # A later write, other bytes, or another input is still a change.
+    assert frozen_input_changed(_frozen_edit(1796055570657927000), saved) is True
+    assert frozen_input_changed(_frozen_edit(1796055570657327000, sha256="e" * 64), saved) is True
+    assert frozen_input_changed(_frozen_edit(1796055570657327000, old="Other"), saved) is True
+    plain = FrozenExecutionInputs(call_id="call_1", tool_name="read_file", visible_tool_arguments={"path": "a"},
+        effective_tool_arguments={"path": "a"}, injected_arg_keys=(), effective_args_fingerprint=stable_hash({"path": "a"}),
+        execution_context_payload={"session_id": _SESSION_ID})
+    assert frozen_input_changed(plain, plain) is False
+    assert frozen_input_changed(plain, saved) is True
 
 
 def test_approval_bundle_hydrates_every_input_without_altering_legacy_bytes():

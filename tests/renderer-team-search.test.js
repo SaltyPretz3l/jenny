@@ -34,14 +34,15 @@ function timed(t) { t.mock.timers.enable({ apis: ['setTimeout'] }); return liveT
 test('the field shows for a connected member with its header button before the bell, and not for a locked team', async (t) => {
   const { h } = await openChat();
   t.after(h.restore);
-  assert.equal(field(h).getAttribute('placeholder'), 'Search messages');
-  assert.equal(field(h).getAttribute('aria-label'), 'Search messages');
+  assert.equal(field(h).getAttribute('placeholder'), 'Search names and messages');
+  assert.equal(field(h).getAttribute('aria-label'), 'Search names and messages');
   assert.ok(field(h).closest('nav.team-panel'), 'in the left column');
   const order = [...h.view.q('nav.team-panel').querySelectorAll('#teamTabSwitch, .team-search, .team-channels')].map((el) => el.id || el.classList[el.classList.length - 1]);
   assert.deepEqual(order, ['teamTabSwitch', 'team-search', 'team-channels'], 'under the switcher, above Channels');
   const actions = [...h.view.q('.team-head__actions').querySelectorAll('button')];
-  assert.equal(actions[0].dataset.teamPins, 'open', 'the pinned button leads (2b-2)');
-  assert.equal(actions[1], searchButton(h), 'before the bell');
+  assert.equal(actions[0].dataset.catchUp, 'press', 'Catch me up leads (row 223 Phase 4)');
+  assert.equal(actions[1].dataset.teamPins, 'open', 'the pinned button follows (2b-2)');
+  assert.equal(actions[2], searchButton(h), 'before the bell');
   assert.equal(searchButton(h).title, 'Search messages (Ctrl+F)');
   assert.equal(region(h).hidden, true, 'no list while the field is empty');
   h.listeners.state({ teams: [memberTeam({ state: 'revoked' })] });

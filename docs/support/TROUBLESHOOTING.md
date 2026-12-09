@@ -958,9 +958,10 @@ Correlate by `tool_call_id` in the request payload.
 The sidecar caches the execution fingerprint and approval plan keyed by
 `(request_id, call_id)` in
 [sidecar/runtime/approval_plan.py](../../sidecar/runtime/approval_plan.py)
-with a TTL clamped to 60–600 seconds by
+with a TTL clamped to between 60 seconds and 4 hours by
 [approval_plan_cache.py](../../sidecar/runtime/approval_plan_cache.py), based on
-the effective approval wait. It is bounded to 128 entries globally, 16 per
+the effective approval wait (10 minutes for a normal card, 4 hours once the idle
+guard has paused the stream). It is bounded to 128 entries globally, 16 per
 session and 8 MiB. Consumption, cancellation/terminal cleanup, expiry and
 capacity eviction release entries; a sidecar restart discards the process-local
 cache. It is not durable run recovery state.

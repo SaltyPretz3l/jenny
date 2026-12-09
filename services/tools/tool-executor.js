@@ -14,10 +14,7 @@ const { getTrustedExecutionBinding } = require('../backend/session-execution-aut
 const { executeResolvedTool } = require('./tool-execution-dispatch');
 const { effectiveSideEffecting, isNonEmptyPlainObject } = require('./tool-policy-actions');
 const { MID_TOOL_CONSENT_TOOLS, TURN_CLOCK_TOOLS } = require('./mid-tool-consent');
-
-function isPlainObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
+const { isRecord: isPlainObject } = require('../value-utils');
 
 // True only when the tool declares per-action side effects and this call names
 // a declared read action; the same rule the sidecar and the policy evaluator

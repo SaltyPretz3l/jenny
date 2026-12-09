@@ -244,18 +244,23 @@ test('buildPillTitle describes overrides, defaults, and supported thinking', () 
     'Default: qwen3:27b, on this PC. Jenny loads it with your next message', 'row 194: says when the default still has to load');
 });
 
-test('resolveDefaultChatModel names the Settings default under any engine, else the loaded model', () => {
+test('resolveDefaultChatModel names the loaded local model, else the Settings default (owner 2026-12-04)', () => {
   const state = {
     status: { model: 'ornith15:9b-q6-256k', engine: 'ollama' },
     offline: { preferredLocalModel: 'qwen3.8-27b-nvfp4' },
     modelList: { data: [{ id: 'ornith15:9b-q6-256k', engine_type: 'ollama' }, { id: 'qwen3.8-27b-nvfp4', engine_type: 'openai-compatible' }] },
   };
-  assert.deepEqual(utils.resolveDefaultChatModel(state), { model: 'qwen3.8-27b-nvfp4', engineType: 'openai-compatible' });
+  assert.deepEqual(utils.resolveDefaultChatModel(state), { model: 'ornith15:9b-q6-256k', engineType: 'ollama' },
+    'a model loaded on this PC is the Default, whatever the Settings default');
+  const idle = { ...state, status: {} };
+  assert.deepEqual(utils.resolveDefaultChatModel(idle), { model: 'qwen3.8-27b-nvfp4', engineType: 'openai-compatible' }, 'nothing loaded: the Settings default');
   assert.deepEqual(
-    utils.resolveDefaultChatModel({ ...state, modelList: { data: [{ id: 'ornith15:9b-q6-256k' }] } }),
+    utils.resolveDefaultChatModel({ ...idle, modelList: { data: [{ id: 'ornith15:9b-q6-256k' }] } }),
     { model: 'qwen3.8-27b-nvfp4', engineType: '' },
     'an unlisted default (NInfer while Ollama runs) is still the default'
   );
+  assert.deepEqual(utils.resolveDefaultChatModel({ ...idle, modelList: { ...state.modelList, active_model: 'mock-v1' } }),
+    { model: 'qwen3.8-27b-nvfp4', engineType: 'openai-compatible' }, 'the mock fallback is not a loaded model');
   assert.deepEqual(
     utils.resolveDefaultChatModel({ ...state, status: { model: 'gpt-6', engine: 'chatgpt' } }),
     { model: 'qwen3.8-27b-nvfp4', engineType: 'openai-compatible' },
@@ -397,6 +402,39 @@ test('a team model shows its own model name, never the raw team/<teamId>/<modelI
   const entry = utils.normalizeCatalogEntry({ id: 'team/team_alpha1/qwen3:8b-q4', engine_type: 'openai-compatible', team_id: 'team_alpha1' });
   assert.equal(entry.group.label, 'Unnamed team');
   assert.deepEqual([entry.family, entry.tag, entry.engineHint], ['qwen3', '8b-q4', 'team']);
+});
+
+test('fitMenuRoom: the room is from the top rail to the menu\'s bottom edge, on the menu or a holder, with a floor', () => {
+  const style = () => { const map = new Map(); return { setProperty: (k, v) => map.set(k, v), removeProperty: (k) => map.delete(k), get: (k) => map.get(k) }; };
+  const menu = (bottom, railBottom) => ({ style: style(), getBoundingClientRect: () => ({ bottom }),
+    ownerDocument: { querySelector: (selector) => (selector === '.titlebar' && railBottom !== null ? { getBoundingClientRect: () => ({ bottom: railBottom }) } : null) } });
+  const NAME = '--composer-model-popover-room';
+  const open = menu(540.6, 88);
+  assert.equal(utils.fitMenuRoom(open), 444);
+  assert.equal(open.style.get(NAME), '444px');
+  const holder = { style: style() };
+  assert.equal(utils.fitMenuRoom(menu(540, null), holder), 532, 'no rail in the document: the window top');
+  assert.equal(holder.style.get(NAME), '532px', 'the holder carries it, for a menu that is drawn again');
+  assert.equal(utils.fitMenuRoom(menu(150, 88)), 120, 'never less than the floor');
+  holder.style.setProperty(NAME, '1px');
+  assert.equal(utils.fitMenuRoom(menu(0, 88), holder), 0, 'a hidden menu measures nothing');
+  assert.equal(holder.style.get(NAME), undefined, 'and the stylesheet\'s limit applies again');
+  assert.equal(utils.fitMenuRoom(null), 0);
+  // The watcher: measured when it starts and on each resize, one listener however often it starts, gone when it stops.
+  const heard = new Set();
+  const view = { addEventListener: (name, fn) => heard.add(fn), removeEventListener: (name, fn) => heard.delete(fn) };
+  let shown = menu(540, 88);
+  const watch = utils.menuRoomWatcher(view, () => shown, holder);
+  watch(true);
+  watch(true);
+  assert.deepEqual([heard.size, holder.style.get(NAME)], [1, '444px']);
+  shown = menu(400, 88);
+  for (const fn of heard) fn();
+  assert.equal(holder.style.get(NAME), '304px', 'a resize measures the menu as it is now');
+  watch(false);
+  assert.deepEqual([heard.size, holder.style.get(NAME)], [0, undefined]);
+  utils.menuRoomWatcher(null, () => open)(false);
+  assert.equal(open.style.get(NAME), undefined, 'no window and no holder: the menu itself is cleared');
 });
 
 test('a saved team id in the local default slot is no default: a Default chat reads as unset', () => {

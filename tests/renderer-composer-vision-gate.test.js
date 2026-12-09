@@ -7,6 +7,7 @@ const {
   MAX_IMAGE_ATTACHMENTS,
   HEURISTIC_VISION_SOURCES,
   resolveActiveModelVision,
+  resolveActiveModelAbility,
   evaluateComposerVisionGate,
   syncComposerVisionGate,
 } = require('../renderer/chat/renderer-composer-vision-gate');
@@ -258,4 +259,143 @@ test('a session-override catalog row with capabilities but no vision flag warns 
   // A row with no capabilities object at all stays unknown.
   state.modelList.data = [{ id: 'ornith:9b', engine_type: 'ollama', capabilities: null }];
   assert.equal(resolveActiveModelVision(state, { preferredModel: 'ornith:9b' }).source, 'unknown');
+});
+
+function stateWithQueue(kinds, status = {}) {
+  return {
+    attachments: { queued: kinds.map((kind, index) => ({ id: `${kind}-${index}`, kind })) },
+    modelList: { data: [] },
+    status,
+    ui: {},
+  };
+}
+
+function loadedStatus(capabilities, model = 'Omni') {
+  return { model, local_runtime: { model: { id: model, loaded: true }, capabilities } };
+}
+
+const VISION_OK = { vision: { available: true, source: 'server_props' } };
+
+test('audio clips block only on positive evidence that the model cannot listen', async (t) => {
+  await t.test('server_props false blocks with the approved copy', () => {
+    const state = stateWithQueue(['audio'], loadedStatus({ audio: { available: false, source: 'server_props' } }));
+    const gate = evaluateComposerVisionGate({ state, runtimePreferences: {} });
+    assert.equal(gate.blocked, true);
+    assert.equal(gate.tone, 'warning');
+    assert.equal(gate.notice, "Omni can't listen to audio. Switch to a model that can or remove the clip.");
+    assert.equal(gate.sendReason, 'Remove the audio clip or choose a model that can listen to send.');
+    assert.equal(gate.audio.supported, false);
+  });
+
+  await t.test('an absent audio entry is unknown and never blocks', () => {
+    const state = stateWithQueue(['audio'], loadedStatus({ vision: { available: true, source: 'runtime' } }));
+    const gate = evaluateComposerVisionGate({ state, runtimePreferences: {} });
+    assert.equal(gate.blocked, false);
+    assert.equal(gate.notice, '');
+    assert.equal(gate.audio.supported, null);
+  });
+
+  await t.test('an unsupported source is not evidence of absence', () => {
+    const state = stateWithQueue(['audio'], loadedStatus({ audio: { available: false, source: 'unsupported' } }));
+    const gate = evaluateComposerVisionGate({ state, runtimePreferences: {} });
+    assert.equal(gate.blocked, false);
+    assert.equal(gate.audio.supported, null);
+  });
+
+  await t.test('available audio passes', () => {
+    const state = stateWithQueue(['audio'], loadedStatus({ audio: { available: true, source: 'server_props' } }));
+    const gate = evaluateComposerVisionGate({ state, runtimePreferences: {} });
+    assert.equal(gate.blocked, false);
+    assert.equal(gate.audio.supported, true);
+    assert.equal(gate.audio.source, 'server_props');
+  });
+
+  await t.test('a pending preferred model uses the catalog row, and only an explicit false blocks', () => {
+    const state = stateWithQueue(['audio'], { model: 'backend-default' });
+    state.modelList.data = [{ id: 'pending-model', capabilities: { audio: false } }];
+    const prefs = { preferredModel: 'pending-model' };
+    assert.equal(evaluateComposerVisionGate({ state, runtimePreferences: prefs }).blocked, true);
+    assert.deepEqual(resolveActiveModelAbility(state, prefs, 'audio'), { supported: false, source: 'catalog', modelLabel: 'pending-model' });
+    state.modelList.data = [{ id: 'pending-model', capabilities: { thinking: true } }];
+    assert.equal(evaluateComposerVisionGate({ state, runtimePreferences: prefs }).blocked, false);
+    assert.equal(resolveActiveModelAbility(state, prefs, 'audio').supported, null);
+    state.modelList.data = [{ id: 'pending-model', capabilities: { audio: true } }];
+    assert.equal(resolveActiveModelAbility(state, prefs, 'audio').supported, true);
+  });
+
+  await t.test('a not-yet-loaded model with a status audio entry is unknown, and malformed input fails open', () => {
+    const state = stateWithQueue(['audio'], {
+      model: 'm',
+      local_runtime: { model: { id: 'm', loaded: false }, capabilities: { audio: { available: false, source: 'server_props' } } },
+    });
+    assert.equal(evaluateComposerVisionGate({ state, runtimePreferences: {} }).blocked, false);
+    assert.equal(resolveActiveModelAbility(null, null, 'audio').supported, null);
+  });
+});
+
+test('video entries gate on vision stills, never on heuristics, and stay out of the image cap', async (t) => {
+  await t.test('known no-vision blocks a video with the approved copy', () => {
+    const state = stateWithQueue(['video'], loadedStatus({ vision: { available: false, source: 'server_props' } }));
+    const gate = evaluateComposerVisionGate({ state, runtimePreferences: {} });
+    assert.equal(gate.blocked, true);
+    assert.equal(gate.tone, 'warning');
+    assert.equal(gate.notice, "Omni can't see video stills. Switch to a vision model or remove the video.");
+    assert.equal(gate.sendReason, 'Remove the video or choose a vision model to send.');
+    assert.equal(gate.imageCount, 0);
+  });
+
+  await t.test('heuristic-false vision neither blocks a video nor warns', () => {
+    const state = stateWithQueue(['video'], loadedStatus({ vision: { available: false, source: 'model_name' } }));
+    const gate = evaluateComposerVisionGate({ state, runtimePreferences: {} });
+    assert.equal(gate.blocked, false);
+    assert.equal(gate.notice, '');
+  });
+
+  await t.test('unknown vision never blocks a video', () => {
+    const gate = evaluateComposerVisionGate({ state: stateWithQueue(['video'], { model: 'Omni' }), runtimePreferences: {} });
+    assert.equal(gate.blocked, false);
+    assert.equal(gate.video.supported, null);
+  });
+
+  await t.test('a video is not counted toward the image cap', () => {
+    const status = loadedStatus(VISION_OK);
+    const four = evaluateComposerVisionGate({ state: stateWithQueue(['image', 'image', 'image', 'image', 'video'], status), runtimePreferences: {} });
+    assert.equal(four.blocked, false);
+    assert.equal(four.imageCount, 4);
+    const five = evaluateComposerVisionGate({ state: stateWithQueue(['image', 'image', 'image', 'image', 'image', 'video'], status), runtimePreferences: {} });
+    assert.equal(five.blocked, true);
+    assert.equal(five.notice, 'Up to 4 images per message. Remove 1 to send.');
+  });
+});
+
+test('gate order: image blocks win over audio and video blocks', () => {
+  const status = loadedStatus({
+    vision: { available: false, source: 'server_props' },
+    audio: { available: false, source: 'server_props' },
+  });
+  const gate = evaluateComposerVisionGate({ state: stateWithQueue(['image', 'audio', 'video'], status), runtimePreferences: {} });
+  assert.equal(gate.blocked, true);
+  assert.equal(gate.notice, "Omni can't see images. Switch to a vision model or remove the image.");
+  const audioFirst = evaluateComposerVisionGate({ state: stateWithQueue(['audio', 'video'], status), runtimePreferences: {} });
+  assert.equal(audioFirst.notice, "Omni can't listen to audio. Switch to a model that can or remove the clip.");
+});
+
+test('every gate result carries the audio and video ability shapes, including on the noGate and catch paths', () => {
+  const unknown = { supported: null, source: 'unknown', modelLabel: 'The active model' };
+  const empty = evaluateComposerVisionGate({ state: null });
+  assert.deepEqual(empty.audio, unknown);
+  assert.deepEqual(empty.video, unknown);
+  const plain = evaluateComposerVisionGate({ state: stateWithImages(0, { model: 'Qwen' }) });
+  assert.equal(plain.audio.supported, null);
+  assert.equal(plain.video.supported, null);
+  const thrown = evaluateComposerVisionGate({ state: {}, queued: [{ get kind() { throw new Error('boom'); } }] });
+  assert.deepEqual(thrown.audio, unknown);
+  assert.equal(thrown.blocked, false);
+});
+
+test('resolveActiveModelVideo ability reads its own status entry and catalog key', () => {
+  const state = stateWithQueue([], loadedStatus({ video: { available: true, source: 'server_props' } }));
+  assert.deepEqual(resolveActiveModelAbility(state, {}, 'video'), { supported: true, source: 'server_props', modelLabel: 'Omni' });
+  assert.equal(resolveActiveModelAbility(state, {}, 'audio').supported, null);
+  assert.equal(resolveActiveModelVision(state, {}).supported, null);
 });

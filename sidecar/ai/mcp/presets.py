@@ -2,10 +2,9 @@
 
 A preset is looked up by the EXACT configured server name; a server named
 anything else gets nothing. ``starter_tools`` stay un-deferred under tool
-search and survive the budget filter's schema cap, so a small-context local
-model sees their full schemas; ``guidance`` is static text rendered once per
-request while the server's tools ride the contract. Nothing here is ever
-interpolated from server output. Imported lazily (request path only).
+search, so a small-context local model sees their full schemas; ``guidance``
+is static text rendered once per request while the server's tools ride the
+contract. Nothing here is ever interpolated from server output. Imported lazily (request path only).
 """
 
 from __future__ import annotations

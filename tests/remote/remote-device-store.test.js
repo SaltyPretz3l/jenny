@@ -1,0 +1,345 @@
+'use strict';
+
+// The paired-device store (row 229 R0.2) over the app's real SecureStore with
+// a fake safeStorage, and the pairing window on top of it.
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const test = require('node:test');
+
+const { SecureStore } = require('../../services/backend/secure-store');
+const {
+  RECORD_KEY, createRemoteDeviceStore, csrfMatches, csrfTokenFor, parseRecord,
+} = require('../../services/remote/remote-device-store');
+const { REMOTE_LIMITS } = require('../../services/remote/remote-limits');
+const { RemoteError } = require('../../services/remote/remote-errors');
+
+const HTTPS = 'https://pc.tail1234.ts.net';
+const LAN = 'http://192.168.1.20:41720';
+
+function fakeSafeStorage({ backend = 'dpapi' } = {}) {
+  return {
+    isEncryptionAvailable: () => true,
+    encryptString: (text) => Buffer.from(`enc:${Buffer.from(text).toString('base64')}`),
+    decryptString: (buffer) => Buffer.from(buffer.toString().slice(4), 'base64').toString(),
+    getSelectedStorageBackend: () => backend,
+  };
+}
+
+function setup(t, { backend, ready = true } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-remote-store-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const filePath = path.join(dir, 'secure-state.json');
+  const secureStore = new SecureStore({
+    filePath, safeStorage: fakeSafeStorage({ backend }), isSafeStorageReady: () => ready,
+  });
+  const clock = { at: 1_800_000_000_000 };
+  const store = createRemoteDeviceStore({ getSecureStore: () => secureStore, now: () => clock.at });
+  return { filePath, secureStore, store, clock };
+}
+
+function refusal(fn) {
+  try { fn(); } catch (err) {
+    assert.ok(err instanceof RemoteError, `expected a RemoteError, got ${err}`);
+    return `${err.reason}/${err.detail}`;
+  }
+  return 'accepted';
+}
+
+test('a paired device authenticates on its own origin only, and the token is never stored', (t) => {
+  const { store, secureStore, filePath } = setup(t);
+  const paired = store.addSession({ label: 'iPhone Safari', origin: HTTPS, transport: 'loopback_https' });
+  assert.match(paired.token, /^[A-Za-z0-9_-]{43}$/);
+  assert.match(paired.device.device_id, /^rdev_[a-f0-9]{24}$/);
+
+  const session = store.authenticate(paired.token, HTTPS);
+  assert.equal(session.deviceId, paired.device.device_id);
+  assert.equal(session.transport, 'loopback_https');
+  assert.equal(session.csrfToken, paired.csrfToken);
+  assert.equal(store.authenticate(paired.token, LAN), null);
+  // A different last character (the real one is 'A' one time in sixteen).
+  assert.equal(store.authenticate(`${paired.token.slice(0, 42)}${paired.token.endsWith('A') ? 'Q' : 'A'}`, HTTPS), null);
+  assert.equal(store.authenticate('', HTTPS), null);
+  assert.equal(store.authenticate(null, HTTPS), null);
+
+  const stored = secureStore.get(RECORD_KEY);
+  assert.equal(stored.includes(paired.token), false);
+  assert.equal(stored.includes(paired.csrfToken), false);
+  assert.equal(fs.readFileSync(filePath, 'utf8').includes(paired.token), false);
+  // The public projection carries no hash.
+  assert.equal(JSON.stringify(store.listDevices()).includes('token_hash'), false);
+});
+
+test('the CSRF token is bound to the session token', (t) => {
+  const { store } = setup(t);
+  const a = store.addSession({ label: 'A', origin: HTTPS, transport: 'loopback_https' });
+  const b = store.addSession({ label: 'B', origin: HTTPS, transport: 'loopback_https' });
+  assert.equal(csrfMatches(a.token, a.csrfToken), true);
+  assert.equal(csrfMatches(a.token, b.csrfToken), false);
+  assert.equal(csrfMatches(a.token, ''), false);
+  assert.equal(csrfMatches(a.token, undefined), false);
+  assert.equal(csrfTokenFor(a.token), a.csrfToken);
+});
+
+test('T10: purging retired secrets removes the v1 record and leaves the v2 record', (t) => {
+  const { store, secureStore } = setup(t);
+  const paired = store.addSession({ label: 'Phone', origin: HTTPS, transport: 'loopback_https' });
+  secureStore.set('remote_control:record', '{"legacy":true}');
+  assert.deepEqual(secureStore.purgeRetiredSecrets(), ['remote_control:record']);
+  assert.equal(secureStore.get('remote_control:record'), '');
+  assert.notEqual(secureStore.get(RECORD_KEY), '');
+  // A fresh store instance reads the device back from disk.
+  const again = createRemoteDeviceStore({ getSecureStore: () => secureStore });
+  assert.equal(again.authenticate(paired.token, HTTPS).deviceId, paired.device.device_id);
+  assert.equal(RECORD_KEY, 'remote_control:v2:record');
+});
+
+test('five devices at most; a second origin joins a device without counting again', (t) => {
+  const { store } = setup(t);
+  const first = store.addSession({ label: 'Phone', origin: HTTPS, transport: 'loopback_https' });
+  for (let i = 1; i < REMOTE_LIMITS.MAX_DEVICES; i += 1) {
+    store.addSession({ label: `Device ${i}`, origin: HTTPS, transport: 'loopback_https' });
+  }
+  assert.equal(store.count(), 5);
+  assert.equal(
+    refusal(() => store.addSession({ label: 'Sixth', origin: HTTPS, transport: 'loopback_https' })),
+    'device_limit/null',
+  );
+  const lan = store.addSession({
+    label: 'ignored', origin: LAN, transport: 'lan_http', forDeviceId: first.device.device_id,
+  });
+  assert.equal(store.count(), 5);
+  assert.equal(lan.device.device_id, first.device.device_id);
+  assert.equal(lan.device.label, 'Phone');
+  assert.equal(store.authenticate(lan.token, LAN).transport, 'lan_http');
+  assert.equal(store.authenticate(first.token, HTTPS).deviceId, first.device.device_id);
+  // Pairing the same origin again replaces that origin's session.
+  const repaired = store.addSession({ label: 'x', origin: LAN, transport: 'lan_http', forDeviceId: first.device.device_id });
+  assert.equal(store.authenticate(lan.token, LAN), null);
+  assert.ok(store.authenticate(repaired.token, LAN));
+  assert.equal(
+    refusal(() => store.addSession({ label: 'x', origin: LAN, transport: 'lan_http', forDeviceId: 'rdev_000000000000000000000000' })),
+    'pairing_closed/device_gone',
+  );
+});
+
+test('M4: expired origin sessions do not count toward the per-device origin cap', (t) => {
+  const { store, clock } = setup(t);
+  const first = store.addSession({ label: 'Phone', origin: 'http://192.168.1.20:41720', transport: 'lan_http' });
+  const id = first.device.device_id;
+  for (let i = 1; i < REMOTE_LIMITS.MAX_ORIGIN_SESSIONS_PER_DEVICE; i += 1) {
+    store.addSession({ label: 'x', origin: `http://192.168.1.${20 + i}:41720`, transport: 'lan_http', forDeviceId: id });
+  }
+  // Live sessions still hit the cap.
+  assert.equal(
+    refusal(() => store.addSession({ label: 'x', origin: 'http://192.168.1.99:41720', transport: 'lan_http', forDeviceId: id })),
+    'device_limit/origin_limit',
+  );
+  clock.at += REMOTE_LIMITS.SESSION_TTL_MS + 1;
+  const fresh = store.addSession({ label: 'x', origin: 'http://192.168.1.99:41720', transport: 'lan_http', forDeviceId: id });
+  assert.ok(store.authenticate(fresh.token, 'http://192.168.1.99:41720'));
+  assert.equal(store.authenticate(first.token, 'http://192.168.1.20:41720'), null);
+});
+
+test('revoke, sign-out and forget-all end sessions at once and move the epoch', (t) => {
+  const { store } = setup(t);
+  const events = [];
+  store.onChange((event) => events.push(event.type));
+  const a = store.addSession({ label: 'A', origin: HTTPS, transport: 'loopback_https' });
+  const aLan = store.addSession({ label: 'A', origin: LAN, transport: 'lan_http', forDeviceId: a.device.device_id });
+  const b = store.addSession({ label: 'B', origin: HTTPS, transport: 'loopback_https' });
+  const epochA = store.authenticate(a.token, HTTPS).epoch;
+  const epochB = store.authenticate(b.token, HTTPS).epoch;
+  assert.equal(store.isEpochCurrent(a.device.device_id, epochA), true);
+
+  assert.equal(store.signOut(a.device.device_id, LAN), true);
+  assert.equal(store.authenticate(aLan.token, LAN), null);
+  assert.equal(store.isEpochCurrent(a.device.device_id, epochA), false);
+  assert.ok(store.authenticate(a.token, HTTPS), 'the other origin stays paired');
+
+  assert.equal(store.revokeDevice(a.device.device_id), true);
+  assert.equal(store.authenticate(a.token, HTTPS), null);
+  assert.equal(store.revokeDevice(a.device.device_id), false);
+  assert.equal(store.isEpochCurrent(b.device.device_id, epochB), true);
+
+  store.forgetAll();
+  assert.equal(store.authenticate(b.token, HTTPS), null);
+  assert.equal(store.isEpochCurrent(b.device.device_id, epochB), false);
+  assert.deepEqual(store.listDevices(), []);
+  assert.deepEqual(events, ['paired', 'paired', 'paired', 'revoked', 'revoked', 'forgot_all']);
+});
+
+test('a session rolls forward while used and expires after 30 idle days', (t) => {
+  const { store, clock } = setup(t);
+  const paired = store.addSession({ label: 'Phone', origin: HTTPS, transport: 'loopback_https' });
+  clock.at += 29 * 24 * 60 * 60 * 1000;
+  assert.ok(store.authenticate(paired.token, HTTPS));
+  clock.at += 29 * 24 * 60 * 60 * 1000;
+  assert.ok(store.authenticate(paired.token, HTTPS), 'used on day 29, so still valid on day 58');
+  clock.at += REMOTE_LIMITS.SESSION_TTL_MS + 1;
+  assert.equal(store.authenticate(paired.token, HTTPS), null);
+  assert.deepEqual(store.listDevices()[0].sessions, []);
+});
+
+test('the store refuses to work when the secure store is not ready or is basic_text', (t) => {
+  for (const options of [{ ready: false }, { backend: 'basic_text' }]) {
+    const { store, filePath } = setup(t, options);
+    assert.equal(
+      refusal(() => store.addSession({ label: 'Phone', origin: HTTPS, transport: 'loopback_https' })),
+      'not_reachable/secure_store',
+    );
+    assert.equal(refusal(() => store.listDevices()), 'not_reachable/secure_store');
+    assert.equal(fs.existsSync(filePath), false);
+  }
+});
+
+test('a damaged or foreign record reads as no devices', () => {
+  assert.deepEqual(parseRecord('not json').devices, []);
+  assert.deepEqual(parseRecord('{"schema":2,"devices":[{}]}').devices, []);
+  const record = parseRecord(JSON.stringify({
+    schema: 1,
+    devices: [
+      { device_id: 'rdev_aaaaaaaaaaaaaaaaaaaaaaaa', label: 'ok', created_at: 5, sessions: [
+        { origin: HTTPS, token_hash: 'a'.repeat(64), transport: 'loopback_https', created_at: 5, last_seen_at: 5, expires_at: 9 },
+        { origin: 'javascript:alert(1)', token_hash: 'a'.repeat(64), transport: 'loopback_https', created_at: 5, last_seen_at: 5, expires_at: 9 },
+        { origin: LAN, token_hash: 'nothex', transport: 'lan_http', created_at: 5, last_seen_at: 5, expires_at: 9 },
+      ], push: { endpoint: 'http://insecure.example/push', p256dh: 'x', auth: 'y' }, admin: true },
+      { device_id: '../../etc', label: 'bad', created_at: 5, sessions: [] },
+      { device_id: 'rdev_aaaaaaaaaaaaaaaaaaaaaaaa', label: 'duplicate', created_at: 5, sessions: [] },
+    ],
+  }));
+  assert.equal(record.devices.length, 1);
+  assert.equal(record.devices[0].sessions.length, 1);
+  assert.equal(record.devices[0].push, null);
+  assert.equal('admin' in record.devices[0], false);
+});
+
+test('push subscriptions are stored per device and never shown in the device list', (t) => {
+  const { store } = setup(t);
+  const paired = store.addSession({ label: 'Phone', origin: HTTPS, transport: 'loopback_https' });
+  const subscription = { endpoint: 'https://push.example/abc', p256dh: 'B'.repeat(87), auth: 'c'.repeat(22) };
+  assert.equal(store.setPushSubscription(paired.device.device_id, subscription), true);
+  assert.deepEqual(store.listPushSubscriptions(), [{ device_id: paired.device.device_id, ...subscription }]);
+  assert.equal(store.listDevices()[0].push, true);
+  assert.equal(JSON.stringify(store.listDevices()).includes('push.example'), false);
+  assert.equal(
+    refusal(() => store.setPushSubscription(paired.device.device_id, { endpoint: 'http://x', p256dh: 'a', auth: 'b' })),
+    'invalid_request/bad_push_subscription',
+  );
+  store.setPushSubscription(paired.device.device_id, null);
+  assert.deepEqual(store.listPushSubscriptions(), []);
+});
+
+test('a failed store write still cuts the device off, and never signs a valid session out', (t) => {
+  const { store, secureStore, clock } = setup(t);
+  const paired = store.addSession({ label: 'Phone', origin: HTTPS, transport: 'loopback_https' });
+  const seen = [];
+  store.onChange((event) => seen.push(event.type));
+  const realSet = secureStore.set.bind(secureStore);
+  const realDelete = secureStore.delete.bind(secureStore);
+  secureStore.set = () => { throw new Error('file locked'); };
+  secureStore.delete = () => { throw new Error('file locked'); };
+
+  // The last-seen write fails: the phone stays signed in.
+  clock.at += REMOTE_LIMITS.SESSION_TOUCH_INTERVAL_MS + 1;
+  const session = store.authenticate(paired.token, HTTPS);
+  assert.equal(session.deviceId, paired.device.device_id);
+
+  // Revoke and Forget all report the failure, and their listeners still run so
+  // open streams and requests in flight are cut.
+  assert.equal(refusal(() => store.revokeDevice(paired.device.device_id)), 'not_reachable/secure_store');
+  assert.deepEqual(seen, ['revoked']);
+  assert.equal(store.isEpochCurrent(paired.device.device_id, session.epoch), false);
+  assert.equal(refusal(() => store.forgetAll()), 'not_reachable/secure_store');
+  assert.deepEqual(seen, ['revoked', 'forgot_all']);
+
+  secureStore.set = realSet;
+  secureStore.delete = realDelete;
+  assert.equal(store.revokeDevice(paired.device.device_id), true);
+  assert.equal(store.authenticate(paired.token, HTTPS), null);
+});
+
+test('renameDevice cleans the label like pairing does, persists it and tells the listeners', (t) => {
+  const { store, secureStore } = setup(t);
+  const events = [];
+  store.onChange((event) => events.push(event));
+  const paired = store.addSession({ label: 'Pixel 9', origin: HTTPS, transport: 'loopback_https' });
+  const id = paired.device.device_id;
+  events.length = 0;
+
+  assert.equal(store.renameDevice(id, '  Brendan’s\u0007  phone \n '), true);
+  assert.equal(store.listDevices()[0].label, 'Brendan’s phone');
+  assert.deepEqual(events, [{ type: 'renamed', device_id: id }]);
+  // The new name is in the stored record, and the phone stays signed in.
+  assert.equal(parseRecord(secureStore.get(RECORD_KEY)).devices[0].label, 'Brendan’s phone');
+  assert.ok(store.authenticate(paired.token, HTTPS));
+
+  assert.equal(store.renameDevice(id, 'x'.repeat(REMOTE_LIMITS.DEVICE_LABEL_MAX + 20)), true);
+  assert.equal(store.listDevices()[0].label.length, REMOTE_LIMITS.DEVICE_LABEL_MAX);
+});
+
+test('renameDevice refuses an empty name and an unknown phone, and changes nothing', (t) => {
+  const { store } = setup(t);
+  const paired = store.addSession({ label: 'Pixel 9', origin: HTTPS, transport: 'loopback_https' });
+  const id = paired.device.device_id;
+  const events = [];
+  store.onChange((event) => events.push(event.type));
+
+  assert.equal(refusal(() => store.renameDevice(id, '')), 'invalid_request/bad_label');
+  assert.equal(refusal(() => store.renameDevice(id, ' \u0007 ​ ')), 'invalid_request/bad_label');
+  assert.equal(refusal(() => store.renameDevice(id, null)), 'invalid_request/bad_label');
+  assert.equal(store.renameDevice('rdev_000000000000000000000000', 'Tablet'), false);
+  assert.equal(store.listDevices()[0].label, 'Pixel 9');
+  assert.deepEqual(events, []);
+});
+
+test('renameDevice reports a failed write and keeps the old name', (t) => {
+  const { store, secureStore } = setup(t);
+  const paired = store.addSession({ label: 'Pixel 9', origin: HTTPS, transport: 'loopback_https' });
+  const id = paired.device.device_id;
+  const events = [];
+  store.onChange((event) => events.push(event.type));
+  const realSet = secureStore.set.bind(secureStore);
+  secureStore.set = () => { throw new Error('file locked'); };
+
+  assert.equal(refusal(() => store.renameDevice(id, 'Tablet')), 'not_reachable/secure_store');
+  assert.deepEqual(events, []);
+  secureStore.set = realSet;
+  assert.equal(store.listDevices()[0].label, 'Pixel 9');
+});
+
+// The service's answer for the Settings page's Rename (remote.renameDevice): the snapshot after the change, or a refusal.
+test('the service answers renameDevice with the new snapshot, and refuses a bad name, a bad id and an unknown phone', async (t) => {
+  const { createRemoteControlService } = require('../../services/remote/remote-control-service');
+  const { secureStore } = setup(t);
+  const config = { remoteControl: { enabled: false } };
+  const pushed = [];
+  const service = createRemoteControlService({
+    backendService: {}, shellConfigService: { getState: () => config, updateRemoteControlSettings() {} },
+    getSecureStore: () => secureStore, sendState: (snapshot) => pushed.push(snapshot),
+  });
+  t.after(() => service.dispose());
+  const pairing = createRemoteDeviceStore({ getSecureStore: () => secureStore });
+  const paired = pairing.addSession({ label: 'Pixel 9', origin: HTTPS, transport: 'loopback_https' });
+  const id = paired.device.device_id;
+
+  const done = await service.handle('renameDevice', { device_id: id, label: '  Kitchen tablet ' });
+  assert.equal(done.ok, true);
+  assert.deepEqual(done.state.devices.map((device) => device.label), ['Kitchen tablet']);
+  assert.ok(pushed.length > 0, 'the page is told through remote.onState');
+  assert.equal(pushed[pushed.length - 1].devices[0].label, 'Kitchen tablet');
+
+  const blank = await service.handle('renameDevice', { device_id: id, label: ' \u0007 ' });
+  assert.equal(blank.ok, false);
+  assert.equal(blank.reason, 'invalid_request');
+  const unknown = await service.handle('renameDevice', { device_id: 'rdev_0123456789abcdef01234567', label: 'Tablet' });
+  assert.equal(unknown.ok, false);
+  assert.equal(unknown.reason, 'not_found');
+  for (const payload of [{ device_id: '../x', label: 'a' }, { device_id: id }, { device_id: id, label: '' }, { device_id: id, label: 'a', extra: 1 },
+    { device_id: id, label: 'x'.repeat(REMOTE_LIMITS.DEVICE_LABEL_MAX + 1) }, { device_id: id, label: 7 }]) {
+    assert.equal((await service.handle('renameDevice', payload)).reason, 'invalid_request', JSON.stringify(payload).slice(0, 60));
+  }
+  assert.equal((await service.handle('getState', {})).state.devices[0].label, 'Kitchen tablet');
+});

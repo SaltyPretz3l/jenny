@@ -66,6 +66,12 @@ EXPECTED_ELECTRON_BRIDGE_TOOLS = frozenset(
         "exit_plan_mode",
         "home",
         "jenny_status",
+        # Added deliberately (row 224 B6): flag-less read-only list of the project's build, run and
+        # test targets. Plan mode keeps it; hosted hosts and the Docker sandbox bridge refuse it.
+        "list_build_targets",
+        # Added deliberately (row 224 C8c): the read-only language-server tool, answered by the
+        # editor's own servers. Plan mode keeps it; `tools_lsp_enabled` (default on) switches it off.
+        "lsp",
         "preview_test",
         # Added deliberately (row 59 cp3): record-only proposal producers. Flag-less,
         # read-only and non-side-effecting like `ask_user`, so Plan and Propose
@@ -283,6 +289,11 @@ def test_electron_owned_read_only_tools_reach_the_plan_mode_schema(tmp_path) -> 
         f"schema: {missing}"
     )
     assert {"ask_user", "exit_plan_mode"} <= names
+    # Row 224 B6: the read-only target list is offered in plan mode, the command runner is not.
+    assert "list_build_targets" in names
+    # Row 224 C8c: the owner's per-project grant is the consent for a server to run.
+    assert "lsp" in names
+    assert "run_command" not in names
 
 
 @pytest.mark.parametrize(
@@ -311,6 +322,7 @@ def test_electron_owned_read_only_tools_reach_the_plan_mode_schema(tmp_path) -> 
         ("tools_primary_schedules_enabled", {"schedule_list", "schedule_change"}),
         ("tools_primary_digests_enabled", {"away_digest"}),
         ("tools_next_step_enabled", {"suggest_next_step"}),
+        ("tools_lsp_enabled", {"lsp"}),
     ],
 )
 def test_manifest_config_flags_still_gate_their_bridge_groups(

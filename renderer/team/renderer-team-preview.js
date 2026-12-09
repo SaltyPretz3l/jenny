@@ -81,6 +81,13 @@
 
   function inv() { return globalThis.inventory || {}; }
   function panes() { return globalThis.rendererTeamProjectFilePane || (typeof require === 'function' ? require('./renderer-team-project-file-pane') : null); }
+  // The column's files edit and upload as a Project Chat's Files tab does (Home's "Upload a file" opens this column):
+  // the member's role in the project is read from the project store on every ask, and the host checks each write again.
+  function projectWrites(teamId, projectId, online) {
+    const holder = globalThis.rendererTeamProjectStore || (typeof require === 'function' ? require('./renderer-team-project-store') : null);
+    const role = () => { try { return ((holder && holder.getProjectStore().project(teamId, projectId)) || {}).role; } catch (_error) { return null; } };
+    return holder ? { mayWrite: () => role() === 'admin' || role() === 'writer', online } : null;
+  }
   const PROJECT_ID = /^project_[A-Za-z0-9_-]{1,128}$/;
   function markdown() { return (globalThis.window && globalThis.window.markdownUtils) || globalThis.markdownUtils || null; }
   function highlighter() { return (globalThis.window && globalThis.window.rendererCodeHighlight) || globalThis.rendererCodeHighlight || null; }
@@ -324,7 +331,7 @@
     function openProject(detail, opener) {
       if (!projectAsk(detail)) return false;
       const path = typeof detail.path === 'string' ? detail.path : '';
-      if (sameProject(detail)) { shown.project.pane.show(path); return true; }
+      if (sameProject(detail)) { shown.project.pane.show(path, detail.line); return true; }
       const files = panes();
       dropProject();
       if (!el) build();
@@ -337,15 +344,18 @@
       el.setAttribute('aria-label', jt('team.projectFiles.label', 'Files in {project}', { project: projectName || jt('team.projects.unnamed', 'A project') }));
       el.innerHTML = '';
       copiedEl = null;
-      shown.project.pane = files.createPane({ el, teamId, projectId: detail.projectId, projectName, call, mode: 'column', path, onClose: requestClose });
+      shown.project.pane = files.createPane({ el, teamId, projectId: detail.projectId, projectName, call, mode: 'column', path, line: detail.line, onClose: requestClose,
+        writes: projectWrites(teamId, detail.projectId, () => Boolean(ctx().online)) });
       if (!path) { const close = el.querySelector('[data-team-files-action="close"]'); if (close) close.focus({ preventScroll: true }); }
       return true;
     }
 
     // The row may have been drawn again since: then its file's name button in the same log (an attachment) or the page's
-    // button with the same action (a project's files) takes the focus.
+    // button with the same action (a project's files) takes the focus. A file opened from a turn's work panel, which
+    // closed for this column (row 221 C5), gives it to that turn's "Details".
     function backTarget(opener) {
       if (!opener || opener.isConnected || !opener.dataset) return opener;
+      if (opener.dataset.teamTurn) return Array.from(shell.querySelectorAll('.team-steps__more')).find((el) => el.dataset.turnId === opener.dataset.teamTurn) || null;
       if (opener.dataset.teamAtt) return shell.querySelector('.team-file__open[data-team-att="' + opener.dataset.teamAtt + '"]');
       return opener.dataset.projectAction ? shell.querySelector('[data-project-action="' + opener.dataset.projectAction + '"]') : opener;
     }

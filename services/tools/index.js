@@ -46,6 +46,8 @@ const scheduleListTool = require('./builtin/schedule-list-tool');
 const scheduleChangeTool = require('./builtin/schedule-change-tool');
 const awayDigestTool = require('./builtin/away-digest-tool');
 const jennyHelpTool = require('./builtin/jenny-help-tool');
+const listBuildTargetsTool = require('./builtin/list-build-targets-tool');
+const lspTool = require('./builtin/lsp-tool');
 const browserTool = require('./builtin/browser-tool');
 
 function createDefaultRegistry(options = {}) {
@@ -61,6 +63,10 @@ function createDefaultRegistry(options = {}) {
   registry.registerTool(withManifestSchema(sessionMessageTool));
   // Row 69 W4b: the bundled app guide; flag-less and read-only, so it is always registered.
   registry.registerTool(withManifestSchema(jennyHelpTool));
+  // Row 224 B6: read-only, flag-less listing of the project's build, run and test targets.
+  registry.registerTool(withManifestSchema(listBuildTargetsTool));
+  // Row 224 C8c: read-only language-server questions, answered from the editor's own servers.
+  registry.registerTool(withManifestSchema(lspTool));
   if (options.toolsWorktreeEnabled === true) {
     registry.registerTool(withManifestSchema(worktreeListTool));
     registry.registerTool(withManifestSchema(worktreeCreateTool));

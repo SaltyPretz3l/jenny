@@ -16,6 +16,7 @@ from sidecar.protocol import (
     WORKSPACE_LIST_CHANGE_SETS_METHOD,
     WORKSPACE_PREFLIGHT_UNDO_METHOD,
     WORKSPACE_REAPPLY_CHANGE_SET_METHOD,
+    WORKSPACE_RECONCILE_RUNTIME_PREPARATIONS_METHOD,
     WORKSPACE_RESTORE_TRASH_ENTRY_METHOD,
     WORKSPACE_UNDO_CHANGE_SET_METHOD,
 )
@@ -185,6 +186,43 @@ def test_rpc_rejects_bad_params_and_unknown_methods(tmp_path: Path) -> None:
 
     assert invalid["error"]["data"]["reason"] == "invalid_params"
     assert unknown is None
+
+
+def test_startup_reconcile_of_a_deleted_workspace_is_a_quiet_typed_refusal(
+    tmp_path: Path, caplog
+) -> None:
+    _root, container = _runtime(tmp_path)
+    params = {
+        "schema_version": 1,
+        "work_id": "work_gone",
+        "session_id": "session-gone",
+        "turn_id": "turn-gone",
+        "source_attempt": {
+            "attempt_id": "attempt_1",
+            "stream_id": "stream_1",
+            "incarnation": "incarnation_1",
+            "authority_revision": "authority_1",
+        },
+        "device_id": "1",
+        "inode": "2",
+    }
+    # Missing leaf (WinError 2) and missing parent (WinError 3): both are expected.
+    gone = tmp_path / "deleted-scratch"
+    for missing in (gone, gone / "owner-gates" / "proj-p"):
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger=LOGGER.name):
+            response = _call(
+                WORKSPACE_RECONCILE_RUNTIME_PREPARATIONS_METHOD,
+                {**params, "workspace_root": str(missing)},
+                container,
+            )
+
+        assert response["error"]["data"]["reason"] == "workspace_root_missing"
+        assert str(missing) not in response["error"]["message"]
+        events = [getattr(record, "event", "") for record in caplog.records]
+        assert "sidecar.runtime.workspace_recovery.rejected" in events
+        assert "sidecar.runtime.workspace_recovery.failed" not in events
+        assert all(record.exc_info is None for record in caplog.records)
 
 
 def test_all_recovery_methods_run_on_one_capped_auxiliary_family() -> None:

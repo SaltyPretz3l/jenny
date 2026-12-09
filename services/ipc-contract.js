@@ -31,6 +31,7 @@ const JENNY_SHELL_BRIDGE_DESCRIPTORS = composeBridgeDescriptors([
   ['addons', require('./ipc-contract/descriptors-addons')],
   ['tools-data', require('./ipc-contract/descriptors-tools-data')],
   ['team', require('./ipc-contract/descriptors-team')],
+  ['remote', require('./ipc-contract/descriptors-remote')],
   ['outside-files', require('./ipc-contract/descriptors-outside-files')],
 ]);
 

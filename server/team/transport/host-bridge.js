@@ -18,6 +18,9 @@
 // goes as one `known_keys` line, whole, on each change and once the child is ready, and only to a child whose `ready`
 // said `known_keys: 1`: an older binary would read the line as protocol_invalid. Final admission stays with `admit`.
 
+const net = require('node:net');
+
+const { addressClass } = require('../invites');
 const { safeLogger } = require('../safe-logger');
 const { defaultSpawnChild } = require('./bridge-binary');
 const { resolveLimits } = require('./bridge-util');
@@ -90,6 +93,18 @@ function internetField(internet, directPort) {
   return { map_port: true };
 }
 
+// The pairing bridge's `bind_ip` (row 218): one private IPv4 address and its fixed port, no mapping, no relay.
+function bindIpField(bindIp, { directPort, internet, relay }) {
+  if (bindIp === undefined) return undefined;
+  if (typeof bindIp !== 'string' || !net.isIPv4(bindIp) || addressClass(`${bindIp}:1`) !== 'private4') {
+    throw new TypeError('bindIp must be a private IPv4 address');
+  }
+  if (directPort === undefined || directPort === null) throw new TypeError('bindIp needs a directPort');
+  if (internet !== undefined && internet !== null) throw new TypeError('bindIp cannot map a port');
+  if (relay !== undefined && relay !== null) throw new TypeError('bindIp cannot use a relay');
+  return bindIp;
+}
+
 /**
  * `onChange()` is called when a `mapping` line moves the held state or address, a `relay` line moves
  * the held word, or a `stats` line moves the path counts, while the bridge is ready: a consumer re-reads
@@ -98,7 +113,7 @@ function internetField(internet, directPort) {
  */
 function createHostBridge({
   secretKey, alpn = ALPN, directPort, loopbackPort, bootSecret, admit, limits, log, onDown, onChange, internet, relay,
-  spawnChild = defaultSpawnChild,
+  bindIp, spawnChild = defaultSpawnChild,
 }) {
   requireBytes(secretKey, KEY_BYTES, 'secretKey');
   requireBytes(bootSecret, SECRET_BYTES, 'bootSecret');
@@ -111,6 +126,8 @@ function createHostBridge({
     throw new TypeError('directPort must be a UDP port or null');
   }
   const internetLine = internetField(internet, directPort);
+  // With a `bindIp` the child binds that address only, and its `ready` must say it reads the field.
+  const bindLine = bindIpField(bindIp, { directPort, internet, relay });
   // Held only until the `start` line is built.
   let relayLine = relayField(relay);
   // With a relay or internet joining, `stats()` also counts direct-external and relayed connections.
@@ -274,6 +291,12 @@ function createHostBridge({
 
   function onReady(message) {
     if (ready || !Array.isArray(message.addresses)) return;
+    // A binary from before `bind_ip` ignores the field and listens on every interface: only one that says so may run.
+    if (bindLine && message.bind_ip !== 1) {
+      emit('team.bridge.bind_ip_unsupported', {});
+      settleStart(transportDown());
+      return;
+    }
     ready = true;
     bulkStreams = message.bulk === 1;
     readsKnownKeys = message.known_keys === 1;
@@ -405,6 +428,8 @@ function createHostBridge({
       internet: internetLine,
       // Absent when there is no relay, so the line is the one a bridge without a relay gets.
       ...(relayLine ? { relay: relayLine } : {}),
+      // Absent without a `bindIp`, so every other caller's line is as it was.
+      ...(bindLine ? { bind_ip: bindLine } : {}),
       limits: {
         max_connections: caps.maxConnections,
         max_streams_per_connection: caps.maxStreamsPerConnection,

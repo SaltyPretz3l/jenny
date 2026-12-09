@@ -47,6 +47,9 @@ Settings > Models lists what is installed and what can be downloaded.
 - Rows are grouped (for example In use, Installed, Available to download, Cloud). A fit estimate on each row says whether it fits your hardware.
 - Use switches the active model. Pull or Download fetches a new one. Filter models narrows the list.
 - Tune opens the per-model drawer: inference engine, llama-server build, GGUF file, and multi-token prediction where supported.
+- Extra arguments, last in the Tune drawer's Engine section, holds launch options a model's own guide asks for, typed on one line like a command line (for example --load-mode mmap --lazy-mode on). They are saved for that model and passed to llama-server each time it starts. On Apply, Jenny shows the exact arguments and asks before using changed ones. Jenny refuses the options it sets itself (the model file, address, port, context window, alias, key and slots) and options that download a file, write a file or open the server to the network; the note under the box names the option. Options that place layers on the graphics card turn Jenny's memory plan off for that model, and the note says so. Most models need none.
+- A model newer than Jenny's own llama-server build may not load on it. The model's row then says the build cannot read the file and offers Use build N for a newer build already on this PC, or Get build N, which downloads a checked llama.cpp build into Jenny's runtimes folder. Jenny looks for a newer list of builds when you open these options, so a new build can arrive without an app update. Nothing is fetched while Local only is on.
+- To use a build you downloaded yourself, choose Add runtime folder under Settings > Models and pick the folder. A build folder must hold llama-server.exe together with the libraries from the same llama.cpp release. For an NVIDIA card that means unzipping two files from the release into one folder: the program zip and the matching CUDA runtime zip.
 - The On startup group has Load model at startup. When on, a local model warms up when Jenny starts; when off it loads with your first message.
 - Image engine: lets Jenny draw images from diffusion models you already have, using stable-diffusion.cpp. The models and their licences are yours.
 
@@ -67,5 +70,6 @@ The first message after switching can wait 10 to 60 seconds while the model load
 
 - Model failed in the titlebar: the model may not fit in VRAM or RAM. Open Settings > Models, check the fit estimate, and pick a smaller quantization or model.
 - Model download stalls: check free disk space and that Ollama is running, then pull again; pulls resume.
+- A new model "didn't load" on llama-server: its row names the reason. If the build cannot read the file, press Use build N or Get build N on the row.
 - The model cannot see an image: it is text-only. Switch to a vision model or remove the image.
 - See diagnostics-and-troubleshooting for more.

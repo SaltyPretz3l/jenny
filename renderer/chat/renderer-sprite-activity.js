@@ -16,9 +16,6 @@
   // An artifact is a made file too; its tool has no run verb of its own.
   const MAKE_TOOLS = new Set(['create_artifact']);
   const EXECUTING_STATUSES = new Set(['running', 'executing']);
-  // A tool that ran this recently still counts as running: a 1 ms read settles
-  // before the pipeline samples it, and the morph's hold then shows its form.
-  const JUST_RAN_MS = 300;
   const LIVE_LIFECYCLES = new Set(['preflight', 'streaming']);
   const AWAITING_APPROVAL_STATUS = 'awaiting_approval';
   const PENDING_QUESTION_STATUS = 'pending_user_input';
@@ -66,11 +63,10 @@
     return paused ? 'wait' : '';
   }
 
-  // The newest executing tool; failing that, the newest that just ran.
+  // The newest executing tool. One that ran for a moment shows no form: a shape shows once its state has lasted a second.
   function lastExecutingTool(runningTools) {
-    const tools = asArray(runningTools).map(asObject).reverse();
-    return tools.find((tool) => EXECUTING_STATUSES.has(str(tool.status)))
-      || tools.find((tool) => tool.justRan === true) || null;
+    return asArray(runningTools).map(asObject).reverse()
+      .find((tool) => EXECUTING_STATUSES.has(str(tool.status))) || null;
   }
 
   function toolForm(tool) {
@@ -248,7 +244,6 @@
     }
 
     const tools = streamId ? asArray(state.toolCallsByStream?.get?.(streamId)) : [];
-    const now = typeof source.now === 'function' ? source.now() : Date.now();
     // A manual compaction runs outside any turn but plays the same compact state.
     const sessionTyped = state.streamWaits?.getSessionTypedActivity?.(sessionId) || null;
     return {
@@ -260,15 +255,11 @@
       approvalRefs,
       questionPending,
       typed: (streamId && state.streamWaits?.getTypedActivity?.(streamId)) || sessionTyped,
-      runningTools: tools.map((tool) => {
-        const ranAt = Number(asObject(tool).ranAt) || 0;
-        return {
-          status: normalizeStatus(asObject(tool).status),
-          verb: token(toolUtils?.toolRunVerb?.(asObject(tool).toolName)),
-          toolName: token(asObject(tool).toolName),
-          justRan: ranAt > 0 && now - ranAt >= 0 && now - ranAt < JUST_RAN_MS,
-        };
-      }),
+      runningTools: tools.map((tool) => ({
+        status: normalizeStatus(asObject(tool).status),
+        verb: token(toolUtils?.toolRunVerb?.(asObject(tool).toolName)),
+        toolName: token(asObject(tool).toolName),
+      })),
       deltaKind: streamId ? str(state.streamDeltaKindByStream?.get?.(streamId)) : '',
     };
   }
@@ -451,12 +442,13 @@
   }
 
   // The sprite's top inside its layer: centred on the row's first text line,
-  // top-aligned where no line can be measured. The thread-dom script loads
-  // after this one, so its line helper resolves per call.
+  // top-aligned where no line can be measured. The steady line's row holds the
+  // thinking window under the line, so the line itself is what is measured.
+  // The thread-dom script loads after this one, so its line helper resolves per call.
   function resolveSpriteTop(row, rowRect, layerTop, spriteHeight) {
     const threadDomUtils = globalThis.rendererRenderPipelineThreadDomUtils
       || (typeof require === 'function' ? require('./renderer-render-pipeline-thread-dom') : null);
-    const lineCenter = threadDomUtils?.firstTextLineCenter?.(row) ?? null;
+    const lineCenter = threadDomUtils?.firstTextLineCenter?.(row.querySelector?.('.turn-activity-row.now-line') || row) ?? null;
     return Math.max((lineCenter === null ? rowRect.top : lineCenter - spriteHeight / 2) - layerTop, 0);
   }
 
@@ -573,6 +565,5 @@
     resolveSpriteTop,
     SPRITE_ACTIVITIES,
     SPRITE_NON_CONTENT_KINDS,
-    JUST_RAN_MS,
   };
 });

@@ -72,12 +72,15 @@ function setup() {
     providerIntegrationRegistry: null,
     configService: shell,
     _emitServiceLog() {},
-    async _initializeManagedSidecar() {
+    async _initializeManagedSidecar(options = {}) {
       const hold = initGate;
       initGate = null;
       if (hold) {
         hold.started.resolve();
-        await hold.release.promise;
+        // Like the real flight, a held initialize ends when a newer request replaces its load.
+        await Promise.race([hold.release.promise, new Promise((_resolve, reject) => {
+          options.signal?.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+        })]);
       }
     },
     async refreshStatusSnapshot() { return null; },
@@ -196,7 +199,8 @@ test('a slow Use whose model moved to Ollama keeps the boot target a later Use r
   const { updateSettings, saved, use, bootAutostarts, holdNextInit, load } = setup();
   updateSettings({ managed: { enabled: true, perModel: { [KEY]: entry(), [GEMMA_KEY]: gemmaEntry() } } });
   const hold = holdNextInit();
-  const bonsaiUse = load(TAG);
+  // Latest intent wins: the later Use replaces the one still initializing.
+  const bonsaiUse = assert.rejects(load(TAG), (error) => error.superseded === true);
   await hold.started.promise;
   await use(GEMMA_TAG);
   assert.equal(saved().lastUsedTag, GEMMA_KEY, 'gemma is serving and is the boot target');

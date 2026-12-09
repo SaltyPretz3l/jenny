@@ -38,17 +38,14 @@ test('online member: the column, the people in order, the channel header, and no
   const nav = h.view.q('nav.team-panel');
   assert.equal(nav.getAttribute('aria-label'), 'Team and people', 'named for what it holds, not after the tab');
   assert.equal(h.view.q('.team-panel__title').textContent, 'Dot lab');
-  assert.equal(h.view.q('#teamTabSwitch').getAttribute('aria-label'), 'Dot lab, switch team');
-  // The connection is the inventory status row: one tone dot, then the word.
-  const fact = h.view.q('.team-panel__host');
-  assert.ok(fact.classList.contains('inv-status-row'));
-  assert.equal(fact.textContent.trim(), 'connected');
-  assert.equal(tone(fact), 'success');
+  // Connected, the state is in the switch button's name (row 221 Wave 3); the status row shows only for another state.
+  assert.equal(h.view.q('#teamTabSwitch').getAttribute('aria-label'), 'Dot lab, connected, switch team');
+  assert.equal(h.view.q('.team-panel__host'), null);
   assert.equal(h.view.q('[data-team-wants]'), null);
-  const rows = h.view.qa('[data-team-presence="online"] .team-row--member');
+  const rows = h.view.qa('[data-team-people-list] .team-row--member');
   assert.deepEqual(rows.map((row) => row.querySelector('.team-row__name').textContent), ['Olive Owner', 'arjun', '\u2068Dot\u2069 (you)', 'Zed']);
   assert.deepEqual(rows.map((row) => row.querySelector('.team-row__meta').textContent), ['Owner', '', '', 'Read-only']);
-  assert.match(h.view.q('.team-people .team-panel__label').textContent, /Online\s*4/);
+  assert.match(h.view.q('.team-people .team-panel__label').textContent, /People\s*4 online/);
   assert.equal(h.view.q('.team-head__name').textContent, '#team');
   assert.equal(h.view.q('.team-head__sub').textContent, 'Everyone on this team · 4 people');
   assert.equal(h.view.q('.team-banner'), null);
@@ -176,7 +173,7 @@ test('owner of the team hosted here: the notice with the key, Admit once under a
   assert.match(row.textContent, /Maya Okafor/);
   assert.match(row.textContent, /Maya laptop/);
   assert.match(row.textContent, /7F3A 91C2 05/);
-  assert.match(row.textContent, /They see the same key on their screen/);
+  assert.match(row.textContent, /Admit only if it is 7F3A 91C2 05/);
   assert.equal(h.view.q('[data-team-wants]'), null);
   assert.deepEqual(h.view.qa('.team-people .team-row__name').map((el) => el.textContent), ['\u2068Olive Owner\u2069 (you)', 'Dot']);
   const admit = h.view.q('[data-team-action="admit"]');
@@ -460,7 +457,7 @@ test('presence and unread pushes redraw the column under an open switcher or not
     assert.ok(menu(), action + ': the menu stays open');
     assert.equal(doc.activeElement, focused, action + ': the focus stays');
     assert.equal(h.view.q(`[data-team-tab-action="${action}"]`).getAttribute('aria-expanded'), 'true', action + ': its button still says so');
-    const offline = h.view.q('[data-team-presence="offline"]');
+    const offline = h.view.q('[data-team-people-list] [data-off="true"]');
     assert.equal(Boolean(offline && offline.textContent.includes('Olive Owner')), action === 'switch', action + ': the people column follows the push');
     h.view.q(`[data-team-tab-action="${action}"]`).click();
     await flush();
@@ -515,4 +512,20 @@ test('no markup rule is broken: no raw side bar classes, one nav, one main, one 
   assert.equal(h.view.qa('.team-main').length, 1);
   assert.equal(h.view.qa('h2').length, 1);
   assert.equal(h.teamView.querySelector('[style]'), null, 'no inline styles');
+});
+
+// Row 218, finding 9: after Join the tab showed this PC's own stopped server as "Unnamed team", not the team just joined.
+test('a join selects the team just joined over the server hosted here; a stopped hosted team keeps its saved name', async (t) => {
+  const stopped = hostState({ state: 'stopped' });
+  const hosted = snapshot({ team_name: null, state: 'offline' });
+  const joined = memberTeam({ team_id: 'team_J1', team_name: 'Blue lab', member_state: 'pending', state: 'online' });
+  const quiet = await open({ host: stopped, teams: [hosted, joined] });
+  t.after(quiet.restore);
+  assert.equal(quiet.view.q('.team-panel__title').textContent, 'Studio', 'the saved name, never "Unnamed team"');
+  quiet.tab.hideTeamTab();
+  quiet.store.preferTeam('team_J1');
+  quiet.showTab();
+  await flush();
+  assert.equal(quiet.view.q('.team-panel__title').textContent, 'Blue lab', 'the team just joined');
+  assert.equal(quiet.store.preferredTeam(), '', 'the preference is used once');
 });

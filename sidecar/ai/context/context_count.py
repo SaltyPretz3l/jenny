@@ -66,11 +66,18 @@ def scale_in_band(value: Any, band: tuple[float, float]) -> float | None:
     return scale
 
 
+# A calibrated scale comes from the last answered request, whose mix of prose, code and JSON
+# differs from this one: it judges a window this much smaller (row 230 Pillar 2). An exact scale
+# (this request's own server count) needs none; a raw estimate keeps its 30%.
+CALIBRATED_HEADROOM = 0.05
+
+
 class ScaledTokenizerBackend:
     """An estimator whose counts are rescaled to a provider's units.
 
-    It needs no window headroom: the scale already carries the estimator's
-    error. ``exact`` marks a scale taken from this request's server count.
+    The scale carries most of the estimator's error, so it judges the window with only
+    ``CALIBRATED_HEADROOM``, and none when ``exact`` (a scale taken from this request's server
+    count).
     """
 
     def __init__(self, inner: TokenizerBackend, scale: float, *, exact: bool = False) -> None:
@@ -92,7 +99,7 @@ class ScaledTokenizerBackend:
 
     @property
     def headroom_factor(self) -> float:
-        return 0.0
+        return 0.0 if self._exact else CALIBRATED_HEADROOM
 
     @property
     def is_exact_match(self) -> bool:

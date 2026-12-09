@@ -36,7 +36,6 @@ test('managed sidecar runtime persists session context preferences across restar
   const createdSummary = listed.data.find((session) => session.id === created.data.id);
   assert.ok(createdSummary);
   assert.deepEqual(createdSummary.context_preferences, {
-    history_scope: 'recent',
     include_personality: false,
     include_memory: false,
     include_git_context: true,
@@ -52,7 +51,6 @@ test('managed sidecar runtime persists session context preferences across restar
   const restartedSummary = restartedSessions.data.find((session) => session.id === created.data.id);
   assert.ok(restartedSummary);
   assert.deepEqual(restartedSummary.context_preferences, {
-    history_scope: 'recent',
     include_personality: false,
     include_memory: false,
     include_git_context: true,

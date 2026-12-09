@@ -1,0 +1,44 @@
+{
+  "text": "const s = \"😀\"; labl;",
+  "diagnostics": [
+    {
+      "range": {
+        "start": { "line": 0, "character": 16 },
+        "end": { "line": 0, "character": 20 }
+      },
+      "severity": 1,
+      "code": 2552,
+      "source": "ts",
+      "message": "Cannot find name 'labl'. Did you mean 'label'?",
+      "relatedInformation": [
+        {
+          "path": "src/other.ts",
+          "range": {
+            "start": { "line": 3, "character": 6 },
+            "end": { "line": 3, "character": 11 }
+          },
+          "message": "'label' is declared here."
+        }
+      ],
+      "data": { "fix": "rename" }
+    },
+    {
+      "range": {
+        "start": { "line": 0, "character": 6 },
+        "end": { "line": 0, "character": 7 }
+      },
+      "severity": 2,
+      "code": 6133,
+      "source": "ts",
+      "message": "'s' is declared but its value is never read.",
+      "tags": [1, 2]
+    },
+    {
+      "range": {
+        "start": { "line": 0, "character": 0 },
+        "end": { "line": 0, "character": 5 }
+      },
+      "message": "No severity means error."
+    }
+  ]
+}

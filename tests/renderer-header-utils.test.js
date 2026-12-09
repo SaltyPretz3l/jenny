@@ -280,3 +280,56 @@ test('the header tells main whether the read-out is watched, once per change, an
   h.controller.dispose();
   assert.deepEqual(h.shell.watches.slice(2), [{ source: 'titlebar', watched: false }], 'dispose releases the watch');
 });
+
+/* Row 204 (D7): one adapter reading. The title bar, the Health popover and Session's Performance
+ * section read the same graphics-memory snapshot and say the same used / total to one decimal. */
+test('one reading: the title bar, the Health popover and Session agree on used / total', (t) => {
+  const { JSDOM: Dom } = require('jsdom');
+  const { buildPopoverMarkup } = require('../renderer/shell/renderer-health-pill-markup-utils');
+  const perf = require('../renderer/chat/renderer-session-rail-performance');
+  const fx = require('./helpers/performance-snapshot-fixture.js');
+  const MiB = 1024 ** 2;
+  const usedMb = 30106; // 29.4 GB
+  const totalMb = 32563; // 31.8 GB
+  const stats = { ...GPU_STATS, gpuMemory: { available: true, usedMb, totalMb, utilAvailable: true, utilPercent: 50 } };
+  const h = createHarness(t, { titlebarLoad: true, systemStats: stats });
+  h.controller.renderHeader();
+  assert.equal(h.readout()[1], 'VRAM 29.4 GB');
+
+  const toneLabel = { tone: 'success', label: 'Ready', segments: [] };
+  const popover = new Dom('<body></body>').window.document.createElement('div');
+  popover.innerHTML = buildPopoverMarkup({ toneLabel, error: '' }, { runtime: { engine: 'llama-server', model: 'm', model_loaded: true, lifecycle: { available: true, state: 'ready' } } }, { systemStats: stats });
+  assert.match(popover.querySelector('[data-health-fact="load"]').textContent, /VRAM 29\.4 \/ 31\.8 GB/);
+
+  // The same adapter read by the Performance collector: 2.1 GB free, 0.3 GB reserved by the driver.
+  const gpu = fx.gpu({ adapter: { ...fx.gpu().adapter, dedicated_total_bytes: totalMb * MiB, dedicated_used_bytes: usedMb * MiB, dedicated_free_bytes: 2.1 * fx.GiB } });
+  const session = new Dom('<body></body>').window.document.createElement('div');
+  session.innerHTML = perf.bodyHtml(perf.buildPerformanceView({ snapshot: fx.snapshot({ gpu }), titlebarLoadOn: false }));
+  assert.match(session.textContent, /29\.4 \/ 31\.8 GB used/);
+  assert.doesNotMatch(session.textContent, /free/, 'the free-of-total wording is retired');
+});
+
+test('the main process\'s shared adapter reading wins over the raw MiB figures on the title bar and in the popover', (t) => {
+  const { JSDOM: Dom } = require('jsdom');
+  const { buildPopoverMarkup } = require('../renderer/shell/renderer-health-pill-markup-utils');
+  const GiB = 1024 ** 3;
+  const stats = { ...GPU_STATS, gpuMemory: { available: true, usedMb: 1, totalMb: 2, utilAvailable: false, adapterMemory: { used_bytes: 29.4 * GiB, total_bytes: 31.8 * GiB } } };
+  const h = createHarness(t, { titlebarLoad: true, systemStats: stats });
+  h.controller.renderHeader();
+  assert.equal(h.readout()[1], 'VRAM 29.4 GB');
+  const popover = new Dom('<body></body>').window.document.createElement('div');
+  popover.innerHTML = buildPopoverMarkup({ toneLabel: { tone: 'success', label: 'Ready', segments: [] }, error: '' }, { runtime: { engine: 'llama-server', model: 'm', model_loaded: true, lifecycle: { available: true, state: 'ready' } } }, { systemStats: stats });
+  assert.match(popover.querySelector('[data-health-fact="load"]').textContent, /VRAM 29\.4 \/ 31\.8 GB/);
+});
+
+test('an absent used figure is no reading: neither the title bar nor the popover shows 0.0 GB', (t) => {
+  const { JSDOM: Dom } = require('jsdom');
+  const { buildPopoverMarkup } = require('../renderer/shell/renderer-health-pill-markup-utils');
+  const stats = { ...GPU_STATS, gpuMemory: { available: true, usedMb: null, totalMb: 32563, utilAvailable: false } };
+  const h = createHarness(t, { titlebarLoad: true, systemStats: stats });
+  h.controller.renderHeader();
+  assert.equal(h.readout().some((text) => /VRAM 0\.0/.test(text)), false, 'the title bar does not claim an empty card');
+  const popover = new Dom('<body></body>').window.document.createElement('div');
+  popover.innerHTML = buildPopoverMarkup({ toneLabel: { tone: 'success', label: 'Ready', segments: [] }, error: '' }, { runtime: { engine: 'llama-server', model: 'm', model_loaded: true, lifecycle: { available: true, state: 'ready' } } }, { systemStats: stats });
+  assert.doesNotMatch(popover.textContent, /0\.0 \/ 31\.8 GB/, 'nor does the popover');
+});

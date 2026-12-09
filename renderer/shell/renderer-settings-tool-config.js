@@ -83,7 +83,7 @@
       key: 'lsp',
       fieldType: 'toggle',
       storage: 'config',
-      default: false,
+      default: true,
       configFlag: 'tools_lsp_enabled',
       toolIds: Object.freeze(['lsp']),
     },

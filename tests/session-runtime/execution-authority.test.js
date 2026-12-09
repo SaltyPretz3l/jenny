@@ -59,6 +59,13 @@ function createHarness({ decision = 'auto', mode = 'assist', readOnly = false,
       ref: 'refs/jenny/checkpoints/session-alpha/1', sequence: 1 };
   } };
   const scopedArtifact = { identity: 'scoped-artifact' };
+  const lspCalls = [];
+  let lspAnswer = { status: 'ready', errors: [], errorCount: 0 };
+  const scopedLsp = { fileErrors: async (relative, options) => {
+    lspCalls.push({ relative, options });
+    if (lspAnswer instanceof Error) throw lspAnswer;
+    return lspAnswer;
+  } };
   const projectAuthority = {
     _sessionStore: runMode ? { getSessionSummary: () => ({ run_mode: runMode }) } : undefined,
     captureSession(sessionId) {
@@ -102,7 +109,7 @@ function createHarness({ decision = 'auto', mode = 'assist', readOnly = false,
     resolveProjectWorkspaceServices: (authority, { sessionId }) => {
       assert.deepEqual(authority, currentAuthority);
       assert.equal(sessionId, 'session-alpha');
-      return { workspaceGitService: scopedGit, artifactService: scopedArtifact,
+      return { workspaceGitService: scopedGit, artifactService: scopedArtifact, workspaceLspService: scopedLsp,
         configService: { getToolsWorkspaceRoot: () => authority.root_path } };
     },
     resolveExternalToolDescriptor,
@@ -116,6 +123,8 @@ function createHarness({ decision = 'auto', mode = 'assist', readOnly = false,
     authorityService,
     binding,
     checkpointCalls,
+    lspCalls,
+    setLspAnswer(value) { lspAnswer = value; },
     controller,
     scopedArtifact,
     scopedGit,
@@ -684,6 +693,9 @@ test('ToolExecutor selects branded scoped services and ignores forged authority 
   }, { executionAuthority: harness.binding });
   assert.equal(scoped.isError, false);
   assert.equal(observed.artifactService, harness.scopedArtifact);
+  // Row 224 C8c: the `lsp` tool gets the language servers of the captured project only.
+  await observed.workspaceLspService.fileErrors('src/a.c');
+  assert.equal(harness.lspCalls.length, 1);
   assert.equal(observed.workingDirectory, ROOT_A.root_path);
   assert.deepEqual(observed.projectAuthority, ROOT_A);
   assert.equal(observed.workspacePresentationService.identity, 'scoped-presentation');
@@ -740,6 +752,33 @@ test('Electron bridge uses the captured Git owner for internal checkpoints', asy
   });
   assert.equal(stale.success, false);
   assert.equal(harness.checkpointCalls.length, 1);
+});
+
+test('C8a: the internal language-server op asks the captured project service for a relative path only', async () => {
+  const harness = createHarness();
+  const turn = new AbortController();
+  const run = (args, service = {}) => executeElectronToolRequest(service, {
+    executionAuthority: harness.binding, abortSignal: turn.signal, params: { tool_name: '__jenny_lsp_file_errors', arguments: args },
+  });
+  const result = await run({ path: 'src/a.c' });
+  assert.equal(result.success, true);
+  assert.deepEqual(JSON.parse(result.output), { status: 'ready', errors: [], errorCount: 0 });
+  assert.deepEqual(result.metadata, { result_kind: 'lsp_file_errors', status: 'ready' });
+  assert.equal(harness.lspCalls[0].relative, 'src/a.c');
+  assert.equal(harness.lspCalls[0].options.signal, turn.signal, 'a cancelled turn ends the wait');
+  assert.deepEqual(JSON.parse((await run({})).output), { status: 'unavailable', reason: 'bad_path' });
+  harness.setLspAnswer(new Error('boom'));
+  assert.deepEqual(JSON.parse((await run({ path: 'a.c' })).output), { status: 'unavailable', reason: 'failed' });
+  // No session binding: nothing to ask.
+  const unbound = await executeElectronToolRequest({}, { params: { tool_name: '__jenny_lsp_file_errors', arguments: { path: 'a.c' } } });
+  assert.deepEqual(JSON.parse(unbound.output), { status: 'unavailable', reason: 'no_project' });
+  // Hosted and sandbox hosts refuse it before it is asked.
+  assert.equal((await run({ path: 'a.c' }, { hostMode: 'server' })).success, false);
+  assert.equal((await run({ path: 'a.c' }, { commandSandbox: { enabled: true } })).success, false);
+  assert.equal(harness.lspCalls.length, 2);
+  harness.setAuthority(ROOT_B);
+  assert.equal((await run({ path: 'a.c' })).success, false, 'a stale root is refused');
+  assert.equal(harness.lspCalls.length, 2);
 });
 
 test('approval rejects a stale captured root before settlement or persistent grant', () => {

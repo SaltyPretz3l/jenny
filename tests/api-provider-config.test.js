@@ -52,7 +52,42 @@ test('a custom instance is normalized to the full shape', () => {
     models: [{ id: 'm1', enabled: true, pin: { contextLength: 8000 } }],
     discovery: { fetchedAt: null, rows: [], error: null },
     noticeAcknowledgedAt: null,
+    cacheTtl: '1h',
+    credit: null,
   });
+});
+
+test('the cache lifetime is one hour unless five minutes is stored (row 166 P2a)', () => {
+  assert.equal(normalizeOne(customInstance({ cacheTtl: '5m' })).cacheTtl, '5m');
+  for (const cacheTtl of ['1h', '7d', '', null, 5, undefined]) {
+    assert.equal(normalizeOne(customInstance({ cacheTtl })).cacheTtl, '1h', String(cacheTtl));
+  }
+});
+
+const goodCredit = (overrides = {}) => ({
+  amountUsd: 50, setAt: '2026-12-03T10:00:00.000Z', spentUsd: 14.17, warnUsd: 5, outAt: null, ...overrides,
+});
+
+test('the credit estimate inputs are stored, bounded and rounded; anything malformed reads null (row 166 P2e)', () => {
+  const credit = (value) => normalizeOne(customInstance({ credit: value })).credit;
+  assert.deepEqual(credit(goodCredit()), goodCredit());
+  assert.deepEqual(
+    credit(goodCredit({ amountUsd: 12.345, warnUsd: 2.999, spentUsd: 0.123456789, outAt: '2026-12-04T10:00:00.000Z' })),
+    goodCredit({ amountUsd: 12.35, warnUsd: 3, spentUsd: 0.123457, outAt: '2026-12-04T10:00:00.000Z' }),
+  );
+  assert.deepEqual(credit(goodCredit({ amountUsd: 0, warnUsd: 0, spentUsd: 0 })), goodCredit({ amountUsd: 0, warnUsd: 0, spentUsd: 0 }));
+  assert.equal(credit(goodCredit({ amountUsd: 1_000_000 })).amountUsd, 1_000_000);
+  const bad = [
+    undefined, null, 5, 'x', [], {},
+    goodCredit({ amountUsd: -1 }), goodCredit({ amountUsd: 1_000_001 }), goodCredit({ amountUsd: '5' }),
+    goodCredit({ amountUsd: Number.NaN }), goodCredit({ amountUsd: Infinity }),
+    goodCredit({ warnUsd: -1 }), goodCredit({ warnUsd: 1_000_001 }), goodCredit({ warnUsd: undefined }),
+    goodCredit({ spentUsd: -0.01 }), goodCredit({ spentUsd: 10_000_001 }), goodCredit({ spentUsd: Number.NaN }),
+    goodCredit({ setAt: 'yesterday' }), goodCredit({ setAt: null }), goodCredit({ outAt: 'soon' }), goodCredit({ outAt: 7 }),
+  ];
+  for (const value of bad) assert.equal(credit(value), null, JSON.stringify(value));
+  assert.deepEqual(credit(goodCredit({ outAt: undefined })), goodCredit(), 'a missing out mark is no mark');
+  assert.deepEqual(Object.keys(credit({ ...goodCredit(), apiKey: 'x', extra: 1 })).sort(), Object.keys(goodCredit()).sort());
 });
 
 test('invalid ids, reserved ids, bad connection fields and bad endpoints drop the instance', () => {

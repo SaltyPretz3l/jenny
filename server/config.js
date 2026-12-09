@@ -57,7 +57,7 @@ const TOP_LEVEL_FIELDS = new Set([
 const TEAM_TOP_LEVEL_FIELDS = new Set([...TOP_LEVEL_FIELDS, 'team']);
 const TEAM_FIELDS = new Set(['name', 'key_source', 'direct_port']);
 const TEAM_OPTIONAL_FIELDS = new Set([...TEAM_FIELDS, 'pool', 'projects_root', 'internet', 'model_relay_flowing',
-  'import_dir', 'exchange_dir', 'file_tools']);
+  'import_dir', 'exchange_dir', 'file_tools', 'pairing', 'execution', 'storage']);
 // Team host file tools (row 123, the team host file tools plan): whether the Windows file access
 // library has passed W14 (the independent review and the race loop). The loader refuses `team.file_tools: true` on
 // win32 while this is false, whatever wrote the file. Flipped in that plan's slice 4 when the owner said W14 passed
@@ -73,6 +73,9 @@ const TEAM_INTERNET_FIELDS = Object.freeze(['map_port', 'public_address', 'relay
 // A desktop host (key_source parent_channel) keeps its project folders beside its config.
 const DESKTOP_PROJECTS_DIR = 'projects';
 const TEAM_POOL_FIELDS = new Set(['context_length']);
+// Row 145 (TEAM_SHARED_EXECUTION_2026-12-07.md, E0): the host owner's switch for the offline Docker command worker
+// and for dependency prepare. Absent is off; present, exactly both fields.
+const TEAM_EXECUTION_FIELDS = Object.freeze(['enabled', 'allow_dep_prepare']);
 // The pool's context length bounds (slice 4a-4): the gateway's context cap.
 const TEAM_POOL_CONTEXT_MIN = 2048;
 const TEAM_POOL_CONTEXT_MAX = 1048576;
@@ -307,6 +310,14 @@ function normalizeTeamInternet(value, directPort) {
   return Object.freeze({ mapPort, publicAddress, relayUrl });
 }
 
+// The optional `team.execution` record (row 145): both booleans; dependency prepare only with execution on.
+function normalizeTeamExecution(value) {
+  if (!isRecord(value) || Object.keys(value).length !== TEAM_EXECUTION_FIELDS.length
+    || TEAM_EXECUTION_FIELDS.some((key) => typeof value[key] !== 'boolean')) throw invalid('team_execution_invalid');
+  if (value.allow_dep_prepare && !value.enabled) throw invalid('team_execution_invalid');
+  return Object.freeze({ enabled: value.enabled, allowDepPrepare: value.allow_dep_prepare });
+}
+
 // The schema 3 `team` block: a closed record of three required fields and the optional `pool` and `internet`;
 // the optional `projects_root` is checked in normalizeHostConfig once the other paths are known.
 function normalizeTeam(value) {
@@ -329,9 +340,20 @@ function normalizeTeam(value) {
   // Absent is off; the normalized block carries the field only when the file does.
   const hasFileTools = Object.hasOwn(value, 'file_tools');
   if (hasFileTools && typeof value.file_tools !== 'boolean') throw invalid('team_file_tools_invalid');
-  return Object.freeze({ name: value.name, keySource: value.key_source, directPort: port, ...(pool ? { pool } : {}),
+  // Row 218: pairing codes. Only the desktop deploy writes it (a host whose key comes over the parent channel); a
+  // headless host has no screen to show a code on (E7).
+  const hasPairing = Object.hasOwn(value, 'pairing');
+  if (hasPairing && (typeof value.pairing !== 'boolean' || (value.pairing && value.key_source !== 'parent_channel'))) {
+    throw invalid('team_pairing_invalid');
+  }
+  const execution = Object.hasOwn(value, 'execution') ? normalizeTeamExecution(value.execution) : null;
+  // Row 225: the owner's project storage preset (server/team/storage-presets.js); absent is standard.
+  const hasStorage = Object.hasOwn(value, 'storage');
+  if (hasStorage && !require('./team/storage-presets').isStorageName(value.storage)) throw invalid('team_storage_invalid');
+  return Object.freeze({ ...(hasStorage ? { storage: value.storage } : {}), name: value.name, keySource: value.key_source, directPort: port, ...(pool ? { pool } : {}),
     ...(internet ? { internet } : {}), ...(hasFlowing ? { modelRelayFlowing: flowing } : {}),
-    ...(hasFileTools ? { fileTools: value.file_tools } : {}) });
+    ...(hasFileTools ? { fileTools: value.file_tools } : {}), ...(hasPairing ? { pairing: value.pairing } : {}),
+    ...(execution ? { execution } : {}) });
 }
 
 // `team.file_tools: true` needs the projects root it binds and, on win32, the reviewed library (W14).
@@ -339,6 +361,11 @@ function assertTeamFileTools(team, projectsRoot, { platform, windowsFileToolsRev
   if (team?.fileTools !== true) return;
   if (!projectsRoot) throw invalid('team_file_tools_no_projects_root');
   if (platform === 'win32' && windowsFileToolsReviewed !== true) throw invalid('team_file_tools_windows_unreviewed');
+}
+
+// `team.execution.enabled: true` runs commands on project files, so it needs the projects root too (row 145).
+function assertTeamExecution(team, projectsRoot) {
+  if (team?.execution?.enabled === true && !projectsRoot) throw invalid('team_execution_no_projects_root');
 }
 
 // A team host is loopback-only with no command execution, no workspace and no browser surface.
@@ -509,6 +536,7 @@ function normalizeHostConfig(source, { platform = process.platform,
   const projectsRoot = team && Object.hasOwn(source.team, 'projects_root')
     ? normalizeProjectsRoot(source.team.projects_root, [userDataPath, secretsDir, runtimeHome]) : null;
   assertTeamFileTools(team, projectsRoot, { platform, windowsFileToolsReviewed });
+  assertTeamExecution(team, projectsRoot);
   const mounts = team ? normalizeTeamMounts(source.team,
     [userDataPath, secretsDir, runtimeHome, ...(projectsRoot ? [path.dirname(projectsRoot)] : [])]) : {};
   const pythonExecutable = source.python_executable === undefined
@@ -538,11 +566,18 @@ function normalizeHostConfig(source, { platform = process.platform,
   });
 }
 
+// The interpreter of the profile lock helper when the config names none (the image's venv), and the reason a team
+// host's start, setup and maintenance commands carry when that interpreter is missing.
+const DEFAULT_PYTHON = '/opt/jenny-venv/bin/python';
+const TEAM_PYTHON_MISSING = 'team_python_missing';
+
 module.exports = {
+  DEFAULT_PYTHON,
   DEFAULT_RUNTIME_HOME,
   DEFAULT_RESOURCE_LIMITS,
   HOST_CONFIG_SCHEMA_VERSION,
   HOST_EXECUTION_POLICY_VERSION,
+  TEAM_PYTHON_MISSING,
   loadHostConfig,
   normalizeHostConfig,
   SETUP_PENDING_FILE,

@@ -15,6 +15,9 @@ const ROW82_KEYS = [
   'bracketPairColorization', 'indentGuides', 'stickyScroll', 'folding', 'insertSpaces',
   'detectIndentation', 'autoSaveMode', 'autoSaveDelayMs', 'scrollBeyondLastLine', 'mouseWheelZoom',
   'inlineBlame', 'terminalScrollback', 'terminalDefaultProfile',
+  'lspProgramCpp', 'lspProgramPython', 'lspProgramTypescript', 'lspProgramRust',
+  'debugAdapterPython', 'debugAdapterLldb', 'debugAdapterGdb',
+  'devcontainerAgentCommands',
 ];
 const LEGACY_EDITOR_KEYS = [
   'wordWrap', 'fontSize', 'tabSize', 'minimap', 'lineNumbers', 'renderWhitespace', 'eol',
@@ -57,6 +60,15 @@ const INPUTS = {
   profileLong: { terminalDefaultProfile: 'p'.repeat(33) },
   profileMaxLen: { terminalDefaultProfile: 'p'.repeat(32) },
   profileNonString: { terminalDefaultProfile: 7 },
+  lspProgramsOk: { lspProgramCpp: ' C:\\LLVM\\bin\\clangd.exe ', lspProgramRust: '/usr/bin/rust-analyzer' },
+  lspProgramsBad: {
+    lspProgramCpp: 'clangd', lspProgramPython: 'C:\\tools\\pyright.CMD', lspProgramTypescript: '\\\\share\\tsc.exe',
+    lspProgramRust: 'C:\\a\nb.exe',
+  },
+  debugAdaptersOk: { debugAdapterPython: ' C:\\Python312\\python.exe ', debugAdapterGdb: '/usr/bin/gdb' },
+  debugAdaptersBad: { debugAdapterPython: 'python', debugAdapterLldb: 'C:\\llvm\\lldb-dap.BAT', debugAdapterGdb: '\\\\share\\gdb.exe' },
+  debugAdaptersNonString: { debugAdapterPython: 7, debugAdapterLldb: ['x'], debugAdapterGdb: `C:\\${'a'.repeat(1030)}.exe` },
+  lspProgramsNonString: { lspProgramCpp: 7, lspProgramPython: ['x'], lspProgramRust: `C:\\${'a'.repeat(1030)}.exe` },
   enumsOk: { cursorStyle: 'underline', cursorBlinking: 'expand' },
   enumsBad: { cursorStyle: 'BLOCK', cursorBlinking: 'wobble' },
   enumsNonString: { cursorStyle: 1, cursorBlinking: null },
@@ -66,6 +78,8 @@ const INPUTS = {
   boolsTruthyJunk: Object.fromEntries(['cursorSmoothCaretAnimation', 'fontLigatures', 'bracketPairColorization',
     'indentGuides', 'stickyScroll', 'folding', 'insertSpaces', 'detectIndentation', 'mouseWheelZoom',
     'inlineBlame'].map((key) => [key, 0])),
+  devcontainerAgentTrue: { devcontainerAgentCommands: true },
+  devcontainerAgentJunk: { devcontainerAgentCommands: 'true' },
   scrollBeyondTrue: { scrollBeyondLastLine: true },
   scrollBeyondJunk: { scrollBeyondLastLine: 'true' },
   legacyHostile: {
@@ -111,5 +125,32 @@ test('non-object inputs normalize identically on both sides', () => {
     const renderer = pickEditorKeys(rendererIdeState.normalizeEditorPrefs(input && typeof input === 'object' ? input : {}));
     const service = pickEditorKeys(normalizeWorkspaceIdePreferences(input === null ? undefined : input));
     assert.deepEqual(renderer, service);
+  }
+});
+
+test('row 224 C2: a language server program is kept only as an absolute, local, non-launcher path', () => {
+  const ok = normalizeWorkspaceIdePreferences(INPUTS.lspProgramsOk);
+  assert.equal(ok.lspProgramCpp, String.raw`C:\LLVM\bin\clangd.exe`, 'trimmed');
+  assert.equal(ok.lspProgramRust, '/usr/bin/rust-analyzer');
+  const bad = normalizeWorkspaceIdePreferences(INPUTS.lspProgramsBad);
+  assert.deepEqual([bad.lspProgramCpp, bad.lspProgramPython, bad.lspProgramTypescript, bad.lspProgramRust], ['', '', '', '']);
+  assert.equal(normalizeWorkspaceIdePreferences({}).lspProgramPython, '');
+});
+
+test('row 224 D4: running agent commands in the dev container is off unless it is a literal true', () => {
+  assert.equal(normalizeWorkspaceIdePreferences({}).devcontainerAgentCommands, false);
+  assert.equal(normalizeWorkspaceIdePreferences(INPUTS.devcontainerAgentTrue).devcontainerAgentCommands, true);
+  assert.equal(normalizeWorkspaceIdePreferences(INPUTS.devcontainerAgentJunk).devcontainerAgentCommands, false);
+  assert.equal(rendererIdeState.normalizeEditorPrefs({}).devcontainerAgentCommands, false);
+});
+
+test('row 224 C6: a debug adapter program is kept only as an absolute, local, non-launcher path', () => {
+  const ok = normalizeWorkspaceIdePreferences(INPUTS.debugAdaptersOk);
+  assert.equal(ok.debugAdapterPython, String.raw`C:\Python312\python.exe`, 'trimmed');
+  assert.equal(ok.debugAdapterGdb, '/usr/bin/gdb');
+  for (const input of [INPUTS.debugAdaptersBad, INPUTS.debugAdaptersNonString, {}]) {
+    const bad = normalizeWorkspaceIdePreferences(input);
+    assert.deepEqual([bad.debugAdapterPython, bad.debugAdapterLldb, bad.debugAdapterGdb], ['', '', '']);
+    assert.deepEqual(rendererIdeState.normalizeEditorPrefs(input).debugAdapterLldb, '');
   }
 });

@@ -44,6 +44,7 @@ const TOOL_NETWORK_CLASSIFICATION = Object.freeze({
   worktree_delete: NETWORK_NONE,
   automation_list: NETWORK_NONE,
   workspace_present: NETWORK_NONE,
+  list_build_targets: NETWORK_NONE,
   preview_test: NETWORK_NONE,
   verify: NETWORK_POSSIBLE,
   image_generate: NETWORK_NONE,

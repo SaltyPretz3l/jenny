@@ -9,24 +9,20 @@ compaction live in ``chat_decision_preflight``.
 from __future__ import annotations
 
 import logging
-import time
+from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
-from sidecar.ai.config_models import uses_minimal_system_prompt
+from sidecar.ai import config_models as _config_models
+from sidecar.ai.context import history_reframe as _history_reframe
+from sidecar.ai.context import messages as _context_messages
 from sidecar.ai.context import prompt_modes as _prompt_modes
 from sidecar.ai.context import runtime_overlays as _runtime_overlays
-from sidecar.ai.context.history_reframe import reframe_tool_history_messages
-from sidecar.ai.context.messages import (
-    build_context_block_system_messages,
-    compact_semantic_messages_with_report,
-    resolve_personality_rendered,
-)
 from sidecar.ai.context.prompt_cache import resolve_current_date
+from sidecar.ai.routing import chat_decision_phases as _phases
 from sidecar.ai.routing import loop_events as _loop_events
 from sidecar.ai.routing import system_messages as _system_messages
-from sidecar.ai.routing import tool_budget_filter as _tool_budget_filter
-from sidecar.ai.routing import tool_runtime_liveness as _tool_runtime_liveness
+from sidecar.ai.routing import turn_prompt as _turn_prompt
 from sidecar.ai.routing.chat_decision_preflight import (
     _BudgetPreflightContext,
     _BudgetPreflightResult,
@@ -36,7 +32,6 @@ from sidecar.protocol import CHAT_THINKING_KIND_STATUS
 from sidecar.runtime.approval_plan import build_message_history_hash
 from sidecar.runtime.chat_decision_support import (
     FEATURE_PROMPT_CACHE,
-    FEATURE_TOOL_SEARCH,
     BudgetTracker,
     GenerationUsage,
     LearnedLesson,
@@ -44,7 +39,6 @@ from sidecar.runtime.chat_decision_support import (
     StructuredSystemPrompt,
     ToolResolutionContext,
     budget_meter_fields,
-    build_recall_history,
     build_search_index,
     compute_deferral_set,
     estimate_messages_tokens,
@@ -55,10 +49,15 @@ from sidecar.runtime.chat_decision_support import (
     scan_history_for_undeferrals,
 )
 from sidecar.runtime.chat_models import ChatRequestContext
-from sidecar.runtime.diagnostics import log_event
 
 logger = logging.getLogger(__name__)
 
+# Hub names: ``chat_decision_phases`` reads these through this module at call time.
+uses_minimal_system_prompt = _config_models.uses_minimal_system_prompt
+reframe_tool_history_messages = _history_reframe.reframe_tool_history_messages
+compact_semantic_messages_with_report = _context_messages.compact_semantic_messages_with_report
+build_context_block_system_messages = _context_messages.build_context_block_system_messages
+resolve_personality_rendered = _context_messages.resolve_personality_rendered
 RuntimeOverlayLogContext = _runtime_overlays.RuntimeOverlayLogContext
 append_mode_runtime_system_messages = _prompt_modes.append_mode_runtime_overlays
 append_approved_plan_runtime_system_message = _prompt_modes.append_approved_plan_runtime_overlay
@@ -81,11 +80,10 @@ ContextCompactionStartedEvent = _loop_events.ContextCompactionStartedEvent
 ContextCompactedEvent = _loop_events.ContextCompactedEvent
 build_request_system_messages = _system_messages.build_request_system_messages
 split_context_blocks = _system_messages.split_context_blocks
-ToolBudgetFilterInput = _tool_budget_filter.ToolBudgetFilterInput
-apply_budget_aware_tool_filter = _tool_budget_filter.apply_budget_aware_tool_filter
-build_system_prompt_for_statuses = _tool_budget_filter.build_system_prompt_for_statuses
-build_turn_context_row_for_statuses = _tool_budget_filter.build_turn_context_row_for_statuses
-count_full_tool_schemas = _tool_budget_filter.count_full_tool_schemas
+TurnPromptInput = _turn_prompt.TurnPromptInput
+build_system_prompt_for_statuses = _turn_prompt.build_system_prompt_for_statuses
+build_turn_context_row_for_statuses = _turn_prompt.build_turn_context_row_for_statuses
+count_full_tool_schemas = _turn_prompt.count_full_tool_schemas
 
 
 def _build_chat_decision(
@@ -240,24 +238,21 @@ def _build_runtime_overlay_messages(
     return runtime_system_messages
 
 
-def build_chat_decision(
+def _resolve_request_context(
     kernel: Any,
     *,
-    request_context: ChatRequestContext | None = None,
+    request_context: ChatRequestContext | None,
     request_id: str,
-    messages: list[dict[str, object]],
-    latest_user_content: str,
+    session_id: str | None,
     mode: str,
     approvals_pre_granted: bool,
-    session_id: str | None = None,
-    learned_lessons: list[LearnedLesson] | None = None,
-    reasoning_effort: str | None = None,
-    session_start_date: str | None = None,
-    canonical_session_messages: list[dict[str, object]] | None = None,
-    runtime: LoopRuntime | None = None,
-    plan_mode: bool = False,
-    tool_preferences: dict[str, tuple[str, ...]] | None = None,
-) -> Any:
+    reasoning_effort: str | None,
+    session_start_date: str | None,
+    plan_mode: bool,
+    tool_preferences: dict[str, tuple[str, ...]] | None,
+    canonical_session_messages: list[dict[str, object]] | None,
+) -> tuple[ChatRequestContext, str]:
+    """Return the request context (built from loose arguments if absent) and its pinned date."""
     if request_context is None:
         from sidecar.ai.routing import tool_quotas as _tool_quotas
 
@@ -281,63 +276,18 @@ def build_chat_decision(
     if not pinned_current_date:
         pinned_current_date = resolve_current_date()
         request_context = replace(request_context, current_date=pinned_current_date)
-    request_id = request_context.request_id
-    session_id = request_context.session_id
-    mode = request_context.mode
-    approvals_pre_granted = request_context.approvals_pre_granted
-    reasoning_effort = request_context.reasoning_effort
-    session_start_date = request_context.session_start_date
-    plan_mode = request_context.plan_mode
-    read_only = request_context.read_only
-    tool_preferences = request_context.tool_preferences
-    mode_policy = policy_for_mode(mode)
-    # Tool-history preparation runs BEFORE admission so byte/token budgeting
-    # counts the same representation the model will receive (flag on: framed;
-    # flag off: pre-W1 bytes with the W1 wire fields stripped).
-    semantic_admission = compact_semantic_messages_with_report(
-        reframe_tool_history_messages(messages, config=kernel._config)
-        if isinstance(messages, list)
-        else messages
-    )
-    semantic_history = semantic_admission.messages
-    if not semantic_admission.input_complete:
-        log_event(
-            logger,
-            logging.WARNING,
-            component="ai.router",
-            event="ai.router.semantic_history_narrowed",
-            message="Semantic history exceeded the bounded admission ceiling.",
-            status="degraded",
-            data={
-                "reason_code": "semantic_history_limit",
-                "dropped_messages": semantic_admission.dropped_messages,
-                "dropped_bytes": semantic_admission.dropped_bytes,
-            },
-            request_id=request_id,
-            session_id=session_id,
-        )
-        if runtime is not None:
-            runtime.emit_safe(
-                ContextCompactedEvent(
-                    strategy="narrowed",
-                    tokens_before=0,
-                    tokens_after=0,
-                    summary_status="not_created",
-                    reason_code="semantic_history_limit",
-                    input_complete=False,
-                    dropped_messages=semantic_admission.dropped_messages,
-                    dropped_bytes=semantic_admission.dropped_bytes,
-                )
-            )
-    feature_flags = kernel._config.feature_flags or {}
-    prompt_cache_enabled = is_feature_flag_enabled(feature_flags, FEATURE_PROMPT_CACHE)
-    tool_search_enabled = (
-        kernel._config.tools_enabled
-        and (
-            kernel._engine_supports_tool_calling() or kernel._engine_supports_inband_tool_calling()
-        )
-        and is_feature_flag_enabled(feature_flags, FEATURE_TOOL_SEARCH)
-    )
+    return request_context, pinned_current_date
+
+
+def _resolve_tool_contract(
+    kernel: Any,
+    *,
+    request_context: ChatRequestContext,
+    tool_search_enabled: bool,
+    messages: list[dict[str, object]],
+    canonical_session_messages: list[dict[str, object]] | None,
+) -> tuple[Any, ToolResolutionContext | None]:
+    """Assemble the base contract, resolve tool-search deferrals, return the final contract."""
     base_tool_contract = kernel._assemble_tool_contract(
         request_context=request_context,
         resolution_context=None,
@@ -372,95 +322,166 @@ def build_chat_decision(
         request_context=request_context,
         resolution_context=tool_resolution_context,
     )
-    tool_payload = list(tool_contract.prompt_schemas)
-    tool_statuses = tool_contract.status_entries
-    # With the trailing turn context on, only personality stays a leading row.
-    context_blocks, trailing_context_blocks = split_context_blocks(
-        kernel._config, getattr(request_context, "context_blocks", ())
+    return tool_contract, tool_resolution_context
+
+
+def _make_budget_initializer(
+    kernel: Any,
+    *,
+    request_context: ChatRequestContext,
+    feature_flags: dict[str, Any],
+    tool_payload: list[dict[str, Any]],
+    prompt_cache_enabled: bool,
+    system_prompt_text: str,
+    system_prompt: Any,
+    runtime: LoopRuntime | None,
+    cache_break_detector: Any,
+    cache_source_key: Any,
+    input_complete: bool,
+    working_messages: list[dict[str, object]],
+    runtime_system_messages: list[str],
+) -> Callable[[], _BudgetPreflightResult]:
+    """Return the context-budget preflight as a callable, so a resumed turn can defer it."""
+    budget_context = _BudgetPreflightContext(
+        kernel=kernel, feature_flags=feature_flags, tool_payload=tool_payload,
+        prompt_cache_enabled=prompt_cache_enabled, request_id=request_context.request_id,
+        session_id=request_context.session_id, system_prompt_text=system_prompt_text,
+        runtime=runtime, cache_break_detector=cache_break_detector,
+        cache_source_key=cache_source_key,
+        reasoning_effort=request_context.reasoning_effort, input_complete=input_complete,
+        context_calibration=getattr(request_context, "context_calibration", None),
+        system_prompt=system_prompt,
     )
-    include_personality_block = not uses_minimal_system_prompt(kernel._config)
-    # Structural, not textual: the personality row is rendered EITHER from the
-    # typed context block below OR by the runtime overlay builder, never both.
-    # `resolve_personality_rendered` is the one expression; an approval plan
-    # frozen on this turn records its answer for the resume path.
-    personality_rendered = resolve_personality_rendered(kernel._config, context_blocks)
-    # `## Always-on memories` follows the personality row (else leads the typed rows).
-    context_block_messages = _system_messages.with_always_on_message(
-        kernel, request_context, build_context_block_system_messages(
-            context_blocks, include_personality=include_personality_block,
-            agent_name=getattr(kernel._config, "assistant_name", None),
-            ui_language=getattr(kernel._config, "ui_language", "en")))
-    runtime_system_messages = _build_runtime_overlay_messages(
-        kernel,
-        request_context,
-        tool_payload=tool_payload,
-        latest_user_content=latest_user_content,
-        request_id=request_id,
-        session_id=session_id,
+
+    def _initialize_deferred_budget() -> _BudgetPreflightResult:
+        return _prepare_context_budget(
+            budget_context, working_messages=working_messages,
+            runtime_system_messages=runtime_system_messages,
+            vision_token_surcharge=request_context.vision_token_surcharge,
+        )
+
+    return _initialize_deferred_budget
+
+
+def _run_turn_loop(
+    kernel: Any,
+    *,
+    effective_runtime: LoopRuntime,
+    continuation_resume: Any,
+    initialize_budget: Callable[[], _BudgetPreflightResult] | None,
+    request_context: ChatRequestContext,
+    working_messages: list[dict[str, object]],
+    tool_contract: Any,
+    tool_payload: list[dict[str, Any]],
+    tool_resolution_context: ToolResolutionContext | None,
+    mode_policy: Any,
+    latest_user_content: str,
+    prompt_cache_enabled: bool,
+    cache_source_key: Any,
+    system_prompt: str | StructuredSystemPrompt,
+    cache_break_detector: Any,
+    budget_tracker: BudgetTracker | None,
+    read_snapshot_cache: Any,
+    tool_statuses: tuple[Any, ...],
+    messages: list[dict[str, object]],
+) -> Any:
+    """Run the tool loop (or the deferred-budget continuation resume) and return its result."""
+    loop_runner = run_tool_loop if not callable(continuation_resume) else (
+        lambda **kwargs: continuation_resume(
+            deferred_budget_initializer=initialize_budget, **kwargs
+        )
     )
-    tool_runtime_liveness = _tool_runtime_liveness.snapshot_tool_runtime_liveness(
-        kernel, request_context=request_context)
-    budget_filter_context = ToolBudgetFilterInput(
+    return loop_runner(
+        runtime=effective_runtime,
         kernel=kernel,
-        feature_flags=feature_flags,
         request_context=request_context,
-        tool_resolution_context=tool_resolution_context,
-        semantic_history=semantic_history,
-        runtime_overlay_messages=runtime_system_messages,
-        context_block_messages=context_block_messages,
-        learned_lessons=learned_lessons,
-        prompt_cache_enabled=prompt_cache_enabled,
-        pinned_current_date=pinned_current_date,
-        latest_user_content=latest_user_content,
-        request_id=request_id,
-        session_id=session_id,
-        tool_search_enabled=tool_search_enabled,
-        has_active_background_jobs=tool_runtime_liveness.has_active_background_jobs,
-        has_active_monitors=tool_runtime_liveness.has_active_monitors,
-        has_pending_operations=tool_runtime_liveness.has_pending_operations,
-        trailing_context_blocks=trailing_context_blocks,
-    )
-    budget_filter_result = apply_budget_aware_tool_filter(
-        budget_filter_context,
+        working_messages=working_messages,
         tool_contract=tool_contract,
         tool_payload=tool_payload,
+        tool_resolution_context=tool_resolution_context,
+        tool_preferences=request_context.tool_preferences,
+        mode_policy=mode_policy,
+        plan_mode=request_context.plan_mode,
+        read_only=request_context.read_only,
+        approvals_pre_granted=request_context.approvals_pre_granted,
+        request_id=request_context.request_id,
+        session_id=request_context.session_id,
+        latest_user_content=latest_user_content,
+        reasoning_effort=request_context.reasoning_effort,
+        prompt_cache_enabled=prompt_cache_enabled,
+        cache_source_key=cache_source_key,
+        system_prompt=system_prompt,
+        cache_break_detector=cache_break_detector,
+        budget_tracker=budget_tracker,
+        read_snapshot_cache=read_snapshot_cache,
         tool_statuses=tool_statuses,
+        initial_thinking_text="Assembling semantic context and evaluating tool opportunities.",
+        request_messages_hash=build_message_history_hash(messages),
     )
-    tool_contract = budget_filter_result.tool_contract
-    # Rebuild the overlays only when the filter actually replaced the payload
-    # (the unfiltered exits return the original list object): the
-    # session-environment overlay must reflect the final tool payload, but the
-    # common no-pressure path keeps every overlay builder at one invocation per
-    # turn (memory recall and repo delta are not free).
-    if budget_filter_result.tool_payload is not tool_payload:
-        runtime_system_messages = _build_runtime_overlay_messages(
-            kernel,
-            request_context,
-            tool_payload=budget_filter_result.tool_payload,
-            latest_user_content=latest_user_content,
-            request_id=request_id,
-            session_id=session_id,
-        )
-    tool_payload = budget_filter_result.tool_payload
-    tool_statuses = budget_filter_result.tool_statuses
-    kernel._log_request_tool_preferences(
-        request_id=request_id,
-        session_id=session_id,
-        tool_preferences=tool_preferences,
+
+
+def build_chat_decision(
+    kernel: Any,
+    *,
+    request_context: ChatRequestContext | None = None,
+    request_id: str,
+    messages: list[dict[str, object]],
+    latest_user_content: str,
+    mode: str,
+    approvals_pre_granted: bool,
+    session_id: str | None = None,
+    learned_lessons: list[LearnedLesson] | None = None,
+    reasoning_effort: str | None = None,
+    session_start_date: str | None = None,
+    canonical_session_messages: list[dict[str, object]] | None = None,
+    runtime: LoopRuntime | None = None,
+    plan_mode: bool = False,
+    tool_preferences: dict[str, tuple[str, ...]] | None = None,
+) -> Any:
+    request_context, pinned_current_date = _resolve_request_context(
+        kernel, request_context=request_context, request_id=request_id, session_id=session_id,
+        mode=mode, approvals_pre_granted=approvals_pre_granted,
+        reasoning_effort=reasoning_effort, session_start_date=session_start_date,
+        plan_mode=plan_mode, tool_preferences=tool_preferences,
+        canonical_session_messages=canonical_session_messages,
     )
-    kernel._log_tool_contract(
-        request_id=request_id,
-        tool_statuses=tool_statuses,
+    request_id = request_context.request_id
+    session_id = request_context.session_id
+    mode_policy = policy_for_mode(request_context.mode)
+    model_messages, tool_trim_mark = _phases._apply_cold_tool_trim(
+        kernel, request_context=request_context, messages=messages
+    )
+    semantic_admission = _phases._admit_semantic_history(
+        kernel, request_context=request_context, messages=model_messages, runtime=runtime
+    )
+    semantic_history = semantic_admission.messages
+    feature_flags = kernel._config.feature_flags or {}
+    prompt_cache_enabled = is_feature_flag_enabled(feature_flags, FEATURE_PROMPT_CACHE)
+    tool_search_enabled = _phases._is_tool_search_enabled(kernel, feature_flags)
+    tool_contract, tool_resolution_context = _resolve_tool_contract(
+        kernel, request_context=request_context, tool_search_enabled=tool_search_enabled,
+        messages=messages, canonical_session_messages=canonical_session_messages,
+    )
+    tool_payload = list(tool_contract.prompt_schemas)
+    tool_statuses = tool_contract.status_entries
+    context_block_messages, trailing_context_blocks, personality_rendered = (
+        _phases._build_context_messages(kernel, request_context=request_context)
+    )
+    runtime_system_messages = _build_runtime_overlay_messages(
+        kernel, request_context, tool_payload=tool_payload,
+        latest_user_content=latest_user_content, request_id=request_id, session_id=session_id,
+    )
+    turn_prompt_input = TurnPromptInput(
+        kernel=kernel, request_context=request_context, learned_lessons=learned_lessons,
+        prompt_cache_enabled=prompt_cache_enabled, pinned_current_date=pinned_current_date,
+        latest_user_content=latest_user_content,
+        trailing_context_blocks=trailing_context_blocks,
+    )
+    _phases._log_turn_tooling(
+        kernel, request_context=request_context, tool_statuses=tool_statuses,
         latest_user_content=latest_user_content,
     )
-    system_prompt: str | StructuredSystemPrompt = (
-        budget_filter_result.system_prompt
-        if budget_filter_result.system_prompt is not None
-        else build_system_prompt_for_statuses(
-            budget_filter_context,
-            tool_statuses,
-        )
-    )
+    system_prompt = build_system_prompt_for_statuses(turn_prompt_input, tool_statuses)
     system_prompt_text = str(system_prompt)
 
     working_messages = build_request_system_messages(
@@ -472,7 +493,7 @@ def build_chat_decision(
         skill_invocation=request_context.skill_invocation,
         context_block_messages=context_block_messages,
         history=semantic_history,
-        turn_context_row=build_turn_context_row_for_statuses(budget_filter_context, tool_statuses),
+        turn_context_row=build_turn_context_row_for_statuses(turn_prompt_input, tool_statuses),
         execution_context=request_context.execution_context,
         latest_user_content=latest_user_content,
     )
@@ -482,110 +503,55 @@ def build_chat_decision(
     )
     cache_break_detector = kernel._cache_break_detector if prompt_cache_enabled else None
     cache_source_key = kernel._cache_source_key(
-        request_id=request_id,
-        session_id=session_id,
-        request_context=request_context,
+        request_id=request_id, session_id=session_id, request_context=request_context
     )
 
     # -- Budget check (feature-flag gated) ---------------------------------
     continuation_resume = getattr(runtime, "continuation_resume", None)
-    budget_context = _BudgetPreflightContext(
-        kernel=kernel, feature_flags=feature_flags, tool_payload=tool_payload,
-        prompt_cache_enabled=prompt_cache_enabled, request_id=request_id,
-        session_id=session_id, system_prompt_text=system_prompt_text, runtime=runtime,
+    initialize_budget = _make_budget_initializer(
+        kernel, request_context=request_context, feature_flags=feature_flags,
+        tool_payload=tool_payload, prompt_cache_enabled=prompt_cache_enabled,
+        system_prompt_text=system_prompt_text, system_prompt=system_prompt, runtime=runtime,
         cache_break_detector=cache_break_detector, cache_source_key=cache_source_key,
-        reasoning_effort=reasoning_effort, input_complete=semantic_admission.input_complete,
-        context_calibration=getattr(request_context, "context_calibration", None),
-        count_scale=budget_filter_result.count_scale,
+        input_complete=semantic_admission.input_complete,
+        working_messages=working_messages,
+        runtime_system_messages=runtime_system_messages,
     )
-
-    def _initialize_deferred_budget() -> _BudgetPreflightResult:
-        return _prepare_context_budget(
-            budget_context, working_messages=working_messages,
-            runtime_system_messages=runtime_system_messages,
-            vision_token_surcharge=request_context.vision_token_surcharge,
-        )
-
-    budget_result = (
-        _BudgetPreflightResult(working_messages, None)
-        if callable(continuation_resume)
-        else _initialize_deferred_budget()
-    )
+    # Only a continuation resume calls the initializer later. Otherwise it runs once here and is
+    # dropped, so the pre-budget history it holds (which compaction may just have replaced) is not
+    # kept alive through the tool loop.
+    deferred_initializer: Callable[[], _BudgetPreflightResult] | None = None
+    if callable(continuation_resume):
+        budget_result = _BudgetPreflightResult(working_messages, None)
+        deferred_initializer = initialize_budget
+    else:
+        budget_result = initialize_budget()
+    del initialize_budget
     working_messages = budget_result.working_messages
     budget_tracker = budget_result.budget_tracker
     if budget_result.terminal_decision is not None:
         return budget_result.terminal_decision
 
-    from sidecar.ai.routing import iteration_limits as _iteration_limits
-
-    effective_runtime = runtime or LoopRuntime(
-        request_id=request_id,
-        max_iterations=_iteration_limits.max_iterations_for_agent_surface(
-            kernel._config,
-            mode=mode,
-            agent_surface=getattr(request_context, "agent_surface", "main"),
-        ),
-        wall_clock_deadline=(
-            time.monotonic() + _iteration_limits.effective_max_loop_wall_seconds(kernel._config)
-        ),
-        chunk_inactivity_seconds=_iteration_limits.effective_chunk_inactivity_seconds(
-            kernel._config
-        ),
-        model_load_grace_seconds=kernel._config.model_load_grace_seconds,
-        observation_store=getattr(kernel._engine, "_tool_observation_store", None),
-        request_context=request_context,
+    effective_runtime = _phases._resolve_loop_runtime(
+        kernel, runtime=runtime, request_context=request_context,
+        canonical_session_messages=canonical_session_messages, messages=messages,
     )
-    effective_runtime.recall_history = build_recall_history(canonical_session_messages, messages)
-    loop_runner = run_tool_loop if not callable(continuation_resume) else (
-        lambda **kwargs: continuation_resume(
-            deferred_budget_initializer=_initialize_deferred_budget, **kwargs
-        )
+    loop_result = _run_turn_loop(
+        kernel, effective_runtime=effective_runtime, continuation_resume=continuation_resume,
+        initialize_budget=deferred_initializer, request_context=request_context,
+        working_messages=working_messages, tool_contract=tool_contract,
+        tool_payload=tool_payload, tool_resolution_context=tool_resolution_context,
+        mode_policy=mode_policy, latest_user_content=latest_user_content,
+        prompt_cache_enabled=prompt_cache_enabled, cache_source_key=cache_source_key,
+        system_prompt=system_prompt, cache_break_detector=cache_break_detector,
+        budget_tracker=budget_tracker, read_snapshot_cache=read_snapshot_cache,
+        tool_statuses=tool_statuses, messages=messages,
     )
-    loop_result = loop_runner(
-        runtime=effective_runtime,
-        kernel=kernel,
-        request_context=request_context,
-        working_messages=working_messages,
-        tool_contract=tool_contract,
-        tool_payload=tool_payload,
-        tool_resolution_context=tool_resolution_context,
-        tool_preferences=tool_preferences,
-        mode_policy=mode_policy,
-        plan_mode=plan_mode,
-        read_only=read_only,
-        approvals_pre_granted=approvals_pre_granted,
-        request_id=request_id,
-        session_id=session_id,
-        latest_user_content=latest_user_content,
-        reasoning_effort=reasoning_effort,
-        prompt_cache_enabled=prompt_cache_enabled,
-        cache_source_key=cache_source_key,
-        system_prompt=system_prompt,
-        cache_break_detector=cache_break_detector,
-        budget_tracker=budget_tracker,
-        read_snapshot_cache=read_snapshot_cache,
-        tool_statuses=tool_statuses,
-        initial_thinking_text="Assembling semantic context and evaluating tool opportunities.",
-        request_messages_hash=build_message_history_hash(messages),
+    decision = _phases._decision_from_loop_result(
+        kernel, loop_result=loop_result, working_messages=working_messages,
+        tool_payload=tool_payload, budget_tracker=budget_tracker,
     )
-    return _build_chat_decision(
-        kernel,
-        working_messages=working_messages,
-        thinking_text=loop_result.thinking_text,
-        thinking_kind=loop_result.thinking_kind,
-        persist_thinking=loop_result.persist_thinking,
-        response_text=loop_result.response_text,
-        approval_request=loop_result.approval_request,
-        approval_plan=loop_result.approval_plan,
-        tool_results=tuple(loop_result.outcomes),
-        usage=loop_result.usage_totals,
-        tool_schema_count=len(tool_payload),
-        streamed_event_types=frozenset(loop_result.streamed_event_types),
-        completion_source=str(getattr(loop_result, "completion_source", "model") or "model"),
-        resumable_stop=getattr(loop_result, "resumable_stop", None),
-        turn_boundary=getattr(loop_result, "turn_boundary", None),
-        terminal_error_code=getattr(loop_result, "terminal_error_code", None),
-        terminal_subcode=getattr(loop_result, "terminal_subcode", None),
-        terminal_error_retryable=bool(getattr(loop_result, "terminal_error_retryable", False)),
-        budget_tracker=budget_tracker,
-    )
+    # "" is reported too: it tells Electron the stored mark names no row any more.
+    if tool_trim_mark is None:
+        return decision
+    return replace(decision, tool_trim_mark=tool_trim_mark)

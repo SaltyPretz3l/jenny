@@ -44,7 +44,7 @@ for (const [label, extra, prompt, consequence, chips, allow] of CASES) {
   test(`computer card: ${label}`, () => {
     const root = render(grant(extra), { purpose: 'Open the notes', reason: 'the model says so', facts: [{ kind: 'x', label: 'Raw input fact' }] });
     assert.equal(text(root, '.tool-approval-prompt'), prompt);
-    assert.equal(root.querySelector('.tool-approval-prompt').getAttribute('data-approval-intent'), 'derived');
+    assert.equal(root.querySelector('.tool-approval-jenny, [data-approval-intent]'), null, "the model's words never reach this card");
     assert.equal(text(root, '.tool-approval-consequence'), consequence);
     assert.deepEqual(facts(root), chips);
     assert.equal(text(root, '.tool-approval-command'), 'C:\\Windows\\notepad.exe');
@@ -101,6 +101,6 @@ test('computer card accepts the bounds exactly', () => {
 
 test('another tool keeps its generic card', () => {
   const root = render(grant(), { toolName: 'read_file', displayToolName: 'read_file', prompt: 'Approve read?' });
-  assert.equal(text(root, '.tool-approval-prompt'), 'Approve read?');
+  assert.equal(text(root, '.tool-approval-prompt'), 'Allow read_file?');
   assert.ok(root.querySelector('[data-approval-scope="always"]'));
 });

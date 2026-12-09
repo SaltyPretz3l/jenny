@@ -14,6 +14,7 @@ from sidecar.runtime.continuation_context import (
 
 if TYPE_CHECKING:
     from sidecar.ai.context.context_count import ContextCalibration
+    from sidecar.ai.engines.media_input import AudioClip
     from sidecar.ai.engines.vision_input import VisionImage
     from sidecar.runtime.chat_continuation_resume import HydratedBeforeToolDispatchResume
     from sidecar.runtime.execution_context import ExecutionContext
@@ -99,7 +100,12 @@ class ChatRequestContext:
     # The previous turn's provider-vs-estimate reading, carried back by Electron
     # (``chat.send params.context_calibration``); validated, fails closed to None.
     context_calibration: ContextCalibration | None = None
+    # Row 230 cold-chat trim: the persisted mark (tool results through this call id are
+    # stubbed) and the seconds since the chat's last turn ended (chat.send only).
+    tool_trim_mark: str | None = None
+    idle_seconds: int | None = None
     vision_images: tuple[VisionImage, ...] = ()
+    audio_clips: tuple[AudioClip, ...] = ()
     vision_anchor_text: str = ""
     vision_token_surcharge: int = 0
     session_tool_call_count: int = 0

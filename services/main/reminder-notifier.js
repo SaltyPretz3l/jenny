@@ -24,6 +24,9 @@ function createReminderNotifier({
   // plain toast, so a check degrades to a notification, never to an action.
   onJennyTurnDue = null,
   holdJennyTurn = () => false, // a paused Jenny chat keeps a due one-off check unpersisted until Resume (Q5)
+  // Called after a fired time is saved: Home's reminder list hears of a change only through a push, so a
+  // done one-off would keep its Turn off until a reload (gate run 2026-12-08). A throw is logged, never raised.
+  onRemindersPersisted = () => {},
   powerMonitor = null,
   now = Date.now,
   setIntervalFn = setInterval,
@@ -134,8 +137,15 @@ function createReminderNotifier({
     }
   }
 
+  function announcePersisted() {
+    try { onRemindersPersisted(); } catch (error) { logFailure('reminder_notifier.announce_failed', error); }
+  }
+
   function fireReminder(service, reminder, firedAt, extra = {}, persist = true) {
-    if (persist) service.upsertReminder({ ...reminder, lastFiredAt: firedAt });
+    if (persist) {
+      service.upsertReminder({ ...reminder, lastFiredAt: firedAt });
+      announcePersisted();
+    }
     snoozedUntilById.delete(String(reminder.id || ''));
     sendBridgeEvent('reminders.onFired', {
       id: String(reminder.id || ''),
@@ -156,6 +166,7 @@ function createReminderNotifier({
     // Persist first: a crash after this line loses at most one occurrence and
     // never runs it twice (the port's idempotency key covers a re-entry too).
     service.upsertReminder(stored);
+    announcePersisted();
     let result = null;
     try {
       result = typeof onJennyTurnDue === 'function'

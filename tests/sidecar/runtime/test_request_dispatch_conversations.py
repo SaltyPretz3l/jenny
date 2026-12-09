@@ -215,8 +215,10 @@ def test_index_state_search_purge_round_trip(tmp_path: Path) -> None:
 
     state = _run(CONVERSATIONS_INDEX_STATE_METHOD, _params(), container=container)
     result = state.response["result"]
-    assert result["sessions"] == [{"session_id": "s1", "fingerprint": "fp-s1"},
-                                  {"session_id": "s2", "fingerprint": "fp-s2"}]
+    assert result["sessions"] == [
+        {"session_id": "s1", "fingerprint": "fp-s1", "project_id": "p1"},
+        {"session_id": "s2", "fingerprint": "fp-s2", "project_id": "p2"},
+    ]
     assert (result["count"], result["message_count"], result["vector_count"]) == (2, 3, 0)
 
     search = _run(CONVERSATIONS_SEARCH_METHOD, _params(query="postgres", project_id="p1"),

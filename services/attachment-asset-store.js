@@ -12,6 +12,7 @@ const MAX_AUDIO_SIZE_BYTES = 25_000_000;
 
 const IMAGE_DIRECTORY = 'images';
 const AUDIO_DIRECTORY = 'audio';
+const KIND_DIRECTORIES = Object.freeze([IMAGE_DIRECTORY, AUDIO_DIRECTORY]);
 const DEFAULT_ORPHAN_ASSET_MIN_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_FAILED_CODES = 8;
 const MAX_FAILED_CODE_LENGTH = 32;
@@ -199,6 +200,15 @@ function normalizeDurationMs(value) {
   return Math.max(Math.trunc(parsed), 0);
 }
 
+function isLexicalChild(root, filePath) {
+  const rel = path.relative(root, filePath);
+  return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+function sameSegment(left, right) {
+  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
+}
+
 function buildReservedAssetPath(kindDir, extension) {
   return path.join(
     kindDir,
@@ -256,8 +266,26 @@ class AttachmentAssetStore {
     return kindDir;
   }
 
+  // Conversations keep the absolute asset path of the profile they were written
+  // in (row 216). A saved `<old root>\<root name>\<images|audio>\<file>` maps to
+  // the same file under the current root; anything else comes back resolved and
+  // unchanged. The realpath containment checks below still decide.
+  normalizeAssetPath(rawPath) {
+    const raw = String(rawPath || '');
+    if (!raw) return '';
+    const resolved = path.resolve(raw);
+    // Lexical on purpose: no realpath per call (the startup sweep runs this for
+    // every asset). The realpath containment checks still decide.
+    if (!this.rootDir || isLexicalChild(this.rootDir, resolved)) return resolved;
+    if (!path.isAbsolute(raw) || raw.split(/[\\/]+/).some((segment) => segment === '..' || segment === '.')) return resolved;
+    const kindDir = path.dirname(resolved);
+    const kindName = KIND_DIRECTORIES.find((name) => sameSegment(name, path.basename(kindDir)));
+    if (!kindName || !sameSegment(path.basename(this.rootDir), path.basename(path.dirname(kindDir)))) return resolved;
+    return path.join(this.rootDir, kindName, path.basename(resolved));
+  }
+
   isManagedAssetPath(filePath) {
-    return Boolean(this.rootDir) && Boolean(filePath) && isChildPath(this.rootDir, filePath);
+    return Boolean(this.rootDir) && Boolean(filePath) && isChildPath(this.rootDir, this.normalizeAssetPath(filePath));
   }
 
   getKindDir(kind) {
@@ -275,7 +303,7 @@ class AttachmentAssetStore {
     }
     try {
       const rootRealPath = realpathExisting(kindRoot);
-      const assetRealPath = realpathExisting(path.resolve(String(filePath || '')));
+      const assetRealPath = realpathExisting(this.normalizeAssetPath(filePath));
       return isChildPath(rootRealPath, assetRealPath) ? assetRealPath : '';
     } catch (_error) {
       return '';
@@ -415,7 +443,8 @@ class AttachmentAssetStore {
     const failedCodes = new Set();
     let failedCount = 0;
     for (const rawPath of Array.isArray(assetPaths) ? assetPaths : []) {
-      const assetPath = path.resolve(String(rawPath || ''));
+      // Deletes the file under the current root that an old-root path names.
+      const assetPath = this.normalizeAssetPath(rawPath);
       if (!assetPath || !this.isManagedAssetPath(assetPath)) {
         continue;
       }
@@ -440,14 +469,24 @@ class AttachmentAssetStore {
   }
 
   pruneAssetPaths(candidateAssetPaths, referencedAssetPaths) {
+    // Both lists are normalized: a reference saved under an older profile root
+    // still protects its file (row 216). A reference outside the root protects
+    // nothing and costs nothing; each candidate costs one realpath against the
+    // root's realpath, read once per sweep.
     const referenced = new Set(
       (Array.isArray(referencedAssetPaths) ? referencedAssetPaths : [])
-        .map((value) => path.resolve(String(value || '')))
-        .filter((value) => this.isManagedAssetPath(value))
+        .map((value) => this.normalizeAssetPath(value))
     );
+    let rootRealPath = '';
+    try {
+      rootRealPath = this.rootDir ? realpathExisting(this.rootDir) : '';
+    } catch (_error) {
+      return this.deleteAssets([]);
+    }
     const removable = (Array.isArray(candidateAssetPaths) ? candidateAssetPaths : [])
-      .map((value) => path.resolve(String(value || '')))
-      .filter((value) => this.isManagedAssetPath(value) && !referenced.has(value));
+      .map((value) => this.normalizeAssetPath(value))
+      .filter((value) => value && !referenced.has(value)
+        && isLexicalChild(rootRealPath, resolveRealPathForNewPath(value)));
     return this.deleteAssets(removable);
   }
 

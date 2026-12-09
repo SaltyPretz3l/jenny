@@ -8,6 +8,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { ElectronSessionStore } = require('../../services/backend/electron-session-store');
 const { hasDurableProof } = require('../../services/backend/conversation-store-port');
+const { MAX_CONTINUATION_EVENTS_BYTES } = require('../../services/session-runtime/continuation-events');
 const { exportSession } = require('../../services/backend/session-export-import');
 const { STORE_SCHEMA_VERSION, migrateStorePayload } = require('../../services/backend/session-store-migrations');
 const { RuntimeContinuationCoordinator } = require('../../services/backend/runtime-continuation-coordinator');
@@ -392,7 +393,7 @@ test('decision canonical material bound applies before publication and during re
   assert.equal(hasDurableProof(port.publishPendingContinuation(candidate)), true);
   const checkpoint = { ...continuation(candidate), decision: input.decision };
   const events = structuredClone(store.getSession('session_1').turn_events);
-  events[0].payload.text = 'x'.repeat(1024 * 1024);
+  events[0].payload.text = 'x'.repeat(MAX_CONTINUATION_EVENTS_BYTES);
   store.updateSession('session_1', { turn_events: events });
   assert.throws(() => port.preparePendingContinuation('session_1', { ...input, checkpoint_id: 'checkpoint_large' }, work()),
     { code: 'runtime_decision_prefix_capacity' });

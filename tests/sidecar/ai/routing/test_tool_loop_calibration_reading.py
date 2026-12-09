@@ -211,7 +211,7 @@ class _MCPClient:
 
 
 def _render_turn(
-    monkeypatch: pytest.MonkeyPatch, *, engine: _Engine
+    monkeypatch: pytest.MonkeyPatch, *, engine: _Engine, tool_trim_mark: str | None = None
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     seen: list[dict[str, Any]] = []
     original = tool_loop_compaction.note_request_measurement
@@ -247,6 +247,8 @@ def _render_turn(
         approvals_pre_granted=False,
         runtime=LoopRuntime(request_id="req_cal", max_iterations=1),
     )
+    if tool_trim_mark is not None:
+        decision = replace(decision, tool_trim_mark=tool_trim_mark)
     brain = SimpleNamespace(
         stack=SimpleNamespace(
             config=SimpleNamespace(
@@ -337,3 +339,84 @@ def test_the_labels_stamped_at_measurement_win_over_the_turns_config() -> None:
 
     assert usage["context_calibration"]["engine"] == "ninfer"
     assert usage["context_calibration"]["model"] == "qwen3.8"
+
+
+# -- Row 230: the cold-trim mark rides the same usage block, and its params parse strictly ------
+
+
+def test_the_terminal_usage_echoes_the_trim_mark_the_turn_sent_with(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    usage, _ = _render_turn(monkeypatch, engine=_Engine(), tool_trim_mark="call_42")
+    assert usage["tool_trim_mark"] == "call_42"
+
+
+def test_the_terminal_usage_omits_the_trim_mark_when_the_turn_had_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    usage, _ = _render_turn(monkeypatch, engine=_Engine())
+    assert "tool_trim_mark" not in usage
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("call_1", "call_1"),
+        ("  call_1\n", "call_1"),
+        ("toolu_01A-b.c:d", "toolu_01A-b.c:d"),
+        ("x" * 128, "x" * 128),
+        ("", None),
+        ("   ", None),
+        ("x" * 129, None),
+        ("call 1", None),
+        ("call\t1", None),
+        ("call\x001", None),
+        ("call\x7f1", None),
+        (42, None),
+        (None, None),
+        (["call_1"], None),
+    ],
+)
+def test_the_trim_mark_param_keeps_only_a_clean_call_id(raw: Any, expected: str | None) -> None:
+    from sidecar.runtime.chat_helpers import tool_trim_mark_from_params
+
+    assert tool_trim_mark_from_params({"tool_trim_mark": raw}) == expected
+
+
+def test_the_trim_mark_param_is_none_for_a_missing_key_or_non_mapping() -> None:
+    from sidecar.runtime.chat_helpers import tool_trim_mark_from_params
+
+    assert tool_trim_mark_from_params({}) is None
+    assert tool_trim_mark_from_params(None) is None
+    assert tool_trim_mark_from_params("call_1") is None
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (0, 0),
+        (1, 1),
+        (3_600, 3_600),
+        (2_592_000, 2_592_000),
+        (2_592_001, 2_592_000),
+        (10**12, 2_592_000),
+        (True, None),
+        (False, None),
+        (-1, None),
+        (1.5, None),
+        (60.0, None),
+        ("60", None),
+        (None, None),
+    ],
+)
+def test_the_idle_seconds_param_is_a_capped_non_negative_int(raw: Any, expected: int | None) -> None:
+    from sidecar.runtime.chat_helpers import idle_seconds_from_params
+
+    assert idle_seconds_from_params({"idle_seconds": raw}) == expected
+
+
+def test_the_idle_seconds_param_is_none_for_a_missing_key_or_non_mapping() -> None:
+    from sidecar.runtime.chat_helpers import idle_seconds_from_params
+
+    assert idle_seconds_from_params({}) is None
+    assert idle_seconds_from_params(None) is None

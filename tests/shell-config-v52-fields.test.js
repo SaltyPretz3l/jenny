@@ -71,8 +71,8 @@ test('v52 defaults and migration preserve valid forward values', () => {
   assert.equal(defaults.unattendedGuardMinutes, 0);
 
   const migrated = normalizeState({ version: 51 });
-  assert.equal(migrated.version, 60);
-  assert.equal(CONFIG_VERSION, 60);
+  assert.equal(migrated.version, 61);
+  assert.equal(CONFIG_VERSION, 61);
   assert.equal(migrated.uiLanguage, 'en');
   assert.equal(migrated.safetyMode, 'normal');
   assert.equal(migrated.unattendedGuardMinutes, 0);
@@ -131,6 +131,7 @@ test('ShellConfigService persists and exposes v52 chat UI settings idempotently'
     digestQuietStart: '22:00',
     digestQuietEnd: '07:00',
     browserOnInNewChats: false,
+    browserUseActionCues: true,
     drawingInstructions: 'short',
   });
   // One commit per patch (Settings cohesion F-5): the specific reasons ride in meta.reasons.
@@ -205,4 +206,20 @@ test('ShellConfigService round-trips the transcript view default and normalizes 
   service.updateChatUiSettings({ transcriptViewDefault: 'verbose' });
   assert.equal(service.getChatUiState().transcriptViewDefault, 'thinking');
   assert.equal(new ShellConfigService({ userDataPath }).getChatUiState().transcriptViewDefault, 'thinking');
+});
+
+test('row 227: browserUseActionCues is on unless turned off, and an off survives a reload', () => {
+  assert.equal(normalizeState({}).browserUseActionCues, true);
+  assert.equal(normalizeState({ browserUseActionCues: 'no' }).browserUseActionCues, true, 'only an explicit false turns it off');
+  assert.equal(normalizeState({ browserUseActionCues: false }).browserUseActionCues, false);
+  assert.equal(serializeState(normalizeState({ browserUseActionCues: false })).browserUseActionCues, false);
+  const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-action-cues-'));
+  try {
+    const service = new ShellConfigService({ userDataPath });
+    assert.equal(service.getChatUiState().browserUseActionCues, true);
+    service.updateChatUiSettings({ browserUseActionCues: false });
+    assert.equal(new ShellConfigService({ userDataPath }).getChatUiState().browserUseActionCues, false);
+  } finally {
+    fs.rmSync(userDataPath, { recursive: true, force: true });
+  }
 });

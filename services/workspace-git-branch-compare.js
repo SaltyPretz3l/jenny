@@ -40,6 +40,7 @@ const {
   resolveContained,
   summarizeFiles,
 } = require('./workspace-git-change-summary');
+const { withFileFacts } = require('./workspace-file-lines');
 
 const FULL_OBJECT_ID = /^[0-9a-f]{40,64}$/u;
 const SHORT_ID_CHARS = 9;
@@ -257,7 +258,7 @@ function createWorkspaceGitBranchCompare({
     if (entry.origPath) specs.push(literalPathspec(entry.origPath));
     const result = await kit.runRead(root, [...GIT_ARGS_PREFIX, computed.mergeBase, '--', ...specs], signal);
     if (!result.success) return { ok: false, reason: 'git_failed' };
-    return diffResult(entry.path, entry.change, String(result.stdout || ''));
+    return withFileFacts(diffResult(entry.path, entry.change, String(result.stdout || '')), resolved, { fs });
   }
 
   return { listBranchChanges, getBranchChangeDiff };

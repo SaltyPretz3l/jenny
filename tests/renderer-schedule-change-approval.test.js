@@ -70,7 +70,7 @@ const note = (root) => root.querySelector('[data-approval-schedule] .tool-approv
 
 test('create: facts, the quoted instruction, the Next line and the note, never the model text', () => {
   const root = render();
-  assert.deepEqual(facts(root), ['Schedule Change', 'Scheduled checks', 'Schedule a check', 'Weekdays at 8 AM', 'Always asks before tools']);
+  assert.deepEqual(facts(root), ['Scheduled checks', 'Schedule a check', 'Weekdays at 8 AM', 'Always asks before tools']);
   const block = root.querySelector('[data-approval-schedule]');
   assert.equal(block.getAttribute('data-approval-schedule'), 'create');
   assert.equal(block.querySelector('.tool-approval-schedule-instruction').textContent, INSTRUCTION);
@@ -78,7 +78,8 @@ test('create: facts, the quoted instruction, the Next line and the note, never t
   assert.equal(note(root), 'It runs as a turn in this chat. Turn it off or delete it from Home, or ask Jenny.');
   assert.equal(root.querySelector('.tool-approval-command'), null);
   assert.ok(!root.textContent.includes('MODEL TEXT') && !root.textContent.includes('MODEL FACT'));
-  assert.match(root.querySelector('.tool-approval-prompt').textContent, /^Jenny says/);
+  assert.equal(root.querySelector('.tool-approval-prompt').textContent, 'Allow Schedule Change?');
+  assert.match(root.querySelector('.tool-approval-jenny').textContent, /^Jenny: A weekday-morning summary/);
 });
 
 test('the Next line formats the local short form', () => {
@@ -95,7 +96,7 @@ test('the Next line formats the local short form', () => {
 
 test('update: one before -> after line per changed field, then Next; the note says when the instruction stays', () => {
   const root = render({ scheduleChangeApproval: UPDATE });
-  assert.deepEqual(facts(root).slice(2), ['Change a check', 'What finished overnight']);
+  assert.deepEqual(facts(root).slice(1), ['Change a check', 'What finished overnight']);
   assert.deepEqual(lines(root), [
     { name: 'Time', before: 'Weekdays at 8 AM', after: 'Weekdays at 7:30 AM' },
     { name: 'Next', before: null, after: LATER.map(shortFire).join(' · ') },
@@ -116,16 +117,16 @@ test('update: one before -> after line per changed field, then Next; the note sa
 
 test('enable shows the Next line; disable and cancel show no list', () => {
   const on = render({ scheduleChangeApproval: ENABLE });
-  assert.deepEqual(facts(on).slice(2), ['Turn on a check', 'What finished overnight']);
+  assert.deepEqual(facts(on).slice(1), ['Turn on a check', 'What finished overnight']);
   assert.deepEqual(lines(on).map((line) => line.name), ['Next']);
   assert.equal(note(on), null);
 
   const off = render({ scheduleChangeApproval: DISABLE });
-  assert.deepEqual(facts(off).slice(2), ['Turn off a check', 'What finished overnight']);
+  assert.deepEqual(facts(off).slice(1), ['Turn off a check', 'What finished overnight']);
   assert.equal(off.querySelector('.tool-approval-settings'), null);
 
   const gone = render({ scheduleChangeApproval: CANCEL });
-  assert.deepEqual(facts(gone).slice(2), ['Delete a check', 'Weekly tidy-up summary', 'Fridays at 5 PM']);
+  assert.deepEqual(facts(gone).slice(1), ['Delete a check', 'Weekly tidy-up summary', 'Fridays at 5 PM']);
   assert.equal(gone.querySelector('.tool-approval-settings'), null);
   assert.equal(note(gone), 'It will not run again. Your plain reminders are not touched.');
 });
@@ -160,7 +161,7 @@ test('a refused change names why in a plain sentence and offers only Deny', () =
     assert.ok(root.querySelector('[data-action="deny"]'));
     assert.equal(root.querySelector('.approval-gap-row').getAttribute('data-approval-exact'), 'true');
     assert.equal(root.querySelector('li.tool-approval-setting'), null);
-    assert.deepEqual(facts(root), ['Schedule Change', 'Scheduled checks']);
+    assert.deepEqual(facts(root), ['Scheduled checks']);
   }
   assert.equal(texts.size, 6);
   assert.equal(render({ scheduleChangeApproval: refused('stale') })

@@ -56,7 +56,7 @@
 .chat-view[data-pane-count="2"] > .chat-pane {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
   grid-row: 1 / -1;
   position: relative;
   min-inline-size: 0;
@@ -79,7 +79,7 @@
 }
 
 /* Inside a pane: row 1 is the header row (see chat-session-bar.css); hero and thread overlap in
-   row 2 as they do in the view today; composer row 3. */
+   row 2 as they do in the view today; the permission dock row 3; composer row 4. */
 .chat-view[data-pane-count="2"] > .chat-pane > .hero-stage,
 .chat-view[data-pane-count="2"] > .chat-pane > .chat-thread-stage {
   grid-column: 1;
@@ -88,9 +88,13 @@
 
 /* Split composers dock at the same height (no empty-hero lift, see below);
    their width is the pane's own measure (--composer-width, above). */
+.chat-view[data-pane-count="2"] > .chat-pane > .approval-dock {
+  grid-row: 3;
+}
+
 .chat-view[data-pane-count="2"] > .chat-pane > .composer-wrap {
   grid-column: 1;
-  grid-row: 3;
+  grid-row: 4;
   align-self: end;
   transform: none;
 }

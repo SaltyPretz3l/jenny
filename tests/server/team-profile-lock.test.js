@@ -60,6 +60,27 @@ function exited(child) {
 
 const isConflict = (error) => error.code === HOST_ERROR_CODES.CONFLICT && error.message === LOCKED_MESSAGE;
 
+test('a lock Python that is empty, relative or absent is refused before the profile is touched, only when a reason is asked for', (t) => {
+  const profile = fixture(t);
+  const spawns = [];
+  const spawn = (python, args) => { spawns.push(python); return { status: 0, stdout: Buffer.from(`locked:${args[1]}`) }; };
+  const base = { userDataPath: profile, platform: 'linux', spawn, pythonMissingReason: 'team_python_missing' };
+  for (const pythonExecutable of ['', 'python3', './python', path.join(profile, 'no-such-python'), undefined]) {
+    assert.throws(() => acquireProfile({ ...base, pythonExecutable }),
+      (error) => error.code === HOST_ERROR_CODES.UNAVAILABLE && error.reason === 'team_python_missing'
+        && !error.message.includes(profile), String(pythonExecutable));
+  }
+  assert.deepEqual(spawns, []);
+  assert.deepEqual(fs.readdirSync(profile), [], 'no owner marker and no lock file');
+  // No reason asked for (the single-owner callers): the spawn is reached as before.
+  const lock = acquireProfile({ ...base, pythonMissingReason: undefined, pythonExecutable: 'python3' });
+  lock.release();
+  assert.deepEqual(spawns, ['python3']);
+  // An absolute, executable path reaches the helper.
+  acquireProfile({ ...base, pythonExecutable: process.execPath }).release();
+  assert.deepEqual(spawns, ['python3', process.execPath]);
+});
+
 test('a second acquisition from another process is refused with CONFLICT', { timeout: 30_000, skip: windowsOnly('named-pipe profile lock') }, async (t) => {
   const profile = fixture(t);
   const holder = spawnHolder(t, profile);

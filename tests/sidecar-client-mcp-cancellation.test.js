@@ -37,8 +37,8 @@ async function withImmediateTimeouts(callback) {
   }
 }
 
-function assertCancellationFrames(frames) {
-  assert.deepEqual(frames.map((frame) => frame.method), ['mcp.inspect', '$/cancelRequest']);
+function assertCancellationFrames(frames, method = 'mcp.inspect') {
+  assert.deepEqual(frames.map((frame) => frame.method), [method, '$/cancelRequest']);
   assert.deepEqual(frames[1].params, { id: frames[0].id });
   assert.equal(Object.hasOwn(frames[1], 'id'), false);
 }
@@ -66,5 +66,30 @@ test('timing out mcp.inspect sends a best-effort cancellation notification', asy
       return true;
     });
     assertCancellationFrames(frames);
+  });
+});
+
+// A superseded model load cancels its sidecar initialize, so the worker stops loading.
+test('aborting initialize sends a JSON-RPC cancellation notification', async () => {
+  const client = new SidecarClient();
+  const { process, frames } = createCapturingMockProcess();
+  client.attachProcess(process);
+  const controller = new AbortController();
+  const promise = client.request('initialize', {}, { signal: controller.signal, timeoutMs: null });
+  controller.abort(new Error('load replaced'));
+  await assert.rejects(promise, /load replaced/);
+  assertCancellationFrames(frames, 'initialize');
+});
+
+test('timing out initialize sends a cancellation notification', async () => {
+  await withImmediateTimeouts(async () => {
+    const client = new SidecarClient();
+    const { process, frames } = createCapturingMockProcess();
+    client.attachProcess(process);
+    await assert.rejects(client.request('initialize', {}, { timeoutMs: 50 }), (error) => {
+      assert.equal(error.category, 'timeout');
+      return true;
+    });
+    assertCancellationFrames(frames, 'initialize');
   });
 });

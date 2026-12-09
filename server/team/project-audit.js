@@ -78,20 +78,33 @@ function ruleKind(session, detail) {
 
 // A board kind: the board and the acting member are always set, and there is no tool and no decision word.
 // `proposal`: Jenny's proposed changes, decided by a member; it also names the conversation the proposal
-// came from and the member whose turn produced it.
+// came from (none when an @Jenny channel reply made it) and the member whose turn produced it.
 function boardKind(detail, proposal = false) {
-  return Object.freeze({ session_id: proposal, board_id: true, actor_member_id: true, prompter_member_id: proposal,
+  return Object.freeze({ session_id: proposal ? OPTIONAL : false, board_id: true, actor_member_id: true, prompter_member_id: proposal,
     tool_name: false, decision: false, detail: detail === null ? null : Object.freeze(detail) });
 }
 
+// A brain kind: the acting member and the brain's new revision; no conversation, board, tool or decision word.
+function brainKind() {
+  return Object.freeze({ session_id: false, board_id: false, actor_member_id: true, prompter_member_id: false,
+    tool_name: false, decision: false, detail: Object.freeze(['rev']) });
+}
+
+// A conversation status kind: the acting member and the conversation; no detail.
+function lifecycleKind() {
+  return Object.freeze({ session_id: true, board_id: false, actor_member_id: true, prompter_member_id: false,
+    tool_name: false, decision: false, detail: null });
+}
+
 // `true`: the key must be set; `false` (or absent): it must be null; OPTIONAL: either. `detail` names the
-// exact numeric keys of the kind's detail record, or null for no detail.
+// exact numeric keys of the kind's detail record, or null for no detail; `detail_optional` lets the detail be null too
+// (row 223 Phase 5: a decided approval carries `guidance_chars` only when the denial came with guidance).
 // `approval_expired` means "ended unanswered by a timeout": the approval's own 10-minute wait, or the
 // turn's timeout that ended the wait (the backend reports both as `timeout`).
 const PROJECT_AUDIT_KIND_RULES = Object.freeze({
   approval_decided: Object.freeze({
     session_id: true, board_id: false, actor_member_id: true, prompter_member_id: true, tool_name: true, decision: true,
-    ...APPROVAL_IDS, plan_decision: OPTIONAL, detail: null,
+    ...APPROVAL_IDS, plan_decision: OPTIONAL, detail: Object.freeze(['guidance_chars']), detail_optional: true,
   }),
   approval_not_applied: Object.freeze({
     session_id: true, board_id: false, actor_member_id: true, prompter_member_id: true, tool_name: true, decision: true,
@@ -100,6 +113,12 @@ const PROJECT_AUDIT_KIND_RULES = Object.freeze({
   approval_expired: Object.freeze({
     session_id: true, board_id: false, actor_member_id: false, prompter_member_id: true, tool_name: true,
     decision: false, ...APPROVAL_IDS, detail: null,
+  }),
+  // Row 223 Phase 5: a member's Allow or Resume found the file changed since the approval was asked for (the member, the
+  // turn's prompter, the tool; the approval and call ids when known). No path, no digest.
+  approval_target_changed: Object.freeze({
+    session_id: true, board_id: false, actor_member_id: true, prompter_member_id: true, tool_name: true, decision: false,
+    ...APPROVAL_IDS, detail: null,
   }),
   // Schema 4: a member answered Jenny's questions (the answering member, the turn's prompter when the turn has a member
   // author, the question's call id). No question, option or answer text is in any key.
@@ -139,6 +158,35 @@ const PROJECT_AUDIT_KIND_RULES = Object.freeze({
   board_restored: boardKind(null),
   board_batch_reverted: boardKind(['rev']),
   board_bulk_removed: boardKind(['items']),
+  // Row 223 Phase 4 (project-brain.js): the shared project brain, each written before the change it names. The detail
+  // is the brain document's new revision; no brief, title or body is in any key.
+  brain_brief_changed: brainKind(),
+  brain_decision_added: brainKind(),
+  brain_decision_changed: brainKind(),
+  brain_decision_archived: brainKind(),
+  brain_decision_restored: brainKind(),
+  brain_decision_deleted: brainKind(),
+  // Row 223 Phase 5 (project-settings.js): a project's review policy changed, written before the change. Counts only: no
+  // path, model name or member name is in any key.
+  review_policy_changed: Object.freeze({
+    session_id: false, board_id: false, actor_member_id: true, prompter_member_id: false, tool_name: false, decision: false,
+    detail: Object.freeze(['rev', 'second_eyes', 'protected_paths', 'approval_ttl_minutes', 'default_model', 'carried']),
+  }),
+  // Row 223 Phase 6 (project-changes.js): a member put a change back, or saved a text file from the Files pane, each
+  // written before the file changes. The byte count only: no path or file text is in any key (a single upload reuses
+  // `files_uploaded`).
+  file_reverted: Object.freeze({
+    session_id: false, board_id: false, actor_member_id: true, prompter_member_id: false, tool_name: false, decision: false,
+    detail: Object.freeze(['bytes']),
+  }),
+  file_edited_inline: Object.freeze({
+    session_id: false, board_id: false, actor_member_id: true, prompter_member_id: false, tool_name: false, decision: false,
+    detail: Object.freeze(['bytes']),
+  }),
+  // Row 223 Phase 7 (conversation-lifecycle.js): a member resolved or reopened a project conversation, written before
+  // the status changes. The member and the conversation: no title is in any key.
+  conversation_resolved: lifecycleKind(),
+  conversation_reopened: lifecycleKind(),
 });
 // Not the membership log's `PROJECT_AUDIT_KINDS` (audit-log.js), a different list.
 const PROJECT_AUDIT_ENTRY_KINDS = Object.freeze(Object.keys(PROJECT_AUDIT_KIND_RULES));
@@ -180,11 +228,12 @@ function fieldPasses(want, value, check) {
   return want ? check(value) : value === null;
 }
 
-function validDetail(entry, keys) {
-  if (keys === null) return entry.detail === null;
+function validDetail(entry, keys, optional = false) {
+  if (keys === null || (optional && entry.detail === null)) return entry.detail === null;
   const { detail } = entry;
   if (!isPlainObject(detail) || !hasExactKeys(detail, keys) || !keys.every((key) => isCount(detail[key]))) return false;
   // `ref_seq` names an earlier entry of this log.
+  if (keys.includes('guidance_chars') && detail.guidance_chars < 1) return false;
   return !keys.includes('ref_seq') || (detail.ref_seq >= 1 && detail.ref_seq < entry.seq);
 }
 
@@ -197,7 +246,7 @@ function validEntry(entry) {
   for (const [key, check] of Object.entries(FIELD_CHECKS)) {
     if (!fieldPasses(rule[key], entry[key], check)) return false;
   }
-  return validDetail(entry, rule.detail);
+  return validDetail(entry, rule.detail, rule.detail_optional === true);
 }
 
 const validBase = (doc, schemaVersion) => validLogDocument(doc, {
@@ -344,6 +393,7 @@ class ProjectAudit {
   constructor({
     filePath, clock = Date.now, logger = null, assertSafePath = null, readJson, writeJson,
     maxEntries = PROJECT_AUDIT_LIMITS.MAX_ENTRIES, maxBytes = PROJECT_AUDIT_LIMITS.MAX_BYTES, liveProject = null,
+    onAppended = null,
   } = {}) {
     if (typeof filePath !== 'string' || filePath.length === 0) throw new TypeError('ProjectAudit requires a filePath.');
     this.filePath = filePath;
@@ -357,6 +407,9 @@ class ProjectAudit {
         return true;
       }
     };
+    // `onAppended(entry)` (row 223 Phase 3, the milestone pulse): called with a copy of the stored entry once an append is
+    // durable. Its throw is swallowed: it changes nothing about the append's answer.
+    this._onAppended = typeof onAppended === 'function' ? onAppended : null;
     this._maxEntries = bound(maxEntries, PROJECT_AUDIT_LIMITS.MAX_ENTRIES, 'maxEntries');
     this._maxBytes = bound(maxBytes, PROJECT_AUDIT_LIMITS.MAX_BYTES, 'maxBytes');
     this._file = new BoundedLogFile({
@@ -409,6 +462,9 @@ class ProjectAudit {
       project_floors: doc.project_floors,
     }, this.limits(), this._live);
     if (!this._file.persist(candidate)) return unavailable();
+    if (this._onAppended) {
+      try { this._onAppended(copyEntry(entry)); } catch { /* a listener never changes an append */ }
+    }
     return { ok: true, seq: entry.seq };
   }
 

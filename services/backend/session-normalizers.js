@@ -10,6 +10,8 @@ const {
 const { normalizeDelegateChildren } = require('./delegate-active-turn-children');
 const { allowedNodesField } = require('./session-allowed-nodes');
 const { memberAuthor } = require('./message-author');
+const { applyTeamSessionFields } = require('./team-message-fields');
+const { teamQueueField } = require('./session-team-queue');
 
 const ACTIVE_TURN_STATUSES = new Set(['awaiting_assistant', 'streaming']);
 const TOOL_CATEGORY_OVERRIDE_KEYS = Object.freeze([
@@ -272,10 +274,10 @@ function normalizePreferenceLog(value) {
   return value.map(checkedLogEntry).filter(Boolean).slice(-PREFERENCE_LOG_MAX);
 }
 
-/** The team-only fields a stored record keeps (the allowed-node list included); none for a desktop record. */
+/** The team-only fields a stored record keeps (the allowed-node list and row 223's status and pin included); none for a desktop record. */
 function teamConversationFields(input = {}) {
   const log = normalizePreferenceLog(input.preference_log);
-  return { ...allowedNodesField(input.allowed_nodes),
+  return { ...allowedNodesField(input.allowed_nodes), ...applyTeamSessionFields(input), ...teamQueueField(input),
     ...(Object.hasOwn(input, 'team_tool_switches') ? { team_tool_switches: normalizeTeamToolSwitches(input.team_tool_switches) } : {}),
     ...(log.length ? { preference_log: log } : {}) };
 }

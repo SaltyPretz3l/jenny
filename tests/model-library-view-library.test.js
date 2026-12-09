@@ -61,8 +61,8 @@ function libraryKeys(models) {
 test('libraryRowsModel filters by name, tag, quant and engine, case-insensitively, and counts follow the query', () => {
   const base = { scope: 'all', sort: 'name' };
   const all = view.libraryRowsModel(libraryMerged(), { ...base, query: '' });
-  assert.deepEqual(libraryKeys(all), { mine: ['alpha:1b', 'bravo:2b'], catalog: ['zulu:9b', 'echo:3b'] });
-  assert.deepEqual(all.counts, { all: 4, mine: 2, get: 2 });
+  assert.deepEqual(libraryKeys(all), { mine: ['alpha:1b', 'bravo:2b', 'run:5b'], catalog: ['zulu:9b', 'echo:3b'] });
+  assert.deepEqual(all.counts, { all: 5, mine: 3, get: 2 });
   assert.deepEqual(libraryKeys(view.libraryRowsModel(libraryMerged(), { ...base, query: 'BRAVO' })).mine, ['bravo:2b'], 'name');
   assert.deepEqual(libraryKeys(view.libraryRowsModel(libraryMerged(), { ...base, query: 'alpha:1' })).mine, ['alpha:1b'], 'tag');
   assert.deepEqual(libraryKeys(view.libraryRowsModel(libraryMerged(), { ...base, query: 'q8_0' })).mine, ['bravo:2b'], 'quant');
@@ -72,31 +72,34 @@ test('libraryRowsModel filters by name, tag, quant and engine, case-insensitivel
   assert.deepEqual(view.libraryRowsModel(libraryMerged(), { ...base, query: 'nothing here' }).counts, { all: 0, mine: 0, get: 0 });
 });
 
-test('the active card is never listed and sort size orders by VRAM with unknown last', () => {
+test('the running model is listed with a Running flag and Unload, and sort size orders by VRAM with unknown last', () => {
   const models = view.libraryRowsModel(libraryMerged(), { scope: 'all', sort: 'name', query: 'run' });
-  assert.deepEqual(libraryKeys(models), { mine: [], catalog: [] }, 'the running model belongs to Running now');
+  assert.deepEqual(libraryKeys(models), { mine: ['run:5b'], catalog: [] }, 'the running model has a row as well as Running now');
+  const row = fragment(view.buildLibraryRow(models.mine[0], { actions: ['use', 'unload', 'tune', 'menu'] }));
+  assert.equal(row.querySelector('.mrow-flag').textContent, 'Running');
+  assert.deepEqual([...row.querySelectorAll('[data-model-card-action]')].map((el) => el.dataset.modelCardAction), ['unload', 'tune', 'menu']);
   const bySize = view.libraryRowsModel(libraryMerged(), { scope: 'all', sort: 'size', query: '' });
-  assert.deepEqual(libraryKeys(bySize), { mine: ['alpha:1b', 'bravo:2b'], catalog: ['zulu:9b', 'echo:3b'] });
+  assert.deepEqual(libraryKeys(bySize), { mine: ['alpha:1b', 'run:5b', 'bravo:2b'], catalog: ['zulu:9b', 'echo:3b'] });
   const cards = libraryMerged().cards.map((c) => (c.key === 'alpha:1b' ? { ...c, vramRequiredMb: 0 } : c.key === 'bravo:2b' ? { ...c, vramRequiredMb: 3000, fitState: 'fits' } : c));
-  assert.deepEqual(view.libraryRowsModel({ ...libraryMerged(), cards }, { scope: 'mine', sort: 'size', query: '' }).mine.map((c) => c.key), ['bravo:2b', 'alpha:1b']);
+  assert.deepEqual(view.libraryRowsModel({ ...libraryMerged(), cards }, { scope: 'mine', sort: 'size', query: '' }).mine.map((c) => c.key), ['bravo:2b', 'run:5b', 'alpha:1b']);
 });
 
 test('scope chips: mine lists installed only, get lists catalog only, all collapses the catalog until searched', () => {
   const list = (opts) => fragment(`<div>${view.buildLibraryList(libraryMerged(), { actions: ['use', 'tune', 'pull', 'menu'], sort: 'name', ...opts })}</div>`);
   const keys = (root) => [...root.querySelectorAll('.mrow[data-model-key]')].map((el) => el.dataset.modelKey);
   const mine = list({ scope: 'mine', query: '' });
-  assert.deepEqual(keys(mine), ['alpha:1b', 'bravo:2b']);
+  assert.deepEqual(keys(mine), ['alpha:1b', 'bravo:2b', 'run:5b']);
   assert.equal(mine.querySelector('.mrow-sep'), null);
   const get = list({ scope: 'get', query: '' });
   assert.deepEqual(keys(get), ['zulu:9b', 'echo:3b']);
   assert.equal(get.querySelector('.mrow-sep'), null);
   const collapsed = list({ scope: 'all', query: '' });
-  assert.deepEqual(keys(collapsed), ['alpha:1b', 'bravo:2b']);
+  assert.deepEqual(keys(collapsed), ['alpha:1b', 'bravo:2b', 'run:5b']);
   const more = collapsed.querySelector('.mp-more--inlist');
   assert.match(more.textContent, /^1 more models fit this PC/);
   assert.ok(more.querySelector('[data-model-library-section-action="show-catalog"]'));
   const expanded = list({ scope: 'all', query: '', showAllCatalog: true });
-  assert.deepEqual(keys(expanded), ['alpha:1b', 'bravo:2b', 'zulu:9b', 'echo:3b']);
+  assert.deepEqual(keys(expanded), ['alpha:1b', 'bravo:2b', 'run:5b', 'zulu:9b', 'echo:3b']);
   assert.match(expanded.querySelector('.mrow-sep').textContent, /Not on this PC yet/);
   assert.ok(expanded.querySelector('[data-model-library-section-action="hide-catalog"]'));
   const searched = list({ scope: 'all', query: 'b' });
@@ -105,8 +108,9 @@ test('scope chips: mine lists installed only, get lists catalog only, all collap
   const noFit = view.buildLibraryList({ ...libraryMerged(), cards: libraryMerged().cards.filter((c) => c.key !== 'zulu:9b') }, { scope: 'all', query: '', sort: 'name', actions: [] });
   assert.match(noFit, /1 models you can download/);
   const empty = fragment(`<div>${view.buildLibraryList(libraryMerged(), { scope: 'all', query: 'zzz', sort: 'name', actions: [] })}</div>`);
-  assert.match(empty.querySelector('.mp-empty').textContent, /Nothing matches “zzz”\. To pull a model Jenny does not list, paste its full tag, such as qwen3:8b\./);
+  assert.equal(empty.querySelector('.mp-empty').textContent.replace(/\s+/g, ' ').trim(), 'Nothing on this PC matches “zzz”. To get it, paste its Ollama tag or its Hugging Face address here. Clear');
   assert.ok(empty.querySelector('[data-model-library-section-action="clear-search"]'));
+  assert.equal(empty.querySelector('[data-model-library-section-action="add-gguf"]'), null, 'no Add GGUF file without llama-server');
 });
 
 test('a pasted tag adds the Pull row first, only for tag-shaped text and never under On this PC', () => {
@@ -246,7 +250,7 @@ test('team models list under "From your teams" with the team in the name, read-o
     assert.doesNotMatch(row.textContent, /can read your prompts/, "the notice is the group's, not the row's");
   }
   assert.equal(root.querySelector('[data-model-key^="team/"]'), null, 'no On this PC row');
-  assert.deepEqual(view.libraryRowsModel(teamMerged(), options).counts, { all: 4, mine: 2, get: 2 }, 'On this PC counts exclude team models');
+  assert.deepEqual(view.libraryRowsModel(teamMerged(), options).counts, { all: 5, mine: 3, get: 2 }, 'On this PC counts exclude team models');
   for (const scope of ['mine', 'get']) {
     const other = fragment(`<div>${view.buildLibraryList(teamMerged(), { ...options, scope })}</div>`);
     assert.equal(other.querySelector('[data-team-model]'), null, scope);
@@ -308,4 +312,50 @@ test('a locked Strata row says why in the existing failed-row note and keeps its
   assert.equal(row.querySelector('.mrow').dataset.loadFailed, 'true');
   assert.equal(row.querySelector('.model-card-note--failed').textContent, 'Strata: the SQ-20 pack failed its check. See Engines and providers.');
   assert.ok(row.querySelector('[data-model-card-action="tune"]'));
+});
+
+// --- row 205: a pasted Hugging Face address, a found file, the no-match message ---
+
+test('the no-match message names every route and offers Add GGUF file… when llama-server is on', () => {
+  const root = fragment(`<div>${view.buildLibraryList(libraryMerged(), { scope: 'all', query: 'mistral-large', sort: 'name', actions: [], canAddGguf: true })}</div>`);
+  const empty = root.querySelector('.mp-empty');
+  assert.equal(empty.textContent.replace(/\s+/g, ' ').trim(), 'Nothing on this PC matches “mistral-large”. To get it, paste its Ollama tag or its Hugging Face address here. Already have the file? Add GGUF file… · Clear');
+  assert.equal(empty.querySelector('[data-model-library-section-action="add-gguf"]').textContent, 'Add GGUF file…');
+  assert.ok(empty.querySelector('[data-model-library-section-action="clear-search"]'));
+});
+
+test('a listed Hugging Face repo replaces the Pull row with its separator, versions and closing line; a tag keeps the Pull row', () => {
+  const seen = [];
+  const versions = [{ id: 'Q4_K_M', downloadBytes: 5e9, cardBytes: 5e9, ramBytes: 0, needMb: 6000, fitsUpTo: 32768, fitsAtReference: true }];
+  const hfRows = (text) => { seen.push(text); return require('../renderer/shell/model-library/model-library-hf.js').buildHfItems({ ok: true, repo: 'acme/m-GGUF', hasProjector: false, referenceContext: 32768, budgetMb: 12000, versions }, {}); };
+  const listed = fragment(`<div>${view.buildLibraryList(libraryMerged(), { scope: 'all', query: ' acme/m-GGUF ', sort: 'name', actions: ['use'], hfRows })}</div>`).firstElementChild;
+  assert.deepEqual(seen, ['acme/m-GGUF'], 'the trimmed pasted text');
+  assert.equal(listed.querySelector('.mrow--pull'), null);
+  assert.ok(listed.firstElementChild.classList.contains('mlib-hf-head'), 'the separator leads');
+  assert.equal(listed.querySelectorAll('.mlib-hf-quant').length, 1);
+  assert.ok(listed.querySelector('.mlib-hf-foot'));
+  assert.ok(listed.querySelector('.mlib-hf-foot').nextElementSibling.classList.contains('mlib-cloud-note'), 'no no-match message under a listed repo');
+
+  const hf = require('../renderer/shell/model-library/model-library-hf.js');
+  const ctl = hf.createHfController({ bridge: () => ({}), render() {}, setTimeoutImpl: () => 1, clearTimeoutImpl() {}, setIntervalImpl: () => 1, clearIntervalImpl() {} });
+  const query = 'hf.co/acme/m-GGUF:Q4_K_M';
+  const tag = fragment(`<div>${view.buildLibraryList(libraryMerged(), { scope: 'all', query, sort: 'name', actions: [], hfRows: ctl.rowsFor(query) })}</div>`);
+  assert.match(tag.querySelector('.mrow--pull .mrow-name').textContent, /Pull “hf\.co\/acme\/m-GGUF:Q4_K_M”/);
+  assert.equal(tag.querySelector('.mlib-hf-head'), null);
+  ctl.dispose();
+});
+
+test('a file found in a models folder is a row with its flag, its first-load context and no menu until saved', () => {
+  const found = card({ key: 'qwen4-ud-q4_k_xl:latest', tag: 'Qwen4-UD-Q4_K_XL', displayName: 'Qwen4-UD-Q4_K_XL', selectedEngine: 'llama-server', engineType: 'openai-compatible',
+    libraryGguf: true, foundGguf: true, params: '', quant: '', contextLength: 131072, sizeBytes: 33.8 * 1024 ** 3, fitSource: 'estimated', vramRequiredMb: 27900 });
+  const row = fragment(view.buildLibraryRow(found, { actions: ['use', 'tune', 'menu'], budgetMb: 32563 })).querySelector('.mrow');
+  assert.ok(row.classList.contains('mlib-found'));
+  assert.deepEqual([...row.querySelectorAll('.mrow-flag')].map((f) => f.textContent), ['Found in your models folder']);
+  assert.equal(row.querySelector('.mrow-meta').textContent, 'llama-server · Local GGUF · 128K context · 33.8 GB on disk');
+  assert.ok(row.querySelector('[data-model-card-action="use"]'));
+  assert.ok(row.querySelector('[data-model-card-action="tune"]'));
+  assert.equal(row.querySelector('[data-model-card-action="menu"]'), null, 'nothing that needs a saved model');
+  const saved = fragment(view.buildLibraryRow({ ...found, foundGguf: false }, { actions: ['use', 'tune', 'menu'] })).querySelector('.mrow');
+  assert.equal(saved.querySelector('.mrow-flag'), null);
+  assert.ok(saved.querySelector('[data-model-card-action="menu"]'));
 });

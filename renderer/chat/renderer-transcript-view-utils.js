@@ -2,8 +2,8 @@
  * Per-session transcript view vocabulary: answers | thinking | everything.
  * A session's explicit choice (state.ui.transcriptViewBySession) wins; other
  * sessions follow the persisted global default (state.transcriptViewDefault).
- * Also owns the per-pane More (three dots) button and its menu (Back to prompt, the panel
- * toggles, the three views, Wide transcript),
+ * Also owns the per-pane More (three dots) button and its menu (Back to prompt, the three views,
+ * Wide transcript: transcript controls only),
  * the Settings field builder (Transcript views plan, po-review A1/B1/C1), and the
  * shell's Wide toggle (row 92: Chat width `full` on and off). Row 115 slice 2a.
  */
@@ -22,9 +22,6 @@
   // The bar is "compact" below this width: Tasks and Notes leave it and appear in More.
   const COMPACT_MAX_WIDTH = 560;
   const WIDE_SHORTCUT_HINT = 'Ctrl+Alt+W';
-  // Change pictures: a per-device "hide the pictures in Changes" view preference (not the feature flag).
-  const PICTURES_HIDDEN_KEY = 'jenny.changesPictures.hidden.v1';
-  const PICTURES_HIDDEN_ATTR = 'data-change-pictures-hidden';
 
   // Row 92: Wide is the Chat width preset `full`; off returns to the width chosen before it.
   const WIDE_CHAT_WIDTH = 'full';
@@ -106,16 +103,13 @@
   /**
    * Mount this pane's More (three dots) button into its session bar: one
    * inventory icon button that opens the inventory context menu. Menu, top to
-   * bottom: Back to prompt (`promptJump`; disabled with no prompt yet), a separator,
-   * the panel group (ticked toggles: Runs, which holds the servers, commands and helpers; Terminal;
-   * Change pictures with `panels`), a separator, the three transcript views as radios, a separator and
-   * Wide transcript (the shell's single toggle owns the width; this dispatches
-   * its event). Idempotent per cluster: a rebind reuses the button and only
+   * bottom: Back to prompt (`promptJump`; disabled with no prompt yet), a separator, the three
+   * transcript views as radios, a separator and Wide transcript (the shell's single toggle owns
+   * the width; this dispatches its event). Idempotent per cluster: a rebind reuses the button and only
    * re-registers its listener. `signal` disposes the width observer with the bind.
-   * `panels` ({ railMode(), closeRail(), featureEnabled(key) }) reaches the
-   * right-hand rail; without it the Change pictures item is omitted.
+   * Panels (Runs, Terminal, Live) and Change pictures are not here: the right rail and the Changes header own them.
    */
-  function mountTranscriptViewControl({ cluster, getSessionId, registerListener, listenerOptions, signal, promptJump = null, panels = null, jt = moduleJt } = {}) {
+  function mountTranscriptViewControl({ cluster, getSessionId, registerListener, listenerOptions, signal, promptJump = null, jt = moduleJt } = {}) {
     const build = globalThis.inventoryActionButton;
     const menu = globalThis.inventoryContextMenu;
     if (!cluster || typeof build !== 'function' || typeof getSessionId !== 'function' || typeof registerListener !== 'function') return null;
@@ -137,58 +131,6 @@
     const controller = () => globalThis.rendererTranscriptViewController || null;
     const currentView = () => normalizeTranscriptView(controller()?.getView?.(getSessionId()));
     const doc = button.ownerDocument;
-    const pictures = {
-      hidden: () => doc.documentElement.hasAttribute(PICTURES_HIDDEN_ATTR),
-      set(hidden) {
-        if (hidden) doc.documentElement.setAttribute(PICTURES_HIDDEN_ATTR, 'true');
-        else doc.documentElement.removeAttribute(PICTURES_HIDDEN_ATTR);
-        try {
-          const storage = doc.defaultView.localStorage;
-          if (hidden) storage.setItem(PICTURES_HIDDEN_KEY, '1');
-          else storage.removeItem(PICTURES_HIDDEN_KEY);
-        } catch (_error) { /* a view preference: the menu works without storage */ }
-      },
-    };
-    if (panels) {
-      try { if (doc.defaultView.localStorage.getItem(PICTURES_HIDDEN_KEY) === '1') doc.documentElement.setAttribute(PICTURES_HIDDEN_ATTR, 'true'); } catch (_error) { /* no storage: pictures stay shown */ }
-    }
-
-    // The panel group: one ticked toggle per panel that has no always-visible button.
-    function panelItems() {
-      const items = [];
-      const toggle = (label, checked, action) => items.push({ label, toggle: true, checked: checked === true, action });
-      const background = globalThis.rendererBackgroundTasksPanel;
-      if (typeof background?.toggle === 'function') {
-        toggle(jt('runs.title', 'Runs'), background.isOpen?.() === true,
-          () => background.toggle({ sessionId: getSessionId(), opener: button }));
-      }
-      // Row 178: the Terminal panel, offered while its flag is on and the pty bridge exists.
-      const terminal = globalThis.rendererChatTerminalPanel;
-      if (typeof terminal?.toggle === 'function' && globalThis.jennyShell?.workspacePty && panels?.featureEnabled?.('chat_terminal_panel') !== false) {
-        items.push({ label: jt('chat.utilities.panels.terminal', 'Terminal'), toggle: true, checked: terminal.isOpen?.() === true, shortcutHint: 'Ctrl+`',
-          action: () => terminal.toggle({ sessionId: getSessionId(), opener: button }) });
-      }
-      const railMode = panels ? String(panels.railMode?.() || '') : '';
-      // Row 197: the Live tab (the project's program, shown live), offered while its flag is on.
-      const live = globalThis.rendererLiveRunView;
-      if (typeof live?.open === 'function' && panels?.featureEnabled?.('live_run_view') !== false) {
-        const liveOpen = railMode === 'live';
-        toggle(jt('chat.utilities.panels.live', 'Live'), liveOpen, () => (liveOpen ? panels.closeRail?.() : live.open()));
-      }
-      if (panels && cluster.querySelector('[data-session-bar-diff]')) {
-        const detail = () => globalThis.rendererChatWorkspaceDetail;
-        const openChanges = () => detail()?.open?.({ surface: 'changes', ownerSessionId: getSessionId(), opener: button });
-        const changesOpen = railMode === 'code_review';
-        if (panels.featureEnabled?.('change_pictures') !== false) {
-          toggle(jt('chat.utilities.panels.changePictures', 'Change pictures'), changesOpen && !pictures.hidden(), () => {
-            if (changesOpen) { pictures.set(!pictures.hidden()); return; }
-            pictures.set(false);
-            openChanges();
-          });
-        }
-      }
-      return items;
-    }
 
     function menuItems() {
       room.measure();
@@ -198,9 +140,6 @@
         const promptId = promptJump.targetId();
         items.push({ label: jt('chat.wayfinder.backToPrompt', 'Back to prompt'), disabled: !promptId, action: () => promptJump.jump(promptId) });
       }
-      const group = panelItems();
-      if (items.length && group.length) items.push({ separator: true });
-      items.push(...group);
       if (items.length) items.push({ separator: true });
       TRANSCRIPT_VIEWS.forEach((candidate, index) => items.push({
         label: transcriptViewLabel(candidate, jt),

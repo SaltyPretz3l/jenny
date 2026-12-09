@@ -394,6 +394,7 @@
         renderAll: (...a) => fwd.renderAll(...a),
         renderSessions: (...a) => fwd.renderSessions?.(...a),
         renderHeader: (...a) => fwd.renderHeader(...a),
+        renderMessages: (...a) => fwd.renderMessages?.(...a),
         renderComposerState: (...a) => fwd.renderComposerState(...a),
         setFollowLatest: (...a) => fwd.setFollowLatest(...a),
         appendClientLog: (...a) => appendClientLog(...a),
@@ -404,6 +405,7 @@
         clearStalePendingQuestionBatch: (...a) => fwd.clearStalePendingQuestionBatch(...a),
         getPendingQuestionBatch: (...a) => fwd.getPendingQuestionBatch(...a),
         clearInteractiveDraft: (...a) => fwd.clearInteractiveDraft(...a),
+        getSessionMessages: fwd.getSessionMessages, // keeps a streaming segment on reopen
         setSessionMessages: (...a) => fwd.setSessionMessages(...a),
         setSessionTurnEventState: (...a) => fwd.setSessionTurnEventState?.(...a),
         clearComposerStatusNotice: (...a) => fwd.clearComposerStatusNotice(...a),
@@ -430,6 +432,7 @@
     const refreshSessionSummaries = (...a) => sessionLifecycleController.refreshSessionSummaries(...a);
     const loadSessions = (...a) => sessionLifecycleController.loadSessions(...a);
     const openSession = (...a) => sessionLifecycleController.openSession(...a);
+    const reloadSessionMessages = (...a) => sessionLifecycleController.reloadSessionMessages?.(...a);
 
     const snapshotRefresh = typeof snapshotRefreshUtils.createSnapshotRefresh === 'function'
       ? snapshotRefreshUtils.createSnapshotRefresh({
@@ -526,7 +529,7 @@
     }) || null;
     window.rendererComposerSessionStateController = composerSessionStateController;
 
-    return { escapeHtml, getSessionMonogram, normalizeModelToken, normalizeContextPreferences, getActiveSession, getRuntimePreferencesFromSession, getCurrentRuntimePreferences, patchSessionSummary, syncRuntimeDraftFromActiveSession, buildModelOptionMarkup, loadAppearancePreferences, appendClientLog, getRendererElapsedMs, noteFirstRenderComplete, runDeferredVisualStartup, scheduleDeferredVisualStartup, disposeLifecycleController, pushIncomingLog, resetLogsViewState, setActiveView, refreshDiagnosticsWorkspace, setDiagnosticsObservabilityRefresh: (refresh) => { call.refreshObservability = typeof refresh === 'function' ? refresh : undefined; }, saveAppearancePreferences, applyAppearancePreferences, applyChatZoomPercent, adjustChatZoomPercent, resetChatZoomPercent, isDefaultAppearancePreferences, isDefaultChatZoomPercent, buildSelectOptionMarkup, closeComposerPopover, openComposerPopover, resetAttachmentQueue, removeQueuedAttachment, mergePreparedAttachments, beginAttachmentToken, cancelAttachmentToken, handleAttachmentPicker, prepareDroppedAttachments, queueInlineImageAttachment, setDropActive, suppressFileDropNavigation, getDroppedFilePaths, loadSessions, openSession, refreshSessionSummaries, refreshSnapshots, bootstrap, handleJumpToTop, handleJumpToBottom, handleCreateSession, handleRenameSession, handleDeleteSession, attachGlobalErrorBoundary, detachGlobalErrorBoundary };
+    return { escapeHtml, getSessionMonogram, normalizeModelToken, normalizeContextPreferences, getActiveSession, getRuntimePreferencesFromSession, getCurrentRuntimePreferences, patchSessionSummary, syncRuntimeDraftFromActiveSession, buildModelOptionMarkup, loadAppearancePreferences, appendClientLog, getRendererElapsedMs, noteFirstRenderComplete, runDeferredVisualStartup, scheduleDeferredVisualStartup, disposeLifecycleController, pushIncomingLog, resetLogsViewState, setActiveView, refreshDiagnosticsWorkspace, setDiagnosticsObservabilityRefresh: (refresh) => { call.refreshObservability = typeof refresh === 'function' ? refresh : undefined; }, saveAppearancePreferences, applyAppearancePreferences, applyChatZoomPercent, adjustChatZoomPercent, resetChatZoomPercent, isDefaultAppearancePreferences, isDefaultChatZoomPercent, buildSelectOptionMarkup, closeComposerPopover, openComposerPopover, resetAttachmentQueue, removeQueuedAttachment, mergePreparedAttachments, beginAttachmentToken, cancelAttachmentToken, handleAttachmentPicker, prepareDroppedAttachments, queueInlineImageAttachment, setDropActive, suppressFileDropNavigation, getDroppedFilePaths, loadSessions, openSession, refreshSessionSummaries, reloadSessionMessages, refreshSnapshots, bootstrap, handleJumpToTop, handleJumpToBottom, handleCreateSession, handleRenameSession, handleDeleteSession, attachGlobalErrorBoundary, detachGlobalErrorBoundary };
   }
 
   return { createLifecycleController };

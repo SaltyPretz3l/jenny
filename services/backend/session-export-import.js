@@ -22,6 +22,7 @@ const {
 } = require('./session-store-migrations');
 const { GENERAL_PROJECT_ID, normalizeProjectId } = require('../projects/project-schema');
 const { PRIMARY_SESSION_ROLE, normalizeSessionRole } = require('./primary-session');
+const { settleCopiedPendingApprovals } = require('./chat-terminal-tool-repair-planner');
 const {
   PERSIST_ERROR_CODES,
 } = require('./error-codes');
@@ -524,6 +525,7 @@ function importSession(sessionStore, jsonPayload, attachmentStore, options = {})
       // let a crafted export inject model-facing system instructions.
       .filter((message) => message.role !== 'system');
 
+    const turnEventLog = trustedTurnEventLog(source, options);
     const session = normalizeSession(newSessionId, {
       title: preserveIdentity
         ? String(source.title || 'Restored Chat').trim()
@@ -546,8 +548,9 @@ function importSession(sessionStore, jsonPayload, attachmentStore, options = {})
       session_incarnation: restoredIncarnation,
       created_at: preserveIdentity ? source.created_at : new Date().toISOString(),
       updated_at: preserveIdentity ? source.updated_at : new Date().toISOString(),
-      messages: restoredMessages,
-      ...trustedTurnEventLog(source, options),
+      // Rebuilt from its messages alone, the chat has lost the record of how a request ended: none can still wait.
+      messages: turnEventLog.turn_events.length ? restoredMessages : settleCopiedPendingApprovals(restoredMessages),
+      ...turnEventLog,
     });
 
     const summary = persistSessionWithShadow(sessionStore, session, {

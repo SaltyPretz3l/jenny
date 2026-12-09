@@ -21,6 +21,19 @@
   const defaultEscape = typeof stringUtils.escapeHtml === 'function'
     ? stringUtils.escapeHtml
     : function fallbackEscape(value) { return String(value == null ? '' : value); };
+  const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
+  const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, params); };
+
+  // Opt-in `gapLabels` (the Changes page's This chat scope): the lines between two hunks, counted, as a greyed
+  // label that says where they can be read (or the caller's `gapReason`). The plain separator when the two sides disagree.
+  function separatorHtml(previous, hunk, escape, gapReason) {
+    const first = (start, count) => (count > 0 ? start : start + 1);
+    const count = first(Number(hunk?.newStart), Number(hunk?.newLines)) - first(Number(previous?.newStart), Number(previous?.newLines)) - Number(previous?.newLines);
+    const oldCount = first(Number(hunk?.oldStart), Number(hunk?.oldLines)) - first(Number(previous?.oldStart), Number(previous?.oldLines)) - Number(previous?.oldLines);
+    if (!Number.isInteger(count) || count < 1 || count !== oldCount) return '<div class="diff-hunk-separator">...</div>';
+    const reason = escape(typeof gapReason === 'string' && gapReason ? gapReason : jt('chat.changesDetail.gapThisChatReason', 'Open Working tree to read around this change.'));
+    return `<div class="diff-hunk-separator diff-hunk-separator--label" title="${reason}" aria-description="${reason}">${escape(jtn('chat.fileDiff.unchangedLines', count, { count }, '{count} unmodified line', '{count} unmodified lines'))}</div>`;
+  }
 
   function renderDiffHunks(hunks, escapeHtml, options) {
     if (!Array.isArray(hunks) || hunks.length === 0) {
@@ -71,7 +84,8 @@
         const lineAttrs = (gutterOld ? ` data-old-line="${escape(gutterOld)}"` : '') + (gutterNew ? ` data-new-line="${escape(gutterNew)}"` : '');
         return `<div class="diff-line ${lineClass}"${lineAttrs}><span class="diff-gutter diff-gutter-old">${escape(gutterOld)}</span><span class="diff-gutter diff-gutter-new">${escape(gutterNew)}</span><span class="diff-marker">${markerChar}</span><span class="diff-content"${highlightAttrs}>${escape(content)}</span></div>`;
       }).join('');
-      const separator = hunkIdx > 0 ? '<div class="diff-hunk-separator">...</div>' : '';
+      const separator = hunkIdx === 0 ? ''
+        : (settings.gapLabels === true ? separatorHtml(hunks[hunkIdx - 1], hunk, escape, settings.gapReason) : '<div class="diff-hunk-separator">...</div>');
       return `${separator}<div class="diff-hunk"><div class="diff-hunk-header">${escape(hunkHeader)}</div>${linesHtml}</div>`;
     }).join('');
   }

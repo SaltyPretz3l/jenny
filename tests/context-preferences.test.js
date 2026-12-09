@@ -5,37 +5,7 @@ const {
   DEFAULT_CONTEXT_PREFERENCES,
   inspectContextPreferences,
   normalizeContextPreferences,
-  normalizeHistoryScope,
 } = require('../services/backend/context-preferences');
-
-/* ── normalizeHistoryScope ── */
-
-test('normalizeHistoryScope accepts valid scopes', () => {
-  assert.equal(normalizeHistoryScope('session'), 'session');
-  assert.equal(normalizeHistoryScope('recent'), 'recent');
-  assert.equal(normalizeHistoryScope('fresh'), 'fresh');
-});
-
-test('normalizeHistoryScope is case-insensitive', () => {
-  assert.equal(normalizeHistoryScope('SESSION'), 'session');
-  assert.equal(normalizeHistoryScope('Recent'), 'recent');
-  assert.equal(normalizeHistoryScope('FRESH'), 'fresh');
-});
-
-test('normalizeHistoryScope trims whitespace', () => {
-  assert.equal(normalizeHistoryScope('  session  '), 'session');
-});
-
-test('normalizeHistoryScope falls back to default for empty', () => {
-  assert.equal(normalizeHistoryScope(''), DEFAULT_CONTEXT_PREFERENCES.history_scope);
-  assert.equal(normalizeHistoryScope(null), DEFAULT_CONTEXT_PREFERENCES.history_scope);
-  assert.equal(normalizeHistoryScope(undefined), DEFAULT_CONTEXT_PREFERENCES.history_scope);
-});
-
-test('normalizeHistoryScope returns fresh for unknown values', () => {
-  assert.equal(normalizeHistoryScope('unknown'), 'fresh');
-  assert.equal(normalizeHistoryScope('full'), 'fresh');
-});
 
 /* ── normalizeContextPreferences ── */
 
@@ -56,34 +26,27 @@ test('normalizeContextPreferences returns defaults for array', () => {
 
 test('normalizeContextPreferences normalizes valid input', () => {
   const result = normalizeContextPreferences({
-    history_scope: 'recent',
     include_personality: false,
     include_memory: false,
   });
-  assert.equal(result.history_scope, 'recent');
   assert.equal(result.include_personality, false);
   assert.equal(result.include_memory, false);
 });
 
 test('normalizeContextPreferences accepts camelCase aliases', () => {
   const result = normalizeContextPreferences({
-    historyScope: 'fresh',
     includePersonality: false,
     includeMemory: false,
   });
-  assert.equal(result.history_scope, 'fresh');
   assert.equal(result.include_personality, false);
   assert.equal(result.include_memory, false);
 });
 
 test('normalizeContextPreferences prefers snake_case over camelCase', () => {
   const result = normalizeContextPreferences({
-    history_scope: 'session',
-    historyScope: 'fresh',
     include_personality: true,
     includePersonality: false,
   });
-  assert.equal(result.history_scope, 'session');
   assert.equal(result.include_personality, true);
 });
 
@@ -100,23 +63,39 @@ test('normalizeContextPreferences falls back booleans for non-boolean values', (
 
 test('inspectContextPreferences returns warnings for invalid values', () => {
   const { normalized, warnings } = inspectContextPreferences({
-    history_scope: 'invalid_scope',
     include_personality: 'not_boolean',
     include_memory: 42,
   });
-  assert.equal(normalized.history_scope, 'fresh');
-  assert.ok(warnings.some((w) => w.includes('history_scope')));
+  assert.equal(normalized.include_personality, true);
   assert.ok(warnings.some((w) => w.includes('include_personality')));
   assert.ok(warnings.some((w) => w.includes('include_memory')));
 });
 
 test('inspectContextPreferences returns no warnings for valid input', () => {
   const { warnings } = inspectContextPreferences({
-    history_scope: 'session',
     include_personality: true,
     include_memory: false,
   });
   assert.equal(warnings.length, 0);
+});
+
+// Row 230 R2: the History scope setting is retired. A session saved with it still loads, the key is
+// dropped, and nothing about it is worth a warning.
+test('normalizeContextPreferences drops a stale history_scope and keeps the other preferences', () => {
+  for (const stale of ['recent', 'fresh', 'session', 'galaxy']) {
+    const result = normalizeContextPreferences({ history_scope: stale, historyScope: stale, include_memory: false });
+    assert.equal('history_scope' in result, false, `${stale} is dropped`);
+    assert.equal('historyScope' in result, false);
+    assert.equal(result.include_memory, false);
+    assert.equal(result.include_personality, true);
+  }
+  assert.equal('history_scope' in DEFAULT_CONTEXT_PREFERENCES, false);
+});
+
+test('inspectContextPreferences emits no warning for a stale history_scope', () => {
+  const { normalized, warnings } = inspectContextPreferences({ history_scope: 'galaxy', include_memory: 42 });
+  assert.deepEqual(warnings, ['context_preferences.include_memory']);
+  assert.equal('history_scope' in normalized, false);
 });
 
 test('inspectContextPreferences does not warn for missing keys', () => {

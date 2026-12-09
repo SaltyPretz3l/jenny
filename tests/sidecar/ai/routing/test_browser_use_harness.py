@@ -15,6 +15,7 @@ import pytest
 
 from sidecar.ai.config import RuntimeConfig
 from sidecar.ai.context.compaction_micro import (
+    browser_outline_budget_chars,
     is_tool_placeholder,
     tool_placeholder,
     trim_browser_outlines,
@@ -452,9 +453,9 @@ def test_compact_tool_loop_context_trims_even_when_compaction_will_not_run() -> 
 def test_trim_budget_follows_the_compaction_threshold(threshold: int, expected: int) -> None:
     tracker = SimpleNamespace(budget=SimpleNamespace(auto_compact_threshold=lambda _n: threshold))
 
-    assert loop_compaction._browser_outline_budget_chars(tracker, 3) == expected
-    assert loop_compaction._browser_outline_budget_chars(None, 3) == 40_000
-    assert loop_compaction._browser_outline_budget_chars(SimpleNamespace(), 3) == 40_000
+    assert browser_outline_budget_chars(tracker.budget, 3) == expected
+    assert browser_outline_budget_chars(None, 3) == 40_000
+    assert browser_outline_budget_chars(SimpleNamespace(), 3) == 40_000
 
 
 @pytest.mark.parametrize("enabled", [True, False])

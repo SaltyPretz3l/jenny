@@ -115,7 +115,7 @@ def test_grep_search_worker_starts_while_builtin_stdin_pump_is_blocked(
         assert result.get("success") is True
         content = result.get("content")
         assert isinstance(content, list) and content
-        assert "sample.txt:2:needle" in str(content[0].get("text"))
+        assert "sample.txt\n2:needle" in str(content[0].get("text"))
     finally:
         if server.stdin is not None:
             server.stdin.close()

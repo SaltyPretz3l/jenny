@@ -20,10 +20,10 @@ Auto is not permission to leave the app unattended. Supervise the results. The f
 All of these live in Settings > Tools > Permissions:
 
 - Safety mode: Normal, Strict or Paranoid. Normal lets the run mode decide which tools ask. Strict also removes web search and browsing. Paranoid asks on every tool call, even in Auto. It applies from the next turn.
-- Pause Auto when you are away: off by default. When on (choices run from 1 minute up to 1 or 2 hours, or Never), after that long with no keyboard or mouse activity the next action asks first. A paused turn stays in Ask until you change its run mode or resume it. Unanswered approvals eventually stop the turn without running the tool.
+- Pause Auto when you are away: off by default. When on (choices run from 1 minute up to 1 or 2 hours, or Never), after that long with no keyboard or mouse activity the next action asks first. A paused turn stays in Ask until you change its run mode or resume it. An approval nobody answers there is kept waiting for you where it can be (see Approvals that wait for you below); otherwise it eventually stops the turn without running the tool.
 - Auto-approval limit: in Auto, Jenny asks once after this many approvals in a single reply (the default is 50; empty or 0 means no limit).
 
-Ordinary approvals wait about ten minutes for an answer before timing out.
+Ordinary approvals wait about ten minutes for an answer. Most are then kept waiting for you instead of timing out; see Approvals that wait for you below.
 
 ## Approvals
 
@@ -36,6 +36,18 @@ When a tool needs permission, an approval card appears in the timeline, and the 
 When several approvals wait in the same turn, a banner offers Allow all once, Always allow all and Deny all.
 
 Approval is bound to the exact request. If the tool call, its arguments, the model or the surrounding context changes between the request and your answer, Jenny shows what changed and asks again. Truncated tool arguments are never repaired into a side-effecting call.
+
+### Approvals that wait for you
+
+An approval you do not answer is not lost. After about ten minutes, or at once when a scheduled check or a wake asks while you are away, the turn pauses and the request waits for you:
+
+- The card stays in the chat, marked Waiting for you, with when it was asked and the date it is kept until. The chat stays in Needs you, listed after the requests that are live, and Home's While you were away card counts the requests that wait.
+- A request is kept for 7 days, also across a restart. Up to 32 requests can wait at once, 4 in one chat; a fifth in the same chat ends the oldest.
+- Allow once runs that one call and the turn carries on from where it paused. Deny ends the turn. Always allow is not offered on a request that waits.
+- After 7 days nothing runs, and the chat says so: No answer in 7 days, so nothing ran.
+- Nothing is written over your work. If a file changed while an edit to it waited, the edit is refused and the file is left as it is; Jenny may read it again and ask on a new card.
+
+Some requests cannot wait and still time out: plan approvals, messages to another chat, stopping a chat, settings and scheduled-check changes, new projects, browser and computer steps, and a request whose input is too long, or has hidden parts, to show in full. Requests do not wait on a team or hosted server or in the command line.
 
 ### Approval rules
 

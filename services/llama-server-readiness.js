@@ -9,11 +9,12 @@ const http = require('http');
 
 const { isPortOpen, wait } = require('./backend/process-utils');
 const { requestWithTimeout } = require('./http-fetch-util');
+const { adaptivePollIntervalMs } = require('./managed-server-process');
 
 const DEFAULT_READINESS_TIMEOUT_MS = 90_000;
+// The poll interval of a caller that passes none is adaptivePollIntervalMs (managed-server-process.js); this
+// figure is the old fixed one, kept for importers that name it.
 const DEFAULT_READINESS_POLL_INTERVAL_MS = 300;
-const FAST_READINESS_POLL_INTERVAL_MS = 100;
-const FAST_READINESS_WINDOW_MS = 5_000;
 const DEFAULT_EXISTING_PROBE_TIMEOUT_MS = 750;
 
 function normalizeLogger(logger) {
@@ -132,15 +133,15 @@ async function probeExistingServer({
 async function waitForReadiness({
   baseUrl,
   timeoutMs = DEFAULT_READINESS_TIMEOUT_MS,
-  pollIntervalMs = DEFAULT_READINESS_POLL_INTERVAL_MS,
+  pollIntervalMs,
   abortSignal = null,
   childExitedRef = { exited: false },
   apiKey = '',
 } = {}) {
-  const deadline = Date.now() + timeoutMs;
+  const startedAt = Date.now();
+  const deadline = startedAt + timeoutMs;
   // Startup joins this wait, so the first seconds poll faster; a long model
-  // load falls back to the configured interval.
-  const fastUntil = Date.now() + FAST_READINESS_WINDOW_MS;
+  // load backs off. An explicit interval is used as given.
   while (Date.now() < deadline) {
     if (abortSignal && abortSignal.aborted) {
       throw new Error('readiness_aborted');
@@ -151,7 +152,7 @@ async function waitForReadiness({
     if (await probeHealth(baseUrl, { timeoutMs: 1500, apiKey })) {
       return true;
     }
-    await wait(Date.now() < fastUntil ? Math.min(pollIntervalMs, FAST_READINESS_POLL_INTERVAL_MS) : pollIntervalMs);
+    await wait(Number.isFinite(pollIntervalMs) ? pollIntervalMs : adaptivePollIntervalMs(Date.now() - startedAt));
   }
   return false;
 }

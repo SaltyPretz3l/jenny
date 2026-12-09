@@ -426,3 +426,33 @@ test('three automatic takes in ten seconds stop the fourth', () => {
   assert.equal(h.controller.canTakeEditor(), true);
   h.controller.dispose();
 });
+
+test('the file-open path never reads a draft tab id: no "gone" notice during a restore, no toast after it', async () => {
+  // Found 2026-11-25: a draft that took the editor while the first restore was still running was handed to
+  // openFile as the active tab, read as "diff:/live/<call id>", and listed as a file from last time that is gone.
+  const { createIdeFileLifecycle } = require('../renderer/features/renderer-ide-file-lifecycle');
+  const ideState = require('../renderer/features/renderer-ide-state');
+  const ide = ideState.createIdeUiState();
+  const seen = { missing: [], toasts: 0, reads: 0 };
+  let restoring = true;
+  let loaded = false;
+  const lifecycle = createIdeFileLifecycle({
+    getIde: () => ide,
+    ideStateUtils: ideState,
+    editorHost: { hasDocument: (path) => loaded && path === DRAFT_ID, activateDocument() {} },
+    getTabRestore: () => ({ isRestoring: () => restoring, recordMissing: (path) => seen.missing.push(path), tabAction() {}, recordActivation() {}, applyPosition() {} }),
+    getWorkspaceFsApi: () => ({ readText: async () => { seen.reads += 1; throw Object.assign(new Error('gone'), { code: 'CMP-WSFS-0003' }); } }),
+    showShellErrorToast: () => { seen.toasts += 1; },
+  });
+  ideState.openDiffTab(ide, { id: DRAFT_ID, label: 'notes.md' });
+  ide.activeTabPath = '';
+  assert.equal(await lifecycle.openFile(DRAFT_ID), false, 'its document is not loaded yet: nothing to show');
+  restoring = false;
+  assert.equal(await lifecycle.openFile(DRAFT_ID), false);
+  assert.deepEqual(seen, { missing: [], toasts: 0, reads: 0 });
+  assert.equal(ide.openTabs.some((tab) => tab.path === DRAFT_ID), true, 'the tab stays for the Follow controller to fill or close');
+  loaded = true;
+  assert.equal(await lifecycle.openFile(DRAFT_ID), true);
+  assert.equal(ide.activeTabPath, DRAFT_ID, 'a loaded draft is shown, still without a read');
+  assert.equal(seen.reads, 0);
+});

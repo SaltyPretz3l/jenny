@@ -62,6 +62,11 @@
       }
     }
 
+    // A row drawn without a body to open (a Team turn's quiet step line) keeps no lazy details.
+    function forgetToolRowDetails(rowKey) {
+      _toolDetailContexts.delete(fallbackNormalizeId(rowKey));
+    }
+
     function setToolRowExpansion(rowKey, expanded) {
       const key = fallbackNormalizeId(rowKey);
       if (!key) {
@@ -104,6 +109,7 @@
     return {
       registerToolDetailContext,
       materializeToolRowDetails,
+      forgetToolRowDetails,
       setToolRowExpansion,
       getToolRowExpansion,
       clearToolRowExpansionOverrides,

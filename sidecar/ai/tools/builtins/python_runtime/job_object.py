@@ -19,6 +19,7 @@ if IS_WINDOWS:
     JOB_OBJECT_LIMIT_JOB_MEMORY = 0x00000200
     JOB_OBJECT_LIMIT_PROCESS_MEMORY = 0x00000100
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+    JobObjectBasicAccountingInformation = 1
     JobObjectExtendedLimitInformation = 9
 
     class IO_COUNTERS(ctypes.Structure):
@@ -44,6 +45,18 @@ if IS_WINDOWS:
             ("SchedulingClass", wintypes.DWORD),
         ]
 
+    class JOBOBJECT_BASIC_ACCOUNTING_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("TotalUserTime", ctypes.c_longlong),
+            ("TotalKernelTime", ctypes.c_longlong),
+            ("ThisPeriodTotalUserTime", ctypes.c_longlong),
+            ("ThisPeriodTotalKernelTime", ctypes.c_longlong),
+            ("TotalPageFaultCount", wintypes.DWORD),
+            ("TotalProcesses", wintypes.DWORD),
+            ("ActiveProcesses", wintypes.DWORD),
+            ("TotalTerminatedProcesses", wintypes.DWORD),
+        ]
+
     class JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
         _fields_ = [
             ("BasicLimitInformation", JOBOBJECT_BASIC_LIMIT_INFORMATION),
@@ -63,6 +76,14 @@ if IS_WINDOWS:
         wintypes.DWORD,
     )
     kernel32.SetInformationJobObject.restype = wintypes.BOOL
+    kernel32.QueryInformationJobObject.argtypes = (
+        wintypes.HANDLE,
+        wintypes.INT,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    )
+    kernel32.QueryInformationJobObject.restype = wintypes.BOOL
     kernel32.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
     kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
     kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
@@ -134,6 +155,39 @@ class JobObject:
         status = int(ntdll.NtResumeProcess(process_handle))
         if status < 0:
             _raise_ntstatus("Failed to resume Windows Job Object process", status)
+
+    def _query(self, info_class: int, info: ctypes.Structure) -> bool:
+        if not IS_WINDOWS or self._handle is None:
+            return False
+        return bool(
+            kernel32.QueryInformationJobObject(
+                self._handle, info_class, ctypes.byref(info), ctypes.sizeof(info), None
+            )
+        )
+
+    def active_process_count(self) -> int | None:
+        """Processes still alive in the job, which its close ends; None if unknown."""
+        if not IS_WINDOWS:
+            return None
+        info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION()
+        if not self._query(JobObjectBasicAccountingInformation, info):
+            return None
+        return int(info.ActiveProcesses)
+
+    def memory_limit_reached(self, *, fraction: float = 0.95) -> bool:
+        """Whether the job's peak commit came within ``fraction`` of its memory cap.
+
+        A failed allocation never commits, so the peak sits just under the cap,
+        not at it. False when there is no cap or the job cannot be read.
+        """
+        if not IS_WINDOWS or self._handle is None or self._memory_limit_mb is None:
+            return False
+        info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        if not self._query(JobObjectExtendedLimitInformation, info):
+            return False
+        limit_bytes = self._memory_limit_mb * 1024 * 1024
+        peak = max(int(info.PeakJobMemoryUsed), int(info.PeakProcessMemoryUsed))
+        return peak >= int(limit_bytes * fraction)
 
     def close(self) -> None:
         if not IS_WINDOWS or self._handle is None:

@@ -359,3 +359,81 @@ test('a Whole branch page is a git page too: its focused file wins over a hidden
   await settle();
   assert.deepEqual(h.clipboard, ['src/b.js'], 'the ledger detail is not consulted for a branch page');
 });
+
+// Row 206 (C29): unmodified lines opened on the real Working tree page, with the real page actions attached.
+test('opened unmodified lines survive a redraw while Copy diff and getFileHunks stay the changes only', async () => {
+  const { createChangesWorkingTree } = require('../renderer/features/renderer-changes-working-tree');
+  const FP = 'c'.repeat(64);
+  const DIFF = ['--- a/src/a.js', '+++ b/src/a.js', '@@ -10,2 +10,3 @@', ' keep', '-old', '+new', '+more'].join('\n');
+  const dom = new JSDOM('<!doctype html><body><div class="changes-detail-page" data-changes-scope="working_tree"><div id="root"></div></div></body>', { url: 'http://localhost/' });
+  const { document } = dom.window;
+  const calls = { diff: 0, range: [] };
+  const held = [];
+  let rangeAnswer = (request) => ({ ok: true, start_line: request.start_line, lines: Array.from({ length: request.line_count }, (_, i) => `<i>line ${request.start_line + i}</i>`) });
+  const page = createChangesWorkingTree({
+    getBridge: () => ({
+      listChanges: async (request) => (request.scope === 'branch' ? { ok: false }
+        : { ok: true, state: 'available', data: { workspace_id: 'w', branch: 'main', files: [{ path: 'src/a.js', change: 'modified', binary: false, additions: 2, deletions: 1 }] } }),
+      getChangeDiff: async () => { calls.diff += 1; return { ok: true, binary: false, truncated: false, diff: DIFF, old_line_count: 20, new_line_count: 21, fingerprint: FP }; },
+      getFileRange: (request) => { calls.range.push(request); return new Promise((resolve) => held.push(() => resolve(rangeAnswer(request)))); },
+      onChanged: () => () => {},
+    }),
+    getSessionId: () => 'sess_1',
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+  });
+  const pageEl = document.querySelector('.changes-detail-page');
+  const root = document.getElementById('root');
+  page.mount(root);
+  const flushAll = async () => { for (let pass = 0; pass < 6; pass += 1) await settle(); };
+  await flushAll();
+  const hunksBefore = JSON.stringify(page.getFileHunks('src/a.js'));
+  const clipboard = [];
+  const menus = [];
+  const pageActions = viewActions.createChangesPageActions({
+    getLedgerDetail: () => null, getWorkingTreeHunks: (path) => page.getFileHunks(path), openWorkingTreeFile: () => {},
+    panelCodeActions, panelCodeFind, contextMenu: { show: (menu) => menus.push(menu) }, writeClipboard: (text) => clipboard.push(text),
+    insertIntoComposer: () => true, showToast: () => {},
+  });
+  pageActions.attach(pageEl);
+  assert.deepEqual([...root.querySelectorAll('button[data-changes-gap]')].map((button) => button.getAttribute('data-changes-gap')), ['1-9', '13-21']);
+  root.querySelector('button[data-changes-gap="1-9"]').click();
+  assert.deepEqual(calls.range, [{ schema_version: 1, session_id: 'sess_1', path: 'src/a.js', scope: 'working_tree', start_line: 1, line_count: 9, fingerprint: FP }]);
+  const busy = root.querySelector('button[data-changes-gap="1-9"]');
+  assert.equal(busy.disabled, true);
+  assert.equal(busy.getAttribute('aria-busy'), 'true');
+  busy.click();
+  assert.equal(calls.range.length, 1, 'a second click while it loads asks nothing');
+  held.shift()();
+  await flushAll();
+  const opened = () => [...root.querySelectorAll('[data-opened-line]')];
+  assert.equal(opened().length, 9);
+  assert.equal(opened()[0].querySelector('.diff-content').textContent, '<i>line 1</i>');
+  assert.equal(root.querySelector('.diff-content i'), null, 'file text is escaped');
+  assert.equal(document.activeElement, root.querySelector('[data-file-diff-toggle]'), 'the gap opened whole: focus goes to its file');
+  // Redraws rebuild the content region from the slice: the lines come back.
+  page.refresh();
+  await flushAll();
+  page.mount(root);
+  assert.equal(opened().length, 9);
+  assert.equal(calls.diff, 1, 'the same diff, read once');
+  // Copy diff and the page hunks are the changes only.
+  assert.equal(JSON.stringify(page.getFileHunks('src/a.js')), hunksBefore);
+  rightClick({ win: dom.window }, opened()[0]);
+  menus.at(-1).items.find((entry) => entry.label === 'Copy diff').action();
+  await settle();
+  assert.deepEqual(clipboard, ['--- a/src/a.js\n+++ b/src/a.js\n@@ -10,2 +10,3 @@\n keep\n-old\n+new\n+more\n']);
+  // The file moved on: the gap says so and Refresh reads the diff again, dropping what was opened.
+  rangeAnswer = () => ({ ok: false, reason: 'file_changed', retryable: true });
+  root.querySelector('button[data-changes-gap="13-21"]').click();
+  held.shift()();
+  await flushAll();
+  assert.match(root.querySelector('[data-changes-gap-refresh]').closest('.diff-gap').textContent, /This file changed\./);
+  root.querySelector('[data-changes-gap-refresh]').click();
+  await flushAll();
+  assert.equal(calls.diff, 2, 'Refresh reads the diff again');
+  assert.equal(opened().length, 0);
+  assert.equal(root.querySelector('[data-changes-gap-refresh]'), null);
+  pageActions.dispose();
+  page.dispose();
+});

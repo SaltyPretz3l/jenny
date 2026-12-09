@@ -435,6 +435,19 @@
       });
     }
 
+    // A definition preview's text (renderer-ide-lsp-providers.js): read-only and capped, so it skips the
+    // shared queue rather than waiting behind a save or holding up the next open. Null when the file is
+    // over the cap or the root changed during the read.
+    async function readForDefinitionPreview(path, { maxBytes = 1_000_000 } = {}) {
+      const requestedPath = normalizePath(path);
+      const api = getWorkspaceFsApi();
+      if (typeof api?.readText !== 'function') return null;
+      const result = await api.readText({ path: requestedPath, intent: 'preview', maxBytes });
+      const payload = validateReadResult(result, requestedPath, { allowPreview: true });
+      if (payload.truncated === true || !currentContextMatches(payload.rootId, payload.generation)) return null;
+      return payload.content;
+    }
+
     function commitDocumentOpen(intent, payload, documentKind) {
       if (!isOpenIntentCurrent(intent)) return null;
       const result = documentKind === 'document'
@@ -789,6 +802,7 @@
       pinConflict,
       readDocumentForOpen,
       readDocumentForReload,
+      readForDefinitionPreview,
       readForPreview,
       readImageForOpen,
       readImageForReload,

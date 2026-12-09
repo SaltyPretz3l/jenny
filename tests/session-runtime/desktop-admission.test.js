@@ -125,3 +125,27 @@ test('failed image binding rolls back only the new conversation and releases the
   const retry = await service.createSession({ draftImageAttachments: images });
   assert.equal(authority.authorizeManagedSend(images, { requestedSessionId: retry.data.id, resolvedSessionId: retry.data.id }).count, 2);
 });
+
+test('an audio draft is admitted with the new conversation and a text draft is still refused', async t => {
+  t.after(cleanupTrackedResources);
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-desktop-audio-create-')); trackDirectory(profile);
+  const service = createManagedService(profile, { featureFlags: { session_runtime: true } });
+  const { AttachmentAssetStore } = require('../../services/attachment-asset-store');
+  service.attachmentAssetStore = new AttachmentAssetStore({ rootDir: path.join(profile, 'attachments'), nativeImage: null });
+  const { ensureSessionAttachmentAuthority } = require('../../services/projects/session-attachment-authority');
+  const authority = ensureSessionAttachmentAuthority(service);
+  const pcm = Buffer.alloc(3200); const header = Buffer.alloc(44);
+  header.write('RIFF', 0, 'latin1'); header.writeUInt32LE(36 + pcm.length, 4); header.write('WAVEfmt ', 8, 'latin1');
+  header.writeUInt32LE(16, 16); header.writeUInt16LE(1, 20); header.writeUInt16LE(1, 22); header.writeUInt32LE(16000, 24);
+  header.writeUInt32LE(32000, 28); header.writeUInt16LE(2, 32); header.writeUInt16LE(16, 34); header.write('data', 36, 'latin1');
+  header.writeUInt32LE(pcm.length, 40);
+  const clip = service.attachmentAssetStore.saveAudioBufferSync(Buffer.concat([header, pcm]),
+    { displayName: 'draft.wav', sourceKind: 'file', durationMs: 100 });
+  authority.registerImportedAssets(authority.captureImportScope(), [clip]);
+  const created = await service.createSession({ title: 'With clip', draftImageAttachments: [clip] });
+  assert.equal(authority.authorizeManagedSend([clip], { requestedSessionId: created.data.id, resolvedSessionId: created.data.id }).count, 1);
+  const count = service.sessionStore.listSessions().length;
+  await assert.rejects(service.createSession({ draftImageAttachments: [{ kind: 'text' }] }), /session_draft_images_invalid/);
+  await assert.rejects(service.createSession({ draftImageAttachments: [clip, { kind: 'video' }] }), /session_draft_images_invalid/);
+  assert.equal(service.sessionStore.listSessions().length, count);
+});

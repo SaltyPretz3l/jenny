@@ -640,7 +640,8 @@
       } else if (kind === 'Read' || kind === 'read_file') {
         body = readBody(model);
       } else {
-        body = genericBody(model);
+        // Row 215: a scheduled-check row opens to plain words; anything it cannot read stays generic.
+        body = buildScheduleBodyMarkup(model, { escapeHtml }) || genericBody(model);
       }
       if (!String(body || '').trim()) {
         body = '<div class="tool-call-empty">' + escapeHtml(jt('chat.toolDetail.noInputOrOutput', 'No input or output recorded.')) + '</div>';
@@ -698,9 +699,99 @@
     return true;
   }
 
+  // ---- Row 215 (owner pick D3 A): a scheduled-check tool row opens to plain words ----
+  // `schedule_change` and `schedule_list` answer the model with JSON (ids, a cadence object, ISO times). The
+  // row shows the same facts in the Daybook's own words (the agenda module's label helpers): the name, when
+  // it runs, the next runs, what it asks Jenny. Only an ok result is drawn; otherwise '' (the generic body).
+  const SCHEDULE_TOOLS = new Set(['schedule_change', 'schedule_list']);
+  const SCHEDULE_MAX_ROWS = 50;
+  const SCHEDULE_MAX_TEXT = 2000;
+
+  function scheduleAgenda() {
+    return globalThis.rendererDashboardCalendarAgenda
+      || (typeof require === 'function' ? require('../features/renderer-dashboard-calendar-agenda') : null);
+  }
+
+  const isScheduleRecord = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+  const scheduleText = (value) => (typeof value === 'string' ? value.slice(0, SCHEDULE_MAX_TEXT) : '');
+
+  // The tool's cadence object, in the Daybook reminder's field names.
+  function toReminderShape(cadence) {
+    if (!isScheduleRecord(cadence)) return null;
+    if (cadence.type === 'interval_minutes') return { scheduleType: 'interval_minutes', intervalMinutes: Number(cadence.interval_minutes) };
+    if (cadence.type === 'once_at') return { scheduleType: 'once_at', onceAt: scheduleText(cadence.once_at) };
+    if (cadence.type === 'daily_at') {
+      return { scheduleType: 'daily_at', dailyAt: scheduleText(cadence.daily_at), weekdays: Array.isArray(cadence.weekdays) ? cadence.weekdays.filter(Number.isInteger) : [] };
+    }
+    return null;
+  }
+
+  function cadenceWords(item, labels) {
+    const shape = toReminderShape(item.cadence);
+    return (shape && labels.checkCadenceLabel(shape)) || scheduleText(item.cadence_text);
+  }
+
+  function runTimes(fires) {
+    return (Array.isArray(fires) ? fires : []).map((value) => new Date(scheduleText(value))).filter((at) => Number.isFinite(at.getTime()));
+  }
+
+  // "Weekdays · 8 AM · next tomorrow 8 AM", "... · off", "... · done": the Daybook's own next-run words.
+  function statusLine(item, labels, now) {
+    const next = labels.checkNextLabel({ enabled: item.enabled !== false, nextAt: runTimes(item.next_fires)[0] || null }, now);
+    return [cadenceWords(item, labels), next].filter(Boolean).join(' · ');
+  }
+
+  function scheduleSection(caption, rows, escapeHtml) {
+    const grid = rows.length
+      ? '<div class="tool-kv-grid tool-schedule-grid">' + rows.map(([label, value]) => '<div class="tool-kv-row">'
+        + `<div class="tool-kv-label">${escapeHtml(label)}</div><div class="tool-kv-value">${escapeHtml(value)}</div></div>`).join('') + '</div>'
+      : `<div class="tool-call-empty">${escapeHtml(jt('chat.toolDetail.scheduleNone', 'No scheduled checks.'))}</div>`;
+    return '<div class="tool-call-section" data-tool-detail-section="true"><div class="tool-call-section-caption">'
+      + `<div class="tool-call-section-kicker">${escapeHtml(caption)}</div></div>${grid}</div>`;
+  }
+
+  function changeBody(result, labels, now, escapeHtml) {
+    const check = isScheduleRecord(result.check) ? result.check : null;
+    if (!check) return '';
+    const rows = [
+      [jt('chat.toolDetail.scheduleName', 'Name'), scheduleText(check.label)],
+      [jt('chat.toolDetail.scheduleRuns', 'Runs'), [cadenceWords(check, labels), check.enabled === false ? jt('dashboard.calendar.agenda.checkOff', 'off') : ''].filter(Boolean).join(' · ')],
+      [jt('chat.toolDetail.scheduleNext', 'Next'), runTimes(result.next_fires).map((at) => labels.checkWhenLabel(at, now)).join(', ')],
+      [jt('chat.toolDetail.scheduleAsks', 'Asks Jenny'), scheduleText(check.instruction)],
+    ].filter(([, value]) => value);
+    return rows.length ? scheduleSection(jt('chat.toolDetail.scheduleCheck', 'Check'), rows, escapeHtml) : '';
+  }
+
+  function listBody(result, labels, now, escapeHtml) {
+    if (!Array.isArray(result.checks)) return '';
+    const lines = (items) => items.filter(isScheduleRecord).slice(0, SCHEDULE_MAX_ROWS).map((item) => [scheduleText(item.label), statusLine(item, labels, now)]);
+    let body = scheduleSection(jt('chat.toolDetail.scheduleChecks', 'Checks'), lines(result.checks), escapeHtml);
+    if (Array.isArray(result.reminders) && result.reminders.length) {
+      body += scheduleSection(jt('chat.toolDetail.scheduleReminders', 'Reminders'), lines(result.reminders), escapeHtml);
+    }
+    return body;
+  }
+
+  /** Plain-words body for an ok scheduled-check result, or '' (the caller then draws the generic body). */
+  function buildScheduleBodyMarkup(model, deps) {
+    const toolName = String(model && model.toolName || '');
+    if (!SCHEDULE_TOOLS.has(toolName) || model.isError || typeof deps?.escapeHtml !== 'function') return '';
+    const labels = scheduleAgenda();
+    if (!['checkCadenceLabel', 'checkNextLabel', 'checkWhenLabel'].every((name) => typeof labels?.[name] === 'function')) return '';
+    const now = deps.now instanceof Date ? deps.now : new Date();
+    try { // Tool output is untrusted: malformed JSON, or a value the Daybook labels cannot read, falls back to generic.
+      const result = JSON.parse(String(model.outputText || ''));
+      if (!isScheduleRecord(result) || result.ok !== true) return '';
+      return toolName === 'schedule_change' ? changeBody(result, labels, now, deps.escapeHtml) : listBody(result, labels, now, deps.escapeHtml);
+    } catch (_error) {
+      return '';
+    }
+  }
+
   return {
     TOOL_DETAIL_PREVIEW_MAX_CHARS,
     sanitizeConfig,
+    buildScheduleBodyMarkup,
     createToolDetailBody,
     buildDetailBodyMarkup,
     registerFullText,

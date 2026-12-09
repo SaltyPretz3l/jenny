@@ -165,6 +165,14 @@
       return 'default';
     }
 
+    // One optional action on a notice: { label, actionId }; the callback is registered under the id
+    // (registerComposerNoticeAction) and run by the notice host's click handler.
+    function normalizeComposerNoticeAction(value) {
+      const label = String(value && value.label || '').trim();
+      const actionId = String(value && value.actionId || '').trim();
+      return label && actionId ? { label, actionId } : null;
+    }
+
     function setComposerStatusNotice(message, options) {
       const resolvedOptions = options || {};
       const nextMessage = String(message || '').trim();
@@ -175,7 +183,7 @@
         Number(state.ui.composerStatusNoticeAt || 0) > timestamp &&
         state.ui.composerStatusNoticeOwner !== owner
       ) {
-        return;
+        return false;
       }
       const previousSessionId = String(state.ui.composerStatusNoticeSessionId || '').trim();
       state.ui.composerStatusNotice = nextMessage;
@@ -184,9 +192,11 @@
       state.ui.composerStatusNoticeTone = normalizeComposerNoticeTone(resolvedOptions.tone);
       state.ui.composerStatusNoticeSpinner = resolvedOptions.spinner === true;
       state.ui.composerStatusNoticeBadgeText = String(resolvedOptions.badgeText || '').trim();
+      state.ui.composerStatusNoticeAction = normalizeComposerNoticeAction(resolvedOptions.action);
       // Split view W3-1: the session the notice belongs to ('' = unkeyed, pane 0's).
       state.ui.composerStatusNoticeSessionId = String(resolvedOptions.sessionId || '').trim();
       syncKeyedNoticePanes(previousSessionId);
+      return true;
     }
 
     function clearComposerStatusNotice(options) {
@@ -202,6 +212,7 @@
       state.ui.composerStatusNoticeTone = 'default';
       state.ui.composerStatusNoticeSpinner = false;
       state.ui.composerStatusNoticeBadgeText = '';
+      state.ui.composerStatusNoticeAction = null;
       state.ui.composerStatusNoticeSessionId = '';
       syncKeyedNoticePanes(previousSessionId);
     }
@@ -285,6 +296,10 @@
       return isAnySendBusy();
     }
 
+    latestController = {
+      setComposerStatusNotice,
+    };
+
     return {
       buildAttachmentBudget,
       summarizeAttachmentPreparation,
@@ -304,5 +319,29 @@
     };
   }
 
-  return { createComposerV2StatusController };
+  const noticeActions = new Map();
+  /* The running app has one controller: other renderer modules that cannot be handed its setter
+   * (the context ring's low-credit line) reach it here. */
+  let latestController = null;
+
+  // false when nothing was shown (no controller yet, or a newer notice holds the slot).
+  function setActiveComposerStatusNotice(message, options) {
+    return latestController ? latestController.setComposerStatusNotice(message, options) !== false : false;
+  }
+
+  function registerComposerNoticeAction(actionId, callback) {
+    const id = String(actionId || '').trim();
+    if (!id || typeof callback !== 'function') return () => {};
+    noticeActions.set(id, callback);
+    return () => { if (noticeActions.get(id) === callback) noticeActions.delete(id); };
+  }
+
+  function runComposerNoticeAction(actionId) {
+    const callback = noticeActions.get(String(actionId || '').trim());
+    if (!callback) return false;
+    callback();
+    return true;
+  }
+
+  return { createComposerV2StatusController, registerComposerNoticeAction, runComposerNoticeAction, setActiveComposerStatusNotice };
 });

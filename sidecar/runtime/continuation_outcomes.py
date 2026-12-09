@@ -8,6 +8,7 @@ from typing import Any
 
 from sidecar.ai.routing.router import ToolExecutionOutcome
 from sidecar.ai.tools.tool_families import saved_tool_output
+from sidecar.runtime.continuation_codec_fields import MAX_CANONICAL_EVENTS_BYTES
 
 _MAX_OUTCOMES = 255
 
@@ -91,13 +92,14 @@ def _legacy_child_effects(results: list, checkpoint: dict) -> list[dict]:
 
 
 _MIN_BYTES = 2
-_MAX_EVENTS = 4096
+# Lockstep with MAX_CONTINUATION_TURN_EVENTS in services/session-runtime/continuation-events.js.
+_MAX_EVENTS = 16_384
 
 
 def decode_continuation_outcomes(body: bytes, checkpoint: dict[str, Any]) -> tuple[Any, ...]:
     if (
         not isinstance(body, bytes)
-        or not _MIN_BYTES <= len(body) <= 1024 * 1024
+        or not _MIN_BYTES <= len(body) <= MAX_CANONICAL_EVENTS_BYTES
         or hashlib.sha256(body).hexdigest() != checkpoint["canonical_refs"]["turn_ref"]["sha256"]
     ):
         raise ValueError("decision_canonical_events_invalid")

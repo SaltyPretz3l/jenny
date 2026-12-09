@@ -1,12 +1,13 @@
 'use strict';
 
-// History scope selection for model-facing history (`session` | `recent` | `fresh`), split out of
-// chat-stream-reasoning.js. Addressed session messages (`role:'context'` rows) sit just BEFORE the
+// Narrowed history for the one send that needs it, split out of chat-stream-reasoning.js. There is no
+// History scope setting (row 230 R2): a send carries the whole session unless the frame-budget
+// fallback (chat-send-frame-budget.js) asks for `recent` turn groups or `fresh` (nothing but the
+// current turn's context rows). Addressed session messages (`role:'context'` rows) sit just BEFORE the
 // user anchor of the turn that admitted them, so they travel with the FOLLOWING turn group, and the
 // contiguous context rows at the end of history (the turn being built) are pinned under every scope.
 
 const { isCompactionSummaryMessage } = require('./session-compaction-snapshot');
-const { normalizeContextPreferences } = require('./context-preferences');
 
 const RECENT_TURN_GROUP_LIMIT = 6;
 
@@ -24,7 +25,7 @@ function isContextRow(message) {
 }
 
 // The contiguous context rows at the end of history are the current turn's admitted mail:
-// they are pinned under every history scope (the user anchor itself is not part of history).
+// they are pinned under every narrowing (the user anchor itself is not part of history).
 function trailingContextRows(messages) {
   const rows = Array.isArray(messages) ? messages : [];
   let start = rows.length;
@@ -75,18 +76,15 @@ function selectRecentTurnGroups(messages, maxGroups = RECENT_TURN_GROUP_LIMIT) {
   return [...leadingSummaries, ...groups.slice(-Math.max(0, Number(maxGroups) || 0)).flat(), ...pendingContext];
 }
 
-function selectContextHistoryMessages(messages, contextPreferences) {
-  const normalized = normalizeContextPreferences(contextPreferences);
-  if (normalized.history_scope === 'fresh') {
+// `historyScopeFallback` is `'recent'`, `'fresh'` or empty (the whole history).
+function selectContextHistoryMessages(messages, historyScopeFallback = null) {
+  if (historyScopeFallback === 'fresh') {
     return trailingContextRows(messages);
   }
-  if (normalized.history_scope === 'recent') {
+  if (historyScopeFallback === 'recent') {
     return selectRecentTurnGroups(messages, RECENT_TURN_GROUP_LIMIT);
   }
-  if (normalized.history_scope === 'session') {
-    return Array.isArray(messages) ? messages : [];
-  }
-  throw new Error(`Unsupported context history scope: ${normalized.history_scope}`);
+  return Array.isArray(messages) ? messages : [];
 }
 
 module.exports = {

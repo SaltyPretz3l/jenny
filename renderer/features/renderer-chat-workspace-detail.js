@@ -17,6 +17,8 @@
  *                       windowRef.rendererOpenBrowserUsePanel seam; false when the seam or panel is not there
  *   context          -> the composer context ring popover of the opener's pane
  *   environment      -> the project pill popover of the opener's pane
+ *                       (these two serve the app_view chat_panel tool only: since row 204 the Session rail has
+ *                       its own Project, Run mode and Summarize controls and opens neither)
  *
  * Opening claims the one side panel for `ownerSessionId` (the explicit owner: a focus change never
  * retargets it) and remembers `opener`; close() hands focus back to it while it is still connected.
@@ -78,11 +80,12 @@
       return result !== false && typeof deps.openArtifact === 'function';
     }
 
-    function openChanges(ownerSessionId, opener, reviewFindings, pane) {
+    function openChanges(ownerSessionId, opener, reviewFindings, pane, scope) {
       // The rail claims the owner itself (it must claim before it renders); this one is for fakes.
       // A chat findings list's Show in diff (row 64) hands its findings to the Working tree page.
       const context = withPane({ ownerSessionId, opener }, pane);
       if (reviewFindings && typeof reviewFindings === 'object') context.reviewFindings = reviewFindings;
+      if (scope === 'this_chat') context.scope = scope; // the Session column's Undo opens on "This chat"
       return call('openChanges', context) === true;
     }
 
@@ -128,7 +131,7 @@
       let opened;
       try {
         if (surface === 'outputs') opened = openOutputs(ownerSessionId, opener, options.resourceRef, pane);
-        else if (surface === 'changes') opened = openChanges(ownerSessionId, opener, options.reviewFindings, pane);
+        else if (surface === 'changes') opened = openChanges(ownerSessionId, opener, options.reviewFindings, pane, options.scope);
         else if (surface === 'background_tasks') opened = openBackgroundTasks(ownerSessionId, opener, options.resourceRef, pane);
         else if (surface === 'browser') opened = openBrowser();
         else if (surface === 'context') opened = openComposerPopover(opener, CONTEXT_RING_SELECTOR, pane);

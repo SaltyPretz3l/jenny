@@ -149,10 +149,10 @@ const activity = (rig) => rig.root.dataset.activity;
 
 const TOOL_FORMS = new Set(['search', 'make', 'run', 'tool']);
 
-// Settled in the form, past a tool form's 800 ms minimum hold.
+// Settled in the form: its second of persistence, then the morph (and a tool form's 800 ms hold).
 function settledIn(rig, name) {
   rig.morph.setActivity(name);
-  rig.clock.advance(TOOL_FORMS.has(name) ? 900 : 400);
+  rig.clock.advance(1000 + (TOOL_FORMS.has(name) ? 900 : 400));
 }
 
 module.exports = { SVG_NS, EASE, TOOL_FORMS, createClock, createRig, activity, settledIn };

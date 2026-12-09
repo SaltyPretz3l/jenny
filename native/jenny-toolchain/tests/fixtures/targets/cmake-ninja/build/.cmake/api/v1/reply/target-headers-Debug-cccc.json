@@ -1,0 +1,6 @@
+{
+  "name": "headers",
+  "type": "INTERFACE_LIBRARY",
+  "id": "headers::@6890427a1f51a3e7e1df",
+  "paths": { "build": ".", "source": "." }
+}

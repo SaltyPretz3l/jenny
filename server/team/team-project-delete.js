@@ -19,7 +19,8 @@
 //      stops the delete here so the next start's reconcile runs it again);
 //   4. the channel removed from the chat store: document, segments, attachments and index row (E67; a
 //      failure is logged and the delete goes on: its audience is nobody once the row is gone, and the next
-//      start's reconcile removes a channel whose project has no row), then the project's "Always allowed"
+//      start's reconcile removes a channel whose project has no row), and with it the project's sub-channels
+//      (row 223, the same way), then the project's "Always allowed"
 //      rules and requests dropped (slice 3-12; a rules store that cannot be read is skipped and the next
 //      start's prune drops them);
 //   5. the application record removed (`projectService.remove`; already gone counts as done);
@@ -46,9 +47,11 @@ const unavailable = () => hostFailure('unavailable', 'team_unavailable', '', tru
 // exists. sessionStore(): the backend's session store (listSessions). records(): the backend's project
 // service, whose `remove` drops a record. folders: project-folders.js. chat(): the chat store, or null.
 // rules(): team-project-rules.js, or null (slice 3-12). boards(): the host board store (server/team/boards/team-boards.js);
-// not passed, there is no board step at all (row 151 T1).
+// not passed, there is no board step at all (row 151 T1). settings: team-collab-host.js (`removeProject`), or null
+// (row 223 Phase 3: the project's settings document; one that will not go is pruned at the next start).
 function createProjectDeleter({
-  store, folders = null, router, sessionStore, records, chat = () => null, rules = () => null, boards = null, logger = null,
+  store, folders = null, router, sessionStore, records, chat = () => null, rules = () => null, boards = null, settings = null,
+  logger = null,
 } = {}) {
   if (!store || typeof store.markProjectDeleting !== 'function') throw new TypeError('createProjectDeleter requires a member store.');
   if (typeof router !== 'function' || typeof sessionStore !== 'function' || typeof records !== 'function') {
@@ -79,15 +82,20 @@ function createProjectDeleter({
     return Array.isArray(listed) ? new Set(listed.map((summary) => summary?.project_id)) : null;
   }
 
-  // A channel that was never made (its step failed at create) answers ok with nothing removed.
+  // A channel that was never made (its step failed at create) answers ok with nothing removed. The project's
+  // sub-channels go with it; either failing is logged (ids and a reason) and never stops the delete.
   async function removeChannel(projectId) {
     const chatStore = callSafely(chat);
     if (!chatStore || typeof chatStore.removeChannel !== 'function') return;
+    await removeFromChat(chatStore, 'removeChannel', { channelId: `chan_${projectId}` }, 'team_project.channel_remove_failed', projectId);
+    await removeFromChat(chatStore, 'removeProjectSubChannels', { projectId }, 'team_project.sub_channels_remove_failed', projectId);
+  }
+
+  // One chat store removal; a missing method, a throw and a refusal are one logged line.
+  async function removeFromChat(chatStore, method, input, event, projectId) {
     let answer;
-    try { answer = await chatStore.removeChannel({ channelId: `chan_${projectId}` }); } catch { answer = null; }
-    if (answer?.ok !== true) {
-      log('WARN', 'team_project.channel_remove_failed', { project_id: projectId, reason: reasonOf(answer) || null });
-    }
+    try { answer = typeof chatStore[method] === 'function' ? await chatStore[method](input) : null; } catch { answer = null; }
+    if (answer?.ok !== true) log('WARN', event, { project_id: projectId, reason: reasonOf(answer) || null });
   }
 
   // The board store's removal of the project's folder; a store that is missing or throws answers unavailable.
@@ -118,6 +126,7 @@ function createProjectDeleter({
     }
     await removeChannel(projectId);
     callSafely(() => callSafely(rules)?.dropProject(projectId));
+    callSafely(() => settings?.removeProject(projectId));
     const removed = callSafely(() => held.remover.remove(projectId));
     if (removed?.ok !== true && reasonOf(removed) !== 'project_not_found') return stop(projectId, 'record', storeFailed());
     return removeRow();

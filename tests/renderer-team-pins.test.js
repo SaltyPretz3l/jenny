@@ -41,7 +41,8 @@ test('[7] the header button shows pin_count, no number at 0 or while unknown, al
 test('[7] opening asks chatPins each time, shows Loading, then newest pin first with who, when, the text and Pinned by', async (t) => {
   const gate = heldAnswers({ ok: true, pins: [message(1, { text: 'old pin', pinned: pinned(ME, Date.now() - 2 * MIN) }), message(3, { text: 'new pin', pinned: pinned(DOT, Date.now() - MIN) })], trimmed: false });
   const { h } = await open({ answers: { chatPins: gate.answer } });
-  t.after(h.restore);
+  // The second open's call is answered at teardown, so the store's 10 s call timeout does not hold the process open.
+  t.after(async () => { if (gate.calls.length > 1) gate.release(); await flush(); h.restore(); });
   button(h).click();
   assert.equal(list(h).getAttribute('role'), 'dialog');
   assert.equal(list(h).getAttribute('aria-label'), 'Pinned in #team');

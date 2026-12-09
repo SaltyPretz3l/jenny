@@ -22,7 +22,7 @@ const HEX = 'ab12'.repeat(16);
 const PROPOSAL = `proposal_${HEX}`;
 const ATTEMPT = '1a1a1a1a-2b2b-4c3c-8d4d-5e5e5e5e5e5e';
 const BODY = 'Background: the user wants the billing export fixed. Key file: export.js';
-const SESSION = { history_scope: 'session' };
+const SESSION = {};
 
 const handoff = (over = {}) => H.buildSessionHandoff({
   proposalId: PROPOSAL, sourceSessionId: 'sess_src', sourceSessionIncarnation: 'inc_src', body: BODY, ...over,
@@ -183,15 +183,15 @@ test('malformed handoff rows never reach the wire and are never downgraded to te
   assert.ok(wire.every((m) => m.role === 'context'));
 });
 
-test('history scope: the first turn handoff row is pinned under every scope', () => {
+test('frame-budget fallback: the first turn handoff row is pinned under every narrowing', () => {
   const messages = [];
   for (let i = 1; i <= 8; i += 1) messages.push(user(`u${i}`, `Question ${i}`), assistant(`a${i}`, `Answer ${i}`));
   messages.push(row({}, 'turn_9'));
-  for (const scope of ['session', 'recent', 'fresh']) {
-    const selected = selectContextHistoryMessages(messages, { history_scope: scope });
+  for (const scope of [null, 'recent', 'fresh']) {
+    const selected = selectContextHistoryMessages(messages, scope);
     assert.equal(selected.at(-1).id, `ctxh_${HEX}`, scope);
   }
-  const prepared = buildPreparedMessages(messages, 'next', { contextPreferences: { history_scope: 'fresh' }, sessionHandoff: true });
+  const prepared = buildPreparedMessages(messages, 'next', { historyScopeFallback: 'fresh', sessionHandoff: true });
   assert.deepEqual(prepared.map((m) => m.role), ['context', 'user']);
   assert.equal(prepared[0].kind, 'session_handoff');
 });

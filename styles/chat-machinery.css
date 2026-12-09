@@ -354,6 +354,12 @@
   font-size: var(--tl-font-ui);
   font-weight: var(--tl-weight-body);
   color: var(--text-secondary);
+  transition: color var(--transition-fast);
+}
+
+.tool-run-toggle:hover .tool-run-summary,
+.tool-run-toggle:focus-visible .tool-run-summary {
+  color: var(--text-primary);
 }
 
 .tool-run-failed {
@@ -365,20 +371,99 @@
 }
 
 /* Steps heading (row 192): the Answers summary row as one heading for a turn's
-   work. The lead ("Step 6", "45 steps") carries the label weight; a failed
-   count reads muted because the steps under it carry their own state; the
-   sentence wraps in a narrow pane instead of cutting. */
-.work-ledger-lead {
-  color: var(--text-primary);
-  font-weight: var(--tl-weight-label);
-}
-
+   work. A failed count reads muted because the steps under it carry their own
+   state. The heading is one line like a run line: the sentence is the only
+   part that shrinks (the base rule cuts it with an ellipsis). */
 .work-ledger .tool-run-failed {
   color: var(--text-muted);
 }
 
-.work-ledger .tool-run-summary {
-  white-space: normal;
+/* The record of a turn, quieter (row 206 C2). The heading and a run line under
+   it have one shape in every state: the words, then the chevron, no leading dot,
+   one left edge. Only the words and their colour change. These are the Thinking
+   view's rules: Answers keeps its own run rows and Everything draws as it did. */
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-call-row-toggle > .status-dot--ok,
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .reasoning-row-header > .status-dot--ok {
+  display: none;
+}
+
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-run-row .tool-run-summary {
+  flex: 0 1 auto;
+  color: var(--text-muted);
+}
+
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-run-row .tool-run-toggle:hover .tool-run-summary,
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-run-row .tool-run-toggle:focus-visible .tool-run-summary {
+  color: var(--text-secondary);
+}
+
+/* Heading, notes, run lines and the answer share one left edge. */
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-run-row .tool-run-toggle {
+  margin-inline-start: calc(-1 * var(--space-3));
+  width: calc(100% + var(--space-3));
+}
+
+/* The chevron sits right after the words; the time follows it and shows on hover.
+   Opacity, not visibility, so a screen reader still reads the time. */
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-run-row .tool-call-status-cluster,
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .reasoning-row-block[data-reasoning-status="complete"] .reasoning-row-status-cluster {
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+  margin-inline-start: 0;
+}
+
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-run-row .tool-result-duration {
+  opacity: 0;
+  transition: opacity var(--transition-fast);
+}
+
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-run-row .tool-run-toggle:hover .tool-result-duration,
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-run-row .tool-run-toggle:focus-visible .tool-result-duration {
+  opacity: 1;
+}
+
+/* Lines changed, the failed count and the words for steps that did not run are
+   never cut; only the sentence gives way. */
+.chat-timeline:not([data-transcript-view="answers"]) .tool-run-lines {
+  flex: none;
+  font-size: var(--tl-font-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chat-timeline:not([data-transcript-view="answers"]) .tool-run-lines-add {
+  color: var(--tl-status-ok);
+}
+
+.chat-timeline:not([data-transcript-view="answers"]) .tool-run-lines-del {
+  color: var(--tl-status-error);
+}
+
+.chat-timeline:not([data-transcript-view="answers"]) .tool-run-notrun {
+  flex: none;
+  white-space: nowrap;
+  font-size: var(--tl-font-ui);
+  font-weight: var(--tl-weight-body);
+  color: var(--text-muted);
+}
+
+.chat-timeline:not([data-transcript-view="answers"]) .tool-run-notrun[data-not-run="timedOut"] {
+  color: var(--tl-status-warn);
+}
+
+/* Finished thinking (row 206 C10): one muted line, the name hidden, the
+   chevron after the words. */
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .reasoning-row-block[data-reasoning-status="complete"] .reasoning-row-name {
+  display: none;
+}
+
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .reasoning-row-block[data-reasoning-status="complete"] .reasoning-row-main {
+  flex: 0 1 auto;
+  color: var(--text-muted);
+}
+
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .reasoning-row-block[data-reasoning-status="complete"] .reasoning-row-header:hover .reasoning-row-main {
+  color: var(--text-secondary);
 }
 /* ── Container rest state: transparent, railless ── */
 
@@ -714,6 +799,8 @@
   .tool-call-header,
   .tool-call-row--minimal .tool-call-row-toggle,
   .tool-run-toggle,
+  .tool-run-summary,
+  .tool-run-row .tool-result-duration,
   .reasoning-row-caret,
   .tool-call-disclosure,
   .reasoning-row-panel {
@@ -734,7 +821,8 @@
 
 /* Path-shaped inline code in message prose is decorated into a focusable
    path chip (markdown-utils decorateCodeBlocks + renderer-chat-path-open
-   handlers). Mirror the tool-row .tool-path-chip affordance. */
+   handlers). Mirrors the tool-row .tool-path-chip hover affordance; prose stays
+   quiet at rest, where a step's chip reads as a link. */
 .chat-inline-path {
   cursor: pointer;
   text-decoration: underline dotted transparent;

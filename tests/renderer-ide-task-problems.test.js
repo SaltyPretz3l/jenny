@@ -373,3 +373,34 @@ test('T11: a failed run start clears the script\'s previous problems', async () 
   assert.deepEqual(tasks.getMarkers(), [], 'the failed start leaves no stale problems from the last run');
   engine.dispose();
 });
+
+/* ---- Row 224 slice B4: compiler matchers composed into the run parser ------------------- */
+
+test('B4: a gcc diagnostic split across chunks keeps its notes, and the run end releases the last one', () => {
+  const h = make([]);
+  h.problems.beginRun('make', ROOT);
+  h.problems.push('src/a.c:3:5: error: first\n  3 | x\nsrc/a.c:3:5: not');
+  h.problems.push('e: kept\nsrc/b.c:4:1: warning: last [-Wall]\n');
+  h.problems.push('src/b.c:1:1: note: closing note');
+  h.problems.endRun();
+  assert.deepEqual(h.problems.getMarkers().map((p) => [p.path, p.source, p.message]), [
+    ['src/a.c', 'gcc', 'first\nnote: kept'],
+    ['src/b.c', 'gcc', 'last\nnote: closing note'],
+  ]);
+});
+
+test('B5: a build and a run are followed at once, each against its own working folder', () => {
+  const { problems } = make([]);
+  problems.beginRun('target:build', { rootPath: 'C:/ws', cwdPath: 'C:/ws/crates/demo', lane: 'build', problemMatcher: 'tsc' });
+  problems.beginRun('npm run dev', { rootPath: 'C:/ws', lane: 'run' });
+  problems.push("src/a.ts(3,1): error TS1: build half", 'build');
+  problems.push("src/b.ts(4,2): error TS2: run line\n", 'run');
+  problems.push(' tail\n', 'build');
+  problems.endRun('run');
+  problems.endRun('build');
+  const markers = problems.getMarkers().map((p) => [p.path, p.line, p.message]).sort();
+  assert.deepEqual(markers, [
+    ['crates/demo/src/a.ts', 3, 'build half tail'],
+    ['src/b.ts', 4, 'run line'],
+  ]);
+});

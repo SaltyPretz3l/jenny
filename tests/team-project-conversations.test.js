@@ -1,35 +1,37 @@
 'use strict';
 
-// new-test-file: the unit lane of the shared-project client (row 123 slice 3-9 fix list) — project-conversations.js
-// and project-list.js against a fake manager and fake timers, with no host: the lease and view rules under a rate
-// hold, the closed lists, a project removed or re-roled while open, the snapshot id check, the Force local gate, the
-// count pushes and the truncated conversation list. tests/team-project-ipc.test.js runs the same modules against the
-// real host.
+// new-test-file: the unit lane of the shared-project client (row 123 slice 3-9 fix list, row 223 Phase 1) —
+// project-conversations.js and project-list.js against a fake manager and fake timers, with no host: the view rules
+// under a rate hold and no lease anywhere, the closed lists, a project removed or re-roled while open, the snapshot id
+// check, the Force local gate, the count pushes and the truncated conversation list. The row 223 room calls (message,
+// typing, Next up queue, staged attachment) are in tests/team-project-room.test.js; tests/team-project-ipc.test.js runs
+// the same modules against the real host.
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
 const { createRateLimiter } = require('../server/team/rate-limit');
 const { VIEW_LIMIT } = require('../server/team/team-approvals');
-const { LEASE_ENDING, VIEW_ENDING, createProjectConversations } = require('../services/team/project-conversations');
+const projectConversations = require('../services/team/project-conversations');
+const { createTeamProjects } = require('../services/team/team-projects');
 const { createProjectList } = require('../services/team/project-list');
 const { fakeTimers } = require('./helpers/team-project-client-host');
 
+const { ROOM_METHODS, VIEW_ENDING, createProjectConversations } = projectConversations;
 const SESSION = 'sess_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const PROJECT = 'project_aaaaaaaaaaaa';
+const QUEUE_ID = 'q_0123456789ABCDEFGHJKMNPQRS';
 const turn = () => new Promise((resolve) => setImmediate(resolve));
 const hostFailure = (reason, code = 'CMP-HOST-0003') => ({ ok: false, error: { code, reason } });
 const snapshot = (sessionId = SESSION, revision = 'boot:1') => ({ ok: true, snapshot: { cursor: 1,
   session: { session_id: sessionId, title: 'T', revision, plan_mode: false }, messages: [], message_count: 0,
   has_more: false, active_turn: null, pending_approvals: [], pending_questions: [] } });
-const lease = (clientId = 'client_me', generation = 1) => ({ ok: true,
-  lease: { session_id: SESSION, client_id: clientId, generation, member_id: 'member_me', expires_at: 1 } });
+const operations = (manager, from = 0) => manager.sent.slice(from).map((one) => one.operation);
 
 // A fake manager: `answers[operation]` (a value or a function of params and envelope) answers each command.
 function fakeManager(answers = {}) {
   const sent = [];
-  const defaults = { 'sessions.snapshot': () => snapshot(), 'session.view': { ok: true, viewing: true, viewers: [] },
-    'control.acquire': lease(), 'control.heartbeat': lease(), 'control.release': { ok: true } };
+  const defaults = { 'sessions.snapshot': () => snapshot(), 'session.view': { ok: true, viewing: true, viewers: [] } };
   return {
     sent,
     count: (operation) => sent.filter((one) => one.operation === operation).length,
@@ -49,51 +51,34 @@ function conversations(manager, options = {}) {
   return { conv, timers, pushes, last: (kind) => [...pushes].reverse().find((p) => p.kind === kind) };
 }
 
-test('the closed lists: rate limits and the manager hold end nothing; a lease refusal is named', () => {
+test('the closed lists: rate limits and the manager hold end nothing; the lease list is gone with the lease', () => {
   for (const reason of ['team_rate_limit', 'team_view_rate_limit', 'team_not_connected', 'team_unavailable']) {
-    assert.equal(LEASE_ENDING.has(reason), false, reason);
     assert.equal(VIEW_ENDING.has(reason), false, reason);
   }
-  assert.ok(LEASE_ENDING.has('control_lease_required'));
   assert.ok(VIEW_ENDING.has('session_not_found'));
+  assert.deepEqual(Object.keys(projectConversations).sort(), ['CONVERSATION_LIMITS', 'ROOM_METHODS', 'VIEW_ENDING', 'createProjectConversations']);
+  assert.deepEqual(ROOM_METHODS, ['conversationMessagePost', 'conversationMessageEdit', 'conversationMessageDelete',
+    'conversationMessageReact', 'conversationTyping', 'conversationQueueEdit', 'conversationQueueRemove', 'conversationQueueReorder',
+    'conversationThreadRead', 'conversationThreadPost', 'conversationThreadEdit', 'conversationThreadDelete', 'conversationThreadReact',
+    'conversationStatus']); // row 223 Phase 7: the list grows by the conversation status call
 });
 
-test('a held manager answer during a heartbeat keeps the lease; a successful one keeps it; a takeover drops it', async () => {
-  let heartbeat = hostFailure('team_rate_limit', 'CMP-HOST-0007'); // the manager's own hold keeps the host's code
-  const manager = fakeManager({ 'control.heartbeat': () => heartbeat });
-  const { conv, timers, last } = conversations(manager);
-  await conv.call('conversationOpen', { session_id: SESSION });
-  await conv.call('conversationControl', { session_id: SESSION, action: 'take' });
+test('no control command is ever sent: open, close and close-all only view; the timers are the viewing ones', async () => {
+  const manager = fakeManager({ 'sessions.snapshot': (params, envelope) => snapshot(envelope.session_id) });
+  const { conv, timers, pushes } = conversations(manager);
+  const other = 'sess_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+  for (const id of [SESSION, other]) assert.equal((await conv.call('conversationOpen', { session_id: id })).ok, true);
+  assert.deepEqual([conv.resources(), timers.size()], [{ conversations: 2, timers: 2 }, 2], 'one viewing timer each, nothing else');
   timers.tick();
   await turn();
-  assert.equal(last('lease').held, true, 'a rate hold keeps the lease');
-  heartbeat = lease();
-  timers.tick();
-  await turn();
-  assert.equal(last('lease').held, true, 'a successful heartbeat keeps it');
-  // A real takeover: control_changed naming another client ends it, and no heartbeat goes after that (fix 20).
-  conv.onEvent({ event_type: 'control_changed', session_id: SESSION, client_id: 'client_other', member_id: 'member_x', expires_at: 5 });
-  assert.deepEqual([last('lease').held, last('lease').reason], [false, 'control_changed']);
-  const beats = manager.count('control.heartbeat');
-  for (let i = 0; i < 3; i += 1) { timers.tick(); await turn(); }
-  assert.equal(manager.count('control.heartbeat'), beats, 'no heartbeat after a takeover');
+  assert.equal(manager.count('session.view'), 4, 'one view at each open, one at each tick');
+  assert.deepEqual(await conv.call('conversationClose', { session_id: other }), { ok: true });
+  assert.deepEqual([conv.resources(), timers.size()], [{ conversations: 1, timers: 1 }, 1]);
+  assert.deepEqual(await conv.call('conversationCloseAll', {}), { ok: true });
+  assert.deepEqual([conv.resources(), timers.size()], [{ conversations: 0, timers: 0 }, 0]);
+  assert.deepEqual([...new Set(operations(manager))].sort(), ['session.view', 'sessions.snapshot'], 'no control.acquire, heartbeat or release');
+  assert.equal(pushes.some((p) => p.kind === 'lease'), false);
   conv.stop();
-});
-
-test('a refused heartbeat ends the lease with a checked reason word (fix 3)', async () => {
-  for (const [reason, shown] of [['control_lease_required', 'control_lease_required'],
-    ['a long reason with spaces <marker> '.repeat(4), null]]) {
-    const manager = fakeManager({ 'control.heartbeat': hostFailure(reason) });
-    const { conv, timers, pushes, last } = conversations(manager);
-    await conv.call('conversationOpen', { session_id: SESSION });
-    await conv.call('conversationControl', { session_id: SESSION, action: 'take' });
-    timers.tick();
-    await turn();
-    if (shown) assert.deepEqual([last('lease').held, last('lease').reason], [false, shown]);
-    else assert.equal(last('lease').held, true, 'an unchecked reason is not a lease refusal, and it is never pushed');
-    assert.equal(JSON.stringify(pushes).includes('<marker>'), false);
-    conv.stop();
-  }
 });
 
 test('a view refused as not readable forgets the conversation and pushes closed; a rate refusal changes nothing', async () => {
@@ -101,7 +86,6 @@ test('a view refused as not readable forgets the conversation and pushes closed;
   const manager = fakeManager({ 'session.view': () => view });
   const { conv, timers, pushes, last } = conversations(manager);
   await conv.call('conversationOpen', { session_id: SESSION });
-  await conv.call('conversationControl', { session_id: SESSION, action: 'take' });
   timers.tick();
   await turn();
   assert.equal(conv.isOpen(SESSION), true);
@@ -110,24 +94,23 @@ test('a view refused as not readable forgets the conversation and pushes closed;
   timers.tick();
   await turn();
   assert.deepEqual(last('closed'), { team_id: 'team_a', kind: 'closed', session_id: SESSION, reason: 'team_not_found' });
-  assert.deepEqual([conv.isOpen(SESSION), timers.size()], [false, 0], 'both timers stopped');
+  assert.deepEqual([conv.isOpen(SESSION), timers.size()], [false, 0], 'the viewing timer stopped');
   // No view after close (fix 20).
   const views = manager.count('session.view');
   for (let i = 0; i < 3; i += 1) { timers.tick(); await turn(); }
   assert.equal(manager.count('session.view'), views);
 });
 
-test('8 open conversations on 3 devices for two minutes at the host view limit: no refusal, leases held, decisions answer', async () => {
+test('8 open conversations on 3 devices for two minutes at the host view limit: no refusal, no lease traffic, decisions answer', async () => {
   let now = 0;
   const viewLimiter = createRateLimiter({ ...VIEW_LIMIT, clock: () => now });
   const decisionLimiter = createRateLimiter({ limit: 60, windowMs: 60_000, maxKeys: 64, clock: () => now });
   const refused = [];
   // One member, three devices: the host's two per-member counters are shared by all three.
-  const devices = Array.from({ length: 3 }, (_, device) => {
+  const devices = Array.from({ length: 3 }, () => {
     const manager = fakeManager({
       'session.view': () => (viewLimiter.take('member_me') ? { ok: true, viewing: true, viewers: ['member_me'] }
         : (refused.push('view'), hostFailure('team_view_rate_limit', 'CMP-HOST-0007'))),
-      'control.acquire': lease(`client_${device}`), 'control.heartbeat': lease(`client_${device}`),
       'approval.resolve': () => (decisionLimiter.take('member_me') ? { ok: true, revision: 'boot:2' }
         : (refused.push('decision'), hostFailure('team_rate_limit', 'CMP-HOST-0007'))),
       'sessions.snapshot': (params, envelope) => snapshot(envelope.session_id),
@@ -137,7 +120,6 @@ test('8 open conversations on 3 devices for two minutes at the host view limit: 
   const sessions = Array.from({ length: 8 }, (_, i) => `sess_${String(i).repeat(32)}`);
   for (const device of devices) {
     for (const sessionId of sessions) assert.equal((await device.conv.call('conversationOpen', { session_id: sessionId })).ok, true);
-    await device.conv.call('conversationControl', { session_id: sessions[0], action: 'take' });
   }
   // Two minutes of 20 s ticks, one decision a minute on each device.
   for (let tick = 0; tick < 6; tick += 1) {
@@ -154,22 +136,22 @@ test('8 open conversations on 3 devices for two minutes at the host view limit: 
   }
   assert.deepEqual(refused, []);
   for (const device of devices) {
-    assert.equal(device.last('lease').held, true, 'no lost lease');
-    assert.equal(device.pushes.some((p) => p.kind === 'closed'), false);
+    assert.deepEqual(operations(device.manager).filter((op) => op.startsWith('control.')), [], 'no lease traffic');
+    assert.equal(device.pushes.some((p) => p.kind === 'closed' || p.kind === 'lease'), false);
+    assert.equal(device.conv.resources().timers, 8);
     device.conv.stop();
   }
 });
 
-test('after a reconnect an open conversation is viewed and its lease proven at once (fix 20)', async () => {
+test('after a reconnect an open conversation is viewed at once and nothing else is sent (fix 20)', async () => {
   const manager = fakeManager();
   const { conv } = conversations(manager);
   await conv.call('conversationOpen', { session_id: SESSION });
-  await conv.call('conversationControl', { session_id: SESSION, action: 'take' });
   await turn();
-  const [views, beats] = [manager.count('session.view'), manager.count('control.heartbeat')];
+  const before = manager.sent.length;
   conv.reconnected();
   await turn();
-  assert.deepEqual([manager.count('session.view') - views, manager.count('control.heartbeat') - beats], [1, 1]);
+  assert.deepEqual(operations(manager, before), ['session.view']);
   conv.stop();
 });
 
@@ -211,16 +193,14 @@ test('a snapshot naming another conversation is refused (fix 27)', async () => {
   assert.deepEqual([conv.isOpen(SESSION), timers.size()], [false, 0]);
 });
 
-test('reconcile: a project gone closes its open conversation; a reader role drops a held lease (fix 5)', async () => {
+test('reconcile: a project gone closes its open conversation; a role change keeps it open and viewed (fix 5)', async () => {
   const manager = fakeManager();
-  const { conv, timers, last } = conversations(manager, { projectOf: () => PROJECT });
+  const { conv, timers, pushes, last } = conversations(manager, { projectOf: () => PROJECT });
   await conv.call('conversationOpen', { session_id: SESSION });
-  await conv.call('conversationControl', { session_id: SESSION, action: 'take' });
   conv.reconcile([{ id: PROJECT, role: 'writer' }]);
-  assert.equal(last('lease').held, true);
   conv.reconcile([{ id: PROJECT, role: 'reader' }]);
-  assert.deepEqual([last('lease').held, last('lease').reason], [false, 'team_project_read_only']);
-  assert.equal(timers.size(), 1, 'the viewing timer stays: a reader still reads');
+  assert.deepEqual([conv.isOpen(SESSION), timers.size()], [true, 1], 'the viewing timer stays: a reader still reads');
+  assert.equal(pushes.some((p) => p.kind === 'lease' || p.kind === 'closed'), false);
   conv.reconcile([]);
   assert.deepEqual(last('closed'), { team_id: 'team_a', kind: 'closed', session_id: SESSION, reason: 'project_not_found' });
   assert.deepEqual([conv.isOpen(SESSION), timers.size()], [false, 0]);
@@ -347,70 +327,40 @@ test('the list is current only while events kept it so; a change this client mad
   assert.equal(list.current(), true);
 });
 
-// Row 169: the list's row menu renames and deletes without making the member the driver, open or not.
-const operations = (manager, from = 0) => manager.sent.slice(from).map((one) => one.operation);
-
-test('row 169: a rename of a conversation that is not open reads its revision, borrows the lease and hands it back', async () => {
-  const manager = fakeManager({ 'sessions.snapshot': () => snapshot(SESSION, 'boot:7'), 'control.acquire': lease('client_me', 4),
-    'sessions.rename': { ok: true, session_id: SESSION, title: 'Plan B', revision: 'boot:8' } });
-  const { conv, pushes } = conversations(manager);
-  const answer = await conv.call('conversationRename', { session_id: SESSION, title: 'Plan B' });
-  assert.equal(answer.ok, true, JSON.stringify(answer));
-  assert.deepEqual(operations(manager), ['sessions.snapshot', 'control.acquire', 'sessions.rename', 'control.release']);
-  assert.deepEqual(manager.sent[0].params, { max_messages: 1 });
-  assert.deepEqual(manager.sent[2].params, { title: 'Plan B' });
-  assert.deepEqual([manager.sent[2].envelope.control_generation, manager.sent[2].envelope.expected_revision], [4, 'boot:7']);
-  assert.equal(manager.sent[3].envelope.control_generation, 4);
-  assert.deepEqual(conv.resources(), { conversations: 0, timers: 0 }, 'nothing is opened: no viewing, no slot, no heartbeat');
-  assert.deepEqual(pushes, [], 'no lease push: the member is not shown as the driver');
-  conv.stop();
-});
-
-test('row 169: an open conversation without the lease borrows it for a rename; with the lease held nothing is borrowed', async () => {
-  const manager = fakeManager({ 'sessions.rename': { ok: true, session_id: SESSION, title: 'B', revision: 'boot:2' } });
-  const { conv, pushes } = conversations(manager);
-  await conv.call('conversationOpen', { session_id: SESSION });
-  await turn();
-  let from = manager.sent.length;
-  assert.equal((await conv.call('conversationRename', { session_id: SESSION, title: 'B' })).ok, true);
-  assert.deepEqual(operations(manager, from), ['control.acquire', 'sessions.rename', 'control.release']);
-  assert.equal(manager.sent[from + 1].envelope.expected_revision, 'boot:1', 'the open conversation\'s revision, no extra read');
-  assert.equal(pushes.some((p) => p.kind === 'lease'), false);
-  assert.deepEqual(conv.resources(), { conversations: 1, timers: 1 }, 'the view timer only: no heartbeat for a borrowed lease');
-  await conv.call('conversationControl', { session_id: SESSION, action: 'take' });
-  from = manager.sent.length;
-  assert.equal((await conv.call('conversationRename', { session_id: SESSION, title: 'C' })).ok, true);
-  assert.deepEqual(operations(manager, from), ['sessions.rename'], 'the driver renames under the lease it holds and keeps it');
-  assert.equal(manager.sent[from].envelope.expected_revision, 'boot:2', 'the borrowed rename\'s revision was kept');
-  assert.equal([...pushes].reverse().find((p) => p.kind === 'lease').held, true);
-  conv.stop();
-});
-
-test('row 169: a refused borrow sends nothing more; a refused command still hands the lease back', async () => {
-  const taken = fakeManager({ 'control.acquire': hostFailure('control_lease_unavailable') });
-  const first = conversations(taken);
-  const refused = await first.conv.call('conversationRename', { session_id: SESSION, title: 'B' });
-  assert.equal(refused.error.reason, 'control_lease_unavailable');
-  assert.deepEqual(operations(taken), ['sessions.snapshot', 'control.acquire']);
-  const gone = fakeManager({ 'sessions.snapshot': hostFailure('session_not_found') });
-  assert.equal((await conversations(gone).conv.call('conversationDelete', { session_id: SESSION })).error.reason, 'session_not_found');
-  assert.deepEqual(operations(gone), ['sessions.snapshot']);
-  const busy = fakeManager({ 'sessions.delete': hostFailure('session_active') });
-  const second = conversations(busy);
-  assert.equal((await second.conv.call('conversationDelete', { session_id: SESSION })).error.reason, 'session_active');
-  assert.deepEqual(operations(busy), ['sessions.snapshot', 'control.acquire', 'sessions.delete', 'control.release']);
-});
-
-test('row 169: a delete from the list keeps no lease and forgets an open conversation', async () => {
-  const manager = fakeManager({ 'sessions.delete': { ok: true, session_id: SESSION, deleted: true } });
+// Row 169, row 223 C4: the list's row menu renames and deletes as one command with no lease and no read first, open or not.
+test('row 223: a rename or delete from the list goes as one command with no lease, whether the conversation is open or not', async () => {
+  const manager = fakeManager({ 'sessions.rename': { ok: true, session_id: SESSION, title: 'Plan B', revision: 'boot:8' },
+    'sessions.delete': { ok: true, session_id: SESSION, deleted: true } });
   const closed = conversations(manager);
-  assert.equal((await closed.conv.call('conversationDelete', { session_id: SESSION })).ok, true);
-  assert.deepEqual(operations(manager), ['sessions.snapshot', 'control.acquire', 'sessions.delete'], 'a deleted conversation has no lease to hand back');
+  assert.deepEqual(await closed.conv.call('conversationRename', { session_id: SESSION, title: 'Plan B' }), { ok: true, revision: 'boot:8' });
+  assert.deepEqual(operations(manager), ['sessions.rename']);
+  assert.deepEqual([manager.sent[0].params, manager.sent[0].envelope], [{ title: 'Plan B' }, { session_id: SESSION }]);
+  assert.deepEqual([closed.conv.resources(), closed.pushes], [{ conversations: 0, timers: 0 }, []], 'nothing opened, nothing pushed');
+  assert.deepEqual(await closed.conv.call('conversationDelete', { session_id: SESSION }), { ok: true });
+  assert.deepEqual(operations(manager), ['sessions.rename', 'sessions.delete'], 'no read, no lease, no hand back');
+  assert.deepEqual([manager.sent[1].params, manager.sent[1].envelope], [{}, { session_id: SESSION }]);
+  // The same conversation open: the same single command; a rename keeps it open, a delete forgets it.
   const opened = conversations(manager);
   await opened.conv.call('conversationOpen', { session_id: SESSION });
+  await turn();
+  const from = manager.sent.length;
+  assert.equal((await opened.conv.call('conversationRename', { session_id: SESSION, title: 'C' })).ok, true);
+  assert.deepEqual(operations(manager, from), ['sessions.rename']);
+  assert.deepEqual([opened.conv.isOpen(SESSION), opened.conv.resources()], [true, { conversations: 1, timers: 1 }]);
   assert.equal((await opened.conv.call('conversationDelete', { session_id: SESSION })).ok, true);
-  assert.equal(opened.conv.isOpen(SESSION), false);
-  assert.deepEqual(opened.conv.resources(), { conversations: 0, timers: 0 });
+  assert.deepEqual(operations(manager, from), ['sessions.rename', 'sessions.delete']);
+  assert.deepEqual([opened.conv.isOpen(SESSION), opened.conv.resources()], [false, { conversations: 0, timers: 0 }]);
+});
+
+test('row 223: a refused rename or delete is answered as it is, once, and a refused delete keeps the conversation open', async () => {
+  const manager = fakeManager({ 'sessions.rename': hostFailure('role_forbidden'), 'sessions.delete': hostFailure('session_active') });
+  const { conv } = conversations(manager);
+  await conv.call('conversationOpen', { session_id: SESSION });
+  assert.equal((await conv.call('conversationRename', { session_id: SESSION, title: 'B' })).error.reason, 'role_forbidden');
+  assert.equal((await conv.call('conversationDelete', { session_id: SESSION })).error.reason, 'session_active');
+  assert.equal(conv.isOpen(SESSION), true);
+  assert.deepEqual([manager.count('sessions.rename'), manager.count('sessions.delete')], [1, 1], 'never retried');
+  conv.stop();
 });
 
 test('row 169: the page before a message is read for an open conversation only, answered and not pushed', async () => {
@@ -474,22 +424,23 @@ test('a title the host sets while saving a turn reaches the list; a long convers
   list.stop();
 });
 
-// Row 172: the conversation's model, effort and tool switches go as sessions.preferences under the lease, as a send.
-test('row 172: conversationPreferences takes the lease, sends exactly the three keys and answers the revision', async () => {
+// Row 172: the conversation's model, effort and tool switches go as sessions.preferences; row 223 C4: with no lease.
+test('row 172: conversationPreferences sends exactly the given keys with no lease and answers the revision', async () => {
   const manager = fakeManager({ 'sessions.preferences': { ok: true, revision: 'boot:2',
     session: { session_id: SESSION, title: 'T', root_path: '/host/secret' } } });
-  const { conv, last } = conversations(manager);
+  const { conv, pushes } = conversations(manager);
   await conv.call('conversationOpen', { session_id: SESSION });
   const answer = await conv.call('conversationPreferences', { team_id: 'team_a', session_id: SESSION,
     preferred_model: null, reasoning_effort: 'high', team_tools: { write: false } });
   assert.deepEqual(answer, { ok: true, revision: 'boot:2' }, 'the session object never reaches the renderer');
-  assert.equal(last('lease').held, true, 'the lease was taken first');
-  const sent = manager.sent.find((one) => one.operation === 'sessions.preferences');
-  assert.deepEqual(sent.params, { preferred_model: null, reasoning_effort: 'high', team_tools: { write: false } });
-  assert.deepEqual([sent.envelope.control_generation, sent.envelope.expected_revision], [1, 'boot:1']);
+  const sent = () => manager.sent.filter((one) => one.operation === 'sessions.preferences');
+  assert.deepEqual(sent()[0].params, { preferred_model: null, reasoning_effort: 'high', team_tools: { write: false } });
+  assert.deepEqual(sent()[0].envelope, { session_id: SESSION }, 'no control_generation, no expected_revision');
   await conv.call('conversationPreferences', { session_id: SESSION, team_tools: { read: true } });
-  assert.equal(manager.sent.filter((one) => one.operation === 'sessions.preferences').at(-1).envelope.expected_revision, 'boot:2',
-    'the answer\'s revision is the next command\'s');
+  await conv.call('conversationPreferences', { session_id: SESSION, plan_mode: true });
+  assert.deepEqual(sent().slice(1).map((one) => one.params), [{ team_tools: { read: true } }, { plan_mode: true }]);
+  assert.deepEqual(sent().slice(1).map((one) => one.envelope), [{ session_id: SESSION }, { session_id: SESSION }]);
+  assert.deepEqual([operations(manager).filter((op) => op.startsWith('control.')), pushes.some((p) => p.kind === 'lease')], [[], false]);
   conv.stop();
 });
 
@@ -575,25 +526,47 @@ test('row 175: an unattended approval tells a writer, not a reader; never while 
   assert.deepEqual(admin.waiting().slice(-2), [1, 0], 'stopping the list sets the count back to zero');
 });
 
-test('row 175: team-projects reads the list at connect, and a send through it is this member\'s turn, told once it is closed', async () => {
-  const { createTeamProjects } = require('../services/team/team-projects');
+// team-projects.js on a fake team link: `send` answers chat.send; `event` is a chat_stream event from the host.
+async function teamProjectsFixture(send, more = {}) {
   let fire = () => {};
   const manager = Object.assign(fakeManager({ 'projects.list': PROJECTS, 'sessions.list': { ok: true, sessions: [{ session_id: SESSION, title: 'T', project_id: PROJECT }] },
-    'chat.send': { ok: true, revision: 'boot:2', turn_id: 'turn_9' } }), { snapshot: () => ({ state: 'online', member_state: 'active', role: 'member' }),
+    'chat.send': send, ...more }), { snapshot: () => ({ state: 'online', member_state: 'active', role: 'member' }),
     onEvent: (fn) => { fire = fn; return () => {}; } });
   const pushes = [];
   const projects = createTeamProjects({ push: (p) => pushes.push(p), timers: fakeTimers() });
   projects.connectionChanged('team_a', manager);
   for (let i = 0; i < 3; i += 1) await turn();
-  assert.deepEqual([manager.count('projects.list'), manager.count('sessions.list')], [1, 1], 'read at connect with no project call');
-  const s = { team_id: 'team_a', session_id: SESSION };
   const event = (type, over = {}) => fire({ event_type: 'chat_stream', session_id: SESSION, stream_id: 'stream_1', event: { type, ...over } });
-  await projects.call('conversationOpen', s);
-  assert.equal((await projects.call('conversationSend', { ...s, prompt: 'hi' })).ok, true);
-  event('started', { turn_id: 'turn_9' });
-  event('question_batch', { call_id: 'call_1' });
-  await projects.call('conversationClose', s);
-  event('complete');
-  assert.deepEqual(pushes.filter((p) => p.kind === 'project_notice').map((p) => p.notice), ['question', 'finished'], 'told while open too');
-  await projects.stopAll();
+  return { manager, projects, pushes, event, s: { team_id: 'team_a', session_id: SESSION },
+    notices: () => pushes.filter((p) => p.kind === 'project_notice').map((p) => p.notice) };
+}
+
+test('row 175: team-projects reads the list at connect, and a send through it is this member\'s turn, told once it is closed', async () => {
+  const f = await teamProjectsFixture({ ok: true, revision: 'boot:2', turn_id: 'turn_9' });
+  assert.deepEqual([f.manager.count('projects.list'), f.manager.count('sessions.list')], [1, 1], 'read at connect with no project call');
+  await f.projects.call('conversationOpen', f.s);
+  assert.equal((await f.projects.call('conversationSend', { ...f.s, prompt: 'hi' })).ok, true);
+  f.event('started', { turn_id: 'turn_9' });
+  f.event('question_batch', { call_id: 'call_1' });
+  await f.projects.call('conversationClose', f.s);
+  f.event('complete');
+  assert.deepEqual(f.notices(), ['question', 'finished'], 'told while open too');
+  await f.projects.stopAll();
+});
+
+test('row 223 L10: a send that joined Next up is this member\'s turn when it starts; removed, it is forgotten', async () => {
+  const queued = { ok: true, revision: 'boot:2', queued: true, queue_id: QUEUE_ID, position: 1 };
+  const f = await teamProjectsFixture(queued, { 'team.project.queue.remove': { ok: true, queue_id: QUEUE_ID, size: 0, revision: 'boot:3' } });
+  await f.projects.call('conversationOpen', f.s);
+  assert.deepEqual(await f.projects.call('conversationSend', { ...f.s, prompt: 'hi' }), queued);
+  f.event('started', { turn_id: 'turn_other' });
+  f.event('question_batch', { call_id: 'call_1' });
+  f.event('complete');
+  assert.deepEqual(f.notices(), ['question', 'finished'], 'queued, then started: the member\'s own turn');
+  await f.projects.call('conversationSend', { ...f.s, prompt: 'again' });
+  assert.equal((await f.projects.call('conversationQueueRemove', { ...f.s, project_id: PROJECT, queue_id: QUEUE_ID })).ok, true);
+  f.event('started');
+  f.event('question_batch', { call_id: 'call_2' });
+  assert.equal(f.notices().length, 2, 'a removed ask is forgotten: the turn that follows is not ours');
+  await f.projects.stopAll();
 });

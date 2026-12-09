@@ -16,6 +16,7 @@
 // folder are checked by its `ownDirectory` (a real directory at its own real path), and every call that makes, links
 // or unlinks a name checks the folder it lands in just before it runs, and the name just after.
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -23,7 +24,8 @@ const { removeTree } = require('../../services/fs-remove-no-follow');
 const {
   WINDOWS, nameHolds, openNoFollow, ownDirectory, removeHolder, renameNoReplace,
 } = require('./file-checks');
-const { sensitiveSegment, validateRelativePath, validateSegment } = require('./path-segments');
+const { foldKey, isOpenPath, sensitiveSegment, validateRelativePath, validateSegment } = require('./path-segments');
+const { createFolderMerge } = require('./project-folder-merge');
 const { UPLOAD_ID_PATTERN } = require('./transfer-core');
 
 const fsp = fs.promises;
@@ -185,6 +187,10 @@ async function copyInto(source, destination, size) {
         }
         done += bytesRead;
       }
+    } catch (error) {
+      // Row 225 review: the name was made here (exclusive create), so a copy cut short never stays under it.
+      try { fs.unlinkSync(destination); } catch { /* the caller's failure is the one that is answered */ }
+      throw error;
     } finally {
       await output.close();
     }
@@ -219,6 +225,20 @@ class InstallStop extends Error {
 }
 
 // The first `length` bytes of an open file by positioned reads (fewer when it ends sooner).
+// The sha256 of all `size` bytes behind `handle`, or null when the file changed while it was read.
+async function hashWhole(handle, size, mtimeNs) {
+  const hash = crypto.createHash('sha256');
+  const chunk = Buffer.allocUnsafe(Math.max(1, Math.min(1024 * 1024, size)));
+  for (let done = 0; done < size;) {
+    const { bytesRead } = await handle.read(chunk, 0, Math.min(chunk.length, size - done), done);
+    if (bytesRead <= 0) return null;
+    hash.update(chunk.subarray(0, bytesRead));
+    done += bytesRead;
+  }
+  const after = await handle.stat({ bigint: true });
+  return after.size === BigInt(size) && after.mtimeNs === mtimeNs ? hash.digest('hex') : null;
+}
+
 async function readPrefix(handle, length) {
   const bytes = Buffer.alloc(length);
   let done = 0;
@@ -234,7 +254,7 @@ async function readPrefix(handle, length) {
  * projects: the projects root. gate(projectId): null or the refusal (the id, then the root). rootReady(): the
  * root is usable. entryCap, fileCap: the walk caps. hardLinks: false forces the copy (a test seam).
  */
-function createFolderTransfer({ projects, gate, rootReady, log, entryCap, fileCap, hardLinks = true }) {
+function createFolderTransfer({ projects, gate, rootReady, log, entryCap, fileCap, hardLinks = true, carried = () => undefined }) {
   /** 'absent', 'present' or 'unknown' for one top-level name in a project folder; a bad name is refused. */
   function childState(projectId, name) {
     const refused = gate(projectId);
@@ -305,8 +325,9 @@ function createFolderTransfer({ projects, gate, rootReady, log, entryCap, fileCa
    */
   async function listFiles(projectId) {
     const files = [];
+    const kept = carried(projectId); // row 225 wave 4: the names this project carries, read once per walk
     const walked = await walk(projectId, (name, stat) => {
-      if (stat.nlink !== 1n || !validateRelativePath(name).ok || sensitiveSegment(name) !== null) return false;
+      if (stat.nlink !== 1n || !validateRelativePath(name).ok || sensitiveSegment(name, kept) !== null) return false;
       files.push(Object.freeze({ path: name, size: Number(stat.size), dev: stat.dev, ino: stat.ino, mtimeNs: stat.mtimeNs }));
       return true;
     }, fileCap);
@@ -315,6 +336,18 @@ function createFolderTransfer({ projects, gate, rootReady, log, entryCap, fileCa
 
   // The listed file's path once the project folder and every folder on the way are directories by `lstat` (never a
   // link), else null. Nothing is looked at under a folder that is not one, so a link is never probed through.
+  // True when a folder on the way is absent after only real folders (listedPath answered null for that reason).
+  function absentOnTheWay(projectId, relative) {
+    let current = path.join(projects, projectId);
+    if (entryState(current) !== 'present') return false;
+    for (const segment of relative.split('/').slice(0, -1)) {
+      current = path.join(current, segment);
+      const state = entryState(current);
+      if (state !== 'present') return state === 'absent';
+    }
+    return false;
+  }
+
   function listedPath(projectId, relative) {
     const segments = relative.split('/');
     let current = path.join(projects, projectId);
@@ -358,31 +391,40 @@ function createFolderTransfer({ projects, gate, rootReady, log, entryCap, fileCa
    * junction on the way, a hard-linked file). `{ ok, size, bytes }`.
    * Row 175 round 2 (D13): `limitFor(head, size)`, when given, sees the file's first HEAD_BYTES (fewer for a shorter
    * file) through the same open handle and answers how many bytes to read instead of `maxBytes` (0 for none); the
-   * answer then carries `head` too.
+   * answer then carries `head` too. Row 223 closeout: with `digest`, a file longer than `maxBytes` also answers
+   * `sha256`, the hash of all of it (read through the same handle; a file that changed meanwhile is refused).
    */
-  async function readListed(projectId, relative, maxBytes, { limitFor = null } = {}) {
+  async function readListed(projectId, relative, maxBytes, { limitFor = null, digest = false } = {}) {
     const refused = gate(projectId);
     if (refused) return refused;
-    if (!validateRelativePath(relative).ok || sensitiveSegment(relative) !== null) return refuse(PATH_INVALID);
+    if (!isOpenPath(relative, carried(projectId))) return refuse(PATH_INVALID);
     // Every folder on the way is proved before the leaf is looked at: a link is never probed, and its target never
     // fills `expect`.
     const file = listedPath(projectId, relative);
-    if (file === null) return refuse(DOWNLOAD_CHANGED);
+    // Row 223 Phase 5: a file that is not there (no folder on the way, or no leaf) says `absent`; every other refusal does not.
+    if (file === null) return { ...refuse(DOWNLOAD_CHANGED), ...(absentOnTheWay(projectId, relative) ? { absent: true } : {}) };
     let stat;
     try {
       stat = fs.lstatSync(file, { bigint: true });
-    } catch {
-      return refuse(DOWNLOAD_CHANGED);
+    } catch (error) {
+      return { ...refuse(DOWNLOAD_CHANGED), ...(absentCode(error) ? { absent: true } : {}) };
     }
     if (!stat.isFile() || stat.nlink !== 1n) return refuse(DOWNLOAD_CHANGED);
     const size = Number(stat.size);
     const opened = await openListed(projectId, relative, { dev: stat.dev, ino: stat.ino, size, mtimeNs: stat.mtimeNs });
     if (!opened.ok) return opened;
     try {
-      if (typeof limitFor !== 'function') return { ok: true, size, bytes: await readPrefix(opened.handle, Math.min(size, maxBytes)) };
+      // Row 223 Phase 6: `identity` is the file the bytes came from (project-file-write.js replaces only that file).
+      const identity = { dev: stat.dev, ino: stat.ino, size, mtimeNs: stat.mtimeNs };
+      if (typeof limitFor !== 'function') {
+        const bytes = digest && size > maxBytes ? null : await readPrefix(opened.handle, Math.min(size, maxBytes));
+        if (!digest || size <= maxBytes) return { ok: true, size, identity, bytes };
+        const sha256 = await hashWhole(opened.handle, size, stat.mtimeNs);
+        return sha256 === null ? refuse(DOWNLOAD_CHANGED) : { ok: true, size, identity, bytes, sha256 };
+      }
       const head = await readPrefix(opened.handle, Math.min(size, HEAD_BYTES));
       const limit = limitFor(head, size);
-      return { ok: true, size, head, bytes: await readPrefix(opened.handle, Math.min(size, limit)) };
+      return { ok: true, size, identity, head, bytes: await readPrefix(opened.handle, Math.min(size, limit)) };
     } catch {
       return refuse(DOWNLOAD_CHANGED);
     } finally {
@@ -538,10 +580,14 @@ function createFolderTransfer({ projects, gate, rootReady, log, entryCap, fileCa
     }
   }
 
-  return { childState, measure, listFiles, openListed, readListed, sweepInstalls, install };
+  // Row 225: a merge upload (files placed into a folder that is already there) is project-folder-merge.js.
+  const merge = createFolderMerge({ projects, gate, log, entryCap, childState, install, placeFile,
+    tools: { INSTALL_BATCH, INSTALL_FAILED, PATH_INVALID, TARGET_EXISTS, InstallStop, entryState, identity, intact, nameHolds, readNames, refuse, sameFolder, syncDirectory, syncFiles } });
+
+  return { childState, measure, listFiles, openListed, readListed, sweepInstalls, install, mergeCheck: merge.mergeCheck, mergeInstall: merge.mergeInstall };
 }
 
 module.exports = {
-  DOWNLOAD_CHANGED, ENTRY_COUNT_CAP, FILE_COUNT_CAP, INSTALL_FAILED, PATH_INVALID, ROOT_UNAVAILABLE, TARGET_EXISTS,
-  absentCode, createFolderTransfer, entryState, installTempName, readNames, refuse, treeEntries,
+  CREATE_FLAGS, DOWNLOAD_CHANGED, ENTRY_COUNT_CAP, FILE_COUNT_CAP, INSTALL_FAILED, PATH_INVALID, ROOT_UNAVAILABLE, TARGET_EXISTS,
+  absentCode, createFolderTransfer, entryState, installTempName, readNames, refuse, syncDirectory, treeEntries,
 };

@@ -1,6 +1,13 @@
 'use strict';
 
 const { hostFailure } = require('./api-contract');
+const { guidedDenyTool } = require('../services/backend/chat-stream-tool-approval');
+const { guidanceValid } = require('./team/approval-review');
+
+const RESUME = 'team.project.approval.resume';
+// Row 223 Phase 6: what Jenny reads when an Allow found the file changed since its card opened.
+const TARGET_CHANGED_GUIDANCE = 'The team host did not run this change: the file changed after you read it (a teammate or '
+  + 'another conversation changed it while this approval waited). Read the file again, then make your change to what is there now.';
 
 /**
  * The decision handlers (`approval.resolve`, `questions.answer`, `questions.decline`) and the viewing
@@ -41,17 +48,30 @@ const { hostFailure } = require('./api-contract');
  * audited decision (`rule` needs a project admin, `ask` a writer; anything else refuses and applies nothing); the
  * rule is saved or the request filed only after the decision applied, and its outcome rides on the answer as
  * `always_result`. A stale or not-applied answer writes neither. The single-owner host refuses the field as before.
+ *
+ * Row 223 Phase 5 (team host with the review wiring, `approvals.review`): a Deny may carry `guidance` (1 to 800 code
+ * points; never with an Allow, `always`, a plan decision or on exit_plan_mode: `team_guidance_invalid`). The audited entry
+ * records only its length (`detail.guidance_chars`); Jenny reads it, labelled with the member's name, as the call's
+ * result. Before the audit an Allow passes the review checks (Second Eyes, an "Always" on a protected path:
+ * server/team/approval-review.js). A card that waits durably is answered by the parked coordinator
+ * (server/team/team-parked.js `answer`), and `team.project.approval.resume` (Resume now) by its `resume`; both run after
+ * awaits, so the identity and viewing gate runs again there. The single-owner host refuses both fields as unknown.
+ *
+ * Row 223 Phase 6 (the review wiring's `targetChanged`, `noteApprover`): an Allow of a file write whose file changed
+ * since its card opened is not applied: `approval_target_changed` is audited, the call is denied with host guidance so
+ * Jenny reads the file again, and the member is answered `team_approval_target_changed`. An Allow that applies first
+ * notes its approver for the project's Changes.
  */
 function createDecisionHandlers({
   decisionAdapter, identity, teamHost, approvals = null, trustedAuthor, mutationGuard, runReceipt,
   assertMutationAuthority, assertPostAwaitAuthority, sessionExists, bumpRevision, publish,
 }) {
-  function apply(command) {
+  function apply(command, guidance) {
     const { params } = command;
     if (command.operation === 'approval.resolve') {
       return decisionAdapter.resolveApproval({ sessionId: command.session_id, streamId: params.stream_id,
         approvalId: params.approval_id, decisionRevision: params.decision_revision, approved: params.approved,
-        planDecision: params.plan_decision, feedback: params.feedback });
+        planDecision: params.plan_decision, feedback: params.feedback, guidance });
     }
     if (command.operation === 'questions.answer') {
       return decisionAdapter.answerQuestions({ sessionId: command.session_id, streamId: params.stream_id,
@@ -81,7 +101,9 @@ function createDecisionHandlers({
 
   async function ownerDecision(command, context) {
     // Not in the single-owner host's vocabulary: answered exactly as the closed schema answered it before 3-12.
-    if (command.params?.always !== undefined) return hostFailure('invalid', 'invalid_command_parameters', command.request_id);
+    if (command.params?.always !== undefined || command.params?.guidance !== undefined || command.operation === RESUME) {
+      return hostFailure('invalid', 'invalid_command_parameters', command.request_id);
+    }
     const failure = mutationGuard(command, context); if (failure) return failure;
     return runReceipt(command, context, async () => {
       assertMutationAuthority(command, context);
@@ -123,12 +145,46 @@ function createDecisionHandlers({
       feedback: params.feedback }) !== true;
   }
 
-  function resolveAudited(command, context) {
+  // A host failure from a module that does not know the request id, with it.
+  const withId = (refused, requestId) => ({ ok: false, error: { ...refused.error, request_id: requestId } });
+
+  // Row 223 Phase 5: a parked coordinator's answer (`answer` or `resume`) as the command's; null answers stale.
+  async function parkedSettled(command, context, run) {
+    const settled = await run({ command, memberId: trustedAuthor(context)?.member_id ?? null,
+      recheck: () => teamGate(command, context) });
+    if (settled === null) return hostFailure('conflict', 'decision_stale', command.request_id);
+    if (settled.ok !== true) return withId(settled, command.request_id);
+    return { ...settled, revision: bumpRevision(command.session_id) };
+  }
+
+  // Row 223 Phase 6: the Deny an Allow becomes when the file moved under the card (see the header).
+  async function targetMoved(command, context, { projectId, prompter, approver, waiting }) {
     const { session_id: sessionId, params, request_id: requestId } = command;
+    const again = teamGate(command, context);
+    if (again) return again;
+    if (!decisionAdapter.peekApproval({ sessionId, streamId: params.stream_id, approvalId: params.approval_id,
+      decisionRevision: params.decision_revision })) return hostFailure('conflict', 'decision_stale', requestId);
+    const written = approvals.append({ kind: 'approval_target_changed', project_id: projectId, session_id: sessionId,
+      actor_member_id: approver, prompter_member_id: prompter, tool_name: waiting.toolName, approval_id: params.approval_id,
+      call_id: waiting.callId });
+    if (written.ok !== true) return hostFailure('unavailable', 'team_audit_unavailable', requestId);
+    const denied = { ...command, params: { ...params, approved: false, always: undefined } };
+    if (settle(denied, apply(denied, TARGET_CHANGED_GUIDANCE), prompter, approver).ok) approvals.review?.untag?.(params.approval_id);
+    return hostFailure('conflict', 'team_approval_target_changed', requestId);
+  }
+
+  async function resolveAudited(command, context) {
+    const { session_id: sessionId, params, request_id: requestId } = command;
+    const review = approvals.review ?? null;
+    const guided = params.guidance !== undefined;
+    if (guided && (!review || params.approved !== false || params.always !== undefined || params.plan_decision !== undefined
+      || params.feedback !== undefined || !guidanceValid(params.guidance))) return hostFailure('invalid', 'team_guidance_invalid', requestId);
     // Only an answer that can still apply is written: waiting here, with this revision.
     const waiting = decisionAdapter.peekApproval({ sessionId, streamId: params.stream_id, approvalId: params.approval_id,
       decisionRevision: params.decision_revision });
-    if (!waiting) return hostFailure('conflict', 'decision_stale', requestId);
+    if (!waiting) return review ? parkedSettled(command, context, review.answer) : hostFailure('conflict', 'decision_stale', requestId);
+    // Guidance only on a tool call Jenny reads it for (never a message, a plan or a consent tool): nothing else audits it.
+    if (guided && !guidedDenyTool(waiting.toolName)) return hostFailure('invalid', 'team_guidance_invalid', requestId);
     if (planRefused(params, waiting.toolName)) return hostFailure('invalid', 'plan_decision_invalid', requestId);
     const prompter = approvals.prompterFor(sessionId, params.approval_id);
     if (!prompter) return hostFailure('conflict', 'approval_prompter_unknown', requestId);
@@ -136,21 +192,35 @@ function createDecisionHandlers({
     const projectId = approvals.projectOf(sessionId);
     if (projectId === undefined) return hostFailure('unavailable', 'team_audit_unavailable', requestId);
     const always = params.always;
+    const reviewed = review?.check({ projectId, memberId: approver, prompter, toolName: waiting.toolName, input: waiting.input ?? null,
+      approved: params.approved === true, always });
+    if (reviewed) return withId(reviewed, requestId);
     const extra = { always, projectId, sessionId, toolName: waiting.toolName, memberId: approver };
     if (always !== undefined) {
       let refused;
       if (params.approved !== true) refused = hostFailure('invalid', 'team_rule_always_invalid');
       else if (!approvals.rules) refused = hostFailure('unavailable', 'team_rules_unavailable');
       else refused = approvals.rules.precheck(extra);
-      if (refused) return { ok: false, error: { ...refused.error, request_id: requestId } };
+      if (refused) return withId(refused, requestId);
     }
-    const withAlways = (settled) => (always !== undefined && settled.ok
-      ? { ...settled, always_result: approvals.rules.record(extra) } : settled);
-    if (projectId === null) return settle(command, apply(command), prompter, approver);
+    const withAlways = (settled) => {
+      if (settled.ok) review?.untag(params.approval_id);
+      return always !== undefined && settled.ok ? { ...settled, always_result: approvals.rules.record(extra) } : settled;
+    };
+    const guidance = guided ? review.guidanceText(approver, params.guidance) : undefined;
+    if (projectId === null) return withAlways(settle(command, apply(command, guidance), prompter, approver));
+    if (params.approved === true && typeof review?.targetChanged === 'function') {
+      if (await review.targetChanged({ approvalId: params.approval_id, projectId, toolName: waiting.toolName, input: waiting.input ?? null })) {
+        return targetMoved(command, context, { projectId, prompter, approver, waiting });
+      }
+      const again = teamGate(command, context); // the member may have been removed during the read
+      if (again) return again;
+    }
     const entry = { kind: 'approval_decided', project_id: projectId, session_id: sessionId,
       actor_member_id: approver, prompter_member_id: prompter,
       tool_name: waiting.toolName, decision: params.approved ? 'approved' : 'denied',
-      approval_id: params.approval_id, call_id: waiting.callId, plan_decision: params.plan_decision ?? null };
+      approval_id: params.approval_id, call_id: waiting.callId, plan_decision: params.plan_decision ?? null,
+      ...(guided ? { detail: { guidance_chars: [...params.guidance].length } } : {}) };
     const first = approvals.append(entry);
     if (first.ok !== true) return hostFailure('unavailable', 'team_audit_unavailable', requestId);
     const notApplied = () => {
@@ -161,12 +231,14 @@ function createDecisionHandlers({
     };
     let result;
     try {
-      result = apply(command);
+      result = apply(command, guidance);
     } catch (error) {
       notApplied();
       throw error;
     }
     if (!result?.ok) notApplied();
+    // Only the Allow that applied names the approver (apply is synchronous: before the call can report its result).
+    else if (params.approved === true) review?.noteApprover?.({ sessionId, callId: waiting.callId, memberId: approver });
     return withAlways(settle(command, result, prompter, approver));
   }
 
@@ -175,6 +247,10 @@ function createDecisionHandlers({
     return runReceipt(command, context, async () => {
       const refused = teamGate(command, context); if (refused) return refused;
       if (command.operation === 'approval.resolve') return resolveAudited(command, context);
+      if (command.operation === RESUME) {
+        return approvals.review ? parkedSettled(command, context, approvals.review.resume)
+          : hostFailure('conflict', 'team_approval_not_ready', command.request_id);
+      }
       if (command.operation === 'questions.answer') return answerAudited(command, context);
       return settle(command, apply(command), approvals.prompterOf(command.session_id));
     });

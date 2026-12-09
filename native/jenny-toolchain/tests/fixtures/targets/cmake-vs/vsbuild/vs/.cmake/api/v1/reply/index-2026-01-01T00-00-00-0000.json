@@ -1,0 +1,9 @@
+{
+  "cmake": {
+    "generator": { "multiConfig": true, "name": "Visual Studio 17 2022", "platform": "x64" },
+    "version": { "major": 3, "minor": 28, "patch": 3, "string": "3.28.3" }
+  },
+  "objects": [
+    { "jsonFile": "codemodel-v2-2222.json", "kind": "codemodel", "version": { "major": 2, "minor": 6 } }
+  ]
+}

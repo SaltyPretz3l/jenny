@@ -259,3 +259,84 @@ test('a pack check exposes throttled byte progress and clears it when done', asy
   assert.deepEqual(runtime.getState().progress, { native: null, vision: null });
   assert.equal(runtime.getState().packs.native, 'verified');
 });
+
+// The real runtime-shutdown controller drives a Strata manager's state changes
+// into the backend service: the load lifecycle and the sidecar key re-broker.
+function buildStrataWired() {
+  const { createRuntimeShutdownController } = require('../services/main/runtime-shutdown');
+  const strataLifecycle = {
+    DEFAULT_STRATA_PORT: 8035,
+    STRATA_PID_FILENAME: 'strata-serve.pid',
+    reapRecordedStrataServer() { return { reaped: false }; },
+    async startStrataServer() {
+      return { pid: 888, port: 8035, baseUrl: 'http://127.0.0.1:8035/v1', apiKey: 'f'.repeat(32), modelId: 'inkling-2-mini-sq-20', contextSize: 114432, vision: true, async stop() { return { confirmed: true }; }, stopSync() {} };
+    },
+  };
+  const backend = {
+    currentEngineType: 'openai-compatible',
+    refreshes: [],
+    _modelLifecycle: { state: 'unloaded' },
+    emit() {},
+    async refreshManagedConfig(reason) { backend.refreshes.push(reason); },
+    strataRuntime: {
+      enabled: true,
+      async plan({ settings }) {
+        return { install: { root: 'C:/S' }, config: { exe: 'C:/S/e.exe', log: 'C:/u/l.log' }, slots: settings.slots, kv: settings.kv, vision: true, drafting: 'off', maxContext: 114432, fit: 114432, fitSource: 'measured', modelId: 'inkling-2-mini-sq-20', displayName: 'Inkling 2 Mini', version: '0.1.67' };
+      },
+    },
+  };
+  const shellConfig = {
+    getLocalEngines: () => ({
+      startupModelLoad: true,
+      openaiCompatible: { port: 8033, apiUrl: '', managed: { enabled: true, profileId: '', lastUsedTag: '', perModel: {} } },
+      ninfer: { lastUsedArtifactId: '', suggestionDismissed: false, contextSize: 65536, mtp: true, watchdog: { enabled: false, maxWatts: 460, maxTempC: 83 } },
+      strata: { lastUsed: false, slots: 4, kv: 'k8v8', vision: true, drafting: 'off' },
+    }),
+    getState: () => ({ featureOverrides: {}, preferredEngineType: 'openai-compatible' }),
+  };
+  const controller = createRuntimeShutdownController({
+    app: { getPath: () => 'C:/jenny-user-data' },
+    processRef: { env: {}, resourcesPath: '', platform: 'win32' },
+    rootDir: 'C:/jenny-repo',
+    getShellConfigService: () => shellConfig,
+    getBackendService: () => backend,
+    strataLifecycleImpl: strataLifecycle,
+    createStrataWatchdogImpl: () => ({ start() {}, stop() {}, tick: async () => ({}), isRunning: () => false, settle: async () => {} }),
+    resolveLaunchAccelerationImpl: () => ({ mode: 'off', reason: 'flag_off', extraArgs: [], drafter: '', vramHeadroomMb: 0 }),
+  });
+  return { backend, strata: controller.getStrataManager() };
+}
+
+test('a Strata start reaches the lifecycle as a load of its model, and its stop outside a switch clears it', async () => {
+  const { backend, strata } = buildStrataWired();
+  const states = [];
+  backend.emit = () => states.push({ state: backend._modelLifecycle.state, model: backend._modelLifecycle.requested_model });
+  assert.equal((await strata.ensureRunning(null)).state, 'ready');
+  assert.deepEqual(states[0], { state: 'loading', model: 'inkling-2-mini-sq-20' });
+  assert.equal(backend._modelLifecycle.engine, 'openai-compatible');
+  await strata.stop();
+  assert.equal(backend._modelLifecycle.state, 'unloaded');
+});
+
+test('Strata ready outside a model switch re-brokers the sidecar key; during one the switch initializes itself', async () => {
+  const outside = buildStrataWired();
+  await outside.strata.ensureRunning(null);
+  assert.deepEqual(outside.backend.refreshes, ['strata_ready']);
+  const during = buildStrataWired();
+  during.backend._modelTransitionDepth = 1;
+  assert.equal((await during.strata.ensureRunning(null)).state, 'ready');
+  assert.deepEqual(during.backend.refreshes, []);
+  // The brokered flag was still set: a later stop outside the switch releases the key.
+  during.backend._modelTransitionDepth = 0;
+  await during.strata.stop();
+  assert.deepEqual(during.backend.refreshes, ['strata_stopped']);
+});
+
+test('a Strata stop during a model switch does not re-broker the sidecar', async () => {
+  const { backend, strata } = buildStrataWired();
+  await strata.ensureRunning(null);
+  backend.refreshes.length = 0;
+  backend._modelTransitionDepth = 1;
+  await strata.stop();
+  assert.deepEqual(backend.refreshes, []);
+});

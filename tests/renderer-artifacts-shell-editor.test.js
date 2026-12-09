@@ -4,6 +4,8 @@ const {
   loadRendererApp,
   waitForUi,
 } = require('./helpers/renderer-shell-harness');
+// Row 204 (D5): a side panel left open is saved with Chat's drawer open on it; the panel prefs alone open nothing.
+const seedDrawerOnArtifacts = (win) => win.localStorage.setItem('jenny.chat.layout.v2', JSON.stringify({ v: 2, profile: 'chat', rightDrawer: { open: true, activeView: 'artifacts' } }));
 
 // W1-5: the Artifacts studio view is gone — every test here boots with the
 // split review panel enabled and asserts against the artifactReview* surface.
@@ -93,6 +95,7 @@ function installDirectMermaidRenderer(window, options = {}) {
 test('mermaid tool artifacts render source fallback when preview rendering fails', async () => {
   const app = await loadRendererApp({
     artifactReviewPreferences: { enabled: true, collapsed: false, width: 420 },
+    beforeRendererBoot: seedDrawerOnArtifacts,
     shell: {
       chat: {
         async startStream(payload, { state }) {
@@ -178,6 +181,7 @@ test('mermaid tool artifacts render source fallback when preview rendering fails
 test('artifact cache resets across auth logout/login so stale missing-image state is not retained', async () => {
   const app = await loadRendererApp({
     artifactReviewPreferences: { enabled: true, collapsed: false, width: 420 },
+    beforeRendererBoot: seedDrawerOnArtifacts,
     shell: {
       chat: {
         persistAcceptedUserTurn: true,
@@ -246,6 +250,7 @@ test('markdown generated artifacts open in the reader and can edit source throug
   const saves = [];
   const app = await loadRendererApp({
     artifactReviewPreferences: { enabled: true, collapsed: false, width: 420 },
+    beforeRendererBoot: seedDrawerOnArtifacts,
     shell: {
       artifacts: {
         async read(sessionId, artifactId) {
@@ -459,6 +464,7 @@ test('markdown generated artifacts open in the reader and can edit source throug
 test('read-only markdown generated artifacts degrade to a bounded note instead of a blank reader', async () => {
   const app = await loadRendererApp({
     artifactReviewPreferences: { enabled: true, collapsed: false, width: 420 },
+    beforeRendererBoot: seedDrawerOnArtifacts,
     shell: {
       artifacts: {
         async read(sessionId, artifactId) {

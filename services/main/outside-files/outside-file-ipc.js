@@ -39,6 +39,8 @@ function registerOutsideFileIpc(ipcMain, {
   workspaceRootCoordinator = null,
   workspaceAuthorization,
   log = () => {},
+  isMediaAttachmentsEnabled,
+  getMediaWorker,
   serviceFactory = (options) => new OutsideFileService(options),
 } = {}) {
   // "Attach File to Chat" takes the dropped-file path: the user chose this
@@ -47,6 +49,7 @@ function registerOutsideFileIpc(ipcMain, {
   const attachmentHandlers = createAttachmentIpcHandlers({
     backendService, shellConfigService, dialog, getMainWindow,
     prepareAttachmentEntries, attachmentAssetStore, processRef, isChildPath, log,
+    isMediaAttachmentsEnabled, getMediaWorker,
   });
   const service = serviceFactory({
     userDataPath: app?.getPath ? app.getPath('userData') : '',

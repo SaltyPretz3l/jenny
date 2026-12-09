@@ -35,6 +35,8 @@
   const CLAIM_SKEW_MS = 60_000;
 
   function inv() { return globalThis.inventory || {}; }
+  // Row 223 Phase 7: the chips under a sent message and their clicks (renderer-team-composer-refs.js, resolved when used).
+  function refsApi() { return globalThis.rendererTeamComposerRefs || (typeof require === 'function' ? require('./renderer-team-composer-refs') : null); }
 
   function markdown() {
     const win = globalThis.window;
@@ -167,9 +169,11 @@
       + ' aria-hidden="true">' + (author.former ? '' : escapeHtml(author.initial)) + '</span>';
   }
 
-  function metaHtml(author, message) {
+  // `tags` (a Project Chat row, L41): { title, tag } for a member: the name's tooltip and a small word after it ("asked Jenny"), plain text.
+  function metaHtml(author, message, tags) {
+    const plain = tags && !author.former && !author.jenny ? tags : null;
     const who = '<span class="team-msg__author" dir="auto"' + (author.former ? ' data-former="true" title="' + escapeHtml(jt('team.chat.formerTitle', 'This person is no longer on the team')) + '"' : '')
-      + '>' + escapeHtml(author.name) + '</span>';
+      + (plain && plain.title ? ' title="' + escapeHtml(plain.title) + '"' : '') + '>' + escapeHtml(author.name) + '</span>' + (plain && plain.tag ? '<span class="team-msg__role">' + escapeHtml(plain.tag) + '</span>' : '');
     return '<div class="team-msg__meta">' + who + (author.jenny ? '<span class="team-msg__role">' + escapeHtml(jt('team.chat.model', 'model')) + '</span>' : '')
       + '<time class="team-msg__time" datetime="' + escapeHtml(String(message.created_at || '')) + '">' + escapeHtml(timeText(message.created_at)) + '</time></div>';
   }
@@ -193,7 +197,7 @@
     return { text: parts.join('') + ' ' + fresher, html: escapeHtml(parts.join('')) + ' ' + words };
   }
 
-  // The row's inner markup. `row` is { message, first, lead, body, files, edit, foot, acts, inThread, fresh }: `files` (slice 2c,
+  // The row's inner markup. `row` is { message, first, body, after, files, edit, foot, acts, inThread, fresh }: `files` (slice 2c,
   // renderer-team-files.js) goes between the text and the foot, never for a deleted message; `edit` replaces the
   // text while the message is edited; `foot` (outbox words, the delete confirm) and `acts` (the action row) are
   // trusted markup. A root shown inside its own thread (`inThread`) has no replies button; `fresh` is its followed
@@ -230,10 +234,10 @@
         title: words.text, trustedHtml: words.html });
     }
     foot += (row.facts || '') + (row.foot || '');
-    // `lead` (row 171, trusted markup): a line between the meta line and the text, as Jenny's working chip in a Team
-    // project conversation; at the top of the body on a continuing row. The channel passes none.
-    return gutter + '<div class="team-msg__body">' + (row.first ? metaHtml(author, message) : '') + (row.lead || '') + body
-      + (row.files && !message.deleted ? row.files : '')
+    // `after` (rows 171 and 221 C3, trusted markup): a line under the text, as Jenny's line in a Team project
+    // conversation. The channel passes none.
+    return gutter + '<div class="team-msg__body">' + (row.first ? metaHtml(author, message, row.author) : '') + body + (row.after || '')
+      + (!message.deleted && ctx.teamId && refsApi() ? refsApi().sentHtml(ctx.teamId, message) : '') + (row.files && !message.deleted ? row.files : '')
       + (foot ? '<div class="team-msg__foot">' + foot + '</div>' : '') + '</div>' + (row.acts || '');
   }
 
@@ -275,7 +279,8 @@
   function mentionKey(ids, c, text = '') {
     const names = Array.isArray(ids) && ids.length ? JSON.stringify(ids.map((id) => c.mentionName(id))) : '';
     const chips = text && c.teamId ? links.linkKey(text, c, (l) => chipLabel(l, c)) : '';
-    return chips ? names + '\u0003' + chips : names;
+    const rev = c.teamId && refsApi() ? refsApi().rev(c.teamId) : 0; // late names of a message's chips redraw its row
+    return (chips ? names + '\u0003' + chips : names) + (rev ? '\u0004' + rev : '');
   }
 
   // The message row with this id in a log (any element holding rows), else null.
@@ -327,5 +332,9 @@
   }
 
   return { PIN_ICON, CLOSE_ICON, NO_ANSWER, openerOf, bodyHtml, bodyKey, listText, rowInnerHtml, threadLink, dayKey, dayLabel, timeText, lastSeenText, sameRun, toMs, isOwnMessage, pendingPosts, isOpenPost,
-    relatedEntries, mentionKey, rowOf, patchRows, moveRowFocus, words };
+    relatedEntries, mentionKey, rowOf, patchRows, moveRowFocus, words,
+    // The delegated click and Enter or Space on a sent chip, and the tab's redraw when its late names arrive (the tab's hooks).
+    sentClick: (event, teamId) => { const api = refsApi(); return Boolean(api && api.sentClick(event, teamId)); },
+    sentKey: (event, teamId) => { const api = refsApi(); return Boolean(api && api.sentKey(event, teamId)); },
+    onRefNames: (fn) => { const api = refsApi(); return api ? api.onNames(fn) : () => {}; } };
 });

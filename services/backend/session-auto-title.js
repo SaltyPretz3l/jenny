@@ -51,7 +51,8 @@ function isTitleEligible(session) {
   if (session.session_role === 'primary' || readSessionType(session) === PLUGIN_SESSION_TYPE) return false;
   if (session.spawned_from) return false;
   const messages = (Array.isArray(session.messages) ? session.messages : []).filter((m) => m?.role !== 'context');
-  const users = messages.filter((m) => m?.role === 'user');
+  // Row 223: a teammate's message is no prompt, so it neither counts nor names the conversation.
+  const users = messages.filter((m) => m?.role === 'user' && m.kind !== 'team_message' && m.kind !== 'team_message_rejected');
   if (users.length !== 1 || !messages.some(isUsableAssistant)) return false;
   if (isDefaultSessionTitle(session.title)) return true;
   const firstUser = users[0].content;

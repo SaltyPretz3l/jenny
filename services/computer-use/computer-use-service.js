@@ -40,6 +40,8 @@ const TEXT = Object.freeze({
   noProgramFile: 'That program can be focused once it is open, but not started from here.',
   notOpen: 'It is not open. Use open to start it.',
   notFound: 'No program by that name was found.',
+  // open answers this: a path or an unlisted build never matches (2026-12-06, a game's exe path).
+  notFoundOpen: 'No program by that name was found. open takes a program name, not a file path, and starts only Start menu programs and the owner\'s own list (Settings, Tools, Computer, Your programs). Ask the owner to add the program there.',
   noInput: 'Jenny cannot send input to that window.',
   // Sitting B: the model said "done" from panel text when the program had not taken the order.
   checkIt: 'Done means the input was sent, not that it worked: check the change itself on this picture before you say it did.',
@@ -374,7 +376,7 @@ function createComputerUseService({
   async function openAction(c) {
     const matches = await findPrograms(c.args.name);
     live(c);
-    if (!matches.length) return out(c, 'not_found', TEXT.notFound);
+    if (!matches.length) return out(c, 'not_found', TEXT.notFoundOpen);
     const match = matches.find((item) => typeof item.program === 'string' && item.program.trim());
     if (!match) return out(c, 'refused', TEXT.noProgramFile);
     const label = typeof match.name === 'string' && match.name.trim() ? match.name : c.args.name;

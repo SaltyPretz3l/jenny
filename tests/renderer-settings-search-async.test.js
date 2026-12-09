@@ -19,7 +19,7 @@ function createHarness(getSectionRefreshPromise) {
   const dom = new JSDOM(`
     <nav class="settings-nav"><div class="settings-nav-header"></div></nav>
     <section class="settings-card" data-settings-section="chat">
-      <div data-settings-field="contextHistoryScopeSelect"></div>
+      <div data-settings-field="contextIncludeMemoryToggle"></div>
     </section>
   `, { pretendToBeVisual: true });
   const documentRef = dom.window.document;
@@ -31,7 +31,7 @@ function createHarness(getSectionRefreshPromise) {
     getSectionRefreshPromise,
   });
   controller.bind();
-  controller.runQuery('history scope');
+  controller.runQuery('use memory in this chat');
   return { dom, documentRef, controller };
 }
 
@@ -65,7 +65,7 @@ test('rejected lazy refresh uses a handled continuation and still flashes the hi
 
   assert.equal(finallyCalls, 0);
   assert.equal(
-    harness.documentRef.querySelector('[data-settings-field="contextHistoryScopeSelect"]')
+    harness.documentRef.querySelector('[data-settings-field="contextIncludeMemoryToggle"]')
       .getAttribute('data-search-hit'),
     'true',
   );
@@ -87,7 +87,7 @@ test('disposing before a lazy refresh settles prevents a queued flash', async (t
 
   assert.equal(rafCalls, 0);
   assert.equal(
-    harness.documentRef.querySelector('[data-settings-field="contextHistoryScopeSelect"]')
+    harness.documentRef.querySelector('[data-settings-field="contextIncludeMemoryToggle"]')
       .getAttribute('data-search-hit'),
     null,
   );
@@ -111,7 +111,7 @@ test('dispose cancels an animation frame already queued for a search hit', (t) =
 
   assert.deepEqual(cancelled, [1]);
   assert.equal(
-    harness.documentRef.querySelector('[data-settings-field="contextHistoryScopeSelect"]')
+    harness.documentRef.querySelector('[data-settings-field="contextIncludeMemoryToggle"]')
       .getAttribute('data-search-hit'),
     null,
   );
@@ -121,7 +121,7 @@ function createFlashHarness(options = {}) {
   const dom = new JSDOM(`
     <nav class="settings-nav"><div class="settings-nav-header"></div></nav>
     <section class="settings-card" data-settings-section="chat">
-      <div data-settings-field="contextHistoryScopeSelect"></div>
+      <div data-settings-field="contextIncludeMemoryToggle"></div>
     </section>
     <section class="settings-card" data-settings-section="extensions">
       <div data-settings-merged-section="skills"></div>
@@ -150,16 +150,16 @@ function createFlashHarness(options = {}) {
 test('re-picking the flashing row restarts its flash, and a new pick clears the previous row', (t) => {
   const h = createFlashHarness();
   t.after(() => { h.controller.dispose(); h.dom.window.close(); });
-  const historyRow = h.documentRef.querySelector('[data-settings-field="contextHistoryScopeSelect"]');
-  const isHistory = (hit) => hit.id === 'contextHistoryScopeSelect';
-  h.pick('history scope', isHistory);
+  const historyRow = h.documentRef.querySelector('[data-settings-field="contextIncludeMemoryToggle"]');
+  const isHistory = (hit) => hit.id === 'contextIncludeMemoryToggle';
+  h.pick('use memory in this chat', isHistory);
   assert.equal(historyRow.getAttribute('data-search-hit'), 'true');
   const ops = [];
   const remove = historyRow.removeAttribute.bind(historyRow);
   const set = historyRow.setAttribute.bind(historyRow);
   historyRow.removeAttribute = (name) => { ops.push('remove:' + name); remove(name); };
   historyRow.setAttribute = (name, value) => { ops.push('set:' + name); set(name, value); };
-  h.pick('history scope', isHistory);
+  h.pick('use memory in this chat', isHistory);
   assert.deepEqual(ops.filter((op) => op.endsWith('data-search-hit')), ['remove:data-search-hit', 'set:data-search-hit']);
   assert.equal(historyRow.getAttribute('data-search-hit'), 'true');
   h.pick('skills', (hit) => hit.kind === 'section' && hit.rawSectionId === 'skills');
@@ -174,9 +174,9 @@ test('a vetoed navigation (unsaved personality changes) flashes nothing', (t) =>
     requestAnimationFrame: (callback) => { rafCalls += 1; callback(); return rafCalls; },
   });
   t.after(() => { h.controller.dispose(); h.dom.window.close(); });
-  h.pick('history scope', (hit) => hit.id === 'contextHistoryScopeSelect');
+  h.pick('use memory in this chat', (hit) => hit.id === 'contextIncludeMemoryToggle');
   assert.equal(rafCalls, 0);
-  assert.equal(h.documentRef.querySelector('[data-settings-field="contextHistoryScopeSelect"]').hasAttribute('data-search-hit'), false);
+  assert.equal(h.documentRef.querySelector('[data-settings-field="contextIncludeMemoryToggle"]').hasAttribute('data-search-hit'), false);
 });
 
 test('a hit on a merged page waits for its companion refresh (Skills under Extensions)', async (t) => {

@@ -17,6 +17,7 @@ const crypto = require('node:crypto');
 const { hostFailure } = require('../api-contract');
 const { DOWNLOAD_CHANGED, ROOT_UNAVAILABLE } = require('./project-folder-io');
 const { TRANSFER_LIMITS } = require('./transfer-manifest');
+const { sensitiveSegment } = require('./path-segments');
 
 const MANIFEST_ID = /^manifest_[A-Za-z0-9_-]{22}$/u;
 const HASH_CHUNK_BYTES = 1024 * 1024;
@@ -46,7 +47,8 @@ function createProjectManifests({ folders, limits, appended, stillAllowed, clock
   function remember(key, sha256) {
     hashes.delete(key);
     hashes.set(key, sha256);
-    while (hashes.size > HASH_CACHE_LIMIT) hashes.delete(hashes.keys().next().value);
+    // Two projects' worth of hashes at least, so a Large project's second listing is not hashed afresh (row 225).
+    while (hashes.size > Math.max(HASH_CACHE_LIMIT, 2 * (limits.projectFiles || 0))) hashes.delete(hashes.keys().next().value);
   }
 
   async function hashListed(projectId, entry) {
@@ -165,6 +167,8 @@ function createProjectManifests({ folders, limits, appended, stillAllowed, clock
     if (!entry || !Number.isSafeInteger(n) || n < 0 || (n > 0 && n * partSize >= entry.size)) return notFound();
     const start = n * partSize;
     const length = Math.min(partSize, entry.size - start);
+    // Row 225 wave 4: a name the project stopped carrying since this listing was built is no longer served.
+    if (sensitiveSegment(entry.path, folders.carried?.(manifest.projectId)) !== null) return changed();
     const opened = await folders.openListed(manifest.projectId, entry.path, entry);
     if (!opened.ok) return opened.reason === ROOT_UNAVAILABLE ? hostFailure('unavailable', opened.reason) : changed();
     try {

@@ -6,6 +6,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { isRecord } = require('../value-utils');
 
 const MAX_COMMAND_CHARS = 65_536;
 const MAX_SHELL_DEPTH = 4;
@@ -28,7 +29,6 @@ function fail(message) {
   throw new TypeError(`Invalid work lease rule table: ${message}`);
 }
 
-const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isWord = (value) => typeof value === 'string' && value !== '';
 const isCount = (value) => Number.isSafeInteger(value) && value >= 1;
 const TYPES = {

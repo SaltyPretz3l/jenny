@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import base64
+import io
 import logging
 import os
+import wave
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from sidecar.ai.engines import vision_input
+from sidecar.ai.engines import managed_media_read, vision_input
+from sidecar.ai.engines.media_input import AudioClip
 from sidecar.runtime import vision_attachments
 from sidecar.runtime.chat_normalization import (
     CONTEXT_BLOCK_KINDS,
@@ -380,7 +384,7 @@ def test_normalize_vision_attachments_rejects_path_identity_change(
         calls += 1
         return (1, 1, 1, 1) if calls <= 3 else (2, 2, 2, 2)
 
-    monkeypatch.setattr(vision_input, "_path_identity", fake_identity)
+    monkeypatch.setattr(managed_media_read, "_path_identity", fake_identity)
 
     with pytest.raises(ValueError, match="changed while it was read"):
         normalize_vision_attachments(
@@ -942,3 +946,153 @@ def test_recent_chats_reject_malformed_candidates(recent) -> None:
     from sidecar.runtime.chat_normalization import memory_policy_from_params
     with pytest.raises(ValueError, match=r"chat.send params.memory_policy.recent_chats"):
         memory_policy_from_params({"memory_policy": {"recent_chats": recent}})
+
+
+# ---------------------------------------------------------------------------
+# audio entries (row 143 S2): split, caps, managed audio root
+# ---------------------------------------------------------------------------
+
+
+def _wav_bytes(seconds: float = 1.0) -> bytes:
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as writer:
+        writer.setnchannels(1)
+        writer.setsampwidth(2)
+        writer.setframerate(16_000)
+        writer.writeframes(b"\x00" * (int(16_000 * seconds) * 2))
+    return buffer.getvalue()
+
+
+def _write_audio(state_root: Path, name: str = "clip.wav") -> Path:
+    path = state_root / "attachments" / "audio" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(_wav_bytes())
+    return path
+
+
+def _audio_entry(path: Path, **extra: object) -> dict[str, object]:
+    return {"id": "a", "kind": "audio", "mimeType": "audio/wav", "assetPath": str(path), **extra}
+
+
+def test_normalize_media_attachments_splits_images_from_audio(tmp_path: Path) -> None:
+    image_path = _write_image(tmp_path / "attachments" / "images" / "shot.png")
+    clip_path = _write_audio(tmp_path)
+
+    images, clips, videos = vision_attachments.normalize_media_attachments(
+        [
+            _audio_entry(clip_path, durationMs=999_999, sizeBytes=1),
+            {"id": "i", "kind": "image", "assetPath": str(image_path)},
+        ],
+        config=SimpleNamespace(electron_state_root=str(tmp_path)),
+    )
+
+    assert [entry["kind"] for entry in images] == ["image"]
+    assert len(clips) == 1 and isinstance(clips[0], AudioClip)
+    assert clips[0].duration_ms == 1000, "the sidecar measures the clip, never trusts durationMs"
+    assert videos == []
+
+
+def test_normalize_media_attachments_without_attachments_is_empty() -> None:
+    assert vision_attachments.normalize_media_attachments(None, config=None) == ([], [], [])
+    assert vision_attachments.normalize_media_attachments([], config=None) == ([], [], [])
+
+
+def test_normalize_media_attachments_refuses_a_third_clip(tmp_path: Path) -> None:
+    entries = [_audio_entry(_write_audio(tmp_path, f"clip{index}.wav")) for index in range(3)]
+
+    with pytest.raises(ValueError, match="at most 2 audio attachments"):
+        vision_attachments.normalize_media_attachments(
+            entries, config=SimpleNamespace(electron_state_root=str(tmp_path))
+        )
+
+
+def test_normalize_media_attachments_refuses_a_clip_outside_the_audio_root(
+    tmp_path: Path,
+) -> None:
+    _write_audio(tmp_path)
+    outside = tmp_path / "outside.wav"
+    outside.write_bytes(_wav_bytes())
+
+    with pytest.raises(ValueError, match="app-managed audio asset store"):
+        vision_attachments.normalize_media_attachments(
+            [_audio_entry(outside)],
+            config=SimpleNamespace(electron_state_root=str(tmp_path)),
+        )
+
+
+def test_normalize_media_attachments_refuses_a_clip_from_the_image_folder(
+    tmp_path: Path,
+) -> None:
+    wrong = tmp_path / "attachments" / "images" / "clip.wav"
+    wrong.parent.mkdir(parents=True)
+    wrong.write_bytes(_wav_bytes())
+    _write_audio(tmp_path)
+
+    with pytest.raises(ValueError, match="app-managed audio asset store"):
+        vision_attachments.normalize_media_attachments(
+            [_audio_entry(wrong)],
+            config=SimpleNamespace(electron_state_root=str(tmp_path)),
+        )
+
+
+def test_normalize_media_attachments_requires_a_managed_root_for_audio(tmp_path: Path) -> None:
+    clip_path = _write_audio(tmp_path)
+
+    with pytest.raises(ValueError, match="audio attachments require a configured managed"):
+        vision_attachments.normalize_media_attachments(
+            [_audio_entry(clip_path)], config=SimpleNamespace(electron_state_root=None)
+        )
+
+
+def test_normalize_media_attachments_still_rejects_video_and_unknown_kinds(
+    tmp_path: Path,
+) -> None:
+    clip_path = _write_audio(tmp_path)
+    config = SimpleNamespace(electron_state_root=str(tmp_path))
+
+    for kind in ("video", "document", ""):
+        with pytest.raises(ValueError, match="only support image entries"):
+            vision_attachments.normalize_media_attachments(
+                [_audio_entry(clip_path), {"kind": kind, "assetPath": str(clip_path)}],
+                config=config,
+            )
+
+
+def test_normalize_media_attachments_image_only_matches_the_image_path(
+    tmp_path: Path,
+) -> None:
+    image_path = _write_image(tmp_path / "attachments" / "images" / "shot.png")
+    entries = [{"id": "i", "kind": "image", "assetPath": str(image_path)}]
+
+    images, clips, videos = vision_attachments.normalize_media_attachments(
+        entries, config=SimpleNamespace(electron_state_root=str(tmp_path))
+    )
+
+    expected = normalize_vision_attachments(
+        entries, managed_root=tmp_path / "attachments" / "images"
+    )
+    assert [{k: v for k, v in e.items() if k != "_vision_image"} for e in images] == [
+        {k: v for k, v in e.items() if k != "_vision_image"} for e in expected
+    ]
+    assert clips == [] and videos == []
+
+
+def test_audio_rejection_diagnostics_are_bounded_and_redacted(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    secret = _write_audio(tmp_path, "super-secret-customer-name.wav")
+    secret.write_bytes(b"not-a-wav-file" * 10)
+
+    with caplog.at_level(logging.WARNING, logger="sidecar.runtime.vision_attachments"):
+        with pytest.raises(ValueError, match="16 kHz mono 16-bit WAV"):
+            vision_attachments.normalize_media_attachments(
+                [_audio_entry(secret)],
+                config=SimpleNamespace(electron_state_root=str(tmp_path)),
+            )
+
+    assert "super-secret-customer-name" not in caplog.text
+    assert any(
+        getattr(record, "event", "") == "runtime.chat_audio.attachment_rejected"
+        and getattr(record, "data", {}).get("reason") == "audio_signature"
+        for record in caplog.records
+    )

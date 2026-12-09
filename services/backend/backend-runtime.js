@@ -6,6 +6,8 @@ const { AI_ERROR_CODES, SIDECAR_ERROR_CODES } = require('./error-codes');
 const { getResidentModels } = require('./backend-resident-models');
 const { listModels, listModelsForEngine } = require('./backend-model-list');
 const { loadModel, autoLoadDefaultModel } = require('./backend-model-load');
+const { setModelLifecycle } = require('./local-engine-status');
+const { modelLifecycleCoordinatorFor } = require('./model-lifecycle-coordinator');
 
 const MODEL_UNLOAD_SHUTDOWN_TIMEOUT_MS = 2000;
 
@@ -16,7 +18,18 @@ async function refreshStatusSnapshot(service) {
   return service.currentStatus;
 }
 
-async function unloadModel(service, { stopManagedServer = false } = {}) {
+// An unload is one coordinated transition: refused under a live response or a GPU lease (unless
+// the user confirmed `forceDuringStream`), and it replaces a load that is still in flight. App
+// shutdown (`shutdown: true`) runs it directly: the coordinator is already closed by then.
+async function unloadModel(service, options = {}) {
+  if (options.shutdown === true) return performUnload(service, options);
+  return modelLifecycleCoordinatorFor(service).unloadModel(
+    { forceDuringStream: options.forceDuringStream === true },
+    () => performUnload(service, options)
+  );
+}
+
+async function performUnload(service, { stopManagedServer = false } = {}) {
     // Jenny's own llama-server holds the model and VRAM; the sidecar unload below
     // only clears Python bookkeeping for it. A reused (external) server is never ours to stop.
     const strataManager = stopManagedServer ? service.options?.getStrataManager?.() : null;
@@ -33,7 +46,10 @@ async function unloadModel(service, { stopManagedServer = false } = {}) {
     }
     const manager = stopManagedServer ? service.options?.getLlamaServerManager?.() : null;
     const serverStatus = manager?.getStatus?.() || {};
-    if (['ready', 'starting'].includes(serverStatus.state) && serverStatus.reused !== true) {
+    // The same rule as the NInfer and Strata branches: a stopping or crashed server, or a stop whose exit
+    // was never confirmed, may still hold the model and VRAM.
+    const llamaServerMayBeUp = ['ready', 'starting', 'stopping', 'crashed'].includes(serverStatus.state) || manager?.cleanupUnconfirmed?.() === true;
+    if (llamaServerMayBeUp && serverStatus.reused !== true) {
       let stopFailure;
       try {
         stopFailure = String((await manager.stop())?.lastError || '');
@@ -52,8 +68,17 @@ async function unloadModel(service, { stopManagedServer = false } = {}) {
     if (service.sidecarClient && status.phase === 'ready') {
       await service.sidecarClient.modelsUnload();
     }
+    settleUnloadedState(service);
+    return { status: 'ok', model: '' };
+}
+
+// The bookkeeping of "no model is loaded now", with its one status push. Shared with a direct
+// stop of the managed server the chat runs on (managed-engine-actions.js).
+function settleUnloadedState(service) {
     service.currentModel = '';
     service._managedPendingModel = '';
+    service._managedEngineLoad = null;
+    service._transitionKind = 'unload';
     // Unload frees the model, not the engine: the next turn's lazy load must
     // relaunch the same engine (a managed GGUF goes back to llama-server, not
     // to Ollama as a registry pull of its id; ELC-2).
@@ -74,19 +99,16 @@ async function unloadModel(service, { stopManagedServer = false } = {}) {
       },
     });
     service.reasoningEffortSupport = String(service.currentStatus?.reasoning_effort_support || 'unknown');
-    service._modelLifecycle = {
-      ...(service._modelLifecycle || {}),
+    setModelLifecycle(service, {
       state: 'unloaded',
       requested_model: '',
+      engine: service.currentEngineType,
       status: 'No model loaded',
       percent: 0,
       completed_bytes: 0,
       total_bytes: 0,
-      error_code: null,
-      updated_at: new Date().toISOString(),
-      ready_at: null,
-    };
-    return { status: 'ok', model: '' };
+      error_code: '',
+    });
 }
 
 async function unloadManagedModelForShutdown(service) {
@@ -94,11 +116,19 @@ async function unloadManagedModelForShutdown(service) {
   if (status.phase !== 'ready') {
     return false;
   }
+  // Nothing to unload without a model, and only an Ollama model outlives the app: the managed servers
+  // are stopped by the stage before this one, and the sidecar's own shutdown closes its container.
+  if (!service.currentModel || String(service.currentEngineType || '').trim().toLowerCase() !== 'ollama') {
+    service._emitServiceLog?.('INFO', 'backend.model_unload_for_shutdown_skipped', {
+      reason: service.currentModel ? 'engine_not_ollama' : 'no_model',
+    });
+    return false;
+  }
 
   let unloadTimeout = null;
   try {
     await Promise.race([
-      service.unloadModel(),
+      service.unloadModel({ shutdown: true }),
       new Promise((_, reject) => {
         unloadTimeout = setTimeout(() => reject(new Error(
           `Managed model unload timed out after ${MODEL_UNLOAD_SHUTDOWN_TIMEOUT_MS}ms`
@@ -122,7 +152,15 @@ async function unloadManagedModelForShutdown(service) {
   }
 }
 
+// Concurrent callers asking for the same profile (the same `modelCatalog`) share one sidecar RPC. The last
+// catalog-less success is kept on the service: a caller that passes `maxAgeMs` takes a reading that young
+// instead of asking again (the first-load context reuses the boot reading, row 205 D3).
 async function getHardwareProfile(service, opts = {}) {
+  const catalog = opts && opts.modelCatalog ? opts.modelCatalog : null;
+  const last = service._hardwareProfileLast;
+  if (!catalog && last && opts?.maxAgeMs > 0 && Date.now() - last.at <= opts.maxAgeMs) {
+    return last.profile;
+  }
   const status = service.sidecarManager?.getStatus?.();
   if (String(status?.phase || '') !== 'ready') {
     return null;
@@ -130,18 +168,30 @@ async function getHardwareProfile(service, opts = {}) {
   if (!service.sidecarClient) {
     return null;
   }
-  try {
-    const params = {};
-    if (opts && opts.modelCatalog) {
-      params.model_catalog = opts.modelCatalog;
-    }
-    return await service.sidecarClient.hardwareProfile(params);
-  } catch (error) {
-    service._emitServiceLog?.('WARN', 'backend.hardware_profile_failed', {
-      message: String(error?.message || error),
-    });
-    return null;
+  const flights = service._hardwareProfileFlights || (service._hardwareProfileFlights = new Map());
+  if (flights.has(catalog)) {
+    return flights.get(catalog);
   }
+  const flight = (async () => {
+    try {
+      const params = {};
+      if (catalog) {
+        params.model_catalog = catalog;
+      }
+      const profile = await service.sidecarClient.hardwareProfile(params);
+      if (!catalog && profile && typeof profile === 'object') {
+        service._hardwareProfileLast = { profile, at: Date.now() };
+      }
+      return profile;
+    } catch (error) {
+      service._emitServiceLog?.('WARN', 'backend.hardware_profile_failed', {
+        message: String(error?.message || error),
+      });
+      return null;
+    }
+  })().finally(() => flights.delete(catalog));
+  flights.set(catalog, flight);
+  return flight;
 }
 
 function normalizeHardwareVramUsagePayload(rawPayload = {}) {
@@ -211,6 +261,7 @@ module.exports = {
   loadModel,
   autoLoadDefaultModel,
   unloadModel,
+  settleUnloadedState,
   unloadManagedModelForShutdown,
   getHardwareProfile,
   getHardwareVramUsage,

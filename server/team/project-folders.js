@@ -23,6 +23,7 @@ const {
   DOWNLOAD_CHANGED, ENTRY_COUNT_CAP, FILE_COUNT_CAP, INSTALL_FAILED, PATH_INVALID, ROOT_UNAVAILABLE, TARGET_EXISTS,
   absentCode, createFolderTransfer, entryState, readNames, refuse, treeEntries,
 } = require('./project-folder-io');
+const { createProjectFileWrite } = require('./project-file-write');
 const { safeLogger } = require('./safe-logger');
 
 const LIST_LIMIT = 4096;
@@ -53,7 +54,7 @@ function rootUsable(root) {
 }
 
 function createProjectFolders({
-  projectsRoot = null, trashRoot = null, clock = Date.now, logger, countCaps = {}, hardLinks = true,
+  projectsRoot = null, trashRoot = null, clock = Date.now, logger, countCaps = {}, hardLinks = true, carriedOf = null,
 } = {}) {
   const projects = optionalRoot(projectsRoot, 'projectsRoot');
   const trashDir = optionalRoot(trashRoot, 'trashRoot');
@@ -248,12 +249,21 @@ function createProjectFolders({
     return { ok: true, ...counts, truncated: read.truncated };
   }
 
+  // Row 225 wave 4: the sensitive names a project's admin switched on (`carriedKeys` of its settings), read from the
+  // host's settings when asked; no reader, an id that is not one, or a failed read is nothing carried.
+  const carried = (projectId) => {
+    if (typeof carriedOf !== 'function' || !validId(projectId)) return undefined;
+    try { const keys = carriedOf(projectId); return keys instanceof Set ? keys : undefined; } catch { return undefined; }
+  };
   const transfer = createFolderTransfer({ projects, gate, rootReady: () => rootUsable(projects), log, entryCap, fileCap,
-    hardLinks });
+    hardLinks, carried });
+  // Row 223 Phase 6: one file written or removed in place (project-file-write.js).
+  const single = createProjectFileWrite({ projects, gate, log, carried });
 
   return Object.freeze({
     hasRoot: projects !== null, create, locate, has, isEmpty, countFiles, list, trash, trashReady, ownsRoot, sweepTrash,
-    ...transfer,
+    ...transfer, writeFile: single.write, removeFile: single.remove, sweepWrites: single.sweep,
+    stageFile: single.stage, dropStaged: single.drop, carried,
   });
 }
 

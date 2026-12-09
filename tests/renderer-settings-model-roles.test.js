@@ -151,7 +151,7 @@ test('the line under each row says what runs, and the helper row links to Tools'
   h.snap.model = 'gpt-6';
   h.snap.check_model = 'lfm3:2b';
   h.emit();
-  assert.equal(h.line('modelRoleDefault').textContent, 'Jenny loads qwen3:27b with the next message in a Default chat.');
+  assert.equal(h.line('modelRoleDefault').textContent, 'Default chats use lfm3:2b while it stays loaded.', 'owner 2026-12-04: the loaded local model carries Default chats');
   assert.equal(h.line('modelRoleJenny').textContent, 'Every Jenny chat turn runs on gpt-6.');
   assert.equal(h.line('modelRoleCheck').textContent, 'Checks will wait: lfm3:2b is under 7B. Pick a bigger model here or above.');
   assert.ok(h.line('modelRoleCheck').classList.contains('settings-field-effective--warn'));
@@ -187,7 +187,12 @@ test('New chats saves the default through offline settings and tells the Library
   assert.deepEqual(h.offlineCalls, [{ preferredLocalModel: 'qwen3:8b' }]);
   assert.equal(h.state.offline.preferredLocalModel, 'qwen3:8b');
   assert.equal(h.defaultChanges(), 1);
-  assert.equal(h.line('modelRoleDefault').textContent, 'Jenny loads qwen3:8b with the next message in a Default chat.');
+  assert.equal(h.line('modelRoleDefault').textContent, 'Default chats use qwen3:27b while it stays loaded.');
+  assert.equal(h.line('modelRoleJenny').textContent, 'Now: qwen3:27b, the model loaded on this PC.', 'the loaded model is not called the default');
+  h.state.status.model = '';
+  h.state.modelList.active_model = '';
+  h.emit();
+  assert.equal(h.line('modelRoleDefault').textContent, 'Jenny loads qwen3:8b with the next message in a Default chat.', 'nothing loaded: the default loads');
   h.state.offline.preferredLocalModel = 'lfm3:2b';
   await h.mount();
   assert.equal(h.select('modelRoleDefault').value, 'lfm3:2b', 'the Library wrote the default: this row follows');

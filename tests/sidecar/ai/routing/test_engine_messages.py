@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from sidecar.ai.context.compaction import COMPACTED_SUMMARY_HEADING
+from sidecar.ai.engines.media_input import AudioClip
 from sidecar.ai.engines.vision_input import VisionImage
 from sidecar.ai.routing.engine_messages import (
     build_tool_use_nudge,
@@ -427,3 +428,75 @@ def test_engine_messages_carries_the_failed_flag_of_a_tool_row() -> None:
 
     tool_rows = [row for row in result if row["role"] == "tool"]
     assert [row.get("is_error") for row in tool_rows] == [True, None]
+
+
+def _clip() -> AudioClip:
+    return AudioClip(duration_ms=1000, data=b"RIFF-wav-bytes")
+
+
+def test_engine_messages_attaches_audio_only_to_the_current_turn_user_row() -> None:
+    clip = _clip()
+    result = engine_messages(
+        [
+            {"role": "user", "content": "older"},
+            {"role": "assistant", "content": "answer"},
+            {"role": "user", "content": "current"},
+        ],
+        primary_system_text="system",
+        audio_clips=(clip,),
+        vision_anchor_text="current",
+    )
+
+    assert result[-1]["audio"] == [clip]
+    assert all("audio" not in row for row in result[:-1])
+    assert all("images" not in row for row in result)
+
+
+def test_engine_messages_carries_images_and_audio_on_the_same_anchor_row() -> None:
+    image, clip = _vision_image(), _clip()
+    result = engine_messages(
+        [{"role": "user", "content": "current"}],
+        primary_system_text="system",
+        vision_images=(image,),
+        audio_clips=(clip,),
+    )
+
+    assert result[-1]["images"] == [image]
+    assert result[-1]["audio"] == [clip]
+
+
+def test_engine_messages_keeps_audio_off_a_trailing_loop_nudge() -> None:
+    clip = _clip()
+    result = engine_messages(
+        [
+            {"role": "user", "content": "current"},
+            {"role": "assistant", "content": "calling"},
+            {"role": "user", "content": "Continue with the tools available.", "steer": True},
+        ],
+        primary_system_text="system",
+        audio_clips=(clip,),
+        vision_anchor_text="current",
+    )
+
+    assert result[0]["audio"] == [clip]
+    assert "audio" not in result[-1]
+
+
+def test_engine_messages_rejects_audio_without_an_anchor_row() -> None:
+    with pytest.raises(VisionAnchorError, match="could not be attached"):
+        engine_messages(
+            [{"role": "user", "content": "current"}],
+            primary_system_text="system",
+            audio_clips=(_clip(),),
+            vision_anchor_text="missing",
+        )
+
+
+def test_engine_messages_without_audio_never_adds_the_audio_key() -> None:
+    result = engine_messages(
+        [{"role": "user", "content": "current"}],
+        primary_system_text="system",
+        vision_images=(_vision_image(),),
+    )
+
+    assert all("audio" not in row for row in result)

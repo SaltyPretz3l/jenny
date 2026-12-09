@@ -432,6 +432,11 @@ class SessionRuntimeChatAdapter {
       context.request.normalizedPreferences.plan_mode = false;
       context.request.approvalMode = 'prompt';
       context.executionOptions = executionOptionsFor(context.request, context.cancellation);
+    } else if (resumeHydration.resumesSavedCard && context.request.approvalMode === 'auto_run') {
+      // Row 186 L1: an Auto turn paused at a card (the idle guard flips only the live stream to Ask) resumes
+      // asking, or Python finds no card to restore and ends the turn with decision_approval_changed.
+      context.request.approvalMode = 'prompt';
+      context.executionOptions = executionOptionsFor(context.request, context.cancellation);
     }
     const checkpointResume = resumeHydration.reserveIdentity(work);
     context.resumeHydration = resumeHydration;

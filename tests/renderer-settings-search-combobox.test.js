@@ -30,7 +30,7 @@ function buildNavDom() {
         <div class="settings-content-scroll">
           <section class="settings-card" data-settings-section="models"></section>
           <section class="settings-card" data-settings-section="context">
-            <div data-settings-field="contextHistoryScopeSelect"></div>
+            <div data-settings-field="contextIncludeMemoryToggle"></div>
           </section>
           <section class="settings-card" data-settings-section="tools"></section>
           <section class="settings-card" data-settings-section="account"></section>
@@ -61,13 +61,13 @@ test('a pick or an outside click closes the results list; focusing the box with 
   const input = documentRef.getElementById(searchInputDomId);
   const results = documentRef.getElementById(searchResultsDomId);
 
-  input.value = 'history scope';
+  input.value = 'use memory in this chat';
   controller.runQuery(input.value);
   assert.equal(results.hidden, false);
   input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   assert.equal(results.hidden, true, 'the list no longer covers the section it opened');
   assert.equal(input.getAttribute('aria-expanded'), 'false');
-  assert.equal(input.value, 'history scope', 'the query stays');
+  assert.equal(input.value, 'use memory in this chat', 'the query stays');
   assert.equal(settingsNav.querySelector('[data-settings-section="models"]').classList.contains('settings-nav-item-search-hidden'), true, 'the nav filter stays');
 
   input.dispatchEvent(new window.FocusEvent('focus'));

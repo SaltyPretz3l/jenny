@@ -17,6 +17,7 @@ const builds = require('../renderer/shell/model-library/model-library-runtime-bu
 const TAG = 'ternary-bonsai-2-27b-pq2_0';
 const OTHER_TAG = 'gemma4-12b-q4_k_m';
 const MODEL_PATH = 'G:\\llmmodels\\gguf\\ternary-bonsai-2-27b\\Ternary-Bonsai-2-27B-PQ2_0.gguf';
+const REPICK = 'G:\\llmmodels\\gguf\\ternary-bonsai-2-27b\\Ternary-Bonsai-2-27B-Q4_K_M.gguf';
 const BUNDLED_ANSWER = { ok: true, current: { source: 'bundled', build: 11513, label: 'bundled' }, candidates: [], download: null };
 const AUTO_ANSWER = { ok: true, architecture: 'lfm3', current: { source: 'auto', build: 12098, label: 'llama-b12098-cuda13.4' }, candidates: [], download: null };
 const TWO = {
@@ -161,6 +162,8 @@ function tuneHarness(t, options = {}) {
       async update() { return { status: 'applied', state: { contextLengthSteps: [4096, 8192], contextLengthByModel: { [TAG]: 8192 } } }; },
     },
     engines: {
+      // Reflects the write, as main does: an engine write (a GGUF change) is what the engine restart follows.
+      async updateSettings(payload) { return { localEngines: { openaiCompatible: { managed: { enabled: true, perModel: payload.managed.perModel } } } }; },
       async getSettings() {
         calls.settings += 1;
         calls.order.push('settings');
@@ -170,7 +173,7 @@ function tuneHarness(t, options = {}) {
     llamaServer: {
       async listLocalGgufs() { return { ok: true, entries: [] }; },
       async getStatus() { return options.status ? options.status() : serving; },
-      async chooseGguf() { return { ok: true, path: '' }; },
+      async chooseGguf() { return { ok: true, path: REPICK, dir: REPICK.slice(0, REPICK.lastIndexOf('\\')), drafterGguf: '' }; },
       async chooseRuntime() { return { ok: true, picked: false, path: '' }; },
       async restart() {
         calls.restart += 1;
@@ -276,13 +279,13 @@ test('a late answer after the drawer moved to another model changes nothing', as
   assert.equal(h.note(), '');
 });
 
-// A context change applies, then restarts the served model; the restart is what fails.
+// A GGUF change is written, then restarts the served model; the restart is what fails. (A context
+// change no longer reaches this path: main restarts for it and rolls back, see the D7 tests.)
 async function failRestart(h, lastError = 'llama_server_model_unsupported:bundled') {
   await h.open();
   await flush();
-  const field = h.host().querySelector('#modelTuningContextLength');
-  field.value = '8192';
-  field.dispatchEvent(new h.dom.window.Event('change', { bubbles: true }));
+  h.host().querySelector('[data-action="choose-model-gguf"]').click();
+  await flush();
   h.host().querySelector('[data-action="save-model-tuning"]').click();
   for (let attempt = 0; attempt < 100 && h.calls.restart === 0; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 0));
   await flush();
@@ -322,7 +325,7 @@ test('a double click on a footer button switches once, and a stale option asks a
   assert.equal(h.calls.use.length, 1);
   pending.release({ ok: false, reason: 'stale_option' });
   await flush();
-  assert.equal(h.calls.options.length, 4, 'open, the re-derive after the failed restart, the buttons, then the stale option');
+  assert.equal(h.calls.options.length, 5, 'open, the GGUF write, the re-derive after the failed restart, the buttons, then the stale option');
   assert.equal(h.footerButtons().length, 2);
 });
 

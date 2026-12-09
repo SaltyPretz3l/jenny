@@ -7,10 +7,11 @@
  * `projectRules` when the page opens and again on the project's `rules_changed` and `rule_requests` pushes; nothing
  * is kept after the page closes. One answer wins (the host's rule); a losing answer shows its reason's sentence.
  *
- * Paused (file tools on a team host, row 123): while the last good answer says `paused: 'file_tools'` the host's owner has
- * turned project files on, every change asks a person whatever these rules say. The section then says so, keeps the list
- * (dimmed, `aria-disabled`) and draws every button disabled with the reason as its title; a click does nothing and no
- * form stays open. Without `paused` the markup is what it was.
+ * Paused (file tools on a team host, row 123; Second Eyes, row 223 Phase 5): while the last good answer says `paused: 'file_tools'`
+ * the host's owner has turned project files on, and while it says `paused: 'second_eyes'` the project's review policy needs a
+ * second person for every change; either way every change asks a person whatever these rules say. The section then says so
+ * (each reason in its own sentence and button title), keeps the list (dimmed, `aria-disabled`) and draws every button disabled
+ * with the reason as its title; a click does nothing and no form stays open. Without `paused` the markup is what it was.
  *
  * Bounds (the host's): 32 rules, 16 open requests. The forms check the folder and the decline reason as main does
  * (column.checkFolder, column.checkReason: `..`, a hidden or absolute folder, a backslash, a trailing slash, more than
@@ -82,9 +83,11 @@
     const busy = new Set();
     let disposed = false;
     const ids = { team_id: teamId, project_id: projectId };
-    const paused = () => Boolean(data && data.paused === 'file_tools');
+    const paused = () => Boolean(data && (data.paused === 'file_tools' || data.paused === 'second_eyes'));
+    const secondEyes = () => Boolean(data && data.paused === 'second_eyes');
     // A section button: while paused it is disabled with the reason as its title.
-    const pausable = (action, label, opts = {}) => button(action, label, paused() ? { ...opts, disabled: true, title: jt('team.rules.pausedTitle', 'Paused while project files are on') } : opts);
+    const pausable = (action, label, opts = {}) => button(action, label, paused() ? { ...opts, disabled: true,
+      title: secondEyes() ? jt('team.rules.pausedSecondEyesTitle', 'Paused while Second Eyes is on') : jt('team.rules.pausedTitle', 'Paused while project files are on') } : opts);
 
     function read() {
       if (disposed) return null;
@@ -149,10 +152,15 @@
     }
 
     function ruleRow(rule, admin) {
-      const fact = jt('team.rules.ruleFact', '{where} · set by {name}', { where: whereText(rule.folder), name: nameOf(rule.set_by) });
+      // Row 222: a rule set before rules could answer a write allows nothing until a project admin confirms it.
+      const waits = rule.confirmed_at === null;
+      const fact = jt('team.rules.ruleFact', '{where} · set by {name}', { where: whereText(rule.folder), name: nameOf(rule.set_by) })
+        + (waits ? ' · ' + jt('team.rules.unconfirmed', 'not in use until a project admin confirms it') : '');
+      const confirm = admin && waits ? pausable('rule-confirm', jt('team.rules.confirm', 'Confirm'), { variant: 'primary', title: jt('team.rules.confirmTitle', 'Always allow {tool} {where} from now on', { tool: rule.tool_name, where: whereText(rule.folder) }),
+        disabled: busy.has('confirm:' + rule.rule_seq), dataset: { 'rule-seq': String(rule.rule_seq) } }) : '';
       const remove = admin ? pausable('rule-remove', jt('team.rules.remove', 'Remove'), { title: jt('team.rules.removeTitle', 'Stop always allowing {tool} {where}', { tool: rule.tool_name, where: whereText(rule.folder) }),
         disabled: busy.has('remove:' + rule.rule_seq), dataset: { 'rule-seq': String(rule.rule_seq) } }) : '';
-      return row(rule.tool_name, fact, remove);
+      return row(rule.tool_name, fact, confirm + remove);
     }
 
     function html() {
@@ -171,7 +179,8 @@
       const notes = [error, note].filter(Boolean).map((text) => '<p class="team-set-note" role="status">' + escapeHtml(text) + '</p>').join('');
       return '<section data-team-project-section="rules"><h3>' + escapeHtml(jt('team.rules.heading', 'Always allowed')) + ' <span class="team-set-count">' + escapeHtml(data ? count : '') + '</span></h3>'
         + '<p class="team-page__fact">' + escapeHtml(copy) + '</p>'
-        + (paused() ? '<p class="team-page__fact">' + escapeHtml(jt('team.rules.paused', 'Paused while project files are on: every change Jenny makes asks a person, whatever these rules say. The host’s owner turns project files on and off in Settings, Team.')) + '</p>' : '')
+        + (paused() ? '<p class="team-page__fact">' + escapeHtml(secondEyes() ? jt('team.rules.pausedSecondEyes', 'Paused while Second Eyes is on: every change Jenny makes needs a second person, whatever these rules say.')
+          : jt('team.rules.paused', 'Paused while project files are on: every change Jenny makes asks a person, whatever these rules say. The host’s owner turns project files on and off in Settings, Team.')) + '</p>' : '')
         + (rows ? '<ul class="team-set-list' + (paused() ? ' team-set-list--paused" aria-disabled="true' : '') + '">' + rows + '</ul>' : '') + add + notes + '</section>';
     }
 
@@ -195,8 +204,14 @@
         case 'rule-remove': {
           const gone = data ? data.rules.find((r) => String(r.rule_seq) === target.dataset.ruleSeq) : null;
           const at = gone ? data.rules.indexOf(gone) : 0;
-          const after = gone ? () => { undo = { tool: gone.tool_name, folder: gone.folder || null, at, seq: gone.rule_seq, sig: null }; } : undefined;
+          // A rule that waited is not offered back: setting it again would put it in use, which is Confirm's job.
+          const after = gone && gone.confirmed_at !== null ? () => { undo = { tool: gone.tool_name, folder: gone.folder || null, at, seq: gone.rule_seq, sig: null }; } : undefined;
           void run('remove:' + target.dataset.ruleSeq, 'projectRuleRemove', { rule_seq: Number(target.dataset.ruleSeq) }, after);
+          return true;
+        }
+        case 'rule-confirm': { // the same rule set again: the host takes that as its confirmation
+          const held = data ? data.rules.find((r) => String(r.rule_seq) === target.dataset.ruleSeq && r.confirmed_at === null) : null;
+          if (held) void run('confirm:' + held.rule_seq, 'projectRuleAdd', { tool_name: held.tool_name, folder: held.folder || null });
           return true;
         }
         case 'rule-undo': if (undo) void run('undo', 'projectRuleAdd', { tool_name: undo.tool, folder: undo.folder }, () => { undo = null; }); return true;

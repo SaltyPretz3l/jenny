@@ -58,16 +58,22 @@
   // Row 201 (H7): turning project files on restarts a running host the same way, so `hostFileTools` waits as long as `hostInternet`.
   const LONG_CALLS = Object.freeze({ hostInternet: 180_000, hostFileTools: 180_000, hostDelete: 1_800_000, hostStartNew: 180_000, hostOldDelete: 1_800_000,
     hostExport: 1_800_000, hostRestorePick: 1_800_000, hostRestore: 1_800_000,
-    // Slice 2c renderer: a file of up to 4 MiB each way (the client's part timeout is 60 s), and the file and save dialogs.
-    chatUpload: 90_000, chatAttachmentImage: 90_000, chatAttachmentText: 90_000, chatAttachmentCopy: 90_000, chatAttachPick: 1_800_000, chatAttachmentSave: 1_800_000,
+    // Slice 2c renderer: a file of up to 4 MiB each way (the client's part timeout is 60 s), and the file and save dialogs;
+    // row 223: a file staged for Jenny in a Project Chat.
+    chatUpload: 90_000, conversationAttach: 90_000, chatAttachmentImage: 90_000, chatAttachmentText: 90_000, chatAttachmentCopy: 90_000, chatAttachPick: 1_800_000, chatAttachmentSave: 1_800_000,
     // Slice 3-10: an upload or a download first waits on the native folder dialog in main.
-    uploadFolder: 1_800_000, downloadProject: 1_800_000,
+    uploadFolder: 1_800_000, downloadProject: 1_800_000, importPlan: 1_800_000, updatePlan: 600_000, // row 225: the dialog, then two reads of the folder; an update hashes it
     // Row 175 (D13): a project file read (up to a 4 MiB picture) and a list page; main's own limits are 45 s and 60 s.
-    projectFileRead: 60_000, projectFiles: 75_000 });
+    projectFileRead: 60_000, projectFiles: 75_000,
+    // Row 223 Phase 6: the Changes list, a revert and an inline file write; main's own limit is 45 s.
+    projectChangesList: 60_000, projectChangeRevert: 60_000, projectFileWrite: 60_000,
+    // A single upload: up to 64 MiB over the relay; main's own limit is 130 s.
+    projectFileUpload: 150_000 });
   const NO_ANSWER = Object.freeze({ code: 'CMP-TEAM-0001', reason: '' });
   // Pinned to hostStatus on an empty profile by tests/team-off.test.js (on a platform that can host; the answer corrects it).
   const EMPTY_HOST = Object.freeze({ state: 'stopped', team_id: null, team_name: null, deployed: false, reason: null, since: 0, reach: null, direct_port: null,
-    internet: null, internet_draft: null, autostart: false, key: null, old_teams: Object.freeze([]), operation: null, owner: null, desktop_hosting: true, pool_context_cap: null });
+    internet: null, internet_draft: null, autostart: false, key: null, old_teams: Object.freeze([]), operation: null, owner: null, desktop_hosting: true, pool_context_cap: null,
+    pairing: null, firewall: null }); // row 218: the open pairing (never its code) and the firewall help
   // needs_repair: a saved team whose file does not load (nothing is read for it). force_local (E64): Force local holds it.
   const LOCKED_OUT = new Set(['revoked', 'pending', 'needs_repair', 'force_local']);
 
@@ -125,6 +131,10 @@
       const team = teamById(data.host && data.host.team_id);
       return team && team.state !== 'needs_repair' ? team : null;
     }
+    // Row 218 (finding 9): the team a join just asked for. The Team tab selects it once it is listed, then clears it.
+    let preferredTeamId = '';
+    function preferTeam(teamId) { preferredTeamId = typeof teamId === 'string' ? teamId : ''; }
+    function preferredTeam() { return preferredTeamId; }
     // The server for this team runs on this PC right now.
     function isHostedHere(team) {
       return Boolean(team && data.host && data.host.state === 'running' && data.host.team_id === team.team_id);
@@ -458,7 +468,7 @@
       // The live state object, for reading only: the store is the one writer, and it changes in place.
       snapshot: () => data,
       subscribe, use, call, refreshAll, refreshLists, seed, setShownTeam, dispose, startQuiet, wake,
-      hostedTeam, isHostedHere, ownedHostedTeam, waitingOf, waitingCount, forceLocal,
+      hostedTeam, isHostedHere, ownedHostedTeam, waitingOf, waitingCount, forceLocal, preferTeam, preferredTeam,
       _timerMs: () => timerMs, // for tests
     };
   }

@@ -51,7 +51,6 @@
   <link rel="stylesheet" href="styles/settings-data-storage.css">
   <!-- xterm.css (PTY terminal): vendored from node_modules under CSP 'self'. -->
   <link rel="stylesheet" href="node_modules/@xterm/xterm/css/xterm.css">
-
   <div class="app-shell" id="appShell">
     <header class="titlebar">
       <div class="titlebar-brand">
@@ -71,7 +70,7 @@
         <div class="workbench-health-pill-slot titlebar-health-slot" id="workbenchHealthPillSlot"></div>
         <div class="metric-list titlebar-load" id="metricList" role="group" aria-label="System load" data-i18n-aria-label="titlebar.metrics.groupLabel" hidden></div>
         <button class="titlebar-icon-button titlebar-palette-pill hidden" id="titlebarPalettePill" type="button" aria-label="Open command palette" data-i18n-aria-label="titlebar.commandPalette.openLabel" title="Go anywhere · Ctrl K" data-i18n-title="titlebar.commandPalette.openTitle">
-          <svg class="titlebar-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="M13.5 13.5L17 17"/></svg>
+          <svg class="titlebar-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 6.5l4.5 3.5L5 13.5M11 14h4"/></svg><span class="titlebar-palette-keys" data-palette-keys></span>
         </button>
         <span class="titlebar-settings-slot" id="titlebarSettingsSlot"></span>
       </div>
@@ -744,7 +743,6 @@
                   <div class="settings-group" role="group" aria-labelledby="contextSourcesHeading">
                     <h4 class="settings-group-heading" id="contextSourcesHeading" data-i18n="settings.chat.thisChat.heading">This chat</h4>
                     <p class="settings-group-copy" id="contextScopeNote" aria-live="polite"></p>
-                    <div data-setting-mount="contextHistoryScopeSelect"></div>
                     <div id="contextSourcesList"></div>
                     <div class="settings-row-links"><span id="contextPersonalityLinkHost"></span><span id="contextMemoryLinkHost"></span></div>
                   </div>
@@ -900,7 +898,7 @@
                     <li data-i18n="settings.about.credits.rough">rough.js by Preet Shihn: hand-drawn strokes (MIT)</li>
                     <li data-i18n="settings.about.credits.sketchAssets">Kalam font by Indian Type Foundry (OFL 1.1) and Lucide icons (ISC): lettering and icons in sketches</li>
                     <li data-i18n="settings.about.credits.maps">d3-geo, topojson-client and world-atlas by Mike Bostock and contributors (ISC), with Natural Earth outlines: maps in sketches</li>
-                    <li data-i18n="settings.about.credits.pretext">pretext by chenglou: text measurement and layout (MIT)</li>
+                    <li data-i18n="settings.about.credits.pretext">pretext by chenglou: text measurement and layout (MIT)</li><li data-i18n="settings.about.credits.qr">qrcode-generator by Kazuhiko Arase (MIT) and jsQR by cozmo (Apache-2.0): the team invite as a picture</li>
                     <li data-i18n="settings.about.credits.tabler">Tabler Icons by Paweł Kuna: the search icon (MIT)</li>
                     <li data-i18n="settings.about.credits.codeboarding">CodeBoarding: how the workspace file map groups files (MIT)</li>
                     <li data-i18n="settings.about.credits.media">RapidOCR, PaddleOCR models, ONNX Runtime, OpenCV and onnx-asr: reading text in images and turning speech into text (Apache-2.0, MIT)</li>
@@ -977,7 +975,7 @@
                   <h4 class="settings-group-heading" id="usageByModelHeading" data-i18n="settings.usage.byModelHeading">By model</h4>
                   <div id="usageByModel"></div>
                 </div>
-
+                <div class="settings-group settings-group--wide" role="group" id="usageByDayGroup" aria-labelledby="usageByDayHeading" hidden><h4 class="settings-group-heading" id="usageByDayHeading" data-i18n="settings.usage.byDayHeading">Spend by day</h4><div id="usageByDay"></div></div>
                 <div class="settings-group settings-group--wide" role="group" aria-labelledby="usageRecentHeading">
                   <h4 class="settings-group-heading" id="usageRecentHeading" data-i18n="settings.usage.recentTurnsHeading">Recent turns</h4>
                   <div class="usage-recent-meta" id="usageRecentMeta"></div>
@@ -995,6 +993,7 @@
               </section>
               <section class="settings-card settings-card--wide" data-settings-section="runtime" id="runtimeSettingsSection"><div id="sessionRuntimeSettingsMount"></div></section>
               <section class="settings-card settings-card--wide team-set" data-settings-section="team" data-feature-flag="team" id="teamSettingsSection" hidden><div class="settings-card-header"><h3 data-i18n="settings.team.heading">Team</h3></div><p class="settings-copy" data-i18n="settings.team.lede">Work with people you trust: host a team on this PC or join someone else’s. Your own chats stay on this PC either way.</p><div id="teamSettingsBody"></div></section>
+              <section class="settings-card settings-card--wide remote-set" data-settings-section="remote" id="remoteSettingsSection"><div id="remoteSettingsMount"></div></section>
               <section class="settings-card" data-settings-section="advanced" id="advancedSettingsSection">
                 <div class="settings-card-header">
                   <h3 data-i18n="settings.sections.limits.title">Limits</h3>
@@ -1414,6 +1413,8 @@
 <script defer src="renderer/shell/renderer-usage-markup-utils.js"></script>
 <script defer src="renderer/shell/renderer-usage-controller.js"></script>
 <script defer src="renderer/shell/renderer-runtime-health-utils.js"></script>
+<script defer src="renderer/shell/renderer-health-pill-facts.js"></script>
+<script defer src="renderer/shell/renderer-health-pill-popover-patch.js"></script>
 <script defer src="renderer/shell/renderer-health-pill-markup-utils.js"></script>
 <script defer src="renderer/shell/renderer-health-pill-gpu.js"></script>
 <script defer src="renderer/shell/renderer-health-pill-utils.js"></script>

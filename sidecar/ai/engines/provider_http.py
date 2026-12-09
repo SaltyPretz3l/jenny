@@ -21,6 +21,7 @@ from sidecar.ai.engines.http_utils import (
 from sidecar.ai.engines.http_utils import register_cancel_callback
 from sidecar.ai.engines.ollama_stream_transport import force_close_socket
 from sidecar.ai.error_codes import (
+    CMP_CLOUD_CREDIT_LOW,
     CMP_CLOUD_HTTP_ERROR,
     CMP_CLOUD_NETWORK_ERROR,
     CMP_CLOUD_RATE_LIMITED,
@@ -538,7 +539,7 @@ def _response_error(provider: str, response: httpx.Response) -> ProviderHttpErro
     return ProviderHttpError(
         provider=provider,
         status_code=response.status_code,
-        code=_HTTP_ERROR_CODE,
+        code=CMP_CLOUD_CREDIT_LOW if classification == "credit_balance_low" else _HTTP_ERROR_CODE,
         message=f"{provider} request failed with status {response.status_code}",
         retryable=retryable,
         classification=classification,

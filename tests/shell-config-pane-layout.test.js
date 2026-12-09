@@ -181,14 +181,14 @@ function withoutVersionAndWorkspace(document) {
 }
 
 test('migration: CONFIG_VERSION is 60', () => {
-  assert.equal(CONFIG_VERSION, 60);
+  assert.equal(CONFIG_VERSION, 61);
 });
 
 test('migration: a v55 document gains one pane seeded from activeSessionId and nothing else moves', () => {
   const v55 = buildV55Document();
   const migrated = serializeState(normalizeState(clone(v55)));
 
-  assert.equal(migrated.version, 60);
+  assert.equal(migrated.version, 61);
   assert.deepEqual(migrated.workspace, full('sess_b', ['sess_a', 'sess_b', 'sess_c'], [{ paneId: 0, sessionId: 'sess_b' }]));
   assert.deepEqual(clone(withoutVersionAndWorkspace(migrated)), withoutVersionAndWorkspace(v55));
 });

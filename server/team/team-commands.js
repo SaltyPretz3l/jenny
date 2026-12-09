@@ -69,7 +69,7 @@ const LIST_READS = new Set(['team.members.list', 'team.invite.list', 'team.devic
 function createTeamCommands({
   store, invites, directory, addresses = () => [], internet = () => null, settle = null, limiter = null, listLimiter = null, clock = Date.now,
   logger = null, chat = null, projects = null, nodes = null, usage = () => null, projectAudit = () => null,
-  files = null, models = null, rules = null, boards = null, admitChatBoard = null,
+  files = null, models = null, rules = null, boards = null, admitChatBoard = null, settings = null, carriedNames = null,
 } = {}) {
   if (!store || typeof store.snapshot !== 'function' || typeof store.rename !== 'function') {
     throw new TypeError('createTeamCommands requires a member store.');
@@ -88,6 +88,13 @@ function createTeamCommands({
   if (projects !== null && (typeof projects?.dispatch !== 'function' || typeof projects.handles !== 'function'
     || typeof projects.isRead !== 'function')) {
     throw new TypeError('createTeamCommands projects needs dispatch, handles and isRead.');
+  }
+  // Row 223: `settings` is one family or a list of them (the project settings, brain, Catch me up, Changes and search): for an
+  // operation the first family that handles it answers, after the families named above.
+  const settingsFamilies = [settings].flat().filter((family) => family !== null && family !== undefined);
+  if (!settingsFamilies.every((family) => typeof family.dispatch === 'function' && typeof family.handles === 'function'
+    && typeof family.isRead === 'function')) {
+    throw new TypeError('createTeamCommands settings needs dispatch, handles and isRead.');
   }
   const log = safeLogger(logger);
 
@@ -265,7 +272,8 @@ function createTeamCommands({
     // Slice 3-8b: the project file commands (project-files.js) take the same path; so do the rules (3-12).
     // Slice 6-3: so do the model commands (model-commands.js), every one a read here: no receipt (the relay is
     // idempotent by request_id).
-    const owner = [projects, files, rules, models].find((entry) => entry?.handles(operation));
+    // Row 223 Phase 3: so do the project settings (project-settings.js).
+    const owner = [projects, files, rules, models, ...settingsFamilies].find((entry) => entry?.handles(operation));
     if (owner) {
       const project = (call) => owner.dispatch(command, call);
       read = owner.isRead(operation) ? project : null;
@@ -306,7 +314,11 @@ function createTeamCommands({
       if (!memberId) return null;
       return attempt(() => effectiveProjectRole(directory, live, projectId), null) ?? (owner ? 'owner' : null);
     }
-    return { filesSupported, roleOf };
+    // Row 225: what a project may hold on this host; absent when the files service cannot say.
+    const fileCaps = attempt(() => files?.caps?.() ?? null, null);
+    // Row 225 wave 4: the sensitive names each project carries (`.github`, `.vscode`), for the member's own leave-out.
+    const carriedOf = (projectId) => attempt(() => carriedNames?.(projectId) ?? [], []);
+    return { filesSupported, roleOf, carriedOf, ...(fileCaps ? { fileCaps } : {}) };
   }
 
   // Row 175 F13: a member's effective role in an active project of the team, by member id; null when they hold no row,

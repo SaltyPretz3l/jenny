@@ -122,6 +122,8 @@ function defaultOrder(platform) {
   return platform === 'win32' ? WIN_DEFAULT_ORDER : POSIX_DEFAULT_ORDER;
 }
 
+const CONTAINER_SHELL = 'if command -v bash >/dev/null 2>&1; then exec bash -l; else exec sh -l; fi';
+
 // The platform default profile id among the detected ones ('' when none is present).
 function defaultProfileId(profiles, platform = process.platform) {
   const ids = new Set(profiles.map((profile) => profile.id));
@@ -131,7 +133,10 @@ function defaultProfileId(profiles, platform = process.platform) {
 // Spawn attempts in order: the requested profile when it is detected, then the platform
 // default chain; the bare-name fallback keeps today's behaviour when detection finds
 // nothing (an unusual PATH). Each attempt is { profileId, file, args }.
-function spawnCandidates(profiles, requestedId, platform = process.platform) {
+// In an open dev container (`location` 'devcontainer') the shell is the container's own: bash
+// when the image has it, else sh; this PC's profiles do not exist in there.
+function spawnCandidates(profiles, requestedId, platform = process.platform, location = 'host') {
+  if (location === 'devcontainer') return [{ profileId: 'container', file: 'sh', args: ['-c', CONTAINER_SHELL] }];
   const byId = new Map(profiles.map((profile) => [profile.id, profile]));
   const order = [];
   const wanted = String(requestedId || '');

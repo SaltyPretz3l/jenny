@@ -1,14 +1,11 @@
 'use strict';
 
 const crypto = require('node:crypto');
+const { isRecord } = require('../value-utils');
 
 const DEFAULT_RESPONSE_TIMEOUT_MS = 45_000;
 const MAX_ID_LENGTH = 128;
 const MAX_BLOCKERS = 16;
-
-function isRecord(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 function boundedString(value, maxLength = MAX_ID_LENGTH) {
   return typeof value === 'string' ? value.trim().slice(0, maxLength) : '';

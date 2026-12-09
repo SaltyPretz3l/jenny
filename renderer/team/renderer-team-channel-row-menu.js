@@ -4,6 +4,7 @@
  * may not take is disabled with its reason, never hidden. A direct conversation has no link and cannot be renamed or archived.
  * Rename shows that channel and opens the header's name field; Archive acts on the row it was asked of without showing it.
  * A project channel (`kind: 'project'`, OD-8) has the same menu, named by its project; its rename and archive are the project's, so they are greyed with the reason.
+ * A project's sub-channel (`kind: 'project_sub'`, row 223) has it on the host's rules for it: its maker or a project admin renames and archives.
  * Created by the channel menu's controller (renderer-team-channel-menu.js), which owns the edit and the archive call.
  * Names are other members' text: they reach the menu as text, never markup. */
 (function (root, factory) {
@@ -68,7 +69,7 @@
       const team = deps.team();
       const api = menuApi();
       const row = team && el ? deps.chat().channel(team.team_id, el.dataset.teamChannel) : null;
-      if (!row || !api || typeof api.show !== 'function' || !(deps.channels.isDirect(row) || deps.channels.isCustom(row) || deps.channels.isProject(row) || row.kind === 'team')) return false;
+      if (!row || !api || typeof api.show !== 'function' || !(deps.channels.isDirect(row) || deps.channels.isCustom(row) || deps.channels.isProject(row) || deps.channels.isSub(row) || row.kind === 'team')) return false;
       const id = row.channel_id;
       openFor = id;
       api.show({ ...where, rootEl: el, restoreFocusTo: el, className: 'team-channel-menu', heading: titleOf(team, row), items: itemsFor(team, row),

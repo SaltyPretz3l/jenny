@@ -184,3 +184,15 @@ test('attached and tool-output image buttons open the chat gallery at that image
   await settle();
   assert.deepEqual(errors, [['Image unavailable', 'Artifact Action Failed'], ['Image unavailable', 'Artifact Action Failed']]);
 });
+
+test('an audio file reads as an audio attachment and a microphone clip still reads as a voice attachment', () => {
+  const renderer = createTranscriptAttachmentsRenderer({ escapeHtml });
+  const meta = (attachment) => new JSDOM(renderer.renderMessageAttachments({
+    id: 'm-audio-meta', attachments: [{ kind: 'audio', assetPath: 'C:\\managed\\clip.wav', displayName: 'Clip', ...attachment }],
+  })).window.document.querySelector('.message-attachment-meta').textContent;
+  assert.equal(meta({ sourceKind: 'file' }), 'audio attachment');
+  assert.equal(meta({ sourceKind: 'microphone' }), 'voice attachment');
+  assert.equal(meta({ sourceKind: 'file', transcriptStatus: 'complete' }), 'voice attachment - transcript ready');
+  assert.equal(meta({ sourceKind: 'file', transcriptStatus: 'error' }), 'voice attachment - transcript failed');
+  assert.equal(meta({ sourceKind: 'microphone', transcriptStatus: 'complete' }), 'voice attachment - transcript ready');
+});

@@ -68,6 +68,10 @@ class ConversationIndexPump {
     // session_id -> fingerprint as the index holds it; null until loaded for
     // the current sidecar client.
     this.indexed = null;
+    // session_id -> project_id the index files it under, when the index says. A move
+    // between projects keeps updated_at (owner, 2026-12-07), so the fingerprint alone
+    // would leave the chat searchable from its old project.
+    this.indexedProjects = new Map();
     this.client = null;
     this.failures = 0;
     this.backoffUntil = 0;
@@ -88,6 +92,13 @@ class ConversationIndexPump {
   // A committed delete purged this chat from the index.
   forget(sessionId) {
     this.indexed?.delete(sessionId);
+    this.indexedProjects.delete(sessionId);
+  }
+
+  _isStale(summary) {
+    if (this.indexed.get(summary.id) !== fingerprintOf(summary)) return true;
+    return this.indexedProjects.has(summary.id)
+      && this.indexedProjects.get(summary.id) !== projectIdOf(summary.project_id);
   }
 
   _schedule() {
@@ -180,7 +191,7 @@ class ConversationIndexPump {
       for (const id of batch) this.indexed.delete(id);
     }
     const changed = [...wanted.values()]
-      .filter(summary => this.indexed.get(summary.id) !== fingerprintOf(summary))
+      .filter(summary => this._isStale(summary))
       .sort((left, right) => String(right.updated_at || '').localeCompare(String(left.updated_at || '')))
       .slice(0, SESSIONS_PER_TICK);
     for (const summary of changed) {
@@ -202,8 +213,11 @@ class ConversationIndexPump {
       throw Object.assign(new Error('index_state_failed'), { reason: String(result?.reason || 'invalid_response') });
     }
     this.indexed = new Map();
+    this.indexedProjects = new Map();
     for (const entry of result.sessions) {
-      if (typeof entry?.session_id === 'string') this.indexed.set(entry.session_id, String(entry.fingerprint || ''));
+      if (typeof entry?.session_id !== 'string') continue;
+      this.indexed.set(entry.session_id, String(entry.fingerprint || ''));
+      if (typeof entry.project_id === 'string') this.indexedProjects.set(entry.session_id, entry.project_id);
     }
   }
 
@@ -223,10 +237,11 @@ class ConversationIndexPump {
   // Returns false when the index is full (stop indexing this tick).
   async _indexSession(summary) {
     const fingerprint = fingerprintOf(summary);
+    const projectId = projectIdOf(summary.project_id);
     const messages = this.service.sessionStore.peekSessionMessages(summary.id) || [];
     const result = await request(this.service, 'conversations.index_session', {
       session_id: summary.id,
-      project_id: projectIdOf(summary.project_id),
+      project_id: projectId,
       title: typeof summary.title === 'string' ? summary.title.slice(0, MAX_TITLE_CHARS) : '',
       updated_at: String(summary.updated_at || ''),
       fingerprint,
@@ -234,6 +249,7 @@ class ConversationIndexPump {
     });
     if (result?.ok === true) {
       this.indexed.set(summary.id, fingerprint);
+      this.indexedProjects.set(summary.id, projectId);
       return true;
     }
     if (result?.reason === 'index_full') {

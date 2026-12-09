@@ -60,6 +60,8 @@ CASES: list[dict[str, object]] = [
     {"pattern": "pdfneedle"},
 ]
 
+pytestmark = pytest.mark.usefixtures("legacy_grep_output")
+
 
 def build_corpus(root: Path) -> None:
     (root / "sub").mkdir(parents=True)

@@ -1,16 +1,14 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(root, require('../shared/async-fence'));
+    module.exports = factory(root);
     return;
   }
-  root.rendererContextMeterDetails = factory(root, root.rendererAsyncFence);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (root, asyncFence) {
+  root.rendererContextMeterDetails = factory(root);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (root) {
   'use strict';
 
-  var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   var POPOVER_MARGIN_PX = 12;
   var POPOVER_GAP_PX = 8;
-  var previewGate = asyncFence.createGenerationGate();
   var positionedPopover = null;
   var positionedTrigger = null;
   var positionedWindow = null;
@@ -116,73 +114,66 @@
     return true;
   }
 
-  function boundedCount(value, maximum) {
-    var count = Number(value);
-    if (!Number.isSafeInteger(count) || count < 0) return 0;
-    return Math.min(count, maximum);
+  /* Row 230 C6 (display spec 3, D1 A). Where the Session column is, the ring routes there: it opens the column when it is closed,
+     expands Context (the head's own click, so the same toggle and the same persisted write), scrolls it into view and gives its head
+     the focus. Where it is not (a pane docked in the Workspace or the Board, a pane whose rail is not the hosted one, a column that
+     cannot be shown), the ring opens the three-line glance. Neither makes a request: the ring's estimate is all either reads. */
+  function revealInSession(composerWrap) {
+    var workbench = root?.rendererChatWorkbenchController;
+    var pane = composerWrap?.closest?.('[data-session-rail]'); // this pane's rail is the one the Session column hosts
+    if (!composerWrap?.closest?.('#chatView') || composerWrap.closest('.ide-chat-dock-body') || !workbench?.isMounted?.()
+      || pane?.dataset.sessionRail !== 'hosted') return false;
+    if (!workbench.isViewVisible?.('session') && workbench.openView?.('session', { overlay: true }) !== true) return false;
+    root?.rendererSessionRail?.syncHosts?.(); // a column opened a moment ago paints its rail now
+    var head = composerWrap.ownerDocument.querySelector('.session-rail:not([hidden]) [data-rail-section="context"]');
+    if (!head) return false;
+    if (head.getAttribute('aria-expanded') !== 'true') head.click();
+    if (typeof head.scrollIntoView === 'function') head.scrollIntoView({ block: 'nearest' });
+    head.focus();
+    return true;
   }
 
-  /* The popover's scope note (row 63): the breakdown above it already carries the numbers, so it
-     speaks only when the next send will not carry the whole chat. Full session reads as ''. */
-  function formatSummary(summary) {
-    if (!summary || summary.status !== 'estimated') {
-      return jt('chat.contextMeter.unavailable', 'Next-turn estimate is unavailable.');
-    }
-    var historyCount = boundedCount(summary.history_message_count, 1000000);
-    var availableCount = boundedCount(summary.available_history_message_count, 1000000);
-    var narrowing = summary.automatic_narrowing
-      ? jt('chat.contextMeter.automaticNarrowing', ' Automatic narrowing will omit {count} older message(s).', { count: Math.max(0, availableCount - historyCount) }).trim()
-      : '';
-    var snapshot = summary.compaction_snapshot_present
-      ? jt('chat.contextMeter.compactedSnapshot', ' A bounded compacted snapshot may replace its covered prefix.').trim()
-      : '';
-    var scope = '';
-    if (summary.history_scope === 'recent' || summary.history_scope === 'fresh') {
-      scope = jt('chat.contextMeter.historySummary', '{scope}: {count} history message(s). ', {
-        scope: summary.history_scope === 'recent' ? jt('chat.contextMeter.lastSixTurns', 'Last 6 turns')
-          : jt('settings.context.historyScope.newPromptOnly', 'New prompt only'),
-        count: historyCount,
-      }).trim();
-    }
-    return [scope, narrowing, snapshot].filter(Boolean).join(' ');
+  /* The glance closes on Escape (focus goes back to the ring) or a click outside it (focus stays where the click put it). Its two document listeners exist
+     only while it is open; the first event that finds it closed (a repaint replaced it, another control closed it) takes them
+     off too, and dispose() does. */
+  var glanceDoc = null;
+
+  function glanceElements(doc) {
+    var popover = doc.getElementById('composerContextDetailsPopover');
+    return popover && popover.hidden !== true ? { popover: popover, chip: popover.__invPopoverTrigger || null } : null;
   }
 
-  function showScopeNote(output, text) {
-    output.textContent = text;
-    output.hidden = !text;
+  function closeGlance(doc, restoreFocus) {
+    var open = glanceElements(doc);
+    if (open) root?.inventory?.popover?.close?.(open.popover, { restoreFocus: restoreFocus === true });
+    stopGlanceListening();
   }
 
-  async function loadPreview(popover, state) {
-    var sessionId = String(state?.currentSessionId || '').trim();
-    var output = popover?.querySelector?.('[data-next-turn-context-summary]');
-    if (!sessionId || !output) return;
-    previewGate.bump();
-    var previewToken = previewGate.capture();
-    output.dataset.contextPreviewPending = 'true';
-    var requestedAt = Date.now();
-    try {
-      var queuedAttachments = Array.isArray(state?.attachments?.queued) ? state.attachments.queued : [];
-      var mentionPaths = root?.rendererIdeMentionAutocomplete?.collectMentionPaths?.();
-      var summary = await root?.jennyShell?.chat?.getNextTurnContextSummary?.(sessionId, {
-        attachment_count: Math.min(queuedAttachments.length, 64),
-        has_active_file: root?.rendererIdeActiveFileContext?.isArmed?.() === true,
-        has_mentions: Array.isArray(mentionPaths) && mentionPaths.length > 0,
-      });
-      if (!previewGate.isCurrent(previewToken) || !output.isConnected
-        || String(state?.currentSessionId || '').trim() !== sessionId) return;
-      showScopeNote(output, formatSummary(summary));
-      delete output.dataset.contextPreviewPending;
-      positionPopover(popover, popover.__invPopoverTrigger);
-      // Shared with the ring and the Session summary; a changed estimate repaints the ring.
-      if (summary?.preview?.status === 'estimated') root?.rendererContextPreview?.remember?.(sessionId, summary.preview, requestedAt);
-    } catch (_error) {
-      if (previewGate.isCurrent(previewToken) && output.isConnected
-        && String(state?.currentSessionId || '').trim() === sessionId) {
-        showScopeNote(output, '');
-        delete output.dataset.contextPreviewPending;
-        positionPopover(popover, popover.__invPopoverTrigger);
-      }
-    }
+  function onGlanceKeydown(event) {
+    if (event.key !== 'Escape') return;
+    if (glanceDoc) closeGlance(glanceDoc, true);
+  }
+
+  function onGlanceClick(event) {
+    var open = glanceDoc ? glanceElements(glanceDoc) : null;
+    if (!open) { stopGlanceListening(); return; }
+    if (open.popover.contains(event.target) || open.chip?.contains?.(event.target)) return;
+    closeGlance(glanceDoc, false);
+  }
+
+  function startGlanceListening(doc) {
+    if (glanceDoc === doc) return;
+    stopGlanceListening();
+    glanceDoc = doc;
+    doc.addEventListener('keydown', onGlanceKeydown, true);
+    doc.addEventListener('click', onGlanceClick, true);
+  }
+
+  function stopGlanceListening() {
+    if (!glanceDoc) return;
+    glanceDoc.removeEventListener('keydown', onGlanceKeydown, true);
+    glanceDoc.removeEventListener('click', onGlanceClick, true);
+    glanceDoc = null;
   }
 
   function handleClick(options) {
@@ -205,20 +196,27 @@
     var tooltipApi = root?.inventory?.tooltip;
     tooltipApi?.unpin?.();
     tooltipApi?.hide?.();
-    var popover = composerWrap?.ownerDocument?.getElementById?.('composerContextDetailsPopover');
+    if (revealInSession(composerWrap)) return true;
+    var doc = composerWrap?.ownerDocument;
+    var popover = doc?.getElementById?.('composerContextDetailsPopover');
     var popoverApi = root?.inventory?.popover;
     if (popover && popoverApi) {
+      if (popover.hidden && typeof popover.__syncContextGlance === 'function') {
+        popover.__syncContextGlance();
+      }
       popoverApi.toggle(popover, { trigger: chip, restoreFocus: true });
       if (!popover.hidden) {
         positionPopover(popover, chip);
-        void loadPreview(popover, state);
+        startGlanceListening(doc);
+      } else {
+        stopGlanceListening();
       }
     }
     return true;
   }
 
   function dispose() {
-    previewGate.bump();
+    stopGlanceListening();
     positionedWindow?.removeEventListener?.('resize', handleViewportResize);
     positionedPopover = null;
     positionedTrigger = null;
@@ -228,9 +226,7 @@
   return {
     computePopoverLayout: computePopoverLayout,
     dispose: dispose,
-    formatSummary: formatSummary,
     handleClick: handleClick,
-    loadPreview: loadPreview,
     positionPopover: positionPopover,
   };
 });

@@ -15,8 +15,11 @@ const test = require('node:test');
 const { planUpload } = require('../services/team/transfer-upload');
 const { createMemorySecureStore, createTeamClientHost, joinAs, tempProfile, waitUntil } = require('./helpers/team-client-host');
 const { drained } = require('./helpers/team-project-client-host');
+const { hostFailure } = require('../server/api-contract');
+const { json } = require('../server/http-server');
 
 const MIB = 1024 * 1024;
+const SNAP = 'snap_01ARZ3NDEKTSV4RRFFQ69G5FAV';
 
 function seat(host, t, name, picks) {
   const states = [];
@@ -35,8 +38,8 @@ async function online(one, teamId) {
     `${one.name} never online`);
 }
 
-async function transferTeam(t) {
-  const host = await createTeamClientHost(t, { projects: true });
+async function transferTeam(t, files = true) {
+  const host = await createTeamClientHost(t, { projects: files });
   const picks = [];
   const owner = seat(host, t, 'owner', picks);
   const me = await joinAs(host, owner.service, { name: 'Olive Owner' });
@@ -106,7 +109,7 @@ test('an upload goes end to end: walked, hashed, begun, sent in parts, committed
   f.picks.push(root);
   const started = await f.writer.call('uploadFolder', f.ids);
   const { links_skipped: linksSkipped, ...rest } = started;
-  assert.deepEqual(rest, { ok: true, started: true, folder: 'brand-assets', files: 4, bytes: 5 * MIB + 123 + 8, unreadable: 0 });
+  assert.deepEqual(rest, { ok: true, started: true, folder: 'brand-assets', files: 4, bytes: 5 * MIB + 123 + 8, unreadable: 0, left_out: [] });
   await t.test('the link is counted and never sent', (st) => {
     if (!linked) { st.skip('no junction or link could be made on this platform'); return; }
     assert.equal(linksSkipped, 1);
@@ -326,4 +329,179 @@ test('stopAll and revoke end every transfer at once and send nothing more', asyn
   assert.equal(ops(f.seen).includes('team.project.upload.discard'), false, 'nothing sent after stop');
   assert.ok(await waitUntil(() => f.reader.pushes.some((p) => p.kind === 'team_gone'), { attempts: 300, interval: 20 }));
   assert.equal(f.reader.service.projectResources().transfers, 0);
+});
+
+// A text save whose JSON passes the command body cap goes by the single-file route and answers as a text save. This host
+// does not wire the collab host's single-file route, so the test answers it (parts.singleHook) the way it does: the path,
+// the body's hash and the expected-hash precondition, closed answer { ok, sha256, size, snapshot_id }.
+test('a text save too large for one command goes by the single-file route, with the same answer and precondition', async (t) => {
+  const f = await transferTeam(t);
+  const sha = (text) => crypto.createHash('sha256').update(text).digest('hex');
+  const commands = () => ops(f.seen).filter((op) => op === 'team.project.files.write').length;
+  const stored = new Map();
+  const arrived = [];
+  f.parts.singleHook = async (ctx) => {
+    const chunks = [];
+    for await (const chunk of ctx.request) chunks.push(chunk);
+    const body = Buffer.concat(chunks);
+    const name = decodeURIComponent(ctx.request.headers['x-jenny-file-path']);
+    const expected = ctx.request.headers['x-jenny-expected-sha256'] ?? null;
+    arrived.push({ name, expected, hash: ctx.request.headers['x-jenny-file-sha256'], length: body.length });
+    const existed = stored.get(name) ?? null;
+    if (expected !== null && expected !== (existed ?? 'absent')) {
+      json(ctx.response, 409, hostFailure('invalid', 'team_change_conflict'));
+      return true;
+    }
+    stored.set(name, sha(body));
+    json(ctx.response, 200, { ok: true, sha256: sha(body), size: body.length, snapshot_id: existed === null ? null : SNAP });
+    return true;
+  };
+  const quotes = '"'.repeat(512 * 1024); // 1 MiB once JSON escapes every quote
+  const first = await f.writer.call('projectFileWrite', { ...f.ids, path: 'quotes.txt', text: quotes, expected_sha256: null });
+  assert.deepEqual(first, { ok: true, sha256: sha(quotes), size: 512 * 1024, snapshot_id: null });
+  assert.deepEqual(arrived[0], { name: 'quotes.txt', expected: 'absent', hash: sha(quotes), length: 512 * 1024 });
+  assert.equal(commands(), 0, 'no files.write command carried it');
+  // The expected hash is the precondition, as the command's is; the host's refusal reaches the caller as it is.
+  const newer = `${'"'.repeat(512 * 1024 - 1)}b`;
+  const stale = await f.writer.call('projectFileWrite', { ...f.ids, path: 'quotes.txt', text: newer, expected_sha256: sha('other') });
+  assert.equal(stale.ok, false);
+  assert.equal(stale.error.reason, 'team_change_conflict');
+  const second = await f.writer.call('projectFileWrite', { ...f.ids, path: 'quotes.txt', text: newer, expected_sha256: sha(quotes) });
+  assert.deepEqual(second, { ok: true, sha256: sha(newer), size: 512 * 1024, snapshot_id: SNAP });
+  assert.equal(arrived.at(-1).expected, sha(quotes));
+  assert.equal((await f.writer.call('projectFileWrite', { ...f.ids, path: 'quotes.txt', text: quotes, expected_sha256: null })).ok, false,
+    'null means the file must not exist yet');
+  // Ordinary text still goes as the command.
+  f.host.env.commandHook = (command) => { f.seen.push(command); return command.operation === 'team.project.files.write'
+    ? { ok: true, sha256: sha('hello'), size: 5, snapshot_id: null } : null; };
+  const small = await f.writer.call('projectFileWrite', { ...f.ids, path: 'small.txt', text: 'hello', expected_sha256: null });
+  assert.equal(small.ok, true);
+  assert.equal(commands(), 1);
+  assert.equal((await f.writer.call('projectFileWrite', { ...f.ids, path: 'plain.txt', text: 'a'.repeat(512 * 1024), expected_sha256: null })).ok, true);
+  assert.equal(commands(), 2, 'plain text of the full 512 KiB still fits one command');
+  assert.equal(arrived.length, 4, 'neither save used the route');
+});
+
+// Row 225: a whole-folder import. The preview answers both choices and sends nothing; the start sends the chosen
+// files in parts (2,000 files a part), the first as a new folder and the next as a merge into it.
+test('row 225: an import previews both choices, then lands in parts as one folder; a second import of it is refused', async (t) => {
+  const f = await transferTeam(t);
+  const base = tempProfile(t, 'jenny-import-src-');
+  const root = path.join(base, 'site');
+  for (const dir of ['src', 'node_modules/pkg', '.git']) fs.mkdirSync(path.join(root, dir), { recursive: true });
+  for (let index = 0; index < 2003; index += 1) fs.writeFileSync(path.join(root, 'src', `f${String(index).padStart(4, '0')}.txt`), '');
+  fs.writeFileSync(path.join(root, 'README.md'), '# site');
+  fs.writeFileSync(path.join(root, 'node_modules', 'pkg', 'index.js'), 'module.exports = 1;');
+  fs.writeFileSync(path.join(root, '.git', 'config'), '[core]');
+  f.picks.push(root);
+  const before = f.seen.length;
+  const plan = await f.writer.call('importPlan', f.ids);
+  assert.deepEqual({ ...plan, token: typeof plan.token }, { ok: true, started: false, token: 'string', folder: 'site', git: false,
+    on: { files: 2004, bytes: 6, ok: true }, off: { files: 2005, bytes: 25, ok: true }, left_out: ['.git'], links_skipped: 0, unreadable: 0,
+    caps: { files: 10_000, bytes: 2 * 1024 ** 3 } }); // the host's own standard preset, from its projects list (wave 3)
+  assert.deepEqual(f.seen.slice(before).filter((c) => c.operation.startsWith('team.project.upload')), [], 'a preview sends nothing');
+  assert.equal(JSON.stringify(plan).includes(base), false, 'no local path in the preview');
+
+  assert.equal((await f.writer.call('importStart', { ...f.ids, token: 'f'.repeat(32), leave_out: true })).error.reason, 'team_import_expired');
+  const started = await f.writer.call('importStart', { ...f.ids, token: plan.token, leave_out: true });
+  assert.deepEqual(started, { ok: true, started: true, folder: 'site', files: 2004, bytes: 6, left_out: ['.git'] });
+  const done = await ended(f.writer, 'upload');
+  assert.deepEqual([done.state, done.files, done.bytes, done.parts, done.imported], ['done', 2004, 6, 2, true], JSON.stringify(done));
+  const begins = f.seen.filter((c) => c.operation === 'team.project.upload.begin');
+  assert.deepEqual(begins.map((c) => [c.params.files.length, c.params.merge === true]), [[2000, false], [4, true]]);
+  const landed = path.join(f.parts.projectsRoot, f.projectId, 'site');
+  assert.equal(fs.readdirSync(path.join(landed, 'src')).length, 2003);
+  assert.equal(fs.readFileSync(path.join(landed, 'README.md'), 'utf8'), '# site');
+  assert.equal(fs.existsSync(path.join(landed, 'node_modules')), false);
+  assert.equal(fs.existsSync(path.join(landed, '.git')), false);
+  assert.equal((await f.writer.call('importStart', { ...f.ids, token: plan.token, leave_out: true })).error.reason, 'team_import_expired', 'a token starts once');
+
+  // The same folder again: the first part names a folder that is there, so nothing is replaced.
+  f.picks.push(root);
+  const again = await f.writer.call('importPlan', f.ids);
+  f.writer.pushes.length = 0;
+  assert.equal((await f.writer.call('importStart', { ...f.ids, token: again.token, leave_out: false })).started, true);
+  const refused = await ended(f.writer, 'upload');
+  assert.deepEqual([refused.state, refused.reason], ['failed', 'team_upload_target_exists']);
+  assert.deepEqual(f.writer.service.projectResources().transfers, 0);
+});
+
+// Row 225 wave 2: the folder is remembered on this PC, and Update from my folder sends only what changed here.
+test('row 225: after an import the folder is linked; an update adds new files, replaces what only this PC changed, and leaves the rest', async (t) => {
+  // The host's files on a clock the test moves (the listing rule counts a minute).
+  const moved = { ms: 0 };
+  const f = await transferTeam(t, { clock: () => Date.now() + moved.ms });
+  const base = tempProfile(t, 'jenny-update-src-');
+  const root = path.join(base, 'site');
+  fs.mkdirSync(path.join(root, 'src'), { recursive: true });
+  const write = (name, text) => fs.writeFileSync(path.join(root, ...name.split('/')), text);
+  for (const name of ['a.txt', 'b.txt', 'c.txt', 'd.txt', 'src/e.txt']) write(name, `first ${name}`);
+  assert.deepEqual(await f.writer.call('projectLink', f.ids), { ok: true, linked: false });
+  assert.equal((await f.writer.call('updatePlan', f.ids)).error.reason, 'team_link_missing');
+  f.picks.push(root);
+  const plan = await f.writer.call('importPlan', f.ids);
+  await f.writer.call('importStart', { ...f.ids, token: plan.token, leave_out: true });
+  const imported = await ended(f.writer, 'upload');
+  assert.deepEqual([imported.state, imported.linked], ['done', true], JSON.stringify(imported));
+  const link = await f.writer.call('projectLink', f.ids);
+  assert.deepEqual([link.linked, link.path, link.folder, link.leave_out], [true, root, 'site', true]);
+  assert.deepEqual(await f.reader.call('projectLink', f.ids), { ok: true, linked: false }, 'a link is this PC\'s own');
+
+  // Nothing changed: nothing to send, no token.
+  const none = await f.writer.call('updatePlan', f.ids);
+  assert.deepEqual([none.ok, none.add, none.replace, none.same, none.token], [true, 0, 0, 5, undefined], JSON.stringify(none));
+
+  // Here: a new file, a changed file, a deleted file, and one changed on both sides. On the team: one changed only there.
+  const landed = path.join(f.parts.projectsRoot, f.projectId, 'site');
+  write('new.txt', 'brand new');
+  write('a.txt', 'second a.txt');
+  fs.rmSync(path.join(root, 'b.txt'));
+  write('c.txt', 'mine c');
+  fs.writeFileSync(path.join(landed, 'c.txt'), 'theirs c');
+  fs.writeFileSync(path.join(landed, 'd.txt'), 'theirs d');
+  const before = f.seen.length;
+  // The host lists a project for one member once a minute: a second look too soon says so in its own word.
+  assert.equal((await f.writer.call('updatePlan', f.ids)).error.reason, 'team_update_wait');
+  moved.ms += 61_000;
+  const update = await f.writer.call('updatePlan', f.ids);
+  assert.deepEqual({ ...update, token: typeof update.token }, { ok: true, started: false, token: 'string', folder: 'site', path: root,
+    add: 1, replace: 1, later: 0, team_changed: 1, conflict: 1, gone: 1, same: 1, protected_files: 0, bytes: 'brand new'.length + 'second a.txt'.length });
+  assert.deepEqual(f.seen.slice(before).filter((c) => c.operation.startsWith('team.project.upload')), [], 'a preview sends nothing');
+
+  // This fixture does not wire the host's one-file route: it is answered here, on the project folder, with the
+  // route's own precondition (the file's hash must be the expected one).
+  const arrived = [];
+  f.parts.singleHook = async (ctx) => {
+    const chunks = [];
+    for await (const chunk of ctx.request) chunks.push(chunk);
+    const body = Buffer.concat(chunks);
+    const name = decodeURIComponent(ctx.request.headers['x-jenny-file-path']);
+    const expected = ctx.request.headers['x-jenny-expected-sha256'] ?? null;
+    const at = path.join(f.parts.projectsRoot, f.projectId, ...name.split('/'));
+    const sha = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
+    arrived.push([name, expected === sha(fs.readFileSync(at))]);
+    if (expected !== sha(fs.readFileSync(at))) { json(ctx.response, 409, hostFailure('invalid', 'team_change_conflict')); return true; }
+    fs.writeFileSync(at, body);
+    json(ctx.response, 200, { ok: true, sha256: sha(body), size: body.length, snapshot_id: SNAP });
+    return true;
+  };
+  f.writer.pushes.length = 0;
+  assert.deepEqual(await f.writer.call('updateStart', { ...f.ids, token: update.token }), { ok: true, started: true, folder: 'site', files: 2 });
+  const done = await ended(f.writer, 'upload');
+  assert.deepEqual([done.state, done.updated, done.added, done.replaced, done.refused], ['done', true, 1, 1, 0], JSON.stringify(done));
+  const read = (name) => fs.readFileSync(path.join(landed, ...name.split('/')), 'utf8');
+  assert.deepEqual(['new.txt', 'a.txt', 'b.txt', 'c.txt', 'd.txt', 'src/e.txt'].map(read),
+    ['brand new', 'second a.txt', 'first b.txt', 'theirs c', 'theirs d', 'first src/e.txt'], 'nothing deleted, nothing of the team overwritten');
+  assert.equal(fs.readFileSync(path.join(root, 'c.txt'), 'utf8'), 'mine c', 'the member folder is only read');
+
+  // The next preview: the two sent files are the same now; the rest still stand as they were. A file the team
+  // deleted since is a change on the team, never sent again as new (review).
+  fs.rmSync(path.join(landed, 'src', 'e.txt'));
+  moved.ms += 61_000;
+  const after = await f.writer.call('updatePlan', f.ids);
+  assert.deepEqual([after.add, after.replace, after.team_changed, after.conflict, after.gone, after.same], [0, 0, 2, 1, 1, 2], JSON.stringify(after));
+
+  assert.deepEqual(await f.writer.call('projectUnlink', f.ids), { ok: true, linked: false });
+  assert.deepEqual(await f.writer.call('projectLink', f.ids), { ok: true, linked: false });
+  assert.deepEqual(f.writer.service.projectResources().transfers, 0);
 });

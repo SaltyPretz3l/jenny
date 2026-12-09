@@ -3,8 +3,8 @@
  * Runs synchronously inside #startupOverlay, before the app's styles and scripts
  * load, and hands the curtain canvas to renderer-startup-starfield-worker.js so
  * the stars keep their frames while the page thread is busy. The lifecycle
- * controller adopts the handle published here and picks the exit from how much
- * sky has appeared. If the worker cannot start the curtain simply stays plain.
+ * controller adopts the handle published here and picks the exit: the full
+ * collapse on a first-ever launch, a quick fade after that. If the worker cannot start the curtain simply stays plain.
  *
  * Reduced motion paints the stars once, still; the lifecycle controller then
  * dismisses the curtain with its plain fade.
@@ -26,22 +26,11 @@
   var MIN_HOLD_MS = 900; // First-ever launch: the full sky is the first impression.
   var COLLAPSE_MS = 750;
   var VISIBLE_FLOOR_MS = 260; // The name has finished arriving before it can leave.
-  var QUIET_SKY_MS = 430; // Younger than this, the stars have not really appeared.
-  var QUIET_DISSOLVE_MS = 220;
-  var EARNED_BASE_MS = 300;
-  var EARNED_SPAN_MS = 420;
-  var SKY_GRACE_MS = 180;
-  var SKY_FADE_MS = 900;
+  var QUIET_DISSOLVE_MS = 220; // Every launch after the first: the shell is ready, so the curtain just fades.
 
   // Where each exit starts the curtain and the name fading, as a share of it.
   var FULL_CURTAIN_START = 0.5;
   var FULL_NAME_START = 0.8;
-  var EARNED_CURTAIN_START = 0.4;
-  var EARNED_NAME_START = 0.72;
-
-  function clamp01(value) {
-    return value < 0 ? 0 : (value > 1 ? 1 : value);
-  }
 
   function nowMs() {
     return (typeof performance !== 'undefined' && performance && typeof performance.now === 'function')
@@ -63,20 +52,14 @@
     };
   }
 
-  // How an animated curtain leaves: a first-ever launch gets the whole show, a
-  // launch that beat the stars dissolves quietly, and anything between collapses
-  // for as long as the sky has earned.
+  // How an animated curtain leaves: a first-ever launch gets the whole show, the
+  // stars pulling into the name. Every later launch fades quickly, stars and
+  // all, because the shell under it is already usable (owner, 2026-11-29).
   function resolveStartupExit(input) {
-    var source = input || {};
-    if (source.firstLaunch === true) {
+    if (input && input.firstLaunch === true) {
       return buildExit('full', COLLAPSE_MS, FULL_CURTAIN_START, FULL_NAME_START);
     }
-    var skyElapsedMs = Math.max(Number(source.skyElapsedMs) || 0, 0);
-    if (skyElapsedMs < QUIET_SKY_MS) {
-      return buildExit('quiet', QUIET_DISSOLVE_MS, 0, 0);
-    }
-    var visibility = 1 - Math.pow(1 - clamp01((skyElapsedMs - SKY_GRACE_MS) / SKY_FADE_MS), 3);
-    return buildExit('earned', EARNED_BASE_MS + EARNED_SPAN_MS * visibility, EARNED_CURTAIN_START, EARNED_NAME_START);
+    return buildExit('quiet', QUIET_DISSOLVE_MS, 0, 0);
   }
 
   function readRect(element) {
@@ -287,9 +270,6 @@
     MIN_HOLD_MS: MIN_HOLD_MS,
     COLLAPSE_MS: COLLAPSE_MS,
     VISIBLE_FLOOR_MS: VISIBLE_FLOOR_MS,
-    QUIET_SKY_MS: QUIET_SKY_MS,
     QUIET_DISSOLVE_MS: QUIET_DISSOLVE_MS,
-    SKY_GRACE_MS: SKY_GRACE_MS,
-    SKY_FADE_MS: SKY_FADE_MS,
   };
 });

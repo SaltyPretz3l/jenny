@@ -83,18 +83,15 @@ def _serialize_context_compacted(
         "dropped_messages": max(0, int(event.dropped_messages)),
         "dropped_bytes": max(0, int(event.dropped_bytes)),
         "summary_source_dropped_messages": max(0, int(event.summary_source_dropped_messages)),
+        "target_met": bool(event.target_met),
     }
     if event.reason_code:
         compacted_payload["reason_code"] = str(event.reason_code)[:80]
     if event.summary_message is not None:
         compacted_payload["summary_message"] = dict(event.summary_message)
-    if (
-        isinstance(event.covered_through_tool_call_id, str)
-        and event.covered_through_tool_call_id
-    ):
-        compacted_payload["covered_through_tool_call_id"] = str(
-            event.covered_through_tool_call_id
-        )[:128]
+    covered = event.covered_through_tool_call_id
+    if isinstance(covered, str) and covered:
+        compacted_payload["covered_through_tool_call_id"] = covered[:128]
     if event.window_shape is not None:
         compacted_payload["window_shape"] = [dict(row) for row in event.window_shape]
     return notification(CONTEXT_COMPACTED_METHOD, compacted_payload)

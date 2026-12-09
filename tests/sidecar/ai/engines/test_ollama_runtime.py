@@ -29,7 +29,6 @@ from sidecar.ai.engines.ollama_runtime import (
     _is_retryable_transport_error,
     _note_malformed_stream_line,
     _thinking_stop_reason,
-    _thinking_suppressed,
     generate,
     generate_with_tools_impl,
     plain_generate_result,
@@ -37,6 +36,7 @@ from sidecar.ai.engines.ollama_runtime import (
     stream,
     stream_with_tools,
 )
+from sidecar.ai.engines.ollama_stream_thinking import _thinking_suppressed
 from sidecar.ai.engines.ollama_telemetry import build_usage_from_done_chunk
 from sidecar.ai.engines.response_format import ResponseFormat
 from sidecar.ai.tools.tool_call_healing import configure_tool_call_healing

@@ -613,3 +613,26 @@ def test_cap_skipped_file_retries_only_after_scan_capacity_returns(
         ]
     finally:
         catalog.close()
+
+
+def test_a_code_file_is_chunked_at_its_definitions(tmp_path: Path) -> None:
+    def function(name: str) -> str:
+        body = "\n".join(f"    step_{n} = helper({n})  # do the {n}th thing" for n in range(14))
+        return f"def {name}(value):\n{body}\n    return value\n"
+
+    root = tmp_path / "code"
+    _write(root, "pkg/tools.py", "# tools\n\n" + "\n".join(function(n) for n in "abcd"))
+    store = CatalogStore(tmp_path / "index" / "catalog.db")
+    catalog = _catalog(tmp_path, store=store)
+
+    _until_caught_up(catalog, [root])
+
+    texts = [row[0] for row in store._connection.execute(
+        "SELECT c.text FROM chunks c JOIN documents d ON d.doc_id = c.doc_id"
+        " WHERE d.rel_path = 'pkg/tools.py' ORDER BY c.ordinal")]
+    assert len(texts) > 1
+    assert texts[0].startswith("# tools\n\ndef a(value):")
+    for previous, text in zip(texts, texts[1:], strict=False):
+        # Each later chunk is the previous one's overlap tail, then a definition.
+        lead, separator, _rest = text.partition("\ndef ")
+        assert separator and previous.endswith(lead)

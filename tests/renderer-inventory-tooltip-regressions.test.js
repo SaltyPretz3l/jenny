@@ -278,6 +278,34 @@ test('an anchor that asks for below gets it while it fits; others stay above-fir
   assert.equal(place('below', dom.window.innerHeight - 21), false, 'no room below falls back to above');
 });
 
+test('a tooltip near the right window edge aligns to its anchor instead of covering what lies past it', (t) => {
+  // The right drawer's Close button sits beside the drawer's scrollbar: a centred, window-clamped
+  // tooltip ran over that scrollbar.
+  const dom = new JSDOM('<button id="close">x</button>', { pretendToBeVisual: true });
+  const { document } = dom.window;
+  t.after(() => {
+    Tooltip.hide({ force: true });
+    dom.window.close();
+  });
+  const vw = dom.window.innerWidth;
+  const anchor = document.getElementById('close');
+  const rectAt = (left, width) => () => ({ top: 100, bottom: 124, left, right: left + width, width, height: 24 });
+  anchor.getBoundingClientRect = rectAt(vw - 14 - 24, 24); // 14px of scrollbar gutter past the button
+  Tooltip.show(anchor, 'Close Session');
+  const tooltip = document.querySelector('[role="tooltip"]');
+  tooltip.getBoundingClientRect = () => ({ width: 100, height: 24, top: 0, left: 0 });
+  Tooltip.show(anchor, 'Close Session');
+  assert.equal(parseInt(tooltip.style.left, 10) + 100, vw - 14, 'the tooltip ends where the button ends');
+
+  anchor.getBoundingClientRect = rectAt(300, 24); // mid-window: still centred
+  Tooltip.show(anchor, 'Close Session');
+  assert.equal(parseInt(tooltip.style.left, 10), 300 + 12 - 50);
+
+  anchor.getBoundingClientRect = rectAt(2, 24); // near the left edge: starts at the 4px inset
+  Tooltip.show(anchor, 'Close Session');
+  assert.equal(parseInt(tooltip.style.left, 10), 4);
+});
+
 test('pointer-driven focus does not open a tooltip; keyboard focus still does', async () => {
   // A Workspace drop focuses the moved view's tab (not :focus-visible); its
   // focus tooltip then stayed up over the editor until focus moved on.

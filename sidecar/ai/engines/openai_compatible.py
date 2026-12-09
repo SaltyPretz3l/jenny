@@ -30,6 +30,7 @@ from sidecar.ai.engines.model_name import (
 from sidecar.ai.engines.request_model_profile import bounded_context_length, named_model
 from sidecar.ai.engines.server_token_count import (
     ServerTokenCounter,
+    audio_part_tokens,
     build_count_payload,
     payload_has_image,
 )
@@ -514,7 +515,7 @@ def _resolve_llama_effort(model_name: str | None, requested: str) -> str:
 def _estimate_prompt_tokens(payload: dict[str, Any]) -> int:
     """chars/4 estimate of the messages and tool schemas the server will template."""
     chars = len(json.dumps(payload.get("tools") or [], ensure_ascii=False, default=str))
-    images = 0
+    images = audio_tokens = 0
     for message in payload.get("messages") or ():
         if not isinstance(message, dict):
             continue
@@ -525,9 +526,11 @@ def _estimate_prompt_tokens(payload: dict[str, Any]) -> int:
             for block in value:
                 if isinstance(block, dict) and block.get("type") == "image_url":
                     images += 1
+                elif isinstance(block, dict) and block.get("type") == "input_audio":
+                    audio_tokens += audio_part_tokens(block)
                 else:
                     chars += len(json.dumps(block, ensure_ascii=False, default=str))
-    return chars // 4 + images * _IMAGE_PROMPT_TOKENS_ESTIMATE
+    return chars // 4 + images * _IMAGE_PROMPT_TOKENS_ESTIMATE + audio_tokens
 
 
 def _positive_int(value: int | None) -> int | None:

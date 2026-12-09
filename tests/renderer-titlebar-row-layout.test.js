@@ -34,7 +34,11 @@ const MODULES = [
   'renderer/shared/string-utils.js',
   'renderer/inventory/action-button.js',
   'renderer/inventory/badge.js',
+  'renderer/inventory/toggle-switch.js',
+  'renderer/inventory/spinner.js',
   'renderer/shell/renderer-toprail-utils.js',
+  'renderer/shell/renderer-health-pill-facts.js',
+  'renderer/shell/renderer-health-pill-popover-patch.js',
   'renderer/shell/renderer-health-pill-markup-utils.js',
   'renderer/shell/renderer-header-utils.js',
 ];

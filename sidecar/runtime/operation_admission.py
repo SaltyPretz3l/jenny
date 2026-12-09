@@ -11,6 +11,11 @@ from typing import Any, Callable, Iterator
 
 from sidecar.ai.error_codes import CMP_TOOL_EXECUTION_FAILED, CMP_TOOL_POLICY_DENIED
 from sidecar.ai.mcp.exceptions import MCPError
+from sidecar.ai.tools.command_overlay import (
+    COMMAND_OVERLAY_KEY,
+    CommandOverlay,
+    validate_command_overlay,
+)
 from sidecar.protocol import (
     API_VERSION,
     JSONRPC_VERSION,
@@ -29,8 +34,11 @@ _MAX_REQUEST_BYTES = 1024 * 1024
 _MAX_REQUEST_TOKEN_CHARS = 128
 _MAX_OPERATION_TOKEN_CHARS = 256
 _CONTROL_CODE_BOUNDARY = 32
-_RESULT_FIELDS = frozenset({"schema_version", "status", "operation_id", "error"})
-_REQUIRED_RESULT_FIELDS = _RESULT_FIELDS - {"error"}
+# Row 224: a granted command may carry the project environment for that one call.
+_RESULT_FIELDS = frozenset(
+    {"schema_version", "status", "operation_id", "error", COMMAND_OVERLAY_KEY}
+)
+_REQUIRED_RESULT_FIELDS = _RESULT_FIELDS - {"error", COMMAND_OVERLAY_KEY}
 _ERROR_FIELDS = frozenset({"code", "reason", "message"})
 
 
@@ -96,8 +104,13 @@ def _rejection_error(error: Any) -> MCPError:
     return MCPError(code=code, message=message[:500], retryable=False)
 
 
-def admit_runtime_operation(request: RuntimeOperationRequest) -> None:  # noqa: C901
-    """Require a closed granted response correlated to this request and tool call."""
+def admit_runtime_operation(  # noqa: C901
+    request: RuntimeOperationRequest,
+) -> CommandOverlay | None:
+    """Require a closed granted response correlated to this request and tool call.
+
+    Returns the project environment the grant carries for a command, if any.
+    """
 
     if not callable(request.write_message) or not callable(request.response_reader_factory):
         raise MCPError(
@@ -205,7 +218,21 @@ def admit_runtime_operation(request: RuntimeOperationRequest) -> None:  # noqa: 
                 )
             if result["status"] == "rejected":
                 raise _rejection_error(result.get("error"))
-            return
+            return _granted_overlay(result)
+
+
+def _granted_overlay(result: dict[str, Any]) -> CommandOverlay | None:
+    """The validated overlay of a granted answer; a malformed one refuses the call."""
+    if COMMAND_OVERLAY_KEY not in result:
+        return None
+    try:
+        return validate_command_overlay(result[COMMAND_OVERLAY_KEY]) or None
+    except ValueError as error:
+        raise MCPError(
+            code=CMP_TOOL_EXECUTION_FAILED,
+            message="runtime operation authority response is malformed",
+            retryable=False,
+        ) from error
 
 
 def build_operation_admission_callback(  # noqa: PLR0913
@@ -229,7 +256,7 @@ def build_operation_admission_callback(  # noqa: PLR0913
         *, operation_id: str, tool_name: str, arguments: dict[str, Any],
         timeout_seconds: float | None = None, grant: str | None = None,
     ) -> dict[str, Any]:
-        admit_runtime_operation(RuntimeOperationRequest(
+        overlay = admit_runtime_operation(RuntimeOperationRequest(
             request_id=request_id,
             session_id=str(session_id or ""),
             execution_context=execution_context,
@@ -242,7 +269,11 @@ def build_operation_admission_callback(  # noqa: PLR0913
             timeout_seconds=timeout_seconds or 30.0,
             grant=grant,
         ))
-        return execution_context.to_wire()
+        wire = execution_context.to_wire()
+        if overlay:
+            # Held for this call only: never part of the stored execution context.
+            wire[COMMAND_OVERLAY_KEY] = overlay.to_wire()
+        return wire
 
     def _acquire_resource(
         *, operation_id: str, tool_name: str, arguments: dict[str, Any],

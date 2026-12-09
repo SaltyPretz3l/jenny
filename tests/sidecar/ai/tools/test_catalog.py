@@ -210,7 +210,8 @@ def test_tool_catalog_includes_merged_lsp_descriptor() -> None:
     assert lsp.read_only is True
     assert lsp.side_effecting is False
     assert lsp.tool_family == "code_intelligence"
-    assert lsp.surfaces == ("managed_sidecar", "builtin_mcp")
+    # Row 224 C8c: Electron-owned, on the editor's language-server host.
+    assert lsp.surfaces == ("managed_sidecar",)
     assert lsp.availability.config_flag == "tools_lsp_enabled"
     assert lsp.availability.workspace_required is True
     assert lsp.config_schema[0].key == "lsp"

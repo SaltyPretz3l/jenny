@@ -2,7 +2,7 @@
 
 /**
  * W3-F11: "Compact now" must measure and summarize the SAME prepared history
- * the next chat.send puts on the wire: same selection (history scope), same
+ * the next chat.send puts on the wire: same selection (the whole session), same
  * persisted-snapshot substitution, and the same tool-result text (the full
  * `tool_result.output_text`, not the short summary stored in `content`).
  *
@@ -171,14 +171,16 @@ function turnPairs(count) {
   return history;
 }
 
-test('compact payload carries the whole history under recent scope while the send history is narrowed', async () => {
+// Row 230 R2: the History scope setting is retired; a session saved with one still loads and behaves
+// as the full session, on the send and on the manual compaction alike.
+test('compact payload and send history both carry the whole history despite a stale recent history_scope', async () => {
   const service = createManagedService();
   const history = turnPairs(12);
   seed(service, 'sess-recent', history, { ...LEAN, history_scope: 'recent' });
 
   const { compactRows, sendHistory } = await compactAndSend(service, 'sess-recent');
 
-  assert.ok(sendHistory.length < history.length, 'recent scope must narrow the send history');
+  assert.equal(sendHistory.length, history.length, 'a stale recent value must not narrow the send history');
   assert.deepEqual(project(compactRows), project(history),
     'the saved summary must cover every row the snapshot replaces, so the summarizer sees all of it');
   assert.equal(compactRows[0].content, 'question 1');
@@ -186,12 +188,13 @@ test('compact payload carries the whole history under recent scope while the sen
   service.dispose();
 });
 
-test('compact payload keeps an empty history under fresh scope', () => {
-  const { messages } = buildCompactPayload(turnPairs(3), { contextPreferences: { ...LEAN, history_scope: 'fresh' } });
-  assert.deepEqual(messages, []);
+test('compact payload carries the whole history despite a stale fresh history_scope', () => {
+  const history = turnPairs(3);
+  const { messages } = buildCompactPayload(history, { contextPreferences: { ...LEAN, history_scope: 'fresh' } });
+  assert.deepEqual(project(messages), project(history));
 });
 
-test('recent-scope compaction keeps its summary on the next send and after a switch to session scope', async () => {
+test('compaction on a session saved with a stale recent history_scope keeps its summary on the next send', async () => {
   const service = createManagedService();
   const history = turnPairs(10);
   seed(service, 'sess-recent-snap', history, { ...LEAN, history_scope: 'recent' });
@@ -213,17 +216,10 @@ test('recent-scope compaction keeps its summary on the next send and after a swi
   assert.deepEqual(
     recentSend.params.messages.slice(0, -1).map((row) => row.content),
     [SUMMARY, 'question 10', 'answer 10'],
-    'under recent scope the summary leads the retained tail'
+    'the summary leads the retained tail'
   );
-
-  service.sessionStore.setSessionPreferences('sess-recent-snap', {
-    context_preferences: { ...LEAN, history_scope: 'session' },
-  });
-  await sendOnce(service, 'sess-recent-snap', 'AFTER SWITCH');
-  const sessionSend = captured.filter((entry) => entry.method === 'chat.send')[1];
-  const contents = sessionSend.params.messages.slice(0, -1).map((row) => row.content);
-  assert.deepEqual(contents.slice(0, 3), [SUMMARY, 'question 10', 'answer 10']);
-  assert.ok(!contents.includes('question 1'), 'the summarized prefix stays replaced under session scope');
+  assert.ok(!recentSend.params.messages.some((row) => row.content === 'question 1'),
+    'the summarized prefix stays replaced');
   service.sidecarClient = null;
   service.dispose();
 });
@@ -280,7 +276,8 @@ test('a full result maps its verbatim tail back to the canonical boundary across
   service.dispose();
 });
 
-test('a tail that starts inside a substituted snapshot is not persisted', async () => {
+test('a mid-turn snapshot task pin rides inside the summary row, never as a cut point', async () => {
+  // Row 230 audit H4: the pin has no canonical row, so a tail starting on it could never be saved.
   const service = createManagedService();
   seed(service, 'sess-auto', gateHistory());
   const automatic = buildAutomaticCompactionSnapshot({
@@ -300,10 +297,11 @@ test('a tail that starts inside a substituted snapshot is not persisted', async 
 
   const result = await service.compactContextNow('sess-auto');
 
-  assert.equal(captured[0].messages[1].content, 'Now read note-01.', 'the task pin is the latest user row');
-  assert.equal(result.snapshot_persisted, false);
-  assert.equal(service.sessionStore.getSession('sess-auto').compaction_snapshot.origin, 'automatic',
-    'the existing snapshot stays in place');
+  const sent = captured[0].messages;
+  assert.match(sent[0].content, /The task in progress when this summary was written:\n> Now read note-01\./);
+  assert.equal(sent.filter((row) => row.role === 'user' && row.content === 'Now read note-01.').length, 0,
+    'no user row the sidecar could cut at lacks a canonical row');
+  assert.equal(result.status, 'ok');
   service.sidecarClient = null;
   service.dispose();
 });

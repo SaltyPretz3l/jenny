@@ -52,7 +52,7 @@ function projectTurnRunning(backend) {
 function createTeamProjectFiles({
   userDataPath, folders, store, authorize, serialized, audit = () => null, backend = () => null, publish = () => {},
   clock = Date.now, randomBytes = crypto.randomBytes, logger = null, statfs, limits, viewLimits, coreLimits,
-  projectsRoot = null, probeVolumes = defaultProbe,
+  projectsRoot = null, probeVolumes = defaultProbe, storage,
 } = {}) {
   const log = safeLogger(logger);
   const stagingRoot = path.join(userDataPath, STAGING_DIR);
@@ -60,7 +60,7 @@ function createTeamProjectFiles({
   let timer = null;
   const build = (transfer) => createProjectFiles({ core: transfer, folders, store, authorize, serialized, audit,
     turnRunning: projectTurnRunning(backend), publish: (...args) => publish(...args),
-    roots: [stagingRoot, projectsRoot], statfs, clock, randomBytes, logger, limits, viewLimits });
+    roots: [stagingRoot, projectsRoot], statfs, clock, randomBytes, logger, limits, viewLimits, storage });
   // Until open() succeeds, every entry answers unavailable.
   let files = build(null);
   const routes = createProjectFileRoutes({ files: () => files, logger });
@@ -113,12 +113,19 @@ function createTeamProjectFiles({
     dispatch: (command, call) => files.dispatch(command, call),
     // Slice 3-9: whether this host serves file transfer now (the `files_supported` of `projects.list`).
     supported: () => files.filesUnavailable() === null,
+    // Row 225: what a project may hold on this host (the `file_caps` of `projects.list`).
+    caps: () => files.caps(),
   });
 
   return Object.freeze({
     open, attach, close, commands, routes,
     // The project-change hook (team-project-commands.js `subscribeProjectChanges`).
     dropForProject: (event) => files.recheck(event),
+    // Row 223 Phase 6: the one-file port of the files as they stand now (project-changes.js).
+    single: Object.freeze({ gate: (id) => files.single.gate(id), room: (...args) => files.single.room(...args),
+      wrote: (...args) => files.single.wrote(...args),
+      // Row 223 Phase 7: the file names unified search matches (team-collab-host.js `fileNames`).
+      names: (projectId) => files.single.names(projectId) }),
     resources: () => ({ ...files.resources(), core: core ? core.resources() : null }),
     stagingRoot,
   });

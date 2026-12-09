@@ -190,3 +190,48 @@ test('your reply settling reads once more, also one queued and settled within on
   assert.equal(h.sent('chatThread').length, before + 1);
   assert.equal(h.sent('chatThread').at(-1).payload.after_seq, 4);
 });
+
+test('her words arriving in a thread change one text node: N writing frames draw the thread once, and the scroll stays pinned at the bottom', async (t) => {
+  const { h } = await openThreadChat();
+  t.after(h.restore);
+  await openThreadFrom(h);
+  const rows = require('../renderer/team/renderer-team-message-row');
+  const real = rows.pendingPosts;
+  let passes = 0;
+  rows.pendingPosts = function (entries, list, ...rest) {
+    if (list.some((m) => m.thread_root_id === ROOT)) passes += 1;
+    return real.call(this, entries, list, ...rest);
+  };
+  t.after(() => { rows.pendingPosts = real; });
+  const stream = (over) => ({ type: 'jenny_stream', channel_id: CHAN, root_id: ROOT, ask_id: 'ask_1', state: 'waiting', text: null, position: null, served_by: null, reason: null, message_id: null, ...over });
+  const textNode = () => threadOf(h).querySelector('.team-jenny-live__text');
+  chatPush(h, stream({ state: 'reading' }));
+  assert.equal(textNode(), null, 'nothing written yet');
+  const scroll = threadOf(h).querySelector('.team-thread__scroll');
+  let top = 400;
+  Object.defineProperties(scroll, { clientHeight: { value: 100, configurable: true }, scrollHeight: { value: 500, configurable: true },
+    scrollTop: { get: () => top, set: (v) => { top = v; }, configurable: true } });
+  passes = 0;
+  const words = ['Hel', 'Hello', 'Hello there', 'Hello there, I', 'Hello there, I read it'];
+  let first = null;
+  for (const [i, text] of words.entries()) {
+    top = 400; // at the bottom: 500 - 400 - 100
+    chatPush(h, stream({ state: 'writing', text }));
+    assert.equal(textNode().textContent, text, 'frame ' + i + ': her words so far');
+    if (i === 0) first = textNode(); else assert.equal(textNode(), first, 'frame ' + i + ': the same node, not a new row');
+  }
+  assert.equal(passes, 1, 'the thread was drawn once, for the state change; the other frames changed the text only');
+  assert.equal(top, 500, 'the log follows the words while it is at the bottom');
+  top = 100; // scrolled up
+  chatPush(h, stream({ state: 'writing', text: words.at(-1) + ' twice' }));
+  assert.equal(textNode().textContent, 'Hello there, I read it twice');
+  assert.equal(top, 100, 'scrolled up it holds its place');
+  assert.equal(passes, 1, 'still the one draw');
+  chatPush(h, stream({ state: 'failed', reason: 'team_jenny_failed' }));
+  assert.equal(passes, 2, 'a change of state draws the thread again');
+  assert.equal(textNode(), null);
+  assert.equal(threadOf(h).querySelector('.team-jenny-live .team-live-line').dataset.state, 'failed');
+  chatPush(h, stream({ ask_id: 'ask_2', state: 'writing', text: 'Again' }));
+  assert.equal(textNode().textContent, 'Again', 'a new ask is a new row, drawn in full');
+  assert.equal(passes, 3);
+});

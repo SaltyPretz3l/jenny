@@ -83,7 +83,7 @@ test('typing in the search field filters in place, keeps the input node focused 
 
   input.value = 'zzz';
   input.dispatchEvent(new h.windowRef.Event('input', { bubbles: true }));
-  assert.match(h.card.querySelector('.mp-empty').textContent, /Nothing matches “zzz”/);
+  assert.match(h.card.querySelector('.mp-empty').textContent, /Nothing on this PC matches “zzz”/);
   click(h.windowRef, h.card.querySelector('[data-model-library-section-action="clear-search"]'));
   assert.equal(input.value, '');
   assert.deepEqual(rowKeys(h), ['installed:1b']);
@@ -241,4 +241,96 @@ test('Running now shows the loaded model and a hovered Library row draws its gho
   assert.match(running.querySelector('.mm-preview').textContent, /^Recommended model would use/);
   row.dispatchEvent(new h.windowRef.MouseEvent('pointerout', { bubbles: true, relatedTarget: h.document.body }));
   assert.equal(running.querySelector('.mm-ghost'), null);
+});
+
+// Row 205 C7/C8 (D2 A): a file found in a models folder loads with no file dialog.
+function foundHarness(t, addScannedGguf) {
+  const flagged = state();
+  flagged.features.featureFlags.llama_server_acceleration = true;
+  const dir = 'C:\\Users\\o\\AppData\\Roaming\\jenny\\models\\Found-Model';
+  const scanned = [];
+  const h = harness(t, {
+    state: flagged,
+    llamaServer: {
+      async listLocalGgufs() { return { ok: true, entries: [{ tag: 'Found-Model', dir, mainGguf: 'Found-Model-Q4_K_M.gguf', sizeBytes: 4 * 1024 ** 3, source: 'root', firstLoadContext: 65536 }] }; },
+      async addScannedGguf(...args) { scanned.push(args); return addScannedGguf(dir); },
+      async chooseGguf() { throw new Error('no file dialog'); },
+    },
+  });
+  return { h, scanned, dir };
+}
+
+test('Load on a found row adds the file by its scan tag, saves it as Add GGUF file does, then loads it on llama-server', async (t) => {
+  const { h, scanned, dir } = foundHarness(t, (folder) => ({ ok: true, inside: true, modelPath: `${folder}\\Found-Model-Q4_K_M.gguf`, dir: folder, moved: [] }));
+  h.controller.bind();
+  await flush();
+  const row = h.card.querySelector('.mrow.mlib-found');
+  assert.ok(row, 'the found file has a row');
+  assert.equal(row.querySelector('.mrow-flag').textContent, 'Found in your models folder');
+  assert.match(row.querySelector('.mrow-meta').textContent, /^llama-server · Local GGUF · 64K context · 4 GB on disk$/);
+  assert.equal(row.querySelector('[data-model-card-action="menu"]'), null);
+  assert.equal(h.card.querySelector('[data-inv-chip="scope-mine"] .inv-chip-count').textContent, '2', 'counted in On this PC');
+
+  click(h.windowRef, row.querySelector('[data-model-card-action="use"]'));
+  await flush();
+  assert.deepEqual(scanned, [[{ tag: 'Found-Model' }]], 'the scan tag only, never a path');
+  const saved = h.calls.find((entry) => entry[0] === 'engineSettings');
+  assert.deepEqual(saved[1].managed.perModel['found-model-q4-k-m'], { engine: 'llama-server', tag: 'found-model-q4_k_m', modelPath: `${dir}\\Found-Model-Q4_K_M.gguf`, mtp: { mode: 'off' } });
+  const load = h.calls.find((entry) => entry[0] === 'load');
+  assert.deepEqual(load[1], { model: 'found-model-q4_k_m', engine_type: 'openai-compatible' });
+  assert.equal(h.card.querySelector('.mrow.mlib-found'), null, 'saved, it is an ordinary row');
+});
+
+test('a refused found-row add shows the add failure and does nothing else', async (t) => {
+  const { h, scanned } = foundHarness(t, () => ({ ok: false, reason: 'not_local_file' }));
+  h.controller.bind();
+  await flush();
+  click(h.windowRef, h.card.querySelector('.mrow.mlib-found [data-model-card-action="use"]'));
+  await flush();
+  assert.equal(scanned.length, 1);
+  assert.equal(h.calls.some((entry) => entry[0] === 'engineSettings' || entry[0] === 'load'), false);
+  assert.equal(h.card.querySelector('.model-library-section-status').textContent, 'Could not add the model.');
+  assert.ok(h.card.querySelector('.mrow.mlib-found'), 'the row stays');
+});
+
+test('the search placeholder names getting a model', async (t) => {
+  const h = harness(t);
+  h.controller.bind();
+  await flush();
+  assert.equal(h.card.querySelector('[data-model-library-section-input="search"]').getAttribute('placeholder'),
+    'Search your models, or paste an Ollama tag or Hugging Face address to get one');
+});
+
+// Row 205 C5/C6: the section wires model-library-hf.js: a pasted address lists versions, Download names a repo and version only.
+test('with llama-server on, a pasted Hugging Face address lists its versions under the VRAM heading for its context', async (t) => {
+  const flagged = state();
+  flagged.features.featureFlags.llama_server_acceleration = true;
+  const asked = [];
+  const versions = [{ id: 'Q4_K_M', downloadBytes: 5 * 1024 ** 3, cardBytes: 5 * 1024 ** 3, ramBytes: 0, needMb: 6000, fitsUpTo: 32768, fitsAtReference: true }];
+  const h = harness(t, { state: flagged, llamaServer: {
+    async listHfGgufRepo(payload) { asked.push(['list', payload]); return { ok: true, repo: 'acme/m-GGUF', hasProjector: false, trainedContext: 32768, referenceContext: 32768, budgetMb: 12000, versions }; },
+    async startHfGgufDownload(payload) { asked.push(['start', payload]); return { ok: true }; },
+    async hfGgufDownloadStatus() { return { ok: true, state: 'idle' }; },
+  } });
+  h.controller.bind();
+  await flush();
+  const input = h.card.querySelector('[data-model-library-section-input="search"]');
+  input.value = 'https://huggingface.co/acme/m-GGUF';
+  input.dispatchEvent(new h.windowRef.Event('input', { bubbles: true }));
+  assert.ok(h.card.querySelector('.mrow--pull .inv-spinner'), 'the pull row waits with the throbber');
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  await flush();
+  assert.deepEqual(asked, [['list', { repo: 'acme/m-GGUF' }]]);
+  assert.equal(h.card.querySelector('.mrow--pull'), null);
+  assert.ok(h.card.querySelector('.mrow-list > .mlib-hf-head'));
+  assert.match(h.card.querySelector('.mrow-cols-fit').textContent, /^VRAM needed at 32K/);
+  input.dispatchEvent(new h.windowRef.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  assert.equal(h.calls.some((entry) => entry[0] === 'startOllamaPull'), false, 'Enter adds nothing new');
+  click(h.windowRef, h.card.querySelector('[data-hf-version="Q4_K_M"] [data-hf-action="download"]'));
+  await flush();
+  assert.deepEqual(asked[1], ['start', { repo: 'acme/m-GGUF', versionId: 'Q4_K_M' }]);
+  assert.ok(h.card.querySelector('[data-hf-version="Q4_K_M"] [data-hf-action="cancel"]'));
+  click(h.windowRef, h.card.querySelector('[data-hf-action="ollama"]'));
+  assert.ok(h.card.querySelector('.mrow--pull [data-model-library-section-action="pull-tag"]'), 'Pull through Ollama instead');
+  assert.doesNotMatch(h.card.querySelector('.mrow-cols-fit').textContent, /VRAM needed at/, 'the heading is the plain one again');
 });

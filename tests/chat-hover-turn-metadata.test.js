@@ -69,6 +69,25 @@ test('article uses terminal event time independently of copy target and survives
   assert.match(footer([{ ...messages[1], model_used: '', content: '123456789' }], turn).label, /Model unknown · ~3/);
 });
 
+// Row 192: a message is stamped when it finishes, so the time taken starts at the turn's first phase
+// (2026-12-07, sess_1796617370640_c2dedf375660: a stopped turn read 42s after 69s; the first thought fell outside).
+test('the time taken starts at the turn\'s first phase or event, never at a regenerated turn\'s prompt', () => {
+  const fmt = (value) => `@${value}`;
+  const done = { role: 'assistant', status: 'complete', model_used: 'm', timestamp: '2026-11-23T15:37:00.000Z', finalizedAt: '2026-11-23T15:41:12.000Z' };
+  const stamped = { role: 'assistant', model_used: 'm', timestamp: '2026-11-23T15:40:24.000Z' };
+  const clock = '@2026-11-23T15:41:12.000Z';
+  assert.equal(buildShortAssistantMetaLabel(done, fmt, [stamped]), `m · 48s · ${clock}`, 'the stamp alone misses the first thought');
+  const phased = { ...stamped, phases: [{ phase_kind: 'reasoning', started_at: '2026-11-23T15:40:00.000Z' }] };
+  assert.equal(buildShortAssistantMetaLabel(done, fmt, [phased]), `m · 1m 12s · ${clock}`);
+  assert.equal(buildShortAssistantMetaLabel(done, fmt, [{ ...stamped, reasoning_phases: [{ startedAt: '2026-11-23T15:40:12.000Z' }] }]), `m · 1m 00s · ${clock}`);
+  const turn = { events: [
+    { kind: 'user_prompt', started_at: '2026-11-23T15:00:00.000Z' },
+    { kind: 'reasoning_phase', started_at: '2026-11-23T15:39:12.000Z' },
+    { kind: 'complete', completed_at: '2026-11-23T15:41:12.000Z' },
+  ] };
+  assert.equal(buildShortAssistantMetaLabel(done, fmt, [stamped], turn), `m · 2m 00s · ${clock}`, 'events count; the prompt does not');
+});
+
 // Row 192 C10: "model · time taken · tokens · clock time"; a turn that did not succeed leads with its status.
 test('buildShortAssistantMetaLabel drops Completed and the time qualifier; the full label adds the time taken', () => {
   const fmt = (value) => `@${value}`;

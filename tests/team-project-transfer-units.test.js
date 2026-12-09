@@ -232,29 +232,27 @@ test('upload plan: exactly 2,000 files and exactly 64 MiB are accepted; the walk
   assert.equal(calls, LIMITS.beginFiles + 1, 'nothing walked past the first file over the cap');
 });
 
-test('E69: the upload plan refuses a sensitive folder or path segment before sending and says which name', async (t) => {
+// Owner, 2026-12-08: a sensitive name inside the picked folder is left out and named, no longer a refusal of the whole upload.
+test('E69: the upload plan leaves out a sensitive folder or file and names it; only a picked sensitive folder is refused', async (t) => {
   const source = tempDir(t, 'jenny-units-src-');
-  fs.mkdirSync(path.join(source, 'src', '.Git'), { recursive: true });
-  for (const name of ['a.txt', '.gitignore', 'src/.Git/config']) fs.writeFileSync(path.join(source, ...name.split('/')), name);
-  assert.deepEqual(await planUpload(source), { ok: false, reason: 'team_project_path_invalid', name: '.Git' });
-  fs.rmSync(path.join(source, 'src', '.Git'), { recursive: true });
+  fs.mkdirSync(path.join(source, 'src', '.Git', 'objects'), { recursive: true });
+  for (const name of ['a.txt', '.gitignore', 'src/.Git/config', 'src/.Git/objects/x', 'src/.env', 'src/b.txt']) fs.writeFileSync(path.join(source, ...name.split('/')), name);
   const kept = await planUpload(source);
-  assert.deepEqual(kept.ok && kept.files.map((file) => file.path), ['.gitignore', 'a.txt'], 'other dot names travel');
+  assert.deepEqual(kept.ok && kept.files.map((file) => file.path), ['.gitignore', 'a.txt', 'src/b.txt'], 'the rest travels, other dot names too');
+  assert.deepEqual(kept.leftOut, ['.Git', '.env']);
+  const entered = [];
+  await walkFolder(source, { onFile: (relative) => { entered.push(relative.split(path.sep).join('/')); return true; }, skipDir: (name) => name === '.Git' });
+  assert.deepEqual(entered.filter((p) => p.includes('.Git')), [], 'a skipped folder is never entered');
   const picked = path.join(tempDir(t, 'jenny-units-src-'), '.vscode');
   fs.mkdirSync(picked);
   fs.writeFileSync(path.join(picked, 'tasks.json'), '{}');
   assert.deepEqual(await planUpload(picked), { ok: false, reason: 'team_project_path_invalid', name: '.vscode' });
-  // The walk stops at the first such file: a large .git is never counted against the file cap.
-  let calls = 0;
+  // A large .git is never counted against the file cap, and a folder holding nothing else has no files to upload.
   const walk = async (root, { onFile }) => {
-    for (let i = 0; i < 10_000; i += 1) {
-      calls += 1;
-      if (onFile(path.join('.jenny', `f${i}`), path.join(root, '.jenny', `f${i}`), 1) === false) break;
-    }
+    for (let i = 0; i < 10_000; i += 1) onFile(path.join('.jenny', `f${i}`), path.join(root, '.jenny', `f${i}`), 1);
     return { links: 0, unreadable: 0, truncated: false };
   };
-  assert.deepEqual(await planUpload(path.resolve('picked'), { walk }), { ok: false, reason: 'team_project_path_invalid', name: '.jenny' });
-  assert.equal(calls, 1);
+  assert.deepEqual(await planUpload(path.resolve('picked'), { walk }), { ok: false, reason: 'team_upload_empty' });
 });
 
 test('E69: a download never writes a sensitive entry a hand-made manifest lists; it is skipped and counted', async (t) => {
@@ -387,4 +385,93 @@ test('download: a file over the 64 MiB limit is an explicit per-file error; the 
   assert.deepEqual(done.failed, [{ path: 'big.bin', reason: 'team_download_file_too_large' }]);
   assert.deepEqual(tree(folder), ['ok.txt']);
   assert.deepEqual(host.sent.filter((call) => call[0] === 'getPart').map((call) => call[1]), [1], 'no part read for it');
+});
+
+// Row 225: the import's plan and its split into uploads (services/team/transfer-import.js).
+test('row 225: the import plan reads the folder both ways, with Git or the fixed list, and says why a choice cannot go', async (t) => {
+  const { planImport, partsOf } = require('../services/team/transfer-import');
+  const root = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-import-plan-')), 'site');
+  t.after(() => fs.rmSync(path.dirname(root), { recursive: true, force: true }));
+  for (const dir of ['src', 'node_modules/pkg', 'dist', '.git', 'logs']) fs.mkdirSync(path.join(root, dir), { recursive: true });
+  const write = (name, text) => fs.writeFileSync(path.join(root, ...name.split('/')), text);
+  write('src/a.js', 'aa'); write('README.md', 'r'); write('node_modules/pkg/i.js', 'iii'); write('dist/out.js', 'oooo');
+  write('logs/run.log', 'lllll'); write('.git/config', 'x'); write('.env', 'SECRET');
+  const names = (choice) => choice.files.map((file) => file.path);
+
+  // A name Git lists behind a folder that is now a link is not taken: the folder is only read where it really is.
+  const outside = path.join(path.dirname(root), 'outside');
+  fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(outside, 'secret.txt'), 'not ours');
+  fs.symlinkSync(outside, path.join(root, 'linked'), 'junction');
+  assert.deepEqual(names((await planImport(root, { git: async () => ['linked/secret.txt', 'src/a.js'] })).on), ['src/a.js']);
+  fs.rmSync(path.join(root, 'linked'), { recursive: false, force: true });
+
+  // Git answers: the choice is Git's list (an ignored logs folder goes too), less the sensitive names and what is gone.
+  const withGit = await planImport(root, { git: async () => ['src/a.js', 'README.md', '.env', 'gone.txt'] });
+  assert.deepEqual([withGit.ok, withGit.folderName, withGit.git, withGit.leftOut], [true, 'site', true, ['.env', '.git']]);
+  assert.deepEqual([names(withGit.on), withGit.on.count, withGit.on.bytes, withGit.on.reason], [['README.md', 'src/a.js'], 2, 3, null]);
+  assert.deepEqual(names(withGit.off), ['README.md', 'dist/out.js', 'logs/run.log', 'node_modules/pkg/i.js', 'src/a.js']);
+  assert.equal(withGit.off.bytes, 15);
+
+  // No Git: dependency and build folders are left out by name; anything else stays.
+  const noGit = await planImport(root, { git: async () => null });
+  assert.deepEqual([noGit.git, names(noGit.on)], [false, ['README.md', 'logs/run.log', 'src/a.js']]);
+
+  // A choice over the project's size says so and keeps the other.
+  const small = await planImport(root, { git: async () => ['src/a.js'], caps: { files: 3, bytes: 1024 } });
+  assert.deepEqual([small.on.reason, small.off.reason], [null, 'team_import_file_limit']);
+  assert.equal((await planImport(root, { git: async () => null, caps: { files: 100, bytes: 4 } })).on.reason, 'team_import_size_limit');
+  assert.equal((await planImport(root, { git: async () => [] })).on.reason, 'team_upload_empty');
+  assert.deepEqual(await planImport(path.join(root, '.git')), { ok: false, reason: 'team_project_path_invalid', name: '.git' });
+
+  // The split: 2,000 files, 512 MiB and the begin's body each end a part; order is kept.
+  const many = Array.from({ length: 4500 }, (_unused, index) => ({ path: `f${index}`, size: 1 }));
+  assert.deepEqual(partsOf(many).map((part) => [part.files.length, part.bytes]), [[2000, 2000], [2000, 2000], [500, 500]]);
+  const big = [{ path: 'a', size: 300 * 1024 * 1024 }, { path: 'b', size: 300 * 1024 * 1024 }, { path: 'c', size: 1 }];
+  assert.deepEqual(partsOf(big).map((part) => part.files.map((file) => file.path)), [['a'], ['b', 'c']]);
+  const long = Array.from({ length: 1900 }, (_unused, index) => ({ path: `${'d'.repeat(500)}/${index}`, size: 0 }));
+  assert.ok(partsOf(long).length >= 2 && partsOf(long).every((part) => part.files.reduce((sum, file) => sum + file.path.length + 110, 0) <= 900 * 1024));
+  assert.deepEqual(partsOf([]), []);
+});
+
+// Row 225 wave 4: a project that carries `.github` imports it; `.vscode` and the three fixed names stay out and are named.
+test('planImport: a carried name is a folder like any other; the rest of the sensitive list is still left out', async (t) => {
+  const { planImport } = require('../services/team/transfer-import');
+  const { carriedKeys } = require('../server/team/path-segments');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-carry-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const site = path.join(root, 'site');
+  for (const [name, text] of [['.github/workflows/ci.yml', 'ci'], ['.vscode/settings.json', '{}'], ['.git/config', 'x'], ['.env', 's'], ['a.txt', 'a']]) {
+    fs.mkdirSync(path.dirname(path.join(site, name)), { recursive: true });
+    fs.writeFileSync(path.join(site, name), text);
+  }
+  const names = (choice) => choice.files.map((file) => file.path).sort();
+  const plain = await planImport(site, { git: async () => null });
+  assert.deepEqual(names(plain.off), ['a.txt']);
+  assert.deepEqual([...plain.leftOut].sort(), ['.env', '.git', '.github', '.vscode']);
+  const carrying = await planImport(site, { git: async () => null, carried: carriedKeys(['.github']) });
+  assert.deepEqual(names(carrying.off), ['.github/workflows/ci.yml', 'a.txt']);
+  assert.deepEqual(names(carrying.on), ['.github/workflows/ci.yml', 'a.txt']);
+  assert.deepEqual([...carrying.leftOut].sort(), ['.env', '.git', '.vscode']);
+  // Only the two carriable names can be carried, whatever a set holds.
+  const forged = await planImport(site, { git: async () => null, carried: new Set(['.git', '.env', '.github']) });
+  assert.deepEqual(names(forged.off), ['.github/workflows/ci.yml', 'a.txt']);
+});
+
+// Review: an import that stops after a part landed says so, so the folder is still remembered and Update sends the rest.
+test('runImport: a stop after a part landed is marked on the error; a stop before any part is not', async () => {
+  const { runImport } = require('../services/team/transfer-import');
+  const { TransferEnd } = require('../services/team/transfer-common');
+  const files = Array.from({ length: 2001 }, (_, index) => ({ path: `f${index}`, size: 1 }));
+  const run = (failAt) => {
+    let calls = 0;
+    const merges = [];
+    return runImport({ folderName: 'site', files, bytes: files.length, progress: () => {}, signal: new AbortController().signal,
+      upload: async ({ plan }) => { merges.push(plan.merge); calls += 1; if (calls === failAt) throw new TransferEnd('team_not_connected'); },
+    }).then(() => ({ merges }), (error) => ({ merges, error }));
+  };
+  const second = await run(2);
+  assert.deepEqual([second.merges, second.error.landed, second.error.placed], [[false, true], true, { files: 2000, bytes: 2000 }]);
+  assert.equal((await run(1)).error.landed, undefined);
+  assert.deepEqual((await run(0)).merges, [false, true]);
 });

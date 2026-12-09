@@ -4,7 +4,7 @@ const { MANIFEST_TOOLS, manifestEntry } = require('./tool-manifest-index');
 
 const SURFACE_FAMILIES = Object.freeze([
   { id: 'files', section: 'project', sidecarFamilies: ['filesystem'], toolNames: [] },
-  { id: 'terminal', section: 'project', sidecarFamilies: ['shell'], toolNames: [] },
+  { id: 'terminal', section: 'project', sidecarFamilies: ['shell'], toolNames: ['list_build_targets'] },
   { id: 'git', section: 'project', sidecarFamilies: ['git'], toolNames: [] },
   { id: 'python', section: 'project', sidecarFamilies: ['python'], toolNames: [] },
   { id: 'code', section: 'project', sidecarFamilies: ['code_intelligence'], toolNames: [] },

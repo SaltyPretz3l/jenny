@@ -6,6 +6,7 @@ const { EventEmitter } = require('events');
 const { isSensitiveAttachmentPath } = require('./attachment-service');
 const { FileJsonStore } = require('./backend/file-json-store');
 const { GENERAL_PROJECT_ID, normalizeProjectId } = require('./projects/project-schema');
+const { isRecord: isPlainObject } = require('./value-utils');
 
 const KNOWLEDGE_FILENAME = 'knowledge.json';
 const KNOWLEDGE_SCHEMA_VERSION = 2;
@@ -41,10 +42,6 @@ function hasExactKeys(value, expectedKeys) {
   const keys = Object.keys(value).sort();
   return keys.length === expectedKeys.length
     && keys.every((key, index) => key === expectedKeys[index]);
-}
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 function emptyDocument(revision = 0) {

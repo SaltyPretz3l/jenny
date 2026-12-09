@@ -25,9 +25,11 @@ import httpx
 import pytest
 
 from sidecar.ai.context.token_budget import resolve_context_window_hint
+from sidecar.ai.engines.media_input import AudioClip
 from sidecar.ai.engines.openai_compatible import (
     _OPENAI_COMPAT_DEFAULT_BASE_URL,
     OpenAICompatibleEngine,
+    _estimate_prompt_tokens,
 )
 from sidecar.ai.engines.provider_http import ProviderHttpError, ProviderHttpService
 from sidecar.ai.engines.vision_input import VisionImage
@@ -593,3 +595,20 @@ class TestGenerateWithTools:
         )
         assert result.usage is not None
         assert result.usage.provider == "openai-compatible"
+
+
+@pytest.mark.parametrize("seconds", [1, 10, 60])
+def test_estimate_adds_a_per_second_cost_for_each_audio_clip(seconds: int) -> None:
+    import math
+
+    wav = b"RIFF" + b"\x00" * (44 - 4 + 32_000 * seconds)  # 16 kHz mono PCM16 plus header
+    clip = AudioClip(duration_ms=seconds * 1000, data=wav)
+    part = {"type": "input_audio", "input_audio": {"data": clip.as_base64(), "format": "wav"}}
+    text = {"type": "text", "text": "x" * 40}
+    bare = {"messages": [{"role": "user", "content": [text]}]}
+    with_audio = {"messages": [{"role": "user", "content": [text, part]}]}
+
+    added = _estimate_prompt_tokens(with_audio) - _estimate_prompt_tokens(bare)
+
+    assert added == math.ceil(seconds * 13) + 16
+    assert len(clip.as_base64()) > 1000 * seconds, "base64 length must not be counted as text"

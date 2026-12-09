@@ -195,7 +195,8 @@ function buildHostConfig({ layout, name, directPort, lockPython = null, internet
     runtime_home: layout.runtime,
     workspace_root: null,
     ...(lockPython && fs.existsSync(lockPython) ? { python_executable: lockPython } : {}),
-    team: { name, key_source: 'parent_channel', direct_port: directPort, projects_root: layout.projects,
+    // `pairing`: row 218, pairing codes on this desktop host (the headless host never writes it, E7).
+    team: { name, key_source: 'parent_channel', direct_port: directPort, projects_root: layout.projects, pairing: true,
       ...(internet ? { internet } : {}), pool: { context_length: isPoolCap(contextCap) ? contextCap : POOL_CONTEXT_AUTO } },
   };
 }

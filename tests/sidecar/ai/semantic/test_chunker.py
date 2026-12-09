@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import time
+
 import pytest
 
-from sidecar.ai.semantic.chunker import _parse_locator, chunk_sections
+from sidecar.ai.semantic.chunker import _parse_locator, chunk_document, chunk_sections
+from sidecar.ai.semantic.code_paths import CODE_SUFFIXES, is_code_path
 from sidecar.ai.semantic.store import MAX_CHUNKS_PER_DOCUMENT
 
 
@@ -165,3 +168,113 @@ def test_large_single_paragraph_locators_are_exact_and_mark_visits_linear(monkey
     assert len(wrapped) == 1 and len(wrapped[0]) == 3000
     # A22 review R2: every piece rescanned all 3000 marks (about 600,000 visits).
     assert wrapped[0].visits <= 3 * (len(wrapped[0]) + len(chunks))
+
+
+def _first_lines(chunks) -> list[str]:
+    return [chunk.text.split("\n")[0] for chunk in chunks]
+
+
+def _py_function(name: str, lines: int = 8) -> str:
+    body = "\n".join(f"    value_{n} = compute_something({n})  # step {n}" for n in range(lines))
+    return f"def {name}(argument):\n{body}\n    return argument"
+
+
+def _code_chunks(source: str, path: str):
+    return chunk_document(_lines(source), max_chars=600, overlap_chars=0, code_path=path)[0]
+
+
+def test_code_file_chunks_at_def_boundaries() -> None:
+    source = f"{_py_function('first')}\n{_py_function('second')}"
+
+    chunks = _code_chunks(source, "pkg/mod.py")
+
+    assert _first_lines(chunks) == ["def first(argument):", "def second(argument):"]
+    # Without a code path the two functions form one paragraph and split on size alone.
+    plain = chunk_document(_lines(source), max_chars=600, overlap_chars=0)[0]
+    assert "def second(argument):" not in _first_lines(plain)
+
+
+def test_code_file_with_functions_and_a_class_starts_chunks_at_each_definition() -> None:
+    method = "    def method(self):\n" + "\n".join(f"        x{n} = {n}" for n in range(30))
+    source = (f"{_py_function('alpha', 12)}\n\nclass Box:\n{method}\n\n"
+              f"{_py_function('omega', 12)}")
+
+    chunks = _code_chunks(source, "box.py")
+
+    assert _first_lines(chunks)[0] == "def alpha(argument):"
+    assert "def omega(argument):" in _first_lines(chunks)
+    assert "class Box:" in "\n".join(chunk.text for chunk in chunks)
+    _assert_recoverable(chunks, _lines(source))
+
+
+def test_a_decorator_stays_with_its_function() -> None:
+    source = f"{_py_function('first')}\n@cache\n@route('/x')\n{_py_function('second')}"
+
+    chunks = _code_chunks(source, "views.py")
+
+    assert _first_lines(chunks) == ["def first(argument):", "@cache"]
+    assert chunks[1].text.split("\n")[:3] == ["@cache", "@route('/x')", "def second(argument):"]
+
+
+def test_a_hash_comment_is_not_a_heading_in_code_but_is_in_text() -> None:
+    body = "word " * 40
+    source = f"# setup\n{body}\n# teardown\n{body}"
+
+    code = chunk_document(_lines(source), max_chars=400, overlap_chars=0, code_path="a.py")[0]
+    plain = chunk_document(_lines(source), max_chars=400, overlap_chars=0, code_path=None)[0]
+
+    assert "# teardown" in code[0].text
+    assert "# teardown" not in _first_lines(code)
+    assert _first_lines(plain) == ["# setup", "# teardown"]
+
+
+def test_typescript_exports_start_chunks() -> None:
+    body = "\n".join(f"  console.log('line {n}');" for n in range(14))
+    source = (f"export function load(id: string) {{\n{body}\n}}\n"
+              f"export const render = () => {{\n{body}\n}}\n"
+              f"export default async function main() {{\n{body}\n}}")
+
+    chunks = _code_chunks(source, "src/app.TS")
+
+    assert _first_lines(chunks) == [
+        "export function load(id: string) {", "export const render = () => {",
+        "export default async function main() {"]
+
+
+def test_a_markdown_path_chunks_exactly_like_no_code_path() -> None:
+    body = "word " * 30
+    source = f"# One\n{body}\n# Two\n{body}\ndef not_code():\n    pass"
+
+    as_md = chunk_document(_lines(source), max_chars=400, overlap_chars=0, code_path="notes.md")
+    plain = chunk_document(_lines(source), max_chars=400, overlap_chars=0)
+
+    assert as_md == plain
+
+
+def test_code_chunks_keep_locators_that_cover_their_lines() -> None:
+    source = "\n\n".join(_py_function(f"fn_{n}", 10) for n in range(6))
+    sections = _lines(source)
+
+    chunks = chunk_document(sections, max_chars=500, overlap_chars=120, code_path="many.py")[0]
+
+    assert len(chunks) > 3
+    _assert_recoverable(chunks, sections)
+
+
+def test_definition_matching_stays_fast_on_hostile_lines() -> None:
+    hostile = ["static " * 40_000, "pub(" * 40_000, "const " + "a" * 200_000, " " * 200_000 + "x",
+               "export default " * 20_000 + "!", "const x:" + " " * 100_000 + "y"]
+    sections = [(f"L{n}-{n}", line) for n, line in enumerate(hostile, 1)]
+
+    started = time.perf_counter()
+    chunk_document(sections, code_path="hostile.ts")
+
+    assert time.perf_counter() - started < 5
+
+
+def test_is_code_path_by_suffix() -> None:
+    assert is_code_path("src/app.py") and is_code_path("Main.JAVA") and is_code_path("a/b.Tsx")
+    assert is_code_path("scripts/run.ps1") and is_code_path(r"win\dir\x.rs")
+    assert not any(is_code_path(path) for path in
+                   ("README.md", "notes.txt", "data.json", "c.yaml", "p.html", "s.css", "py", ""))
+    assert ".py" in CODE_SUFFIXES and ".md" not in CODE_SUFFIXES

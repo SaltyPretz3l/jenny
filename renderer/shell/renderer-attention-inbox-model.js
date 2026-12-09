@@ -119,12 +119,12 @@
 
   /* A pending settings or scheduled-check change's row title, read by the transcript card's own
    * normalizer: how many settings it changes, or "Change a check: <title>" (rows 88 / 85). */
-  function approvalBlockSubject(method, value) {
+  function approvalBlockSubject(method, value, extra) {
     var block = globalThis.rendererApprovalBlock;
     if (!block && typeof require === 'function') {
       try { block = require('../chat/renderer-approval-block'); } catch (_error) { block = null; }
     }
-    return block && typeof block[method] === 'function' ? block[method](value) : '';
+    return block && typeof block[method] === 'function' ? block[method](value, extra) : '';
   }
 
   function buildApprovalRows(options) {
@@ -178,6 +178,38 @@
     return rows;
   }
 
+  /* Row 186: requests that waited for the owner (the main process keeps them up to 7 days). Each is a row AFTER
+   * every live approval row, oldest first, answered by its own id. A view whose call is live again in its chat, or whose
+   * chat is not listed, is dropped. Every string in a view is untrusted: it is shown as text only. */
+  function buildParkedRows(options, liveCalls) {
+    var views = toEntries(options.parkedToolApprovals).filter(function isView(view) {
+      return view && typeof view === 'object' && text(view.parked_id) && text(view.call_id) && options.sessionIndex.has(text(view.session_id))
+        && !liveCalls.has(text(view.session_id) + '\n' + text(view.call_id))
+        && text(view.status) !== 'approved'; // answered: its turn is carrying on
+    });
+    return views
+      .map(function withIndex(view, index) { return { view: view, index: index }; })
+      .sort(function oldestFirst(left, right) { return (Number(left.view.parked_at) || 0) - (Number(right.view.parked_at) || 0) || left.index - right.index; })
+      .map(function toRow(entry) {
+        var view = entry.view;
+        var origin = view.origin && typeof view.origin === 'object' ? view.origin : {};
+        var sessionId = text(view.session_id);
+        var toolName = text(view.tool_name);
+        // A tool with no input to show stores its own name as the preview: the row names it once.
+        var preview = clip(view.preview, PREVIEW_MAX_CHARS);
+        return {
+          key: 'parked:' + text(view.parked_id), kind: 'approval', parked: true, parkedId: text(view.parked_id),
+          sessionId: sessionId, sessionTitle: sessionTitleFor(options.sessionIndex.get(sessionId)),
+          callId: text(view.call_id), approvalId: '', toolName: toolName, preview: preview === toolName ? '' : preview,
+          askedAt: Number(view.parked_at) || 0, expiresAt: Number(view.expires_at) || 0,
+          origin: { applicationTurn: text(origin.application_turn), label: text(origin.label) },
+          // A command or write whose exact text could not be rebuilt (`exact_approval: null`) is refused only.
+          canAllow: !Object.prototype.hasOwnProperty.call(view, 'exact_approval') || (!!view.exact_approval && typeof view.exact_approval === 'object'),
+          canAlwaysAllow: false, facts: [], policyScope: '', consequence: '',
+        };
+      });
+  }
+
   function resolveBackendStrings() {
     if (globalThis.jennyBackendStrings) return globalThis.jennyBackendStrings;
     if (typeof require === 'function') {
@@ -201,7 +233,8 @@
    * fallback line (the same catalog key the backend-strings table resolves it
    * to) when nothing was declared at all, as for every MCP or plugin tool: the
    * row never goes silent on it. */
-  function policyLine(row) {
+  function policyLine(row, now) {
+    if (row.parked) return parkedLine(row, now);
     var parts = [];
     if (row.policyScope) parts.push(translatePolicyText('approvalScope', row.policyScope));
     if (row.consequence) parts.push(translatePolicyText('approvalConsequence', row.consequence));
@@ -209,6 +242,16 @@
       if (fact && fact.label) parts.push(fact.label);
     });
     if (!parts.length) return jt('approval.consequence.reviewRequestedInput', 'Review requested input');
+    return parts.join(LINE_SEPARATOR);
+  }
+
+  /* A waiting row's line 3: when it was asked, then what asked it when that is a known kind of turn. */
+  function parkedLine(row, now) {
+    var when = approvalBlockSubject('formatParkedWhen', row.askedAt, now);
+    var kind = row.origin && row.origin.applicationTurn;
+    var parts = [jt('chat.attentionInbox.askedAt', 'Asked {when}', { when: when })];
+    if (kind === 'scheduled_check') parts.push(jt('chat.attentionInbox.origin.scheduledCheck', 'scheduled check'));
+    else if (kind === 'wake') parts.push(jt('chat.attentionInbox.origin.wake', 'wake'));
     return parts.join(LINE_SEPARATOR);
   }
 
@@ -293,13 +336,17 @@
   }
 
   /* 'Team · <project> · <what waits>': an own approval says whose turn it is, an unattended one says nobody is viewing. */
-  function teamLine(item) {
+  function teamLine(item, now) {
     var where = text(item.where);
     var head = where ? jt('team.home.marker', 'Team · {project}', { project: where }) : jt('team.home.markerBare', 'Team');
     var count = Math.max(1, Math.floor(Number(item.count)) || 1);
     var tail;
+    var since = item.kind === 'approval' && Number.isFinite(item.since) ? approvalBlockSubject('formatParkedWhen', item.since, now) : '';
     if (item.kind === 'question') {
       tail = jtn('team.home.questionsWaiting', count, { count: String(count) }, '{count} question waiting', '{count} questions waiting');
+    } else if (since) {
+      /* Row 223 Phase 5: the host knows when the oldest durable wait began. */
+      tail = jt('team.home.waitingSince', 'Waiting since {time}', { time: since });
     } else if (!item.unattended) {
       tail = jt('team.home.yourTurn', 'Your turn');
     } else if (text(item.prompterName)) {
@@ -310,7 +357,7 @@
     return head + LINE_SEPARATOR + tail;
   }
 
-  function buildTeamRows(team) {
+  function buildTeamRows(team, now) {
     var items = team && Array.isArray(team.waiting) ? team.waiting : [];
     return items.filter(function valid(item) {
       return item && (item.kind === 'approval' || item.kind === 'question') && text(item.teamId) && text(item.sessionId);
@@ -323,7 +370,7 @@
         projectId: text(item.projectId),
         sessionId: text(item.sessionId),
         sessionTitle: text(item.title) || jt('team.notify.projectUntitled', 'A project conversation'),
-        teamLine: teamLine(item),
+        teamLine: teamLine(item, now),
         questionCount: Math.max(1, Math.floor(Number(item.count)) || 1),
         canAllow: false,
         canAlwaysAllow: false,
@@ -343,6 +390,7 @@
   function rowSignature(row) {
     return [row.key, row.sessionTitle, row.toolName, row.preview, row.canAllow, row.canAlwaysAllow, row.questionCount,
       row.introText, row.consequence, row.policyScope, row.failedCount, row.onScreen, row.teamLine,
+      row.parked, row.askedAt, row.origin && row.origin.applicationTurn, row.origin && row.origin.label,
       (row.facts || []).map(function labelOf(fact) { return fact.label; })];
   }
 
@@ -413,6 +461,12 @@
         entry.policyScope || '', entry.policyConsequence || '', entry.reason || '', entry.summary || '',
         entry.oneOffOnly === true ? '1' : '0'].join(PART);
     }).join(FIELD);
+    var parkedKeys = toEntries(state.parkedToolApprovals).map(function parkedOf(view) {
+      if (!view || typeof view !== 'object') return '';
+      var origin = view.origin && typeof view.origin === 'object' ? view.origin : {};
+      return [view.parked_id, view.session_id, view.call_id, view.tool_name, view.preview, view.parked_at, view.expires_at,
+        origin.application_turn, origin.label, view.status, view.exact_approval === null ? '0' : '1'].join(PART);
+    }).join(FIELD);
     var sessions = Array.isArray(state.sessions) ? state.sessions : [];
     var sessionKeys = sessions.map(function sourceOf(summary) {
       if (!summary || typeof summary !== 'object') return '';
@@ -430,7 +484,7 @@
     }).join(FIELD);
     return [
       extras.collapsed ? '1' : '0', String(state.currentSessionId || ''), String(state.ui && state.ui.activeView || ''),
-      approvalKeys, sessionKeys, cardKeys, String((teamSource(extras.team) || {}).key || ''),
+      approvalKeys, sessionKeys, cardKeys, String((teamSource(extras.team) || {}).key || ''), parkedKeys,
       (Array.isArray(extras.stuckSends) ? extras.stuckSends : []).map(function keyOf(entry) { return entry.key + PART + entry.sessionId; }).join(FIELD),
     ].concat(extras.verdicts.map(sortedKeys)).join(GROUP);
   }
@@ -456,6 +510,7 @@
    * @param {Object} [options]
    * @param {Array<Object>} [options.sessions] - Session summaries (state.sessions)
    * @param {Map|Array} [options.pendingToolApprovals] - state.pendingToolApprovals
+   * @param {Map|Array} [options.parkedToolApprovals] - state.parkedToolApprovals (requests kept for the owner, row 186)
    * @param {string} [options.currentSessionId] - The conversation on screen
    * @param {boolean} [options.currentSessionOnScreen] - The chat view is showing it (rows get `onScreen`)
    * @param {Object} [options.facts] - { getApprovalFacts, getApprovalCommandPreview }
@@ -464,6 +519,8 @@
    * @param {Object|null} [options.team] - The Team notifier's `attention()` (default: read from it when loaded)
    * @returns {{rows: Array<Object>, counts: Object, hidden: boolean}} frozen
    */
+  function groupOf(row) { return row.source === 'team' ? 2 : (row.parked ? 1 : 0); }
+
   function buildAttentionInbox(options) {
     var input = options && typeof options === 'object' ? options : {};
     var sessionIndex = buildSessionIndex(input.sessions);
@@ -471,8 +528,10 @@
     var currentSessionOnScreen = input.currentSessionOnScreen === true;
     var context = { sessionIndex: sessionIndex, facts: input.facts, pendingToolApprovals: input.pendingToolApprovals,
       stuckSends: input.stuckSends, questionCards: input.questionCards };
-    var rows = buildApprovalRows(context).concat(buildQuestionRows(context), buildDeliveryFailedRows(context),
-      buildStuckSendRows(context), buildTeamRows(teamSource(input.team)));
+    var approvalRows = buildApprovalRows(context);
+    var liveCalls = new Set(approvalRows.map(function callOf(row) { return row.sessionId + '\n' + row.callId; }));
+    var rows = approvalRows.concat(buildParkedRows({ sessionIndex: sessionIndex, parkedToolApprovals: input.parkedToolApprovals }, liveCalls),
+      buildQuestionRows(context), buildDeliveryFailedRows(context), buildStuckSendRows(context), buildTeamRows(teamSource(input.team), input.now));
     // Stable sort: kind first, then the conversation on screen last within its
     // kind (the person is looking elsewhere in the app, so the waits they
     // cannot see come first), then the order the sources produced them in --
@@ -482,8 +541,10 @@
       .sort(function compare(left, right) {
         var byKind = KIND_ORDER[left.row.kind] - KIND_ORDER[right.row.kind];
         if (byKind !== 0) return byKind;
-        var byTeam = (left.row.source === 'team' ? 1 : 0) - (right.row.source === 'team' ? 1 : 0);
-        if (byTeam !== 0) return byTeam;
+        // Local rows, then waiting requests (oldest first, as the source gave them), then Team rows.
+        var byGroup = groupOf(left.row) - groupOf(right.row);
+        if (byGroup !== 0) return byGroup;
+        if (left.row.parked) return left.index - right.index;
         var leftCurrent = currentSessionId && left.row.sessionId === currentSessionId ? 1 : 0;
         var rightCurrent = currentSessionId && right.row.sessionId === currentSessionId ? 1 : 0;
         if (leftCurrent !== rightCurrent) return leftCurrent - rightCurrent;

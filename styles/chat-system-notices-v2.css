@@ -141,10 +141,29 @@
   font-variant-numeric: tabular-nums;
 }
 
-.context-compacted-notice-summary {
+/* F7 / D3 A: the saved summary keeps its headings and line breaks, in one soft tray that scrolls
+ * after about twelve lines. Replaces the italic one-line excerpt. */
+.context-compacted-notice-summary-block {
+  max-block-size: 12lh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-surface) 88%, transparent);
   color: var(--text-secondary);
-  font-style: italic;
-  white-space: normal;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+.context-compacted-notice-summary-block b {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.context-compacted-notice-summary-block:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 3px;
 }
 
 .context-compacted-notice-foot {
@@ -233,7 +252,7 @@
 
 /* The code chip becomes a deep link into the Logs > Activity tab when the
  * turn has a diagnostic event (role=link is only emitted with a stream id).
- * Mirrors the .tool-path-chip affordance: quiet until hover/focus, then
+ * Mirrors the .tool-path-chip hover affordance: quiet until hover/focus, then
  * underlined — tone/colour stay exactly as the badge/legacy row set them. */
 .chat-error-card-code[role="link"],
 .chat-error-code[role="link"] {
@@ -440,4 +459,17 @@
   .origin-chip {
     transition: none;
   }
+}
+
+/* Row 166 P2 (D6 A): a composer notice with one action (the low-credit line's Open Console) keeps the
+   status row and its link on one line; wrapped, the link drops under the sentence. */
+.composer-status-notice.composer-status-notice--action {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-3);
+  align-items: center;
+}
+
+.composer-status-notice--action > .inv-status-row {
+  width: auto;
 }

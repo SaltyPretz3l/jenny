@@ -48,7 +48,8 @@ const DEFINITIONS = [
     'GET /api/v1/sessions/:session_id/artifacts/:id',
   ]],
   // The resource is the project the conversation is created in (params.project_id).
-  ['session.create', 'OM', 'project', 'writer', ['sessions.create'], []],
+  // Row 223 Phase 3: a channel thread promoted into a new conversation of the channel's project (channel-promote.js).
+  ['session.create', 'OM', 'project', 'writer', ['sessions.create', 'team.chat.promote_to_conversation'], []],
   ['session.write', 'OM', 'session', 'writer', ['sessions.rename', 'sessions.preferences', 'chat.send',
     'chat.cancel'], []],
   // E5 revisited (slice 3-2): a project admin deletes a conversation.
@@ -61,7 +62,8 @@ const DEFINITIONS = [
   ['suggested.read', 'OMR', 'session', 'reader', ['suggestedChanges.list'], []],
   ['suggested.decide', 'OM', 'session', 'writer', ['suggestedChanges.decide', 'suggestedChanges.comment',
     'suggestedChanges.sendComments', 'suggestedChanges.discardPending', 'suggestedChanges.accept'], []],
-  ['decision.resolve', 'OM', 'session', 'writer', ['approval.resolve', 'questions.answer', 'questions.decline'], []],
+  ['decision.resolve', 'OM', 'session', 'writer', ['approval.resolve', 'questions.answer', 'questions.decline',
+    'team.project.approval.resume'], []],
   ['project.read', 'OMR', 'project', 'reader', ['projects.list'], []],
   ['project.create', 'OM', 'project', 'none', ['projects.create', 'team.project.create'], []],
   ['project.write', 'OM', 'project', 'admin', ['projects.rename', 'team.project.rename'], []],
@@ -81,17 +83,17 @@ const DEFINITIONS = [
   ['project.audit.read', 'OM', 'project', 'admin', ['team.project.audit.read'], []],
   // Slice 3-8b (project-files.js, project-file-routes.js): a project's files in and out.
   ['project.files.upload', 'OM', 'project', 'writer', ['team.project.upload.begin', 'team.project.upload.status',
-    'team.project.upload.commit', 'team.project.upload.discard'],
-  ['PUT /api/v1/projects/:project_id/uploads/:upload_id/files/:index/parts/:n']],
+    'team.project.upload.commit', 'team.project.upload.discard', 'team.project.files.write'],
+  ['PUT /api/v1/projects/:project_id/uploads/:upload_id/files/:index/parts/:n', 'PUT /api/v1/projects/:project_id/files/single']],
   ['project.files.download', 'OMR', 'project', 'reader', ['team.project.download.manifest'],
     ['GET /api/v1/projects/:project_id/downloads/:manifest_id/files/:index/parts/:n']],
   // Row 175 wave 5 (project-files.js): a team project's files listed and one read as text, by anyone with a row.
   ['project.files.read', 'OMR', 'project', 'reader', ['team.project.files.list', 'team.project.files.read'], []],
   // Row 175 item 6 (D7), F13, F18 (command-router-redo.js): a project conversation's latest turn redone by a writer (the
-  // router adds: its prompter, or a project admin by `project.write`), and a branch, an ask and a handed seat.
+  // router adds: its prompter, or a project admin by `project.write`), a branch and an ask (row 223 C4 retired the
+  // handed seat).
   ['project.redo', 'OM', 'project', 'writer', ['team.project.regenerate', 'team.project.edit_resend'], []],
-  ['project.conversation', 'OM', 'project', 'writer', ['team.project.branch', 'team.project.ask',
-    'team.project.hand_driver'], []],
+  ['project.conversation', 'OM', 'project', 'writer', ['team.project.branch', 'team.project.ask'], []],
   // Slice 3-12 (team-project-rules.js): a project's "Always allowed" rules. Anyone with a row reads them; its admins
   // change them (the owner only with an admin row: no owner-any). Asking for one rides on approval.resolve.
   ['project.rules.read', 'OMR', 'project', 'reader', ['team.project.rules.list'], []],
@@ -107,7 +109,7 @@ const DEFINITIONS = [
     ['GET /api/v1/projects/:project_id/boards/:board_id', 'GET /api/v1/projects/:project_id/boards/:board_id/assets/:hash']],
   ['board.presence', 'OMR', 'project', 'reader', ['team.board.view', 'team.board.leave', 'team.board.cursor'], []],
   ['board.write', 'OM', 'project', 'writer', ['team.board.create', 'team.board.rename', 'team.board.apply', 'team.board.lock',
-    'team.board.unlock', 'team.board.proposal.accept', 'team.board.proposal.reject'],
+    'team.board.unlock', 'team.board.proposal.accept', 'team.board.proposal.reject', 'team.board.card_add'],
   ['PUT /api/v1/projects/:project_id/boards/:board_id/assets/:hash', 'POST /api/v1/projects/:project_id/boards/import']],
   ['board.admin', 'OM', 'project', 'admin', ['team.board.trash', 'team.board.delete', 'team.board.restore',
     'team.board.revert'], []],
@@ -180,6 +182,56 @@ const DEFINITIONS = [
     ['GET /api/v1/team/models/transfers/:transfer_id/files/:index/parts/:n']],
   ['model.transfer', 'OM', 'team', 'none', ['team.model.pause', 'team.model.resume', 'team.model.cancel',
     'team.model.complete'], []],
+  // Rows 223 and 145 (TEAM_COLLABORATION_OVERHAUL_2026-12-07.md, TEAM_SHARED_EXECUTION_2026-12-07.md), frozen in
+  // Phase 0 with no operation yet. A phase moves an operation here from collab-contract.js PLANNED_OPERATIONS, to the
+  // action named there, together with its PARAM_SCHEMAS entry (tests/server/team-collab-contract.test.js).
+  // A project conversation as a multiplayer room: human messages, the shared queue, typing, side-threads, a recap,
+  // and its status and pin. Author-only and admin-only refinements are the handler's, on top of these rows.
+  ['conversation.message', 'OM', 'session', 'writer', ['team.project.message.post', 'team.project.message.edit',
+    'team.project.message.delete', 'team.project.message.react'], []],
+  ['conversation.queue', 'OM', 'session', 'writer', ['team.project.queue.edit', 'team.project.queue.remove',
+    'team.project.queue.reorder'], []],
+  ['conversation.typing', 'OM', 'session', 'writer', ['team.project.typing'], []],
+  ['conversation.thread.read', 'OMR', 'session', 'reader', ['team.project.thread.read'], []],
+  ['conversation.thread', 'OM', 'session', 'writer', ['team.project.thread.post', 'team.project.thread.edit',
+    'team.project.thread.delete', 'team.project.thread.react'], []],
+  ['conversation.catch_up', 'OM', 'session', 'writer', ['team.project.catch_up', 'team.project.catch_up_cancel'], []],
+  ['conversation.lifecycle', 'OM', 'session', 'writer', ['team.project.conversation.status'], []],
+  // Channels: a project sub-channel is made by the project's writers; @Jenny and a channel recap spend a GPU turn by
+  // a member who may post there (chat.jenny), and in a project channel also by a writer of that project
+  // (chat.jenny.project, asked by the coordinator on the channel's project, never in a direct conversation).
+  ['chat.psub.create', 'OM', 'project', 'writer', ['team.chat.psub_create'], []],
+  ['chat.jenny', 'OM', 'channel', 'none', ['team.chat.catch_up', 'team.chat.catch_up_cancel'], []],
+  ['chat.jenny.project', 'OM', 'project', 'writer', [], []],
+  // Row 226: a channel's own Jenny settings, by whoever may ask Jenny there (the handler also asks chat.jenny.project on
+  // a project channel's project, through the coordinator's mayAsk); never in a direct conversation.
+  ['chat.jenny.prefs', 'OM', 'channel', 'none', ['team.chat.jenny_prefs'], []],
+  // Row 226: a channel's daily brief. The handler (channel-briefs.js `mayManage`) narrows it to the team owner on #team
+  // and custom channels and to an admin of the project now (chat.brief.project, asked on the channel's project) on a
+  // project channel or sub-channel; never in a direct conversation.
+  ['chat.brief.manage', 'OM', 'channel', 'none', ['team.chat.brief_get', 'team.chat.brief_set', 'team.chat.brief_run'], []],
+  ['chat.brief.project', 'OM', 'project', 'admin', [], []],
+  // The shared project brain, project settings (review policy, protected paths, approval wait, default model, pulse,
+  // execution mode), the Changes tab and the unified search (each hit re-checked by its own row).
+  ['project.brain.read', 'OMR', 'project', 'reader', ['team.project.brief.get', 'team.project.decisions.list'], []],
+  ['project.brain', 'OM', 'project', 'writer', ['team.project.brief.set', 'team.project.decisions.add',
+    'team.project.decisions.update', 'team.project.decisions.archive'], []],
+  ['project.brain.admin', 'OM', 'project', 'admin', ['team.project.decisions.delete', 'team.project.decisions.restore'], []],
+  ['project.settings.read', 'OMR', 'project', 'reader', ['team.project.settings.get'], []],
+  ['project.settings', 'OM', 'project', 'admin', ['team.project.settings.set'], []],
+  ['project.changes.read', 'OMR', 'project', 'reader', ['team.project.changes.list'], []],
+  ['project.changes', 'OM', 'project', 'writer', ['team.project.changes.revert'], []],
+  ['search.unified', 'OMR', 'team', 'none', ['team.search'], []],
+  // Row 145: the host owner's Docker switch (read by every active member), a project admin's dependency prepare,
+  // pure-JS local Git and the Project Runner. Jenny's run_command rides the conversation's own turn and approval rows.
+  ['execution.read', 'OMR', 'team', 'none', [], []],
+  ['execution.manage', 'O', 'team', 'none', [], []],
+  ['project.env.prepare', 'OM', 'project', 'admin', [], []],
+  ['project.git.read', 'OMR', 'project', 'reader', [], []],
+  ['project.git.write', 'OM', 'project', 'writer', [], []],
+  ['project.runner.read', 'OMR', 'project', 'reader', [], []],
+  ['project.runner', 'OM', 'project', 'writer', [], []],
+  ['project.runner.admin', 'OM', 'project', 'admin', [], []],
 ];
 
 // What an empty resource id means on a team host for a row with a project role:
@@ -195,6 +247,11 @@ const EMPTY_ID_RULES = Object.freeze({
 // is made in General or moved into it, by anyone, the owner included (team_project_required).
 const NO_GENERAL = Object.freeze(new Set(['session.create', 'project.assign']));
 
+// Rows refused on a direct conversation for everyone who can see it (row 223, C8): @Jenny and a channel recap
+// never send a direct message's text to a third member's GPU (team_jenny_not_in_dm); a direct conversation has no
+// Jenny settings or daily brief either (row 226).
+const NO_DIRECT = Object.freeze(new Set(['chat.jenny', 'chat.jenny.prefs', 'chat.brief.manage']));
+
 // The second resource an action names, by kind; checked by the same function.
 const TARGETS = Object.freeze({ 'project.assign': 'project' });
 
@@ -207,7 +264,13 @@ const OWNER_SEEN = Object.freeze(new Set(['session.takeover_running']));
 // Rows that exist only on an active project of the team (row 151 review): General, a project id with no team row and
 // a project being deleted read as not found for everyone, the owner included.
 const TEAM_PROJECT_ONLY = Object.freeze(new Set(['board.read', 'board.presence', 'board.write', 'board.admin',
-  'project.files.read', 'project.redo', 'project.conversation']));
+  'project.files.read', 'project.redo', 'project.conversation',
+  // Rows 223 and 145 (Phase 0): every new project-resource row.
+  'chat.psub.create', 'chat.jenny.project', 'project.brain.read', 'project.brain', 'project.brain.admin',
+  'project.settings.read', 'project.settings', 'project.changes.read', 'project.changes', 'project.env.prepare',
+  'project.git.read', 'project.git.write', 'project.runner.read', 'project.runner', 'project.runner.admin',
+  // Row 226: the daily brief's project row.
+  'chat.brief.project']));
 
 function buildActionTables(definitions) {
   const actions = Object.create(null);
@@ -226,7 +289,8 @@ function buildActionTables(definitions) {
     }
     const row = { owner: false, member: false, read_only: false, pending: false, invite: false, resource, project,
       emptyId: EMPTY_ID_RULES[action] || 'deny', target: TARGETS[action] || null, ownerAny: OWNER_ANY.has(action),
-      ownerSeen: OWNER_SEEN.has(action), noGeneral: NO_GENERAL.has(action), teamProject: TEAM_PROJECT_ONLY.has(action) };
+      ownerSeen: OWNER_SEEN.has(action), noGeneral: NO_GENERAL.has(action), teamProject: TEAM_PROJECT_ONLY.has(action),
+      noDirect: NO_DIRECT.has(action) };
     for (const letter of who) row[COLUMN_LETTERS[letter]] = true;
     claim(actions, action, Object.freeze(row), 'action');
     for (const operation of ops) claim(operations, operation, action, 'operation');

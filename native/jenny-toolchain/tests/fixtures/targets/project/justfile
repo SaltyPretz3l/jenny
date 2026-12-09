@@ -1,0 +1,24 @@
+set shell := ["bash", "-c"]
+version := "1"
+alias t := test
+
+# build it
+build:
+    cargo build
+
+build-all: build
+test:
+    cargo test
+test-unit arg="x":
+    echo {{arg}}
+deploy target:
+    echo deploy
+_hidden:
+    echo hidden
+[private]
+secret:
+    echo secret
+serve *args:
+    echo serve
+fmt:
+    echo fmt

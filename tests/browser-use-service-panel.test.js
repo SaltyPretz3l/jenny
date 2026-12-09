@@ -166,3 +166,49 @@ test('mouse traffic right after a step does not restart the idle wait, and later
   later.timers.tick(INACTIVITY_MS - 1000);
   assert.equal(later.service.getState('chat-a').open, true, 'activity a while later restarted it');
 });
+
+// ---- row 227: action cues ----
+
+const cueOps = (view) => view.webContents.readerCalls.filter((call) => call.op.startsWith('cue')).map((call) => [call.op, call.args]);
+
+test('row 227: cues draw only while the panel shows the page, and the cursor parks after the step', async () => {
+  const harness = createBrowserUseHarness();
+  const view = await openPage(harness);
+  Object.assign(view.webContents.readerOps, { probe: () => readyFacts, verify: () => ({ status: 'ready', rect: readyFacts.rect }) });
+  await harness.service.execute({ action: 'click', ref: 'r1' }, ctx({ callId: 'c2' }));
+  assert.deepEqual(cueOps(view), [], 'hidden panel: no cue call at all');
+  harness.service.show('chat-a', BOUNDS);
+  await harness.service.execute({ action: 'click', ref: 'r1' }, ctx({ callId: 'c3' }));
+  const ops = cueOps(view).map(([op]) => op);
+  assert.deepEqual(ops, ['cueMove', 'cueIdle']);
+  assert.equal(view.webContents.readerCalls.find((call) => call.op === 'verify' && call.args.cue)?.args.cue.label, 'Clicking');
+  assert.deepEqual(cueOps(view).at(-1)[1], { label: 'Jenny', at: { x: 5, y: 5 }, reducedMotion: false, generation: 1 });
+});
+
+test('row 227: taking the page over clears the cues at once', async () => {
+  const harness = createBrowserUseHarness();
+  const view = await openPage(harness);
+  harness.service.show('chat-a', BOUNDS);
+  await harness.service.execute({ action: 'read' }, ctx({ callId: 'c2' }));
+  harness.service.takeOver('chat-a');
+  assert.deepEqual(cueOps(view).at(-1)[0], 'cueClear');
+  assert.equal(cueOps(view).at(-1)[1].immediate, true);
+});
+
+test('row 227: the switch is app-wide, persisted, in every page state, and off clears what is drawn', async () => {
+  const saved = [];
+  let stored = true;
+  const harness = createBrowserUseHarness({ getActionCues: () => stored, persistActionCues: (on) => { saved.push(on); stored = on; } });
+  const view = await openPage(harness);
+  harness.service.show('chat-a', BOUNDS);
+  await harness.service.execute({ action: 'read' }, ctx({ callId: 'c2' }));
+  assert.equal(harness.service.getState('chat-a').action_cues, true);
+  assert.deepEqual(harness.service.setActionCues('chat-a', false), { ok: true, enabled: false });
+  assert.deepEqual(saved, [false]);
+  assert.equal(harness.service.getState('chat-a').action_cues, false);
+  assert.equal(harness.events.at(-1).payload.action_cues, false, 'the panel was told');
+  assert.deepEqual(cueOps(view).at(-1)[0], 'cueClear');
+  const before = cueOps(view).length;
+  await harness.service.execute({ action: 'read' }, ctx({ callId: 'c3' }));
+  assert.equal(cueOps(view).length, before, 'nothing drawn with the switch off');
+});

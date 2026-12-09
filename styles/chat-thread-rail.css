@@ -244,8 +244,9 @@
    carries data-transcript-view. 'answers' hides settled reasoning rows and keeps
    the live turn's reasoning as a header-only progress line (no panel, no caret);
    the row list stamps data-turn-live while the turn phase is non-terminal.
-   'thinking' and 'everything' differ only in the expansion defaults baked into
-   the markup, so they need no rules here. */
+   'everything' differs from 'thinking' only in the expansion defaults baked into
+   the markup and needs no rules here; the Thinking view's folded turn has its
+   own further down (row 206). */
 .chat-timeline[data-transcript-view="answers"]
   .turn-row-list:not([data-turn-live="true"])
   .chat-row[data-row-kind="reasoning"] {
@@ -353,9 +354,17 @@
    the steps, thinking rows and mid-turn notes stay flat siblings stamped
    data-ledger-member, and the heading decides which are in view
    (data-ledger-show). Rows in view under it sit one step in; a note there
-   reads at the UI size, not as the answer. Answers keeps its own runs; the
-   first rule only guards a node left over from a view switch. */
+   reads at the answer's size (chat-commentary-v2.css gives it the muted
+   colour). Answers keeps its own runs; the first rule only guards a node left
+   over from a view switch. */
 .chat-timeline[data-transcript-view="answers"] .chat-row[data-row-kind="work_ledger"] {
+  display: none;
+}
+
+/* The heading is first drawn when a step has ended (row 206: a row is drawn
+   where it happened and stays there). The row is in the list from the first
+   step, so it takes no room until then. Everything shows it from the first step. */
+.chat-timeline[data-transcript-view="thinking"] .chat-row[data-row-kind="work_ledger"][data-ledger-drawn="false"] {
   display: none;
 }
 
@@ -364,18 +373,17 @@
 }
 
 .chat-row[data-ledger-member][data-ledger-show="true"] {
-  padding-inline-start: var(--space-5);
+  padding-inline-start: var(--tl-indent);
 }
 
 /* C15: under a closed heading the steps between two notes read as one run
    line (the Answers summary row, stamped a member like the rest), and an
-   opened run lists its steps one indent further in. */
+   opened run lists its steps one indent in. The run line sits on the turn's
+   edge (a closed heading only nests), so an opened run's steps (members
+   stamped nested) take the member indent above, the same one indent as the
+   rows under an open heading: every level of the record is one --tl-indent. */
 .chat-timeline:not([data-transcript-view="answers"]) .chat-row[data-row-kind="tool_run"][data-ledger-show="true"] {
   display: flex;
-}
-
-.chat-row[data-ledger-show="true"][data-ledger-nested="true"] {
-  padding-inline-start: calc(var(--space-5) * 2);
 }
 
 /* The rhythm above pairs DOM neighbours, and a folded member is still one: a
@@ -392,6 +400,23 @@
   margin-block-start: var(--tl-cluster-gap);
 }
 
-.chat-row[data-ledger-member][data-row-kind="assistant_text"] .chat-bubble-markdown {
-  font-size: var(--tl-font-ui);
+/* Row 206 C2: under a closed heading one left edge for the heading, notes, run
+   lines, a step on its own and the answer; a step on its own has a run line's
+   height, so the last line only changes its words when a second step joins it. */
+.chat-timeline[data-transcript-view="thinking"] .chat-row[data-row-kind="work_ledger"][data-ledger-expanded="false"] ~ .chat-row[data-ledger-pin="true"],
+.chat-timeline[data-transcript-view="thinking"] .chat-row[data-row-kind="work_ledger"][data-ledger-expanded="false"] ~ .chat-row[data-row-kind="tool_run"],
+.chat-timeline[data-transcript-view="thinking"] .chat-row[data-row-kind="work_ledger"][data-ledger-expanded="false"] ~ .chat-row[data-row-kind="tool_call"][data-ledger-member="step"]:not([data-run-member]) {
+  padding-inline-start: 0;
+}
+
+.chat-timeline[data-transcript-view="thinking"] .chat-row[data-row-kind="work_ledger"][data-ledger-expanded="false"] ~ .chat-row[data-row-kind="tool_call"][data-ledger-member="step"]:not([data-run-member]) .tool-call-row[data-expanded="false"] {
+  gap: 0;
+}
+
+/* Under the heading a note keeps the same break on both sides (owner, 2026-12-05: the 4px
+   under a note read cramped beside the 16px above it). The row after a note is the first
+   machinery row past prose, also past one folded row (a thought), which the folded-member
+   rule above would otherwise close to the 2px machinery gap. */
+.chat-timeline[data-transcript-view="thinking"] .chat-row[data-row-kind="work_ledger"] ~ .chat-row[data-row-kind="assistant_text"] + .chat-row[data-ledger-member]:not([data-ledger-show="true"]) + .chat-row[data-ledger-show="true"]:not([data-row-kind="assistant_text"]) {
+  margin-block-start: var(--tl-cluster-gap);
 }

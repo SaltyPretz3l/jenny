@@ -230,3 +230,39 @@ test('split view W3-1: setting or dropping a keyed notice routes a composer sync
   controller.clearComposerStatusNotice({ owner: 'composer:paste-size' });
   assert.deepEqual(synced, ['session-2', 'session-2', 'session-2', 'session-2']);
 });
+
+test('a notice may carry one action; it is cleared with the notice and absent for every other caller', () => {
+  const state = { currentSessionId: 'session-1', attachments: {}, ui: {}, pendingToolApprovals: new Map() };
+  const controller = createComposerV2StatusController({
+    state,
+    callbacks: { appendClientLog() {}, getRendererElapsedMs() { return 0; } },
+  });
+  controller.setComposerStatusNotice('Large paste added.', { tone: 'warning', owner: 'composer:paste-size' });
+  assert.equal(state.ui.composerStatusNoticeAction, null, 'a caller that names no action has none');
+
+  controller.setComposerStatusNotice('About $3.62 left.', {
+    owner: 'credit:low', tone: 'warning', action: { label: ' Open Console ', actionId: 'credit-low-console' },
+  });
+  assert.deepEqual(state.ui.composerStatusNoticeAction, { label: 'Open Console', actionId: 'credit-low-console' });
+
+  controller.setComposerStatusNotice('Large paste added.', { owner: 'composer:paste-size' });
+  assert.equal(state.ui.composerStatusNoticeAction, null, 'the next notice does not inherit the action');
+
+  controller.setComposerStatusNotice('x', { action: { label: '', actionId: 'a' } });
+  assert.equal(state.ui.composerStatusNoticeAction, null, 'an action without a label is dropped');
+  controller.setComposerStatusNotice('x', { action: { label: 'Go', actionId: 'go' } });
+  controller.clearComposerStatusNotice();
+  assert.equal(state.ui.composerStatusNoticeAction, null);
+});
+
+test('notice action callbacks are registered by id and run once per click', () => {
+  const status = require('../renderer/chat/renderer-composer-v2-status');
+  let runs = 0;
+  const unregister = status.registerComposerNoticeAction('test-action', () => { runs += 1; });
+  assert.equal(status.runComposerNoticeAction('test-action'), true);
+  assert.equal(runs, 1);
+  assert.equal(status.runComposerNoticeAction('missing-action'), false);
+  unregister();
+  assert.equal(status.runComposerNoticeAction('test-action'), false);
+  assert.equal(runs, 1);
+});

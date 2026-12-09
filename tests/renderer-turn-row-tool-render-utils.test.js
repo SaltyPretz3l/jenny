@@ -223,6 +223,22 @@ test('row identity and disclosure controls are isolated from repeated provider c
   assert.match(first, /data-chat-path-open="README\.md"/);
 });
 
+test('once the path moves into its chip, the words drop the verb the name already says', () => {
+  const renderer = createToolRenderer();
+  const render = (tool_name, input) => renderer.buildToolCallRowMarkup({
+    turn_id: 'turn-a', row_id: `row-${tool_name}`,
+    payload: { tool_call_id: `call-${tool_name}`, tool_name, state: 'completed', input },
+  }, [], { sessionId: 'session-a' });
+  const words = (markup) => (markup.match(/<span class="tool-call-summary tool-call-row-summary">([^<]*)<\/span>/) || [])[1];
+
+  // "Read sim/src/world.rs lines 1-385": the chip takes the path, and "Read" is the row's name.
+  assert.equal(words(render('read_file', { path: 'sim/src/world.rs', offset: 1, limit: 385 })), 'lines 1-385');
+  // "Edit test.py" leaves only the verb: the words are empty (unchanged).
+  assert.equal(words(render('edit_file', { file_path: 'test.py', old_string: 'a', new_string: 'b' })), '');
+  // A summary that never held the path keeps its words, verb and all.
+  assert.equal(words(render('grep_search', { pattern: 'TODO', path: 'src' })), 'Search for TODO');
+});
+
 test('directory-target tool rows stamp data-chat-path-kind=dir on the row and the chip', () => {
   const renderer = createToolRenderer();
   const render = (tool_name, input) => renderer.buildToolCallRowMarkup({
@@ -250,7 +266,7 @@ test('directory-target tool rows stamp data-chat-path-kind=dir on the row and th
   assert.doesNotMatch(read, /data-chat-path-kind/);
 });
 
-test('only a call still waiting on the user auto-expands; every settled state stays collapsed', () => {
+test('no row opens itself: a call waiting on the user has its card in the dock, every settled state stays collapsed', () => {
   const renderer = createToolRenderer();
   const byStatus = (state) => renderer.buildToolCallRowMarkup({
     payload: { tool_call_id: `call-${state}`, tool_name: 'run_command', state, input: { command: 'ls' } },
@@ -258,8 +274,8 @@ test('only a call still waiting on the user auto-expands; every settled state st
 
   for (const state of ['awaiting_approval', 'pending_approval']) {
     const html = byStatus(state);
-    assert.match(html, /data-expanded="true"/, `${state} must auto-expand`);
-    assert.doesNotMatch(html, /class="tool-call-row-body"[^>]*inert/, `${state} body must be visible`);
+    assert.match(html, /data-expanded="false"/, `${state} must not open itself`);
+    assert.match(html, /class="tool-call-row-body"[^>]*inert/, `${state} body must be collapsed`);
   }
   // Failures used to open themselves, which reflowed the transcript under the
   // reader mid-turn. They now collapse like any other finished row -- the

@@ -6,9 +6,9 @@ import json
 import math
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import Any, Mapping
 
+from sidecar.ai.memory.datetime_utils import utc_now_iso_ms as _now_iso
 from sidecar.ai.routing.generated_chat_lifecycle_contract import (
     SPEC as LIFECYCLE_SPEC,
 )
@@ -269,10 +269,6 @@ def _coerce_seq(value: Any) -> int | None:
 
 def _coerce_version(value: Any) -> int | None:
     return _coerce_canonical_int(value)
-
-
-def _now_iso() -> str:
-    return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def _diagnostic(code: str, **fields: Any) -> dict[str, Any]:

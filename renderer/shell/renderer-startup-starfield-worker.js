@@ -2,7 +2,7 @@
  *
  * Runs in a dedicated worker that owns the curtain canvas (OffscreenCanvas), so
  * the sky keeps its frames while the page thread parses scripts and renders the
- * shell. A slow galactic swirl around the wordmark; on an earned exit every star
+ * shell. A slow galactic swirl around the wordmark; on the first-launch exit every star
  * swoops into the wordmark and a soft flare rises and falls behind it. The page
  * side (renderer-startup-starfield.js) starts this worker and owns the curtain's
  * compositor-driven fades. Star state is a plain array built once: a frame makes

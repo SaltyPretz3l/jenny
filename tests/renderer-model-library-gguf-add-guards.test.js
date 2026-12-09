@@ -341,7 +341,8 @@ test('served and active, an own-card library model keeps its alias and its Activ
   h.controller.bind();
   await flush();
   assert.equal(h.running(), 'mistral', 'Running now names the served library model');
-  assert.deepEqual(h.keys(), ['mistral:latest'], 'the running model is not listed again');
+  assert.deepEqual(h.keys().sort(), ['mistral', 'mistral:latest'], 'the running model keeps its Library row (row 205, c4744fd44)');
+  assert.deepEqual(((r) => [r.dataset.active, /Serving on :8093/.test(r.textContent), Boolean(r.querySelector('[data-model-card-action="unload"]')), Boolean(r.querySelector('[data-model-card-action="use"]'))])(h.row('mistral')), ['true', true, true, false], 'active and serving, with Unload in place of Use');
   const ollama = h.row('mistral:latest');
   assert.equal(ollama.getAttribute('data-active'), 'false');
   assert.doesNotMatch(ollama.textContent, /Serving on|Local default/, 'the serving and the default are the library model\'s, not Ollama\'s');

@@ -84,6 +84,75 @@ describe('registerLlamaServerIpcHandlers', () => {
     assert.deepEqual(result, { ok: true, state: 'ready', alias: 'gemma4-12b-qat' });
   });
 
+  // Row 224 D4: start / stop / restart run as coordinated transitions on the backend service.
+  test('with a backend service, start, stop and restart run through it and keep their result shapes', async () => {
+    const ipc = createFakeIpcMain();
+    const calls = [];
+    const manager = {
+      getStatus: () => ({ state: 'ready', alias: 'gemma' }),
+      start: async (spec) => { calls.push(['start', spec]); return { state: 'ready', alias: 'gemma' }; },
+      stop: async () => { calls.push(['stop']); return { state: 'stopped' }; },
+      restart: async (spec) => { calls.push(['restart', spec]); return { state: 'failed', lastError: 'llama_server_exited:1' }; },
+    };
+    const asked = [];
+    const backendService = {
+      runManagedEngineAction: async (request) => {
+        asked.push({ kind: request.kind, action: request.action, forceDuringStream: request.forceDuringStream });
+        return request.call(manager);
+      },
+    };
+    registerLlamaServerIpcHandlers(ipc, { getManager: () => manager, getBackendService: () => backendService });
+    const handler = (name) => ipc.invoke.get(invokeChannel(`llamaServer.${name}`));
+
+    assert.deepEqual(await handler('start')({}, { modelTag: 'gemma', forceDuringStream: true }),
+      { ok: true, state: 'ready', alias: 'gemma' });
+    assert.deepEqual(await handler('stop')({}), { ok: true, state: 'stopped' });
+    assert.deepEqual(await handler('restart')({}, { forceDuringStream: 'yes' }),
+      { ok: false, state: 'failed', lastError: 'llama_server_exited:1', reason: 'llama_server_exited:1' });
+    assert.deepEqual(asked, [
+      { kind: 'llama-server', action: 'start', forceDuringStream: true },
+      { kind: 'llama-server', action: 'stop', forceDuringStream: false },
+      { kind: 'llama-server', action: 'restart', forceDuringStream: false },
+    ]);
+    assert.deepEqual(calls, [['start', { modelTag: 'gemma' }], ['stop'], ['restart', null]],
+      'the confirmation is not a launch setting');
+  });
+
+  test('a refusal or a replaced action from the backend service answers a stable reason with the manager status', async () => {
+    for (const [error, reason] of [
+      [Object.assign(new Error('Stop the active response before changing the loaded model.'), { category: 'model_busy', code: 'stream_active' }), 'stream_active'],
+      [Object.assign(new Error('A privileged local workload is using the GPU.'), { category: 'model_busy', code: 'gpu_busy_plugin' }), 'gpu_busy'],
+      [Object.assign(new Error('replaced'), { superseded: true, category: 'cancelled' }), 'superseded'],
+    ]) {
+      const ipc = createFakeIpcMain();
+      const logs = [];
+      const manager = { getStatus: () => ({ state: 'ready' }) };
+      registerLlamaServerIpcHandlers(ipc, {
+        getManager: () => manager,
+        getBackendService: () => ({ runManagedEngineAction: async () => { throw error; } }),
+        log: (...entry) => logs.push(entry),
+      });
+      for (const name of ['start', 'stop', 'restart']) {
+        assert.deepEqual(await ipc.invoke.get(invokeChannel(`llamaServer.${name}`))({}, {}), { ok: false, reason, state: 'ready' }, `${name} ${reason}`);
+      }
+      assert.deepEqual(logs.map(([level, event]) => [level, event]), ['start', 'stop', 'restart'].map((name) => ['WARN', `llama.server.ipc_${name}`]));
+    }
+  });
+
+  test('without a backend service the manager is called directly', async () => {
+    for (const getBackendService of [undefined, () => null, () => ({})]) {
+      const ipc = createFakeIpcMain();
+      const calls = [];
+      const manager = {
+        getStatus: () => ({ state: 'ready' }),
+        stop: async () => { calls.push('stop'); return { state: 'stopped' }; },
+      };
+      registerLlamaServerIpcHandlers(ipc, { getManager: () => manager, ...(getBackendService ? { getBackendService } : {}) });
+      assert.deepEqual(await ipc.invoke.get(invokeChannel('llamaServer.stop'))({}), { ok: true, state: 'stopped' });
+      assert.deepEqual(calls, ['stop']);
+    }
+  });
+
   // Gate 2026-10-14 F5: the status poll logged a line every few seconds.
   test('a successful status poll logs nothing; a failed one still warns', async () => {
     const ipc = createFakeIpcMain();
@@ -164,6 +233,22 @@ describe('registerLlamaServerIpcHandlers', () => {
       source: 'root',
     });
     assert.equal(result.entries.find((entry) => entry.tag === 'aux-only').mainGguf, '');
+  });
+
+  // Row 216 phase 2: main passes the storage root where the profile folder used to go, so the scan lists its models folder.
+  test('listLocalGgufs scans the models folder of the root it was given, not another profile folder', async (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-llama-ipc-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const storageRoot = path.join(root, 'storage');
+    const profile = path.join(root, 'profile');
+    for (const [base, tag] of [[storageRoot, 'in-storage'], [profile, 'in-profile']]) {
+      fs.mkdirSync(path.join(base, 'models', tag), { recursive: true });
+      fs.writeFileSync(path.join(base, 'models', tag, 'main.gguf'), 'main');
+    }
+    const ipc = createFakeIpcMain();
+    registerLlamaServerIpcHandlers(ipc, { getManager: () => null, userDataPath: storageRoot, repoRoot: path.join(root, 'repo') });
+    const result = await ipc.invoke.get(invokeChannel('llamaServer.listLocalGgufs'))();
+    assert.deepEqual(result.entries.map((entry) => entry.tag), ['in-storage']);
   });
 
   test('listLocalGgufs lists a Bonsai-style folder as one vision model and never the projector', async (t) => {

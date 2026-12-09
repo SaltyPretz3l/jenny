@@ -3,24 +3,28 @@
  * section 7.5).
  *
  * The run-scripts line stream (ANSI already stripped) is parsed for tsc, eslint
- * stylish, pytest, Python tracebacks and node stacks. The file:line part always comes
+ * stylish, pytest, Python tracebacks and node stacks; what these matchers leave over goes
+ * to the compiler matchers (gcc, clang, MSVC, rustc, CMake: row 224 slice B4, in
+ * renderer-ide-task-problems-compilers.js). The file:line part always comes
  * from renderer/shared/file-link-detect.js, so a reference only counts when it resolves
  * inside the workspace root. Results become Monaco markers with owner `task` on open
  * models (the editor host's getMarkers, the Problems panel and the tree badges see them
  * like any other marker) plus a side list for closed files that the Problems panel
  * reads through getMarkers(). A run of the same script replaces that script's problems;
- * a root switch clears them all.
+ * a root switch clears them all. Row 224 B5: a build and a run are followed at once, one
+ * per lane, and a task started in a subfolder (`cwdPath`) has its relative paths resolved
+ * from there; every path is still checked against the workspace root.
  *
  * Every matcher is anchored and works on one capped line, so a 4000-character line
  * costs one linear pass (pinned in tests/renderer-ide-task-problems.test.js). Output
  * text is untrusted: it only ever becomes marker text, never markup. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../shared/file-link-detect.js'));
+    module.exports = factory(require('../shared/file-link-detect.js'), require('./renderer-ide-task-problems-compilers.js'));
     return;
   }
-  root.rendererIdeTaskProblems = factory(root.jennyFileLinkDetect);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (fileLinkDetect) {
+  root.rendererIdeTaskProblems = factory(root.jennyFileLinkDetect, root.rendererIdeTaskProblemsCompilers);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (fileLinkDetect, compilerMatchers) {
   'use strict';
 
   const OWNER = 'task';
@@ -45,6 +49,7 @@
   const HEADER_ABSOLUTE = /^(?:[A-Za-z]:[\\/]|\/)[^"<>|*?:\r\n]*\.[A-Za-z][A-Za-z0-9_+-]{0,15}$/;
   const HEADER_TOKEN = /^[^\s"'<>|*?:;,()[\]{}]+$/;
   const FILE_EXTENSION = /\.[A-Za-z][A-Za-z0-9_+-]{0,15}$/;
+  const ABSOLUTE = /^(?:[A-Za-z]:)?[\\/]/;
 
   function noop() {}
 
@@ -66,16 +71,37 @@
 
   // One run's stateful line parser: eslint's file header, an open Python traceback and a
   // node error waiting for its first in-root frame carry across lines.
+  // `problemMatcher` (a target's declared matcher name) is accepted and not needed: every
+  // matcher runs on every line, and the declared one is among them.
   function createLineParser(options) {
     const rootPath = String(options && options.rootPath || '');
+    const cwdPath = String(options && options.cwdPath || '');
+    // The task's folder relative to the root ('' = the root itself), for relative paths.
+    const cwdRel = cwdPath && typeof fileLinkDetect?.resolvePathInRoot === 'function'
+      ? fileLinkDetect.resolvePathInRoot(cwdPath, { rootPath }) || ''
+      : '';
+    const fromCwd = (rawPath) => (cwdRel && !ABSOLUTE.test(rawPath) ? cwdRel + '/' + rawPath : rawPath);
     let eslintFile = '';
     let trace = null; // { frame } while inside a Python traceback
     let nodeMessage = '';
     let pytestDetail = '';
 
+    // A path a compiler printed, with its line and column, as an in-root link: the same
+    // containment rule as every other matcher; null outside the root or in vendored code.
+    function resolveCompilerPath(rawPath, lineNo, col) {
+      if (typeof fileLinkDetect?.resolvePathInRoot !== 'function') return null;
+      const path = fileLinkDetect.resolvePathInRoot(fromCwd(rawPath), { rootPath });
+      if (!path || VENDORED.test(path)) return null;
+      return col ? { path, line: lineNo, col } : { path, line: lineNo };
+    }
+
+    const compilers = compilerMatchers && typeof compilerMatchers.createCompilerMatchers === 'function'
+      ? compilerMatchers.createCompilerMatchers({ resolve: resolveCompilerPath, problem })
+      : null;
+
     function linksOf(text) {
       if (!fileLinkDetect || typeof fileLinkDetect.findLinks !== 'function' || !MAYBE_LINK.test(text)) return [];
-      return fileLinkDetect.findLinks(text, { rootPath }) || [];
+      return fileLinkDetect.findLinks(text, { rootPath, cwdPath }) || [];
     }
 
     // The link that opens the line (after its indentation), if any.
@@ -149,13 +175,13 @@
       const trimmed = text.trim();
       const token = HEADER_TOKEN.test(trimmed) && (/[\\/]/.test(trimmed) || FILE_EXTENSION.test(trimmed));
       if (!token && !HEADER_ABSOLUTE.test(trimmed)) return false;
-      const path = fileLinkDetect.resolvePathInRoot(trimmed, { rootPath });
+      const path = fileLinkDetect.resolvePathInRoot(fromCwd(trimmed), { rootPath });
       if (!path) return false;
       eslintFile = path;
       return true;
     }
 
-    function line(raw) {
+    function ownLine(raw) {
       const text = String(raw == null ? '' : raw).replace(/\r$/, '');
       if (text.length > MAX_LINE_CHARS) return [];
       if (trace) return pythonLine(text);
@@ -179,7 +205,22 @@
       return [];
     }
 
-    return { line };
+    // The matchers above first, so tsc and eslint output keeps its results; a line they
+    // leave empty goes to the compiler matchers. A line they claim ends a compiler
+    // diagnostic that was still collecting notes.
+    function line(raw) {
+      const found = ownLine(raw);
+      if (!compilers) return found;
+      if (found.length) return (compilers.flush() || []).concat(found);
+      return compilers.match(raw) || found;
+    }
+
+    // The run is over: a compiler diagnostic still waiting for notes is complete.
+    function flush() {
+      return compilers ? compilers.flush() || [] : [];
+    }
+
+    return { line, flush };
   }
 
   // Every problem in `lines` (an array or a newline-joined string), for tests and tools.
@@ -188,6 +229,7 @@
     const list = Array.isArray(lines) ? lines : String(lines || '').split('\n');
     const out = [];
     for (const text of list) out.push(...parser.line(text));
+    out.push(...parser.flush());
     return out;
   }
 
@@ -209,7 +251,8 @@
     const runs = new Map(); // script key -> problems[]
     const marked = new Map(); // path -> { model, sig } of the task markers set on an open model
     const listeners = new Set();
-    let current = null; // { key, parser, carry, problems, seen }
+    const currents = new Map(); // lane ('build' | 'run') -> { key, parser, carry, problems, seen }
+    const laneOf = (lane) => String(lane || 'run');
     let pending = false;
     // Bumped whenever the problem set changes; apply() notifies listeners only on a bump
     // or a file moving between Monaco markers and the side list (a tab open/close with no
@@ -333,7 +376,7 @@
       schedule(apply);
     }
 
-    function addProblems(found) {
+    function addProblems(current, found) {
       const before = current.problems.length;
       for (const p of found) {
         if (current.problems.length >= MAX_PROBLEMS) break;
@@ -348,35 +391,40 @@
       }
     }
 
-    // A run of `key` starts: that script's earlier problems go now.
+    // A run of `key` starts in its lane (options.lane, default 'run'): that script's
+    // earlier problems go now.
     function beginRun(key, options) {
       if (disposed) return;
       const name = String(key || '');
       if (runs.get(name)?.length) revision += 1;
-      current = { key: name, parser: createLineParser(options), carry: '', problems: [], seen: new Set() };
+      const current = { key: name, parser: createLineParser(options), carry: '', problems: [], seen: new Set() };
+      currents.set(laneOf(options && options.lane), current);
       runs.set(name, current.problems);
       scheduleApply();
     }
 
-    function push(text) {
+    function push(text, lane) {
+      const current = currents.get(laneOf(lane));
       if (!current || disposed) return;
       // At the cap nothing more can be added: skip the parse entirely.
       if (current.problems.length >= MAX_PROBLEMS) return;
       const lines = (current.carry + String(text == null ? '' : text)).split('\n');
       current.carry = lines.pop();
       if (current.carry.length > MAX_CARRY_CHARS) current.carry = '';
-      for (const line of lines) addProblems(current.parser.line(line));
+      for (const line of lines) addProblems(current, current.parser.line(line));
     }
 
-    function endRun() {
+    function endRun(lane) {
+      const current = currents.get(laneOf(lane));
       if (!current || disposed) return;
-      if (current.carry && current.problems.length < MAX_PROBLEMS) addProblems(current.parser.line(current.carry));
-      current = null;
+      if (current.carry && current.problems.length < MAX_PROBLEMS) addProblems(current, current.parser.line(current.carry));
+      addProblems(current, current.parser.flush());
+      currents.delete(laneOf(lane));
       apply();
     }
 
     function clearAll() {
-      current = null;
+      currents.clear();
       if (hasProblems()) revision += 1;
       runs.clear();
       apply();

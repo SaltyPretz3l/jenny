@@ -14,6 +14,7 @@ const net = require('node:net');
 const path = require('node:path');
 
 const { startLlamaServer } = require('../llama-server-lifecycle');
+const { DEFAULT_FORCE_EXIT_WAIT_MS, createExitSignal, waitForChildExit } = require('../managed-server-process');
 const { validateEmbeddingModel } = require('../embedding-model-profiles');
 
 const MODEL_TAG = 'jenny-embedding';
@@ -66,6 +67,8 @@ function createEmbeddingServerManager({
   startServer = startLlamaServer,
   allocatePort = allocateLoopbackPort,
   now = Date.now,
+  // How long a confirmed stop waits for the child's own exit event (the GPU lifecycles' force-exit bound).
+  exitConfirmTimeoutMs = DEFAULT_FORCE_EXIT_WAIT_MS,
   validateModel = validateEmbeddingModel,
   onStateChange = null,
   fsImpl = fs,
@@ -80,6 +83,9 @@ function createEmbeddingServerManager({
 
   let chain = Promise.resolve();
   let handle = null;
+  // Marked by the launch's exit event: a stop is confirmed by it, not by a liveness probe
+  // (on Windows the pid reads gone right after TerminateProcess, before the memory is released).
+  let exitSignal = null;
   let currentSpecKey = '';
   let status = 'stopped';
   let baseUrl = '';
@@ -161,6 +167,7 @@ function createEmbeddingServerManager({
     forgetFailuresIfStable(specKey);
     clearConnection();
     handle = null;
+    exitSignal = null;
     recordFailure(specKey);
     log('WARN', 'embedding.server.exited', {
       code: info && info.code,
@@ -175,6 +182,7 @@ function createEmbeddingServerManager({
       return { confirmed: true };
     }
     const stoppingHandle = handle;
+    const stoppingExit = exitSignal;
     stopping = true;
     // A deliberate stop of a server that became ready is a healthy run.
     if (readyAt && failures.specKey === currentSpecKey) failures = { specKey: currentSpecKey, count: 0, lastAt: 0 };
@@ -183,6 +191,8 @@ function createEmbeddingServerManager({
     try {
       const result = await stoppingHandle.stop();
       confirmed = !result || result.confirmed !== false;
+      // The handle's confirmation can come from a liveness probe after a force kill: the exit event is the proof.
+      if (confirmed && stoppingExit) confirmed = await waitForChildExit(stoppingExit, exitConfirmTimeoutMs);
     } catch (_error) {
       confirmed = false;
     } finally {
@@ -190,7 +200,10 @@ function createEmbeddingServerManager({
       clearConnection();
       // An unconfirmed stop keeps the handle, so the quit path and the next
       // launch can still try to end that process.
-      if (confirmed) handle = null;
+      if (confirmed) {
+        handle = null;
+        exitSignal = null;
+      }
     }
     log(confirmed ? 'INFO' : 'WARN', 'embedding.server.stopped', { confirmed });
     return { confirmed };
@@ -243,6 +256,7 @@ function createEmbeddingServerManager({
     modelKey = nextModelKey;
     setStatus('starting');
     let started;
+    const launchExit = createExitSignal();
     try {
       const runtime = (await resolveRuntime()) || {};
       abandonIfDisposed();
@@ -272,7 +286,10 @@ function createEmbeddingServerManager({
           '-ub', String(contextSize),
           '-ngl', nextDevice === 'gpu' ? '99' : '0',
         ],
-        onExit: (info) => handleExit(launchGeneration, info),
+        onExit: (info) => {
+          launchExit.mark();
+          handleExit(launchGeneration, info);
+        },
         logger,
       });
     } catch (error) {
@@ -296,6 +313,7 @@ function createEmbeddingServerManager({
       throw new Error('embedder_stopped');
     }
     handle = started;
+    exitSignal = launchExit;
     baseUrl = started.baseUrl;
     apiKey = started.apiKey;
     readyGeneration = launchGeneration;
@@ -340,6 +358,7 @@ function createEmbeddingServerManager({
     stopping = true;
     clearConnection();
     handle = null;
+    exitSignal = null;
     try {
       stoppingHandle.stopSync();
     } catch (_error) { /* best effort on the quit path */ }
@@ -365,6 +384,7 @@ function createEmbeddingServerManager({
 }
 
 module.exports = {
+  PID_FILE_NAME,
   allocateLoopbackPort,
   createEmbeddingServerManager,
 };

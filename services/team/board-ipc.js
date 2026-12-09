@@ -7,11 +7,14 @@
 // batch is checked here for its shape and size only: the shared board model and the host check what it does.
 // Slices T4 and T5 add the pointer, the note lock, Jenny's proposals and the revert of one batch; slice T6's member
 // side adds a board's pictures (bytes up, bytes down, named by their SHA-256); slice T7 adds a board copied into a
-// team project whole (its document; board-import.js reads it with the board model before anything is sent).
+// team project whole (its document; board-import.js reads it with the board model before anything is sent). Row 223
+// Phase 7 adds Pin to board: `boardCardAdd { project_id, board_id, source }`, one host operation; the source is one
+// channel message or one Project Chat message and the host reads the message itself.
 // This module is a table only: it loads no client, model or connection (tests/team-off).
 
 const { isProjectId } = require('../../server/team/member-schema');
-const { isId } = require('../../server/team/ids');
+const { isId, isSessionId } = require('../../server/team/ids');
+const { channelKind, isMessageId } = require('../host/team-chat-schema');
 const ids = require('../boards/board-ids');
 
 const NAME_MAX = 200;
@@ -19,6 +22,8 @@ const BATCH_OPS_MAX = 4096;
 const BATCH_ID = /^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,199}$/u;
 const CONTROL = /\p{Cc}/u;
 const CARD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+// A Project Chat message's id in the host's own id rule (server/api-contract.js `id`).
+const CONVERSATION_MESSAGE_ID = /^[A-Za-z0-9_-]{1,128}$/u;
 const COORDINATE_MAX = 10_000_000;
 const SELECTED_MAX = 64;
 const PROPOSAL_ID_MAX = 500;
@@ -32,6 +37,12 @@ const batch = (value) => isPlain(value) && Object.keys(value).every((key) => key
   && typeof value.batch_id === 'string' && BATCH_ID.test(value.batch_id)
   && Array.isArray(value.ops) && value.ops.length >= 1 && value.ops.length <= BATCH_OPS_MAX && value.ops.every(isPlain);
 const cardId = (value) => typeof value === 'string' && CARD_ID.test(value);
+// Pin to board's source, closed: exactly one of the host's two shapes and no other key.
+const exactly = (value, keys) => isPlain(value) && Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+const pinSource = (value) => (exactly(value, ['kind', 'channel_id', 'message_id']) && value.kind === 'message'
+  ? channelKind(value.channel_id) !== null && isMessageId(value.message_id)
+  : exactly(value, ['kind', 'session_id', 'message_id']) && value.kind === 'conversation' && isSessionId(value.session_id)
+    && typeof value.message_id === 'string' && CONVERSATION_MESSAGE_ID.test(value.message_id));
 const coordinate = (value) => Number.isFinite(value) && Math.abs(value) <= COORDINATE_MAX;
 const selected = (value) => Array.isArray(value) && value.length <= SELECTED_MAX && value.every(cardId);
 const proposalId = (value) => typeof value === 'string' && value.length >= 1 && value.length <= PROPOSAL_ID_MAX && !CONTROL.test(value);
@@ -70,6 +81,7 @@ const BOARD_METHODS = Object.freeze({
   boardAssetAdd: { fields: { ...BOARD, bytes } },
   boardAssetRead: { fields: { ...BOARD, asset: ids.isAssetId } },
   boardImport: { fields: { ...PROJECT, board: isPlain } },
+  boardCardAdd: { fields: { ...BOARD, source: pinSource } },
 });
 
 // The host operation each method sends; null is the open board's client (its snapshot, its queue, its close) or
@@ -96,8 +108,9 @@ const BOARD_OPERATIONS = Object.freeze({
   boardAssetAdd: null,
   boardAssetRead: null,
   boardImport: null,
+  boardCardAdd: 'team.board.card_add',
 });
 
 const isBoardMethod = (method) => Object.hasOwn(BOARD_METHODS, method);
 
-module.exports = { BOARD_METHODS, BOARD_OPERATIONS, isBoardMethod };
+module.exports = { BOARD_METHODS, BOARD_OPERATIONS, isBoardMethod, isCardId: cardId };

@@ -3,24 +3,27 @@
  * - `view()`: the held messages as channel items (timeline `groupTurns`, kept while the messages and the active turn
  *   stay the same) and the turn running, or just ended and not yet saved, apart as `live` (its row is redrawn with the
  *   stream; a turn the host has not named yet is the stream's own row);
- * - the markup of the log, the live region and the sender's queued rows (renderer-team-project-rows.js), Jenny's line
- *   under her name (the chip, Stop, Send again; kept per turn while it says the same) and the cards a running turn
- *   waits on (one form per question card: the card's radio names repeat across cards);
+ * - the markup of the log and the live region (renderer-team-project-rows.js), Jenny's work
+ *   under her words (row 221: the heading of her steps, "Details", the quiet step lines of renderer-team-turn-steps.js
+ *   and the one live line; kept per turn while it says the same) and the cards a running turn waits on (one form per
+ *   question card: the card's radio names repeat across cards);
  * - the transcript popover's model (renderer-team-turn-pop.js), and what the polite live region says when a turn's
  *   state changes (not its clock).
- * `o`: { s (the controller's state), history, approvals, queue, rows, clock, me(), nameOf(id), role(), mayDrive(),
- * running(), streamId(), asking(), projectName(), modelName(saved), liveText() (the stream's words last parsed),
- * notes() (row 172: the quiet lines of changes to Jenny's model and tools, in time order; they join the log by time) }. */
+ * `o`: { s (the controller's state), history, approvals, rows, clock, me(), nameOf(id), role(), mayWrite(),
+ * canStop() (the running turn's prompter or a project admin, row 223 C4), gpuWait() (row 223: where the running turn waits for a
+ * shared GPU, in words, or ''), running(), streamId(), asking(), projectName(), modelName(saved), liveText() (the stream's words last parsed),
+ * notes() (row 172: the quiet lines of changes to Jenny's model and tools, in time order; they join the log by time),
+ * doc() and sessionKey (the step lines are read with a document), stepNotes(item) (row 221 C6: Map(call id -> note)) }. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('./renderer-team-project-timeline'), require('./renderer-team-message-row'), require('./renderer-team-project-column'),
-      require('./renderer-team-project-queue'), require('./renderer-team-turn-pop'), require('./renderer-team-project-conversation-parts'),
-      require('./renderer-team-turn-adapter'));
+      require('./renderer-team-turn-pop'), require('./renderer-team-project-conversation-parts'),
+      require('./renderer-team-turn-adapter'), require('./renderer-team-turn-steps'));
     return;
   }
-  root.rendererTeamProjectChannel = factory(root.rendererTeamProjectTimeline, root.rendererTeamMessageRow, root.rendererTeamProjectColumn, root.rendererTeamProjectQueue,
-    root.rendererTeamTurnPop, root.rendererTeamProjectConversationParts, root.rendererTeamTurnAdapter);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (tl, msgRow, column, queues, turnPop, parts, adapter) {
+  root.rendererTeamProjectChannel = factory(root.rendererTeamProjectTimeline, root.rendererTeamMessageRow, root.rendererTeamProjectColumn,
+    root.rendererTeamTurnPop, root.rendererTeamProjectConversationParts, root.rendererTeamTurnAdapter, root.rendererTeamTurnSteps);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (tl, msgRow, column, turnPop, parts, adapter, steps) {
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
@@ -35,24 +38,31 @@
   const failedHtml = (why) => '<p class="team-page__lede" role="status">' + escapeHtml(why) + '</p>'
     + actionButton({ plain: true, label: jt('team.chat.tryAgain', 'Try again'), dataset: { 'project-action': 'reopen' } });
   const itemId = (item) => (item.kind === 'turn' ? item.id : item.message.id);
+  const NO_NOTES = new Map();
 
   function createChannel(o) {
     const s = o.s;
     const plan = o.plan || { blank: (x) => x, cardsHtml: () => '', footHtml: () => '', popHtml: () => '', version: () => 0 }; // row 175 item 7
     const grouped = { held: null, active: null, items: [] };
-    const leads = new Map(); // turn id -> { sig, html }
+    const leads = new Map(); // turn id -> { sig, model, notes, open, keep, html }
+    const stepMemo = new Map(); // turn id -> { src, tools, running, sig, model }: a turn's steps are read once per change
+    let stepVer = 0; // counts the changes of any turn's drawn step lines (`data-keep`, see `sync`)
+    const noteMemo = new Map(); // turn id -> { src, key, map }
+    let folds = 0; // a turn's steps were folded or opened by hand: the log is drawn again
     // The log is drawn again only when something it shows changed (a frame of the stream changes the live row only).
     const logMemo = { key: [], html: '' };
     const popMemo = { src: null, prompt: null, base: [], key: [], list: [] };
     let rev = 0;
     const pending = () => o.approvals.pending();
 
+    // What a running turn waits on in its own row: a plan and Jenny's questions. An approval is answered in the dock
+    // above the box and nowhere else (row 221 C1): the live region holds only its empty row, `approvals.rowsHtml()`.
     function cardsHtml() {
       const question = (p) => {
         const prompter = p.prompter_member_id || '';
         return '<form class="team-conv__qform">' + tl.questionHtml(p, { prompter: prompter ? o.nameOf(prompter) : '', mine: prompter === o.me(), canAnswer: o.role() !== 'reader' }) + '</form>';
       };
-      return o.approvals.cardsHtml() + plan.cardsHtml() + o.asking().map(question).join('');
+      return plan.cardsHtml() + o.asking().map(question).join('');
     }
 
     function view() {
@@ -68,9 +78,10 @@
         live = { kind: 'turn', id: s.liveTurn || stream.id || 'live', prompt: null, messages: [], text: '', tools: 0, status: 'running', startedAt: '', finishedAt: '', model: '', headless: false };
       }
       if (live && stream) live = { ...live, status: !stream.ended ? 'running' : stream.ended === 'complete' ? 'done' : STOPS.has(stream.ended) ? 'stopped' : 'failed', reason: stream.reason || live.reason || '' };
-      // The open popover and what was last said follow the turn when the saved turn id replaces the stream's.
+      // The open popover, the steps' fold and what was last said follow the turn when the saved turn id replaces the stream's.
       if (live && s.liveTurn && live.id !== s.liveTurn) {
         if (s.popTurn === s.liveTurn) s.popTurn = live.id;
+        if (s.steps.has(s.liveTurn)) { s.steps.set(live.id, s.steps.get(s.liveTurn)); s.steps.delete(s.liveTurn); }
         if (s.announced.startsWith(s.liveTurn + '|')) s.announced = live.id + s.announced.slice(s.liveTurn.length);
       }
       s.liveTurn = live ? live.id : stream ? s.liveTurn : '';
@@ -84,23 +95,82 @@
       // A turn waiting on a person does not tick: the row's cards keep what was picked and typed.
       return st.state === 'asks' ? { ...st, elapsed: '' } : st;
     }
+    // A turn's steps (renderer-team-turn-steps.js `read`): its saved tool messages through the panel's whitelist, and
+    // while it runs the tools with no saved row yet. Read again only when one of them changed, never per streamed frame.
+    function stepsOf(item, v) {
+      const stream = item === v.live ? s.stream : null;
+      const tools = stream && !stream.ended && Array.isArray(stream.tools) && stream.tools.length ? stream.tools : null;
+      const hit = stepMemo.get(item.id);
+      const running = item.status === 'running';
+      if (hit && hit.src === item.messages && hit.tools === tools && hit.running === running) return hit.model;
+      const saved = steps.stepMessages(item.messages);
+      const sig = saved.map((m) => [m.id, m.status, m.tool_call ? m.tool_call.status : ''].join(':')).join(',') + '|' + (tools ? tools.map((t) => t.id + ':' + t.state).join(',') : '') + '|' + running;
+      let model = hit && hit.sig === sig ? hit.model : null;
+      if (!model) {
+        const base = saved.length ? turnPop.toLocalMessages(saved) : [];
+        const live = tools ? adapter.liveToolMessages(tools, base.map((m) => (m.tool_call ? m.tool_call.call_id : '')).filter(Boolean), item.id, adapter.nextEventSeq(base)) : [];
+        model = steps.read({ messages: base.concat(live), doc: o.doc ? o.doc() : null, sessionKey: o.sessionKey, turnId: item.id, live: running });
+      }
+      stepMemo.set(item.id, { src: item.messages, tools, running, sig, model });
+      return model;
+    }
+    // The answers that are notes on this turn's steps (row 221 C6), kept while the host's receipts and the turn stay the same.
+    function notesOf(item) {
+      if (!o.stepNotes) return NO_NOTES;
+      const key = (o.underKey ? o.underKey() : '') + '|' + rev;
+      const hit = noteMemo.get(item.id);
+      if (hit && hit.src === item.messages && hit.key === key) return hit.map;
+      // The same notes as last time are the same Map (and none is the one empty Map), so a turn's line is not built again.
+      const made = o.stepNotes(item);
+      const map = !made.size ? NO_NOTES : hit && hit.map.size === made.size && [...made].every(([id, html]) => hit.map.get(id) === html) ? hit.map : made;
+      noteMemo.set(item.id, { src: item.messages, key, map });
+      return map;
+    }
+    // What the first waiting approval asks, in the host's own summary ("Write README.md"), else its tool.
+    const waitsFor = () => { const a = pending()[0]; return a ? column.clean(String(a.summary || '').replace(/[.\s]+$/, ''), 120) || tl.toolWhat(a.tool_name) : ''; };
+    const stepsOpen = (item, v) => (s.steps.has(item.id) ? s.steps.get(item.id) === true : item === v.live && item.status === 'running');
+    const domId = (kind, id) => (o.idPrefix || '') + kind + String(id).replace(/[^\w-]/g, '_');
+
+    // Row 221 D2 C, top to bottom: the heading of her steps (or a finished turn's words) with "Details", the step lines,
+    // then the one line of a turn that runs, waits, failed or was stopped (its Stop and Send again on it), and the reason.
+    function workLine(item, { st, model, notes, open, pane, canStop, canRetry, waits, gpu, keep }) {
+      const details = steps.detailsHtml({ turnId: item.id, pane, popId: (o.idPrefix || '') + 'teamTurnPop' });
+      const work = steps.workHtml(model, { turnId: item.id, open, notes, bodyId: domId('teamSteps-', item.id), keep });
+      const settled = st.state === 'done';
+      const top = work.html || settled ? tl.turnLineHtml({ head: work.html, label: st.label, tail: details }) : '';
+      const label = gpu || (waits ? jt('team.turn.tool', '{tool} · {subject}', { tool: st.label, subject: waits }) : st.label);
+      const status = settled ? '' : steps.liveLineHtml({ state: st.state, label, elapsed: st.elapsed, canStop,
+        tail: (top ? '' : details) + (canRetry ? tl.sendAgainHtml(item.id) : '') });
+      return top + work.body + status + tl.reasonHtml(st.reason);
+    }
     function leadOf(item, v) {
       if (item.kind !== 'turn') return '';
       const prompter = item.prompt && item.prompt.author ? item.prompt.author.member_id : '';
       const st = chipOf(item, v);
-      const open = s.popTurn === item.id;
-      const canStop = item.status === 'running' && o.mayDrive() && Boolean(o.streamId());
-      const canRetry = item.status === 'failed' && prompter === o.me() && o.mayDrive() && Boolean(item.prompt.content);
+      const pane = s.popTurn === item.id;
+      const model = stepsOf(item, v);
+      const notes = model.count ? notesOf(item) : NO_NOTES;
+      const open = model.count > 0 && stepsOpen(item, v);
+      const canStop = item.status === 'running' && o.canStop() && Boolean(o.streamId());
+      const canRetry = item.status === 'failed' && prompter === o.me() && o.mayWrite() && Boolean(item.prompt.content);
+      // Row 223: a running turn that waits for a shared GPU says where, in that line.
+      const gpu = item === v.live && item.status === 'running' && st.state !== 'asks' && o.gpuWait ? o.gpuWait() : '';
       const compacted = Math.max(item.compactions || 0, item === v.live && s.stream ? s.stream.compacted || 0 : 0);
-      const sig = [st.state, st.label, st.elapsed, open, canStop, canRetry, st.reason || '', compacted].join('\u0000');
+      const waits = item === v.live && st.state === 'asks' && pending().length ? waitsFor() : '';
+      const sig = [st.state, st.label, st.elapsed, pane, open, canStop, canRetry, st.reason || '', compacted, waits, gpu].join('\u0000');
       const hit = leads.get(item.id);
-      const line = hit && hit.sig === sig ? hit.html : tl.turnLineHtml({ chip: tl.chipHtml({ turnId: item.id, ...st, open, popId: (o.idPrefix || '') + 'teamTurnPop' }), turnId: item.id, canStop, canRetry, reason: st.reason })
-        + tl.compactionLinesHtml(compacted);
-      if (!hit || hit.sig !== sig) leads.set(item.id, { sig, html: line });
-      // Item 11: the host's receipts of this turn's tool calls stand under it (renderer-team-project-actions.js).
-      return (item === v.live ? line + cardsHtml() : line) + (o.under ? o.under(item) : '');
+      const same = Boolean(hit) && hit.sig === sig && hit.model === model && hit.notes === notes;
+      const keep = hit && hit.model === model && hit.notes === notes && hit.open === open ? hit.keep : (stepVer += 1);
+      const line = same ? hit.html : workLine(item, { st, model, notes, open, pane, canStop, canRetry, waits, gpu, keep }) + tl.compactionLinesHtml(compacted);
+      if (!same) leads.set(item.id, { sig, model, notes, open, keep, html: line });
+      // Row 221 C3, the order things happened: her work, then what has no step to stand on (item 11,
+      // renderer-team-project-actions.js `under`: an answered question, an answer whose step is not drawn), then what the
+      // running turn waits on. The rows draw all of it under her words.
+      const noted = notes.size ? new Set(model.rows.map((row) => row.id).filter((id) => notes.has(id))) : null;
+      return line + (o.under ? o.under(item, noted) : '') + (item === v.live ? cardsHtml() : '');
     }
-    const liveBody = (item) => (s.stream && s.stream.text && item.id === s.liveTurn ? o.liveText() : null);
+    // The running turn's words: what it has saved, then what streams (a turn that worked between two answers keeps the first).
+    const liveBody = (item) => (s.stream && s.stream.text && item.id === s.liveTurn ? tl.liveWords(item.text, o.liveText(), item.messages) : null);
     const lastOf = (v) => v.items[v.items.length - 1];
 
     // A row's time as the rows draw it (a turn's first message, else its start).
@@ -120,7 +190,7 @@
     function logHtml(v) {
       const top = o.history.topHtml();
       const notes = o.notes ? o.notes() : [];
-      const key = [grouped.items, v.items.length, s.popTurn, s.error, s.closed, Boolean(s.snapshot), Boolean(s.stream), o.me(), o.role(), o.mayDrive(), o.streamId(), rev, top,
+      const key = [grouped.items, v.items.length, s.popTurn, s.error, s.closed, Boolean(s.snapshot), Boolean(s.stream), o.me(), o.role(), o.mayWrite(), o.canStop(), o.gpuWait ? o.gpuWait() : '', o.streamId(), rev, folds, top,
         msgRow.dayKey(o.clock()), pending().length, o.asking().length, notes, o.underKey ? o.underKey() : '', plan.version()];
       if (key.length === logMemo.key.length && key.every((k, i) => k === logMemo.key[i])) return logMemo.html;
       keep(v);
@@ -136,20 +206,14 @@
       if (s.error || !s.snapshot) return '';
       const row = v.live ? o.rows.html([v.live], { leadOf: (i) => leadOf(i, v), footOf: plan.footHtml, bodyOf: liveBody, after: lastOf(v) }) : cardsHtml();
       const receipts = o.approvals.receiptsHtml(o.placed);
-      return row + (receipts ? '<div class="team-conv__receipts">' + receipts + '</div>' : '') + parts.noteLine(s.closed);
+      return row + o.approvals.rowsHtml() + (receipts ? '<div class="team-conv__receipts">' + receipts + '</div>' : '') + parts.noteLine(s.closed);
     }
-    function queuedHtml(v) {
-      const list = o.queue.entries();
-      if (!list.length || s.error) return '';
-      const items = list.map((e) => ({ kind: 'member', entry: e, message: { id: 'queue:' + e.id, role: 'user', author: { kind: 'member', member_id: o.me() }, content: e.text, timestamp: '' } }));
-      return o.rows.html(items, { footOf: (i) => queues.footHtml(i.entry, { running: o.running() || s.settling }), after: v.live || lastOf(v) });
-    }
-    // Only the rows shown (and the queued ones) keep their markup.
+    // Only the rows shown keep their markup.
     function keep(v) {
       const kept = v.items.concat(v.live ? [v.live] : []).map(itemId);
-      o.rows.keep(kept.concat(o.queue.entries().map((e) => 'queue:' + e.id)));
+      o.rows.keep(kept);
       const set = new Set(kept);
-      for (const id of [...leads.keys()]) if (!set.has(id)) leads.delete(id);
+      for (const memo of [leads, stepMemo, noteMemo]) for (const id of [...memo.keys()]) if (!set.has(id)) memo.delete(id);
     }
 
     // The saved messages of the turn, then (while its stream is held) what is not saved yet: the running tools with no
@@ -190,12 +254,14 @@
       const by = author ? o.nameOf(author) : '';
       const st = chipOf(t, v);
       const sub = [by ? jt('team.turn.whose', '{name}’s turn', { name: by }) : '', msgRow.timeText(t.startedAt), isLive ? st.elapsed : st.label, column.clean(o.modelName(t.model), 64)];
-      // A turn that failed or was stopped says so in the chip's words; the popover draws the line.
+      // A turn that failed or was stopped says so in its line's words; the popover draws the line.
       const end = t.status === 'failed' || t.status === 'stopped'
         ? { kind: t.status, text: st.reason ? jt('team.turn.endWhy', '{label}. {reason}', { label: st.label, reason: st.reason }) : st.label } : null;
       return { turnId: t.id, title: jt('team.turn.title', 'Jenny’s work'), sub: sub.filter(Boolean).join(' · '), promptBy: by, live: isLive, end,
-        canStop: isLive && o.mayDrive() && Boolean(o.streamId()),
-        canPrev: at > 0 || o.history.more(), canNext: at < v.turns.length - 1, messages, extraHtml: (t === v.live ? cardsHtml() : '') + plan.popHtml(t) };
+        canStop: isLive && o.canStop() && Boolean(o.streamId()),
+        canPrev: at > 0 || o.history.more(), canNext: at < v.turns.length - 1, messages, decorate: (el) => steps.applyNotes(el, notesOf(t)),
+        // The panel never draws an approval card (row 221 C5): while one waits it says so in one line.
+        extraHtml: (t === v.live ? (pending().length ? steps.waitsHtml(waitsFor()) : '') + cardsHtml() : '') + plan.popHtml(t) };
     }
 
     // What to say when a turn's state changed since `said` (the last key), or null: working, waiting on a person, how it ended.
@@ -209,11 +275,12 @@
     }
 
     // `invalidate()`: names, the project or a turn's time changed, so the log is drawn again.
-    return { view, chipOf, logHtml, liveHtml, queuedHtml, popModel, announce, invalidate: () => { rev += 1; }, clear: () => { leads.clear(); logMemo.key = []; } };
+    return { view, chipOf, logHtml, liveHtml, popModel, announce, invalidate: () => { rev += 1; }, fold: (id, open) => { s.steps.set(id, open === true); folds += 1; }, clear: () => { leads.clear(); stepMemo.clear(); noteMemo.clear(); logMemo.key = []; } };
   }
 
   // `el`'s children made to match `html` node by node: a node whose tag stays is kept and only its attributes and text
-  // change, so a button pressed while the stream repaints is still there for its click, and an animation runs on.
+  // change, so a button pressed while the stream repaints is still there for its click, and an animation runs on. A node
+  // whose `data-keep` token stays (a turn's step lines) is left as it is: nothing under it changed.
   function patch(el, html) {
     const template = el.ownerDocument.createElement('template');
     template.innerHTML = html;
@@ -226,9 +293,10 @@
       if (!have) { to.appendChild(next); return; }
       if (have.nodeType !== next.nodeType || have.nodeName !== next.nodeName) { to.replaceChild(next, have); return; }
       if (have.nodeType !== 1) { if (have.nodeValue !== next.nodeValue) have.nodeValue = next.nodeValue; return; }
+      const kept = have.getAttribute('data-keep');
       for (const name of have.getAttributeNames()) if (!next.hasAttribute(name)) have.removeAttribute(name);
       for (const name of next.getAttributeNames()) if (have.getAttribute(name) !== next.getAttribute(name)) have.setAttribute(name, next.getAttribute(name));
-      sync(have, next);
+      if (kept === null || kept !== next.getAttribute('data-keep')) sync(have, next);
     });
     while (to.childNodes.length > want.length) to.removeChild(to.lastChild);
   }

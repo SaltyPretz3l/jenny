@@ -1,0 +1,20 @@
+{
+  "description": "Food blog recipe with semantic landmarks: a long personal preamble, an ad slot inside the article, a jump-to-recipe link, a recipe card with ingredients and numbered steps, then a related list, a sidebar and a big footer. The preamble is the bulk of the content and a naive scorer is tempted to take only the card.",
+  "expect": "main",
+  "article": true,
+  "keep": [
+    "My neighbour Hester, who has grown tomatoes on the same strip of clay for forty years, told me the trick is to stop watering in August and let the plants worry.",
+    "When I asked her how long they needed she said, until they stop arguing.",
+    "Raw tomatoes are mostly water, and when you simmer them you spend your first twenty minutes boiling that water away.",
+    "1.5 kilograms ripe tomatoes, halved",
+    "Blend half of the soup until smooth, either in the pot with a stick blender or in a jug, and stir it back in.",
+    "The soup thickens as it sits, so loosen it with a splash of water when you reheat it."
+  ],
+  "drop": [
+    "The Little Copper Pan and our advertising partners use cookies to keep the site running and to show you ads you may like.",
+    "Sponsored: Brightwell Cookware, free shipping on enamel pots over forty pounds this week.",
+    "A warm salad that tastes better the next day, which is more than you can say for most of us.",
+    "One email on Friday with the week's best recipe and a note about what is in season. No spam, ever.",
+    "Copyright 2026 The Little Copper Pan. Recipes and photographs may not be reproduced without written permission."
+  ]
+}

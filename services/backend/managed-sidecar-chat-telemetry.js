@@ -76,7 +76,6 @@ function noteManagedContextAssemblyStarted(service, {
     streamId,
     engineType,
     model,
-    history_scope: contextPreferences.history_scope,
     include_personality: contextPreferences.include_personality !== false,
     include_memory: contextPreferences.include_memory !== false,
     include_git_context: contextPreferences.include_git_context !== false,
@@ -112,7 +111,7 @@ function noteManagedContextAssemblyCompleted(service, {
 function emitManagedTurnPreSendTelemetry(service, {
   recordTimingMarker, resolvedSessionId, streamId, requestTraceId, canonicalSessionMessages,
   effectiveMode, engineType, model, contextPreferences, contextAssemblyBreakdown, preparedMessages,
-  textAttachments, imageAttachments, requestToolPreferences, normalizedDebugOptions,
+  textAttachments, imageAttachments, audioAttachments, requestToolPreferences, normalizedDebugOptions,
   sessionTimingStartedAt, contextAssemblyStartedAt, contextAssemblyCompletedAt, promptContributions,
 }) {
   const performanceSummaryEmittedAt = Date.now();
@@ -130,6 +129,7 @@ function emitManagedTurnPreSendTelemetry(service, {
     preparedMessages,
     textAttachments,
     imageAttachments,
+    audioAttachments,
     requestToolPreferences,
     normalizedDebugOptions,
     sessionTimingStartedAt,

@@ -9,6 +9,7 @@ const {
   validateEntryAgainst,
   validateHistoricalEntryAgainst,
 } = require('./runtime-continuation-records');
+const { MAX_CONTINUATION_TURN_EVENTS } = require('../session-runtime/continuation-events');
 
 function cloneJson(value) {
   return JSON.parse(JSON.stringify(value));
@@ -27,7 +28,7 @@ function validatePendingContinuationsArchive(value) {
       || typeof row.session_id !== 'string' || !row.session_id
       || typeof row.session_incarnation !== 'string' || !row.session_incarnation
       || !Number.isSafeInteger(row.turn_generation) || row.turn_generation < 0
-      || !Array.isArray(row.turn_events) || row.turn_events.length > 5000
+      || !Array.isArray(row.turn_events) || row.turn_events.length > MAX_CONTINUATION_TURN_EVENTS
       || sessionIds.has(row.session_id)) throw new Error('runtime_continuation_archive_invalid');
     const header = strictHeader(row.runtime_continuations);
     const eventIds = new Set();

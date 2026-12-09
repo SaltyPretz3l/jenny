@@ -46,7 +46,7 @@ function succeeded(step) {
 class ProjectDeleteOperation {
   constructor({
     projects, projectStore, sessions, shadow = null, permissions, isSessionBusy, sessionIsBusy,
-    knowledge = null, archiveMemories = null, journal = null, folderStatus, isCurrentProject, now, fail,
+    knowledge = null, archiveMemories = null, journal = null, folderStatus, isCurrentProject, fail,
     onSessionProjectChanged = null,
     onProjectDeleted = null,
   }) {
@@ -68,7 +68,6 @@ class ProjectDeleteOperation {
     this._reconciling = null;
     this._folderStatus = folderStatus;
     this._isCurrentProject = isCurrentProject;
-    this._now = now;
     this._fail = fail;
   }
 
@@ -325,7 +324,6 @@ class ProjectDeleteOperation {
       shadowStore: this._shadow,
       sessionId,
       projectId,
-      updatedAt: this._now(),
     });
     if (result?.ok === true && this._onSessionProjectChanged) {
       try {

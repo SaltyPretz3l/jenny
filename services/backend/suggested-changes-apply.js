@@ -9,6 +9,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { API_VERSION } = require('./sidecar-client');
 const { resolveRequestTimeoutMs } = require('./sidecar-request-timeouts');
+const { isRecord: isPlainObject } = require('../value-utils');
 
 const METHOD = 'workspace.apply_suggested_changes';
 const MAX_ITEMS = 20;
@@ -78,10 +79,6 @@ function wireItems(items) {
     throw inputError('duplicate_suggestion_id');
   }
   return wire;
-}
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 function validHashOrNull(value) {

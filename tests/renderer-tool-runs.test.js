@@ -127,7 +127,7 @@ test('a live run shows the running step with a ticking elapsed node and a done c
   assert.equal(summary.doneCount, 1);
   const inner = toolCallUtils.buildToolRunToggleInner(summary, { now: () => 10000 });
   assert.match(inner, /status-dot--active/);
-  assert.match(inner, /class="tool-run-summary shimmer-active">Run npm test</);
+  assert.match(inner, /class="tool-run-summary shimmer-active" title="Run npm test">Run npm test</);
   assert.match(inner, />1 done</);
   assert.match(inner, /data-turn-elapsed="true" data-elapsed-started-at="1000" data-elapsed-running="true">0:09</);
 });
@@ -198,7 +198,7 @@ test('Answers emits one flat summary row before the run and stamps its members',
   assert.match(openTag('turn-1:reasoning:row:think'), /data-run-id="c1"[^>]*data-run-member="interior"/);
   assert.match(openTag('turn-1:tool_call:c3'), /data-run-label="Run npm test"/);
   assert.doesNotMatch(openTag('turn-1:assistant_text:row:answer'), /data-run-/);
-  assert.match(html, /class="tool-run-summary">Searched once, read a file, ran a command</);
+  assert.match(html, /class="tool-run-summary" title="Searched once, read a file, ran a command">Searched once, read a file, ran a command</);
   assert.match(html, /tool-run-failed">1 failed</);
   assert.match(html, /data-tool-run-state="failed"/);
   assert.match(html, /data-tool-run-toggle="true" data-tool-run-key="session=s1\|turn=turn-1\|row=tool_run\|call=c1" aria-expanded="false"/);
@@ -369,6 +369,117 @@ test('the rail stylesheet hides a collapsed run in Answers, shows it expanded, a
   }
 });
 
+test('a step that was denied, blocked, stopped or timed out is not in the counts; a step still in flight is not in the sentence', () => {
+  const summary = toolCallUtils.summarizeToolRun([
+    { tool: 'read_file', status: 'completed' },
+    { tool: 'run_command', status: 'denied' },
+    { tool: 'run_command', status: 'blocked' },
+    { tool: 'run_command', status: 'cancelled' },
+    { tool: 'run_command', status: 'interrupted' },
+    { tool: 'run_command', status: 'abandoned' },
+    { tool: 'run_command', status: 'timeout' },
+    { tool: 'grep_search', status: 'running', label: 'Search for x' },
+  ], 'ledger');
+  assert.equal(summary.sentence, 'Read a file');
+  assert.deepEqual(summary.notRun, { denied: 1, blocked: 1, stopped: 3, timedOut: 1 });
+  assert.equal(summary.notRunCount, 6);
+  assert.equal(summary.failedCount, 0);
+  assert.equal(summary.doneCount, 7, 'doneCount still means ended, whatever the outcome');
+  assert.equal(summary.drawn, true);
+  assert.equal(summary.live, true);
+  // A failed step stays in the counts.
+  const failed = toolCallUtils.summarizeToolRun([{ tool: 'run_command', status: 'errored', isError: true }]);
+  assert.equal(failed.sentence, 'Ran a command');
+  assert.equal(failed.failedCount, 1);
+  assert.equal(failed.notRunCount, 0);
+  // A turn whose only step was denied says so.
+  const denied = toolCallUtils.summarizeToolRun([{ tool: 'run_command', status: 'denied' }], 'ledger');
+  assert.equal(denied.sentence, 'Nothing ran');
+  assert.equal(denied.notRun.denied, 1);
+  // Outside the heading's lane (an Answers run, a helper's page) every step is counted, as before.
+  const answersRun = toolCallUtils.summarizeToolRun([{ tool: 'run_command', status: 'denied' }]);
+  assert.equal(answersRun.sentence, 'Ran a command');
+  assert.equal(answersRun.notRunCount, 0);
+  // Nothing has ended yet: no sentence, and nothing to draw.
+  const inFlight = toolCallUtils.summarizeToolRun([{ tool: 'run_command', status: 'running' }, { tool: 'read_file', status: 'pending_approval' }]);
+  assert.equal(inFlight.sentence, '');
+  assert.equal(inFlight.drawn, false);
+  const heading = toolCallUtils.summarizeWorkLedger([{ tool: 'run_command', status: 'denied' }], { live: false });
+  assert.equal(heading.sentence, 'Nothing ran');
+  assert.equal(Object.hasOwn(heading, 'stepNumber'), false, 'the heading has no step counter');
+  assert.equal(toolCallUtils.summarizeWorkLedger([{ tool: 'run_command', status: 'running' }], { live: true }).drawn, false);
+  assert.equal(toolCallUtils.summarizeWorkLedger([{ tool: 'run_command', status: 'running' }], { live: false }).drawn, true, 'a settled turn is always drawn');
+});
+
+test('a run total is the sum of its members stamped counts, and is absent when an editing member has none', () => {
+  const edit = (additions, deletions) => ({ tool: 'edit_file', status: 'completed', lines: { additions, deletions } });
+  assert.deepEqual(toolCallUtils.summarizeToolRun([edit(12, 4), edit(5, 2), { tool: 'read_file', status: 'completed' }]).lines, { additions: 17, deletions: 6 });
+  assert.equal(toolCallUtils.summarizeToolRun([edit(12, 4), { tool: 'edit_file', status: 'completed', lines: '?' }]).lines, null, 'never a short sum');
+  assert.equal(toolCallUtils.summarizeToolRun([{ tool: 'read_file', status: 'completed' }]).lines, null);
+  assert.equal(toolCallUtils.toolRunMemberLines('edit_file', 'completed', false, null), '?', 'an edit with no count');
+  assert.deepEqual(toolCallUtils.toolRunMemberLines('edit_file', 'completed', false, { additions: 3, deletions: 1 }), { additions: 3, deletions: 1 });
+  assert.equal(toolCallUtils.toolRunMemberLines('run_command', 'completed', false, { files: 2 }), '?', 'a script that changed files but has no line counts');
+  for (const [tool, status, isError] of [['edit_file', 'errored', true], ['edit_file', 'denied', false], ['edit_file', 'running', false], ['read_file', 'completed', false]]) {
+    assert.equal(toolCallUtils.toolRunMemberLines(tool, status, isError, null), null, `${tool} ${status} is ignored`);
+  }
+  // The stamp is written for the heading's members and read back; Answers members carry none.
+  const stamp = (lines, prefix) => toolCallUtils.buildToolRunMemberAttributes({ tool: 'edit_file', lines }, undefined, prefix);
+  assert.match(stamp({ additions: 3, deletions: 1 }, 'ledger'), /data-ledger-lines="3,1"/);
+  assert.match(stamp('?', 'ledger'), /data-ledger-lines="\?"/);
+  assert.doesNotMatch(stamp(null, 'ledger'), /data-ledger-lines/);
+  assert.doesNotMatch(stamp({ additions: 3, deletions: 1 }, 'run'), /lines/);
+  const node = (value) => ({ getAttribute: (name) => (name === 'data-ledger-lines' ? value : null) });
+  assert.deepEqual(toolCallUtils.readToolRunMemberAttributes(node('3,1'), 'ledger').lines, { additions: 3, deletions: 1 });
+  assert.equal(toolCallUtils.readToolRunMemberAttributes(node('?'), 'ledger').lines, '?');
+  assert.equal(toolCallUtils.readToolRunMemberAttributes(node(null), 'ledger').lines, null);
+});
+
+test('under the heading a run line is the sentence, the lines changed, the failures and the words for steps that did not run, then the time', () => {
+  const steps = [
+    { tool: 'edit_file', status: 'completed', durationMs: 1200, lines: { additions: 17, deletions: 6 } },
+    { tool: 'run_command', status: 'errored', isError: true, durationMs: 800 },
+    { tool: 'run_command', status: 'denied' },
+    { tool: 'run_command', status: 'timed_out' },
+    { tool: 'read_file', status: 'running', label: 'Read b.js', startedAtMs: 1000 },
+  ];
+  const ledger = toolCallUtils.buildToolRunToggleInner(toolCallUtils.summarizeToolRun(steps, 'ledger'), { scope: 'ledger', now: () => 10000 });
+  const { JSDOM } = require('jsdom');
+  const dom = new JSDOM(`<div id="t">${ledger}</div>`);
+  const toggle = dom.window.document.getElementById('t');
+  assert.deepEqual([...toggle.children].map((node) => node.className), ['tool-run-summary', 'tool-run-lines', 'tool-run-failed', 'tool-run-notrun', 'tool-run-notrun', 'tool-call-status-cluster']);
+  assert.equal(toggle.querySelector('.tool-run-summary').textContent, 'Edited a file, ran a command', 'the sentence of the finished steps, not the step in flight');
+  assert.equal(toggle.querySelector('.tool-run-summary').getAttribute('title'), 'Edited a file, ran a command');
+  assert.equal(toggle.querySelector('.tool-run-lines').textContent, '+17 −6');
+  assert.deepEqual([...toggle.querySelectorAll('.tool-run-notrun')].map((node) => [node.getAttribute('data-not-run'), node.textContent]), [['denied', '1 denied'], ['timedOut', '1 timed out']]);
+  assert.ok(toggle.querySelector('.tool-call-status-cluster > [data-turn-elapsed="true"]'), 'the ticking time stays in the cluster while the turn runs');
+  assert.ok(toggle.querySelector('.tool-call-status-cluster > .tool-call-disclosure:last-child'));
+  assert.doesNotMatch(ledger, /status-dot|shimmer|tool-call-meta|Read b\.js/);
+  assert.equal(toggle.textContent, 'Edited a file, ran a command +17 −6 1 failed 1 denied 1 timed out 0:09', 'adjacent spans keep accessible spaces');
+  dom.window.close();
+
+  // Steps that started together: until one has finished the line names the step in flight, never nothing.
+  const allLive = toolCallUtils.summarizeToolRun([
+    { tool: 'read_file', status: 'running', label: 'Read a.js', startedAtMs: 1000 }, { tool: 'read_file', status: 'running', label: 'Read b.js', startedAtMs: 1000 },
+  ]);
+  assert.equal(allLive.sentence, '');
+  assert.match(toolCallUtils.buildToolRunToggleInner(allLive, { scope: 'ledger', now: () => 10000 }), /^<span class="tool-run-summary" title="Read b\.js">Read b\.js<\/span>/);
+
+  // Answers keeps its dot, the live step's label (with tooltip) and the failed count, and says nothing more.
+  const answers = toolCallUtils.buildToolRunToggleInner(toolCallUtils.summarizeToolRun(steps), { now: () => 10000 });
+  assert.match(answers, /^<span class="status-dot status-dot--active" aria-hidden="true"><\/span><span class="tool-run-summary shimmer-active" title="Read b\.js">Read b\.js<\/span> <span class="tool-run-failed">\d failed<\/span> <span class="tool-call-status-cluster">/);
+  assert.doesNotMatch(answers, /tool-run-lines|tool-run-notrun/);
+  const answersDom = new JSDOM(`<div id="a">${answers}</div>`);
+  assert.equal(answersDom.window.document.getElementById('a').textContent, 'Read b.js 1 failed 4 done 0:09');
+  answersDom.window.close();
+});
+
+test('Answers counts every step in its sentence, as it did, and says no not-run words', () => {
+  const rows = [toolRow('c1', 'read_file'), toolRow('c2', 'run_command', { payload: { state: 'denied' } }), toolRow('c3', 'read_file')];
+  const html = createList().buildTurnRowListMarkup(rows, [], { transcriptView: 'answers', sessionId: 's1' });
+  assert.match(html, /class="tool-run-summary" title="Read 2 files, ran a command">Read 2 files, ran a command<\/span> <span class="tool-call-status-cluster">/);
+  assert.doesNotMatch(html, /tool-run-failed|tool-run-notrun/);
+});
+
 test('a pending step is still live: the run is not reported as finished', () => {
   const summary = toolCallUtils.summarizeToolRun([
     { tool: 'read_file', status: 'completed' },
@@ -402,6 +513,17 @@ test('a step that turns running through a patch still gives the summary a tickin
     assert.equal(document.querySelector('.tool-run-toggle .tool-run-summary'), summaryText, 'the live row is not rebuilt');
     assert.equal(document.querySelector('.tool-run-toggle [data-elapsed-started-at]').getAttribute('data-elapsed-started-at'),
       elapsed.getAttribute('data-elapsed-started-at'), 'a later patch keeps the same start');
+    // Keyed in-place morph: settling/adding siblings reuses dot, summary and cluster without resetting animations/tooltips.
+    const dot = document.querySelector('.tool-run-toggle .status-dot');
+    const cluster = document.querySelector('.tool-run-toggle .tool-call-status-cluster');
+    member.querySelector('[data-tool-status]').setAttribute('data-tool-status', 'errored');
+    member.querySelector('[data-tool-status]').setAttribute('data-is-error', 'true');
+    refreshToolRunSummary(member, 1200);
+    assert.equal(document.querySelector('.tool-run-toggle .status-dot'), dot, 'dot node reused in place');
+    assert.equal(document.querySelector('.tool-run-toggle .tool-run-summary'), summaryText, 'summary node reused in place');
+    assert.equal(document.querySelector('.tool-run-toggle .tool-call-status-cluster'), cluster, 'status cluster reused when failed badge inserts before it');
+    assert.equal(summaryText.getAttribute('title'), 'Read a file, ran a command');
+    assert.equal(document.querySelector('.tool-run-toggle .tool-run-failed').textContent, '1 failed');
   } finally {
     dom.window.close();
   }

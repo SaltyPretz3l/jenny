@@ -177,6 +177,45 @@ def test_git_inventory_normalizes_windows_case_and_allows_gitlink_directories(
     assert scan_policy.allows("VENDOR/LIB", is_directory=True)
 
 
+def test_a_listing_too_large_to_read_is_not_asked_for_again_until_the_index_changes(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    # 2026-12-07: a media catalogue's listing (84,399 paths, 5.9 MB) overflowed the capture on
+    # every 30 s manifest refresh; each time git ran, its output was discarded and the
+    # filesystem was walked anyway.
+    from sidecar.ai.tools.workspace_inventory_memo import get_oversized_inventory_memo
+
+    get_oversized_inventory_memo().clear()
+    monkeypatch.setattr(policy_module, "_git_marker_present", lambda _root: True)
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "index").write_bytes(b"DIRC")
+    (tmp_path / "a.txt").write_text("a", encoding="utf-8")
+    runs: list[str] = []
+    reasons = iter(("output_truncated", "time_budget", "time_budget"))
+
+    def _run(_root, *, timeout_seconds):
+        runs.append("git")
+        return None, next(reasons)
+
+    monkeypatch.setattr(policy_module, "_run_git_inventory_command", _run)
+    try:
+        first = build_manifest_scan_policy(tmp_path, timeout_seconds=1.0)
+        second = build_manifest_scan_policy(tmp_path, timeout_seconds=1.0)
+        assert runs == ["git"], "the second refresh does not spawn git"
+        assert first.inventory_degraded_reason == second.inventory_degraded_reason == "output_truncated"
+        assert second.inventory_status == "degraded"
+
+        (tmp_path / ".git" / "index").write_bytes(b"DIRC" + b"\0" * 32)
+        third = build_manifest_scan_policy(tmp_path, timeout_seconds=1.0)
+        assert runs == ["git", "git"], "a changed index asks git again"
+        assert third.inventory_degraded_reason == "time_budget"
+        build_manifest_scan_policy(tmp_path, timeout_seconds=1.0)
+        assert runs == ["git", "git", "git"], "a slow run is not remembered: it may pass next time"
+    finally:
+        get_oversized_inventory_memo().clear()
+
+
 def test_git_inventory_shares_one_deadline_across_queue_and_execution(
     tmp_path: Path,
     monkeypatch,

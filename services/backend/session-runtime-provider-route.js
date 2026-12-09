@@ -59,9 +59,18 @@ function safeConfigIdentity(service, engineType, model = null) {
     return { engine_type: engineType, local_engine: localEngines.vllm || null };
   }
   if (engineType === 'openai-compatible') {
+    const local = localEngines.openaiCompatible || localEngines.openai_compatible || null;
     return {
       engine_type: engineType,
-      local_engine: localEngines.openaiCompatible || localEngines.openai_compatible || null,
+      // Only what decides where a request goes. The managed server's launch
+      // options and bookkeeping (boot target, per-model entries, folders) are
+      // rewritten by a turn's own model load: a successful load records itself
+      // as the boot target, which failed that turn as a provider change (2026-12-06).
+      local_engine: local ? {
+        port: local.port ?? null,
+        api_url: local.apiUrl ?? local.api_url ?? null,
+        managed_enabled: local.managed?.enabled === true,
+      } : null,
       hosted_endpoint: hosted ? {
         engine: String(hosted.engine || ''),
         model: String(hosted.model || ''),

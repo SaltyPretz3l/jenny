@@ -191,7 +191,7 @@ def test_three_iteration_loop_emits_one_snapshot_per_iteration(
     # whole-prompt tokens -- the same quantity the terminal usage payload publishes.
     expected_threshold = tracker.meter_compact_threshold()
     assert expected_threshold == (
-        tracker.budget.auto_compact_threshold(tracker.num_tools) + tool_overhead
+        tracker.budget.new_turn_threshold(tracker.num_tools) + tool_overhead
     )
     assert expected_threshold > 0
     assert {event.compact_threshold_tokens for event in iterations} == {

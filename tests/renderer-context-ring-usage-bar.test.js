@@ -98,3 +98,71 @@ test('the bar ratio clamps to 0..1 at 4 decimals and the severity classes still 
   assert.equal(ring.querySelector('.inv-context-ring-percent').textContent, '<1%', 'the same label the aria-label reads');
   assert.equal(ring.style.getPropertyValue('--usage-ratio'), '0.0092');
 });
+
+test('in-place patching preserves SVG/button nodes, quantizes micro-ticks, syncs closed glance lazily, and avoids pulse double-repaints', (t) => {
+  const inventoryPopover = require('../renderer/inventory/popover');
+  const inventoryActionButton = require('../renderer/inventory/action-button');
+  const contextMeterDetails = require('../renderer/chat/renderer-context-meter-details');
+  const { createShellRuntimeController } = require('../renderer/shell/renderer-shell-runtime-utils');
+  global.inventory = { chip: inventoryChip, popover: inventoryPopover, actionButton: inventoryActionButton };
+  t.after(() => {
+    delete global.inventory;
+    contextUsageUtils.clearAllUsage();
+    contextMeterDetails.dispose();
+  });
+  contextUsageUtils.clearAllUsage();
+
+  const dom = new JSDOM('<body><div id="composerContextUsageSlot"></div></body>');
+  const doc = dom.window.document;
+  dom.window.inventory = global.inventory;
+  const slot = doc.getElementById('composerContextUsageSlot');
+  const controller = createShellRuntimeController({
+    windowRef: dom.window,
+    state: { currentSessionId: 'ring-patch', sessions: [{ id: 'ring-patch', message_count: 2 }] },
+    dom: { composerContextUsageSlot: slot },
+    modules: { contextUsageModule: contextUsageUtils },
+    callbacks: {},
+  });
+
+  seedUsage('ring-patch', 80000, 100000); // 80% warning
+  controller.renderComposerEnhancements();
+  const ring = slot.querySelector('#composerContextRing');
+  const svg = ring.querySelector('.inv-context-ring-svg');
+  const arc = ring.querySelector('.inv-context-ring-arc');
+  const popover = slot.querySelector('#composerContextDetailsPopover');
+  assert.ok(ring.classList.contains('inv-context-ring--warn-pulse'), 'initial warning render pulses');
+
+  // Repeated render with the same usage must NOT tear down the node or strip the active pulse prematurely.
+  controller.renderComposerEnhancements();
+  assert.equal(slot.querySelector('#composerContextRing'), ring, 'ring button preserved');
+  assert.equal(slot.querySelector('.inv-context-ring-svg'), svg, 'SVG node preserved');
+  assert.ok(ring.classList.contains('inv-context-ring--warn-pulse'), 'pulse stays until animationend');
+
+  // Small sub-0.5% token delta (80000 -> 80010 out of 100000) keeps quantized arc/ratio unchanged and preserves nodes.
+  const arcBefore = arc.getAttribute('stroke-dasharray');
+  const ratioBefore = ring.style.getPropertyValue('--usage-ratio');
+  seedUsage('ring-patch', 80010, 100000);
+  controller.renderComposerEnhancements();
+  assert.equal(slot.querySelector('#composerContextRing'), ring);
+  assert.equal(arc.getAttribute('stroke-dasharray'), arcBefore, 'sub-0.5% delta does not repaint arc');
+  assert.equal(ring.style.getPropertyValue('--usage-ratio'), ratioBefore, 'sub-0.5% delta does not rewrite --usage-ratio');
+
+  // Larger jump (80% -> 96% danger) patches attributes in place without recreating nodes, and leaves closed popover lazy until opened.
+  seedUsage('ring-patch', 96000, 100000);
+  controller.renderComposerEnhancements();
+  assert.equal(slot.querySelector('#composerContextRing'), ring, 'ring preserved across severity escalation');
+  assert.equal(slot.querySelector('.inv-context-ring-svg'), svg, 'SVG preserved across severity escalation');
+  assert.ok(ring.classList.contains('inv-context-ring--danger'));
+  assert.ok(ring.classList.contains('inv-context-ring--pulse'));
+  assert.equal(ring.querySelector('.inv-context-ring-percent').textContent, '96%');
+  assert.equal(popover.querySelector('.inv-context-details-percent').textContent, '80%', 'hidden glance is not rebuilt on background ticks');
+
+  // Opening the glance syncs it lazily to the latest figure.
+  contextMeterDetails.handleClick({
+    event: { target: ring, preventDefault() {} },
+    composerWrap: slot,
+    state: { currentSessionId: 'ring-patch' },
+  });
+  assert.equal(popover.hidden, false);
+  assert.equal(popover.querySelector('.inv-context-details-percent').textContent, '96%', 'glance syncs on open');
+});

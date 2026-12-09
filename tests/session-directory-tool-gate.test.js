@@ -83,12 +83,15 @@ test('an unreadable session listing gates the tools (fail closed)', () => {
   assert.equal(directoryToolsOffered({}, { sessionId: 's1', session: { id: 's1' } }), false);
 });
 
+// Row 224 C8c: these services have no project with a language-tools grant, so `lsp` is denied too.
+const withLsp = (names) => [...names, 'lsp'].sort();
+
 test('managedToolPreferenceInput applies the gate to ordinary turns but never to a handoff preparation turn', () => {
   const service = serviceWith([]);
   const options = { service, sessionId: 's1', session: { id: 's1' } };
   assert.deepEqual(managedToolPreferenceInput({ disabled_tools: ['read_file'] }, options),
-    { disabled_tools: [...VIEW, ...CHAT, ...PLACEMENT, 'read_file', ...RUN_VIEW, ...SCHEDULE, 'session_export', 'session_prioritize', ...DIRECTORY, ...SETTINGS, 'terminal_run'] });
-  assert.deepEqual(managedToolPreferenceInput(undefined, options), { disabled_tools: [...VIEW, 'browser', ...CHAT, 'computer', ...PLACEMENT, ...RUN_VIEW, ...SCHEDULE, 'session_export', 'session_prioritize', ...DIRECTORY, ...SETTINGS, 'terminal_run'] });
+    { disabled_tools: withLsp([...VIEW, ...CHAT, ...PLACEMENT, 'read_file', ...RUN_VIEW, ...SCHEDULE, 'session_export', 'session_prioritize', ...DIRECTORY, ...SETTINGS, 'terminal_run']) });
+  assert.deepEqual(managedToolPreferenceInput(undefined, options), { disabled_tools: withLsp([...VIEW, 'browser', ...CHAT, 'computer', ...PLACEMENT, ...RUN_VIEW, ...SCHEDULE, 'session_export', 'session_prioritize', ...DIRECTORY, ...SETTINGS, 'terminal_run']) });
   assert.deepEqual(managedToolPreferenceInput(undefined, { ...options, handoffPreparation: { proposal_id: 'p' } }),
     { enabled_tools: ['complete_session_handoff'], disabled_tools: [], disabled_tool_families: [] });
   assert.deepEqual(managedToolPreferenceInput(undefined), { disabled_tools: ['browser', 'computer'] }, 'no service, no gate: only the default-off tools');
@@ -107,11 +110,11 @@ test('the context preview mirrors the gate so the context ring does not count hi
     },
   };
   await previewContext(service, 's1');
-  assert.deepEqual(calls.at(-1).tool_preferences.disabled_tools, [...VIEW, 'browser', ...CHAT, 'computer', ...PLACEMENT, ...RUN_VIEW, ...SCHEDULE, 'session_export', 'session_prioritize', ...DIRECTORY, ...SETTINGS, 'terminal_run']);
+  assert.deepEqual(calls.at(-1).tool_preferences.disabled_tools, withLsp([...VIEW, 'browser', ...CHAT, 'computer', ...PLACEMENT, ...RUN_VIEW, ...SCHEDULE, 'session_export', 'session_prioritize', ...DIRECTORY, ...SETTINGS, 'terminal_run']));
   sessions.push({ id: 'c', spawned_from: { parent_session_id: 's1' } });
   session.updated_at = 'linked';
   await previewContext(service, 's1');
-  assert.deepEqual(calls.at(-1).tool_preferences.disabled_tools, [...VIEW, 'browser', ...CHAT, 'computer', ...PLACEMENT, ...RUN_VIEW, ...SCHEDULE, 'session_export', 'session_prioritize', ...SETTINGS, 'terminal_run']);
+  assert.deepEqual(calls.at(-1).tool_preferences.disabled_tools, withLsp([...VIEW, 'browser', ...CHAT, 'computer', ...PLACEMENT, ...RUN_VIEW, ...SCHEDULE, 'session_export', 'session_prioritize', ...SETTINGS, 'terminal_run']));
 });
 
 test('the child check reads the raw index without listSessions, and a parent keeps the tools once offered', () => {

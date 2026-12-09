@@ -326,6 +326,54 @@ describe('backgroundJobs.readOutput handler', () => {
   });
 });
 
+describe('approval requests that wait for the owner (row 186)', () => {
+  test('the idle guard answers "is the owner away", and a changed list reaches the window', () => {
+    let away = false;
+    const sent = [];
+    const backendService = {};
+    const { deps } = buildDeps({ backendService,
+      getSystemStats: () => ({ unattendedGuard: { isAway: () => away } }),
+      sendBridgeEvent: (method, payload) => { sent.push([method, payload]); } });
+    registerMainIpcHandlers(deps);
+    assert.equal(backendService.ownerPresence.isAway(), false);
+    away = true;
+    assert.equal(backendService.ownerPresence.isAway(), true);
+    backendService.onParkedApprovalsChanged(['sess_a']);
+    assert.deepEqual(sent.filter(([method]) => method === 'tools.onParkedChanged'),
+      [['tools.onParkedChanged', { session_ids: ['sess_a'] }]]);
+
+    // No idle guard yet (stats still starting): the owner counts as present.
+    const early = {};
+    registerMainIpcHandlers(buildDeps({ backendService: early, getSystemStats: () => null }).deps);
+    assert.equal(early.ownerPresence.isAway(), false);
+  });
+
+  test('list and answer forward only their named fields and say unavailable without a backend method', async () => {
+    const calls = [];
+    const backendService = {
+      listParkedApprovals: (...args) => { calls.push(['list', args]); return { ok: true, parked: [] }; },
+      answerParkedApproval: (...args) => { calls.push(['answer', args]); return { ok: true, status: 'approved' }; },
+    };
+    const { deps, ipcMain } = buildDeps({ backendService });
+    registerMainIpcHandlers(deps);
+    const list = ipcMain.invoke.get(invokeChannel('tools.listParked'));
+    const answer = ipcMain.invoke.get(invokeChannel('tools.answerParked'));
+    assert.deepEqual(await list({}, { session_id: 'sess_a', exact: false }), { ok: true, parked: [] });
+    assert.deepEqual(await answer({}, { parked_id: 'parked_1', decision: 'approve', work_id: 'w', now: 1 }, { now: () => 0 }),
+      { ok: true, status: 'approved' });
+    await answer({}, null);
+    assert.deepEqual(calls, [['list', []], ['answer', [{ parked_id: 'parked_1', decision: 'approve' }]],
+      ['answer', [{ parked_id: undefined, decision: undefined }]]]);
+
+    const bare = buildDeps({ backendService: {} });
+    registerMainIpcHandlers(bare.deps);
+    for (const method of ['tools.listParked', 'tools.answerParked']) {
+      const result = await bare.ipcMain.invoke.get(invokeChannel(method))({}, { parked_id: 'parked_1', decision: 'deny' });
+      assert.deepEqual([result.ok, result.reason, /^CMP-[A-Z]+-\d{4}$/.test(result.code)], [false, 'unavailable', true], method);
+    }
+  });
+});
+
 describe('sessions.exportSession handler (lines 228-233)', () => {
   test('exportSession returns null when session is not found in the store', async () => {
     const { deps, ipcMain } = buildDeps({

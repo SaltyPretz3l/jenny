@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Iterator, Sequence
 
@@ -15,12 +16,14 @@ from sidecar.ai.error_codes import (
 )
 from sidecar.ai.tools.argument_coercion import bounded_int as _bounded_int
 from sidecar.ai.tools.builtins.file_state import is_binary_extension
+from sidecar.ai.tools.builtins.filesystem import workspace_relative_path
 from sidecar.ai.tools.builtins.grep_search_client import (
     REGEX_SEARCH_TIMEOUT_SECONDS,
     _RegexSearchWorker,
     _WorkerUnavailable,
 )
 from sidecar.ai.tools.builtins.grep_search_file import (
+    CONTEXT_SEPARATOR,
     MATCH_SUMMARY_OP,  # noqa: F401 - re-export for knowledge search
     MAX_BRACE_EXPANSIONS,
     MAX_RENDERED_LINE_CHARS,
@@ -29,6 +32,14 @@ from sidecar.ai.tools.builtins.grep_search_file import (
     expand_brace_patterns,
     iter_candidate_files,
     matches_relative_glob,
+)
+from sidecar.ai.tools.builtins.grep_search_query import (
+    MAX_UNSHOWN_FILES_LISTED,  # noqa: F401 - re-export
+    candidate_tier,
+    compile_query,
+    grouped_file_lines,
+    most_matches,
+    unshown_files_kept,
 )
 from sidecar.ai.tools.builtins.grep_search_settings import (
     _SEARCH_SETTINGS,
@@ -39,6 +50,7 @@ from sidecar.ai.tools.builtins.grep_search_settings import (
 )
 from sidecar.ai.tools.builtins.grep_search_worker import (
     MAX_BATCH_FILES,
+    GroupedScan,
     ScanOutcome,
 )
 from sidecar.ai.tools.builtins.grep_search_worker import (
@@ -47,7 +59,6 @@ from sidecar.ai.tools.builtins.grep_search_worker import (
 from sidecar.ai.tools.builtins.grep_search_worker import (
     scan_text_batches as _scan_text_batches,
 )
-from sidecar.ai.tools.builtins.regex_safety import compile_safe_pattern
 from sidecar.ai.tools.builtins.search_ignore import (
     SearchIgnoreFilter,
     ignored_directories_note,
@@ -68,9 +79,26 @@ MAX_TIMED_OUT_FILES = 3
 MAX_CONSECUTIVE_UNREADABLE_FILES = 25
 MAX_OUTPUT_BYTES = 20_000
 LARGE_FILE_HINT = "Use paginated read_file with offset/limit to inspect large files."
+# Grouped output: files whose matches were all cut are named, most matches first.
+# Test and generated files held back per tier until the walk ends; past this a
+# file is scanned in walk order, so a huge tree does not hold every path.
+MAX_DEFERRED_FILES = 20_000
+# Grouped output, directory search: one file shows at most a fifth of max_results
+# (never fewer than this), so a dense file cannot take the whole result.
+MIN_FILE_MATCHES = 5
+NO_DEFINITION_NOTE = (
+    "No line defines a name matching the pattern. Search again without definitions "
+    "to find where it is used."
+)
+DEFINITIONS_IGNORED_NOTE = (
+    "definitions was ignored: it needs a plain name as pattern (for example run_turn). "
+    "These are all lines matching the pattern."
+)
+FILE_SHARE_OF_RESULTS = 5
 
 def grep_search_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> ToolHandlerResult:
-    compiled = _compile_pattern(arguments)
+    query = compile_query(arguments)
+    compiled = query.compiled
     search_root = _resolve_search_root(arguments, workspace)
     include_glob = _optional_string(arguments.get("include_glob"))
     include_patterns = _bounded_include_patterns(include_glob)
@@ -88,7 +116,19 @@ def grep_search_tool(arguments: dict[str, object], workspace: WorkspaceGuard) ->
     search_state = _SearchState(
         max_results=max_results,
         searched_root=search_root.relative_to(workspace.require_root()).as_posix(),
+        grouped=bool(_SEARCH_SETTINGS["grouped_output"]),
     )
+    search_state.definitions = query.definitions
+    search_state.definitions_ignored = query.definitions_ignored
+    grouped = search_state.grouped
+    if grouped or query.definitions:
+        search_state.grouped_scan = GroupedScan(
+            max_file_matches=(
+                _file_match_cap(max_results) if grouped and search_root.is_dir() else 0
+            ),
+            prefilter_pattern=query.prefilter_pattern,
+            context_separator=CONTEXT_SEPARATOR if grouped else "",
+        )
     search_state.context_lines_clamped = _context_lines_over_limit(arguments)
     started_at = _monotonic_seconds()
     worker = _RegexSearchWorker()
@@ -105,40 +145,68 @@ def grep_search_tool(arguments: dict[str, object], workspace: WorkspaceGuard) ->
         return search_state.aborted_by_runtime_budget
 
     scan = _CandidateScan(compiled, workspace, context_lines, search_state, worker, started_at)
-    pending: list[Path] = []
-    # The walk runs ahead of the scan: keep the ignored-directory count per candidate.
-    walked_skips: dict[Path, int] = {}
-    keep_going = True
+    candidates = _iter_candidate_files(
+        search_root,
+        workspace,
+        include_patterns,
+        budget_exhausted=walk_budget_exhausted,
+        ignore_filter=ignore_filter,
+    )
     try:
-        for candidate in _iter_candidate_files(
-            search_root,
-            workspace,
-            include_patterns,
-            budget_exhausted=walk_budget_exhausted,
-            ignore_filter=ignore_filter,
-        ):
-            pending.append(candidate)
-            if ignore_filter is not None:
-                walked_skips[candidate] = ignore_filter.skipped_directories
-            if len(pending) >= MAX_BATCH_FILES:
-                keep_going = scan.run(pending)
-                if not keep_going:
-                    break
-                pending, walked_skips = [], {}
-        if keep_going and pending:
-            keep_going = scan.run(pending)
+        skipped_directories = _scan_walk(candidates, scan, search_root, ignore_filter)
+        scan.top_up()
     finally:
         worker.close()
-    stopped_at = None if keep_going else scan.current
     if ignore_filter is not None:
-        search_state.ignored_directories_skipped = (
-            ignore_filter.skipped_directories if stopped_at is None else walked_skips[stopped_at]
-        )
+        search_state.ignored_directories_skipped = skipped_directories
 
     return _build_result(
-        pattern=compiled.pattern,
+        pattern=query.shown_pattern,
         state=search_state,
     )
+
+
+def _file_match_cap(max_results: int) -> int:
+    return min(max_results, max(MIN_FILE_MATCHES, max_results // FILE_SHARE_OF_RESULTS))
+
+
+def _scan_walk(
+    candidates: Iterator[Path],
+    scan: _CandidateScan,
+    search_root: Path,
+    ignore_filter: SearchIgnoreFilter | None,
+) -> int:
+    """Scan the walk's candidates in batches; the ignored-directory count where it ended.
+
+    Grouped output scans tests and generated files after the walk (``candidate_tier``),
+    so source files get the output budget first. The walk runs ahead of the scan, so
+    a scan that stops mid-walk reports the count as of the candidate it reached.
+    """
+
+    def skipped_now() -> int:
+        return ignore_filter.skipped_directories if ignore_filter is not None else 0
+
+    tiered = scan.state.grouped and search_root.is_dir()
+    later: tuple[list[Path], list[Path]] = ([], [])
+    pending: list[Path] = []
+    walked_skips: dict[Path, int] = {}
+    for candidate in candidates:
+        tier = candidate_tier(candidate.relative_to(search_root).as_posix()) if tiered else 0
+        if tier and len(later[tier - 1]) < MAX_DEFERRED_FILES:
+            later[tier - 1].append(candidate)
+            continue
+        pending.append(candidate)
+        walked_skips[candidate] = skipped_now()
+        if len(pending) >= MAX_BATCH_FILES:
+            if not scan.run(pending):
+                return walked_skips[scan.current] if scan.current else skipped_now()
+            pending, walked_skips = [], {}
+    for files in (pending, *later):
+        for start in range(0, len(files), MAX_BATCH_FILES):
+            if not scan.run(files[start : start + MAX_BATCH_FILES]):
+                # Past the walk's last batch, the walk has ended: its final count holds.
+                return walked_skips.get(scan.current, skipped_now()) if scan.current else 0
+    return skipped_now()
 
 
 class _CandidateScan:
@@ -190,6 +258,7 @@ class _CandidateScan:
             max_output_bytes=self.state.remaining_output_bytes,
             max_file_bytes=_max_search_file_bytes(),
             timeout_seconds=REGEX_SEARCH_TIMEOUT_SECONDS,
+            grouped=self.state.grouped_scan,
         )
 
         def scan_next(path: Path) -> bool:
@@ -234,6 +303,52 @@ class _CandidateScan:
             started_at=self.started_at,
         )
 
+    def top_up(self) -> None:
+        """Give the budget the scan left over to the files the per-file cap cut.
+
+        The cap keeps one dense file from taking the whole result while other
+        files are still to come. Once they have all been scanned, whatever is
+        left goes back, in output order, by scanning a cut file again uncapped.
+        """
+        state = self.state
+        capped = state.grouped_scan
+        if capped is None or not capped.max_file_matches:
+            return
+        if state.aborted_by_timeout_cap or state.aborted_by_runtime_budget:
+            return  # the scan was stopped: do not run the pattern again
+        uncapped = replace(capped, max_file_matches=0)
+        for shown in state.shown_files:
+            if state.remaining_output_matches <= 0 or state.remaining_output_bytes <= 0:
+                return
+            if _runtime_budget_exhausted(self.started_at):
+                return
+            old = shown.result
+            if (
+                shown.candidate is None
+                or old.returned_match_count < capped.max_file_matches
+                or old.returned_match_count >= old.total_match_count
+            ):
+                continue
+            outcomes = _scan_text_batches(
+                self.worker,
+                [shown.candidate],
+                self.compiled,
+                workspace_root=self.workspace.root,
+                context_lines=self.context_lines,
+                max_output_matches=state.remaining_output_matches + old.returned_match_count,
+                max_output_bytes=state.remaining_output_bytes + old.output_bytes_used,
+                max_file_bytes=_max_search_file_bytes(),
+                timeout_seconds=REGEX_SEARCH_TIMEOUT_SECONDS,
+                grouped=uncapped,
+            )
+            try:
+                fuller = next(outcomes, None)
+            finally:
+                outcomes.close()
+            # A timeout, an error or a file that changed meanwhile keeps the first answer.
+            if fuller is not None and fuller.result is not None:
+                state.replace_shown(shown, fuller.result)
+
     def _apply(self, candidate: Path, outcome: ScanOutcome) -> bool:
         state = self.state
         if _count_skipped(state, candidate, outcome):
@@ -241,7 +356,14 @@ class _CandidateScan:
         state.candidate_files += 1
         if outcome.result is None:
             return _record_timeout(state, candidate)
-        state.consume(outcome.result)
+        result = outcome.result
+        # Most candidates have no match: name only the ones that do.
+        display_path = (
+            workspace_relative_path(candidate, self.workspace.root)
+            if state.grouped and result.total_match_count
+            else None
+        )
+        state.consume(result, display_path, candidate)
         return True
 
 
@@ -293,8 +415,20 @@ def _skip_unreadable(state: _SearchState, error: ToolExecutionFailure) -> None:
 
 
 class _SearchState:
-    def __init__(self, *, max_results: int, searched_root: str = ".") -> None:
+    def __init__(
+        self, *, max_results: int, searched_root: str = ".", grouped: bool = False
+    ) -> None:
         self.max_results = max_results
+        # Row 108: one line per file, then its matches.
+        self.grouped = grouped
+        # Files whose matches were all cut: the count, and the few worth naming.
+        self.unshown_file_count = 0
+        self.unshown_files: list[tuple[str, int]] = []
+        self.shown_files: list[_ShownFile] = []
+        self.grouped_scan: GroupedScan | None = None
+        # The search asked for definitions only (the ``definitions`` argument).
+        self.definitions = False
+        self.definitions_ignored = False
         self.lines: list[str] = []
         self.returned_match_count = 0
         self.total_match_count = 0
@@ -330,18 +464,75 @@ class _SearchState:
         if self.large_file_message is None:
             self.large_file_message = message
 
-    def consume(self, result: FileSearchResult) -> None:
+    def consume(
+        self,
+        result: FileSearchResult,
+        display_path: str | None = None,
+        candidate: Path | None = None,
+    ) -> None:
+        """Add one file's result.
+
+        ``display_path`` is needed only for grouped output, and ``candidate`` only
+        for a file that may be scanned again (``_CandidateScan.top_up``).
+        """
         if result.total_match_count:
             self.total_match_count += result.total_match_count
             self.returned_match_count += result.returned_match_count
             self.file_count += 1
             self.output_bytes_used += result.output_bytes_used
-            self.lines.extend(result.lines)
+            if self.grouped and display_path is not None:
+                grouped_lines = grouped_file_lines(display_path, result)
+                self.lines.extend(grouped_lines)
+                if grouped_lines:
+                    self.shown_files.append(_ShownFile(display_path, result, candidate))
+                else:
+                    self._note_unshown(display_path, result.total_match_count)
+            else:
+                self.lines.extend(result.lines)
         self.truncated = self.truncated or result.truncated
         self.truncated_by_bytes = self.truncated_by_bytes or result.truncated_by_bytes
         self.truncated_by_line_length = (
             self.truncated_by_line_length or result.truncated_by_line_length
         )
+
+
+    def _note_unshown(self, display_path: str, match_count: int) -> None:
+        self.unshown_file_count += 1
+        self.unshown_files.append((display_path, match_count))
+        if len(self.unshown_files) > unshown_files_kept():
+            self.unshown_files = most_matches(self.unshown_files)
+
+    def replace_shown(self, shown: _ShownFile, fuller: FileSearchResult) -> None:
+        """Swap a shown file's result for a fuller one from a second scan."""
+        old = shown.result
+        if fuller.returned_match_count <= old.returned_match_count:
+            return
+        shown.result = fuller
+        self.returned_match_count += fuller.returned_match_count - old.returned_match_count
+        self.total_match_count += fuller.total_match_count - old.total_match_count
+        self.output_bytes_used += fuller.output_bytes_used - old.output_bytes_used
+        self.lines = [
+            line
+            for entry in self.shown_files
+            for line in grouped_file_lines(entry.display_path, entry.result)
+        ]
+        # Every consumed file with a match is shown or unshown, and an unshown one is cut.
+        self.truncated = bool(self.unshown_files) or any(
+            entry.result.truncated for entry in self.shown_files
+        )
+        self.truncated_by_bytes = self.truncated_by_bytes or fuller.truncated_by_bytes
+        self.truncated_by_line_length = (
+            self.truncated_by_line_length or fuller.truncated_by_line_length
+        )
+
+
+@dataclass
+class _ShownFile:
+    """A file whose matches are in a grouped result."""
+
+    display_path: str
+    result: FileSearchResult
+    candidate: Path | None  # None: a PDF or a knowledge file, never scanned again
 
 
 def _search_pdf_candidate(
@@ -367,6 +558,11 @@ def _search_pdf_candidate(
         grep_search_pdf.LARGE_PDF_HINT,
     ):
         return True
+    # A page request carries the separator. A PDF is not capped per file: it cannot
+    # be scanned again cheaply to hand back unused budget.
+    grouped_fields = (
+        {"context_separator": CONTEXT_SEPARATOR} if state.grouped else {}
+    )
     outcome = grep_search_pdf.search_pdf(
         candidate,
         compiled,
@@ -375,7 +571,9 @@ def _search_pdf_candidate(
         max_output_matches=state.remaining_output_matches,
         max_output_bytes=state.remaining_output_bytes,
         deadline=started_at + MAX_TOTAL_RUNTIME_SECONDS,
-        send=lambda request: worker.request(request, REGEX_SEARCH_TIMEOUT_SECONDS),
+        send=lambda request: worker.request(
+            {**request, **grouped_fields}, REGEX_SEARCH_TIMEOUT_SECONDS
+        ),
     )
     if outcome is None:
         # No PDF reading add-on, or a PDF PyMuPDF cannot read: the old binary skip.
@@ -383,7 +581,7 @@ def _search_pdf_candidate(
         return True
     state.candidate_files += 1
     state.skipped_pdf_pages += outcome.skipped_pages
-    state.consume(outcome.result)
+    state.consume(outcome.result, workspace_relative_path(candidate, workspace.root))
     if outcome.timed_out and not _record_timeout(state, candidate):
         return False
     if outcome.runtime_exhausted:
@@ -417,15 +615,6 @@ def _record_timeout(state: _SearchState, path: Path) -> bool:
         state.aborted_by_timeout_cap = True
         return False
     return True
-
-
-def _compile_pattern(arguments: dict[str, object]) -> re.Pattern[str]:
-    ignore_case = arguments.get("ignore_case")
-    return compile_safe_pattern(
-        arguments.get("pattern"),
-        ignore_case=isinstance(ignore_case, bool) and ignore_case,
-        error_code=CMP_TOOL_INVALID_PATH,
-    )
 
 
 def _resolve_search_root(arguments: dict[str, object], workspace: WorkspaceGuard) -> Path:
@@ -542,6 +731,10 @@ def _build_result(*, pattern: str, state: _SearchState) -> ToolHandlerResult:
         "narrowing_hint": narrowing_hint,
         "ignored_directories_skipped": state.ignored_directories_skipped,
     }
+    if state.definitions:
+        metadata["definitions"] = True
+    if state.grouped:
+        metadata["output_format"] = "grouped"  # read by delegate_grep_evidence.grep_matches
     if state.candidate_files == 0 and state.skipped_large_files > 0:
         output = state.large_file_message or (
             f"All candidate files exceeded the {_max_search_file_bytes()} byte search limit. "
@@ -604,6 +797,7 @@ def _build_result(*, pattern: str, state: _SearchState) -> ToolHandlerResult:
         part
         for part in [
             f"No matches found for pattern '{pattern}'.",
+            NO_DEFINITION_NOTE if state.definitions else "",
             _result_notes(state),
         ]
         if part
@@ -622,10 +816,12 @@ def _context_lines_over_limit(arguments: dict[str, object]) -> bool:
 
 def _result_notes(state: _SearchState) -> str:
     clamp_note = f"context_lines clamped to {MAX_CONTEXT_LINES} (maximum)."
-    scan_notes = _scan_notes(state)
-    if not state.context_lines_clamped:
-        return scan_notes
-    return "\n".join(part for part in (scan_notes, clamp_note) if part)
+    notes = (
+        _scan_notes(state),
+        clamp_note if state.context_lines_clamped else "",
+        DEFINITIONS_IGNORED_NOTE if state.definitions_ignored else "",
+    )
+    return "\n".join(part for part in notes if part)
 
 
 def _scan_notes(state: _SearchState) -> str:
@@ -634,6 +830,7 @@ def _scan_notes(state: _SearchState) -> str:
         notes.append(
             f"Displayed {state.returned_match_count} of {state.total_match_count} matches."
         )
+        notes.extend(_unshown_files_note(state))
     if state.truncated_by_bytes:
         notes.append(f"Output truncated at {MAX_OUTPUT_BYTES} bytes.")
     if state.truncated_by_line_length:
@@ -668,6 +865,17 @@ def _scan_notes(state: _SearchState) -> str:
     return "\n".join(notes)
 
 
+def _unshown_files_note(state: _SearchState) -> list[str]:
+    """Files whose matches were all cut, so the model can narrow to one of them."""
+    if not state.unshown_files:
+        return []
+    listed = most_matches(state.unshown_files)
+    more = state.unshown_file_count - len(listed)
+    names = ", ".join(f"{path} ({count})" for path, count in listed)
+    tail = f", and {more} more file(s)" if more else ""
+    return [f"Files with matches not shown: {names}{tail}. Narrow path to see them."]
+
+
 def _log_timeout(path: Path) -> None:
     log_event(
         logger,
@@ -682,3 +890,8 @@ def _log_timeout(path: Path) -> None:
 
 def _max_search_file_bytes() -> int:
     return int(_SEARCH_SETTINGS["max_search_file_bytes"])
+
+
+def _compile_pattern(arguments: dict[str, object]) -> re.Pattern[str]:
+    """The pattern the worker runs (the benchmark and parity callers build scans with it)."""
+    return compile_query(arguments).compiled

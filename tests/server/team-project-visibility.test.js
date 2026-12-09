@@ -18,7 +18,7 @@ const {
   channelMembers, chatBucket, createAuthorizer, createSingleOwnerDirectory, getSingleOwnerAuthorizer, singleOwnerActor,
   streamIdentity,
 } = require('../../server/team/authorize');
-const { effectiveProjectRole } = require('../../server/team/project-visibility');
+const { channelAudience, channelVisible, effectiveProjectRole } = require('../../server/team/project-visibility');
 const { createProjectCommandDispatcher } = require('../../services/host/project-commands');
 const { BOOT, BackendHarness, command, createFixture } = require('../helpers/command-router-fixture');
 const { createTeamDirectoryFixture } = require('./helpers/team-directory-fixture');
@@ -406,6 +406,23 @@ test('fail closed: a team directory with no projectRole shows no conversation, p
   // A copy of the single-owner directory does not carry its marker: it is a team directory and closes too.
   const copied = createAuthorizer({ directory: { ...createSingleOwnerDirectory() } }).authorize;
   assert.equal(reason(copied(singleOwnerActor('device_x'), 'session.read', { kind: 'session', id: 's' })), 'team_not_found');
+});
+
+test('a project sub-channel (row 223 Phase 3) follows its project channel: same visibility, same audience', () => {
+  const sub = 'chan_psub_project_a_abcdefghijklmnop';
+  const { fixture, directory, check } = unit();
+  for (const who of ['owner', 'member', 'read_only']) {
+    const live = fixture.actors[who];
+    assert.equal(channelVisible(directory, live, sub), channelVisible(directory, live, 'chan_project_a'), `${who} channelVisible`);
+    assert.equal(check(who, 'chat.read', { kind: 'channel', id: sub }),
+      check(who, 'chat.read', { kind: 'channel', id: 'chan_project_a' }), `${who} authorize`);
+  }
+  // member_owner is project_a's admin: it sees the sub-channel through that role.
+  assert.equal(channelVisible(directory, { ...fixture.actors.owner, member_id: 'member_owner' }, sub), true);
+  assert.deepEqual([...channelAudience(directory, sub)].sort(), [...channelAudience(directory, 'chan_project_a')].sort());
+  assert.ok(channelAudience(directory, sub).size > 0);
+  // Another project's sub-channel is not project_a's audience, and an unknown project's has none.
+  assert.equal(channelAudience(directory, 'chan_psub_project_missing_abcdefghijklmnop').size, 0);
 });
 
 test('fail closed: a deleting or unknown-state project, even when the directory still answers a role', () => {

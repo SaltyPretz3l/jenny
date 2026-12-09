@@ -126,6 +126,7 @@ function createWorkspaceRootRuntime({
   ptyService = null,
   testRunnerService = null,
   runTaskService = null,
+  onRootActive = null,
   logger = null,
   coordinatorOptions = {},
 } = {}) {
@@ -206,6 +207,15 @@ function createWorkspaceRootRuntime({
       if (running) await watcher.stop();
     },
     startRootServices: async (context) => {
+      // Told which folder is the root now (a commit or a rollback), without being
+      // waited for: a listener never holds or fails a root switch.
+      if (typeof onRootActive === 'function') {
+        try {
+          onRootActive(context.rootPath || '', context.reason);
+        } catch (_error) {
+          // ignored on purpose
+        }
+      }
       if (!watcherShouldRun) return;
       if (!context.rootPath) {
         watcherShouldRun = false;

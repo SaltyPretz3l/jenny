@@ -45,15 +45,15 @@
       require('./renderer-team-chat-store'), require('./renderer-team-timeline'), require('./renderer-team-notice'), require('./renderer-team-message-row'),
       require('./renderer-team-chat-writes'), require('./renderer-team-composer'), require('./renderer-team-thread'), require('./renderer-team-search'), require('./renderer-team-link'),
       require('./renderer-team-channels'), require('./renderer-team-dm-picker'), require('./renderer-team-gpus'),
-      require('./renderer-team-notify'), require('./renderer-team-export'), require('./renderer-team-tab-focus'), require('./renderer-team-project-tab'), require('./renderer-team-preview'), require('./renderer-team-start'), require('./renderer-team-overview'), require('./renderer-team-channel-form'), require('./renderer-team-channel-menu'), require('./renderer-team-tab-notify-menu'), require('./renderer-team-tab-frame'));
+      require('./renderer-team-notify'), require('./renderer-team-export'), require('./renderer-team-tab-focus'), require('./renderer-team-project-tab'), require('./renderer-team-preview'), require('./renderer-team-start'), require('./renderer-team-overview'), require('./renderer-team-channel-form'), require('./renderer-team-channel-menu'), require('./renderer-team-tab-notify-menu'), require('./renderer-team-tab-frame'), require('./renderer-team-list-prefs'));
     return;
   }
   root.rendererTeamTab = factory(root.rendererSettingsTeamStrings, root.rendererTeamTabView, root.rendererTeamStore,
     root.rendererTeamChatStore, root.rendererTeamTimeline, root.rendererTeamNotice, root.rendererTeamMessageRow,
     root.rendererTeamChatWrites, root.rendererTeamComposer, root.rendererTeamThread, root.rendererTeamSearch, root.rendererTeamLink,
     root.rendererTeamChannels, root.rendererTeamDmPicker, root.rendererTeamGpus, root.rendererTeamNotify, root.rendererTeamExport, root.rendererTeamTabFocus,
-    root.rendererTeamProjectTab, root.rendererTeamPreview, root.rendererTeamStart, root.rendererTeamOverview, root.rendererTeamChannelForm, root.rendererTeamChannelMenu, root.rendererTeamTabNotifyMenu, root.rendererTeamTabFrame);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (words, tabView, teamStore, chatStore, timelines, notices, rows, chatWrites, composers, threads, searches, link, channels, pickers, gpus, intents, exporting, focuser, projectTab, previews, startPage, overviewPage, channelForm, channelMenu, notifyMenus, tabFrames) {
+    root.rendererTeamProjectTab, root.rendererTeamPreview, root.rendererTeamStart, root.rendererTeamOverview, root.rendererTeamChannelForm, root.rendererTeamChannelMenu, root.rendererTeamTabNotifyMenu, root.rendererTeamTabFrame, root.rendererTeamListPrefs);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (words, tabView, teamStore, chatStore, timelines, notices, rows, chatWrites, composers, threads, searches, link, channels, pickers, gpus, intents, exporting, focuser, projectTab, previews, startPage, overviewPage, channelForm, channelMenu, notifyMenus, tabFrames, listPrefs) {
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
@@ -91,9 +91,12 @@
   const offered = (team) => Boolean(team) && team.state !== 'needs_repair';
   function offeredTeams() { return data().teams.filter(offered); }
 
-  // The remembered team while it is still joined; else the team hosted here, else the first one.
+  // The team a join just asked for, once it is listed (row 218, finding 9: it replaces the remembered one); else the
+  // remembered team while it is still joined; else the team hosted here, else the first one.
   function selectedTeam() {
     const teams = offeredTeams();
+    const preferred = typeof store().preferredTeam === 'function' ? store().preferredTeam() : '';
+    if (preferred && teams.some((team) => team.team_id === preferred)) { selectedTeamId = preferred; store().preferTeam(''); }
     return teams.find((team) => team.team_id === selectedTeamId) || store().hostedTeam() || teams[0] || null;
   }
 
@@ -109,7 +112,8 @@
     const state = team ? chat().team(teamId) : null;
     return channels.frameContext({ team, teamId, people: team ? presenceOf(team, rosterOf(team)) || rosterOf(team) || [] : [], loaded: Boolean(state && state.loaded),
       channelId, rows: state ? state.channels : [], pending: channels.awaited(teamId, channelId), heldMessage: (id) => heldMessage(teamId, id),
-      projectNameOf: (id) => glue.projectNameOf(teamId, id) });
+      projectNameOf: (id) => glue.projectNameOf(teamId, id), projectOf: (id) => glue.projectOf(teamId, id),
+      conversationTitleOf: (id) => glue.conversationTitleOf(teamId, id), openConversation: (id, options) => glue.openConversation(teamId, id, null, options) });
   }
 
   // Slice 3-10: the tab's shared-project part (renderer-team-project-tab.js).
@@ -136,8 +140,9 @@
     const set = team ? aside(team.team_id) : new Set();
     const own = team ? data().lists[team.team_id] || {} : {};
     const listing = glue.listing(team, channels.listing({ team, chatState: team ? chat().team(team.team_id) : null, contextOf: (id) => timelineContext(team.team_id, id) }));
+    const kept = listPrefs.read(team ? team.team_id : ''); // this member's own view of the list on this PC
     return {
-      host, team, state, teamCount: teams.length, projects: glue.columnView(team, listing.channelId),
+      host, team, state, listFolds: kept.folds, listHidden: kept.hidden, teamCount: teams.length, projects: glue.columnView(team, listing.channelId),
       canAdmit: Boolean(team && owned && owned.team_id === team.team_id), waiting, waitingCount: team && owned && owned.team_id === team.team_id ? waiting.length : 0,
       hostedHere: store().isHostedHere(team), aside: waiting.filter((m) => set.has(m.member_id)), queue: waiting.filter((m) => !set.has(m.member_id)),
       people: roster, presence, channelName: (id) => (team && glue.projectNameOf(team.team_id, id)) || channels.channelName(id), ...listing,
@@ -182,7 +187,7 @@
   // The team's frame and its swappable main pane (renderer-team-tab-frame.js).
   const frames = tabFrames.createTabFrames({ tabView, chatWrites, link, searches, timelines, composers, pickers, channelForm, overviewPage, exporting, glue, channels, rows, words,
     channelUi, container: () => container, live: () => live, store, chat, data, render: () => render(), viewModel: () => viewModel(), timelineContext, openSettings: () => openSettings,
-    openThread: (message, openerId) => openThread(message, openerId), openPreview, showElsewhere, startDirect, closeNew });
+    openThread: (message, openerId) => openThread(message, openerId), openPreview, closePreview: () => closePreview(), showElsewhere, startDirect, closeNew });
 
   // Writes only what changed. A change to the region that holds an open menu's button, a team change, or a pane change
   // under the notify menu (its level is the shown channel's) closes the menu first; a presence or unread push only writes
@@ -220,6 +225,7 @@
     if (change && change.type === 'cleared') frame.jumper.cancel();
     // `live.screen`, not `vm.screen`: a close just above may have moved it.
     if (frame.shell.dataset.screen !== live.screen) frame.shell.dataset.screen = live.screen;
+    if (vm.listHidden && frame.shell.dataset.list !== 'hidden') frame.shell.dataset.list = 'hidden'; else if (!vm.listHidden) delete frame.shell.dataset.list;
     if (frame.thread && frame.shell.dataset.thread !== 'side') frame.shell.dataset.thread = 'side';
     else if (!frame.thread && frame.shell.dataset.thread) delete frame.shell.dataset.thread;
     if (frame.shell.dataset.teamState !== vm.state) frame.shell.dataset.teamState = vm.state;
@@ -359,12 +365,42 @@
     if (others && frame && frame.composer) frame.composer.focus();
   }
   function closeNew(teamId) { channels.closeNew(teamId); render(); if (frame && frame.composer) frame.composer.focus(); }
+  // A person's row in the column: their conversation when one is listed, else the one chatDmOpen answers (one request per person
+  // at a time). The last person asked for wins, and only while the member is still on the page they asked from; a refusal is
+  // one sentence in the head's note.
+  async function messagePerson(teamId, memberId) {
+    const s = live;
+    s.asked = memberId;
+    const have = tabView.directWith(viewModel(), memberId);
+    if (have) { showChannel(teamId, have.channel_id); return; }
+    const key = 'message:' + memberId;
+    if (s.busy.has(key)) return;
+    s.busy.add(key);
+    const from = channels.shownOf(teamId);
+    const wanted = () => alive(s) && s.asked === memberId && channels.shownOf(teamId) === from;
+    const answer = await startDirect(teamId, [memberId], wanted);
+    s.busy.delete(key);
+    if (!answer.ok && wanted() && (selectedTeam() || {}).team_id === teamId) { s.errors.head = words.errorText(answer.error || teamStore.NO_ANSWER); render(); }
+  }
+
+  // The list's own view per team (renderer-team-list-prefs.js): hide, show, fold a section. The focus goes to the control that
+  // undoes it (a project page or conversation draws "Show the list" in its own head: it is told first).
+  function listAction(action, team, section) {
+    const fold = action === 'section-fold';
+    if (fold && !listPrefs.SECTIONS.includes(section)) return;
+    listPrefs.write(team.team_id, fold ? { folds: { [section]: !listPrefs.read(team.team_id).folds[section] } } : { hidden: action === 'list-hide' });
+    render();
+    if (!fold) glue.listChanged(team.team_id, true);
+    const again = frame && frame.shell.querySelector('[data-team-tab-action="' + (fold ? 'section-fold"][data-section="' + section : action === 'list-hide' ? 'list-show' : 'list-hide') + '"]');
+    if (again) again.focus();
+  }
   // Start: the conversation answered (new or existing) is shown while its New message view still is (closed, left or
   // another team shown meanwhile: nothing moves; its row still arrives in the list). A refusal is the picker's to say.
-  async function startDirect(teamId, ids) {
+  // `still()`: whether the answer is still wanted (by default: while the New message view is shown).
+  async function startDirect(teamId, ids, still = () => channels.shownOf(teamId) === channels.NEW) {
     const answer = await store().call('chatDmOpen', { team_id: teamId, member_ids: ids });
     const team = container ? selectedTeam() : null;
-    if (answer.ok && team && team.team_id === teamId && channels.shownOf(teamId) === channels.NEW) showChannel(teamId, answer.channel_id, ids);
+    if (answer.ok && team && team.team_id === teamId && still()) showChannel(teamId, answer.channel_id, ids);
     return answer;
   }
   // A search result or chip in #team, a channel, a project channel (OD-8) or a listed conversation of this team: that channel
@@ -442,6 +478,7 @@
   // Ctrl+F and the header's search button. Under 720 px (Back is shown) the list screen comes first.
   function focusSearch(from) {
     if (!frame) return;
+    if (viewModel().listHidden) listAction('list-show', selectedTeam()); // the search is in the list: a hidden list comes back
     const back = frame.regions.head.querySelector('.team-back');
     if ((!back || typeof back.checkVisibility !== 'function' || back.checkVisibility()) && live.screen !== 'list') { live.screen = 'list'; render(); }
     if (frame) frame.search.focus(from);
@@ -450,7 +487,7 @@
   function onClick(event) {
     const chip = event.target && event.target.closest ? event.target.closest('.team-msglink') : null;
     if (chip && frame && frame.shell.contains(chip)) { frame.jumper.jump(link.chipTarget(chip)); return; }
-    if (frame && frame.overview && frame.overview.click(event)) return;
+    if ((frame && frame.overview && frame.overview.click(event)) || (frame && rows.sentClick(event, frame.teamId))) return; // the overview's links; a sent message's chips
     const target = event.target && event.target.closest ? event.target.closest(CONTROLS) : null;
     if (!target || target.disabled || !container.contains(target)) return;
     const { teamTabAction, teamAction, teamId, memberId, teamChannel, teamNotice } = target.dataset;
@@ -475,6 +512,8 @@
       case 'dm-new': if (team) { showChannel(team.team_id, channels.NEW); if (frame && frame.picker) frame.picker.focus(); } return;
       case 'dm-close': if (team) closeNew(team.team_id); return;
       case 'search': focusSearch(container.ownerDocument.activeElement); return;
+      case 'list-hide': case 'list-show': case 'section-fold': if (team) listAction(teamTabAction, team, target.dataset.section); return;
+      case 'person-message': if (team && memberId) void messagePerson(team.team_id, memberId); return;
       case 'gpu': if (gpuPop) gpuPop.toggle(target.dataset.teamGpu); return;
       case 'share-settings': gpus.openShareSettings(openSettings); return;
       case 'invite':
@@ -498,6 +537,8 @@
   function onChat(change) {
     const team = selectedTeam();
     if (team && change && change.team_id && change.team_id !== team.team_id) return;
+    // A Jenny stream frame (row 223 Phase 3, up to four a second): the shown channel's timeline and thread only, never a full pass.
+    if (change && change.type === 'jenny') { if (frame && frame.shown.channelId === change.channel_id) { if (frame.timeline) frame.timeline.update(change); if (frame.thread) frame.thread.update(change); } return; }
     render(team && change && change.team_id === team.team_id ? { change } : {});
   }
 
@@ -516,12 +557,12 @@
     if (next === container) return;
     if (container) hideTeamTab();
     container = next;
-    for (const [type, handler] of [['click', onClick], ['keydown', focus.onKeydown], ['keydown', glue.onField], ['input', glue.onField], ['input', startPage.onInput], ['keydown', channelUi.onKey], ['input', channelUi.onInput]]) {
+    for (const [type, handler] of [['click', onClick], ['keydown', focus.onKeydown], ['keydown', glue.onField], ['keydown', (event) => rows.sentKey(event, frame && frame.teamId)], ['input', glue.onField], ['input', startPage.onInput], ['keydown', channelUi.onKey], ['input', channelUi.onInput]]) {
       next.addEventListener(type, handler);
       releases.push(() => next.removeEventListener(type, handler));
     }
     holdChat = () => { if (!quiet || data().teams.length) { holdChat = null; releases.push(chat().use()); } }; holdChat();
-    releases.push(store().use({ rosters: 'all' }), store().subscribe(onTeams), chat().subscribe(onChat), ...glue.hold(), () => store().setShownTeam(''), () => { holdChat = null; },
+    releases.push(store().use({ rosters: 'all' }), store().subscribe(onTeams), chat().subscribe(onChat), rows.onRefNames(() => render()), ...glue.hold(), () => store().setShownTeam(''), () => { holdChat = null; },
       () => exporting.tabLine().dispose(), () => offers.reset(), () => startPage.reset(), channelUi.dispose);
     const models = modelStore();
     if (models) releases.push(models.use(), models.subscribe((change) => { if (change && (change.type === 'state' || change.type === 'gone')) render(); }));
@@ -530,7 +571,7 @@
     render();
     // Palette and toast intents attach once the tab has drawn, so one asked before it opened finds its frame.
     releases.push(intents.attachTab(intents.tabIntents({ selectTeam, selectedTeamId: () => selectedTeam()?.team_id, showChannel, frame: () => frame,
-      focusSearch, teams: () => data().teams, offeredTeams, call: (m, p) => store().call(m, p), exportStart: startExport, openConversation: glue.openConversation,
+      focusSearch, teams: () => data().teams, offeredTeams, call: (m, p) => store().call(m, p), exportStart: startExport, openConversation: glue.openConversation, openProject: glue.openProject,
       headNote: (text) => { live.errors.head = text; render(); } })));
     if (!quiet) void store().refreshAll();
   }

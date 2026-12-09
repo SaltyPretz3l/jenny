@@ -22,10 +22,12 @@
 // backend offers the typed file tools now (`file_tools`), read from the managed sidecar's reported tool status.
 
 const { hostFailure } = require('./api-contract');
+const { lifecycleOf } = require('../services/backend/session-team-lifecycle');
 const {
   TEAM_CONVERSATION_PREFERENCES, normalizePreferenceLog, normalizeTeamToolSwitches, teamEffort, teamModelPick,
 } = require('../services/backend/session-normalizers');
 const { resolveSessionToolDenyList } = require('../services/backend/backend-service-utils');
+const { isRecord } = require('../services/value-utils');
 
 const TEAM_KEYS = Object.freeze(['preferred_model', 'reasoning_effort', 'team_tools']);
 const TOOL_GROUPS = Object.freeze({
@@ -45,10 +47,6 @@ const FILE_TOOLS_REASONS = Object.freeze([
 ]);
 // The newest entries a snapshot carries (the store keeps 50): enough for the lines near the messages a view holds.
 const SNAPSHOT_LOG_MAX = 20;
-
-function isRecord(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 function refused(command, reason, kind = 'invalid') {
   return Object.assign(new Error(reason), { routerFailure: hostFailure(kind, reason, command.request_id) });
@@ -150,6 +148,7 @@ function teamSnapshotFields(session, backend) {
     preference_log: normalizePreferenceLog(session?.preference_log).slice(-SNAPSHOT_LOG_MAX),
     file_tools: fileToolsState(backend),
     ...(fileToolsReason(backend) ? { file_tools_reason: fileToolsReason(backend) } : {}),
+    ...lifecycleOf(session), // row 223 Phase 7: `team_status` / `team_pinned`, when set
   };
 }
 

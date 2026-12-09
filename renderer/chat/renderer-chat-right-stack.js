@@ -17,6 +17,13 @@
  * `presenting` guards the loop: a reveal this module makes never re-opens the mode that asked for it.
  * No DOM of its own, no storage.
  *
+ * Row 204: the Chat room's bench is its drawer and rail (renderer-chat-workbench.js), not a stack: Runs, Terminal and
+ * Live are permanent icons there, so only File, Browser and Activity are optional, and a panel opens the drawer only
+ * when the person asked for it (info.userAsked) or Auto-open artifacts did; otherwise its icon gets a badge.
+ * Row 206: Session is a column of its own there and never one of this stack's views, so showing Session no longer
+ * closes the panel. The panel follows the detail pane alone: closed while the pane is closed, folded or behind
+ * another view, and back as it was left when the pane shows its view again.
+ *
  * Wave 4: the Workspace and the Board make their own instance over their workbench, with only the modes
  * they have a view for (deps.modeViews; row 195: Artifacts, Project and Runs in both), all of them
  * optional. serves(mode) tells the side panel whether the room on screen can show a mode beside its work. */
@@ -42,7 +49,6 @@
     background_tasks: 'runs',
     subagents: 'runs',
   });
-  const OPTIONAL_VIEWS = Object.freeze(['preview', 'browser', 'live-view', 'terminal', 'runs', 'activity']);
 
   // Wave 4: each other room's stack by its view name ('ide', 'board'); the side panel asks for the one on screen.
   const rooms = new Map();
@@ -64,14 +70,13 @@
    *   rail() -> { visible: bool, mode: string, collapse() } | null (the side panel's state machine),
    *   openMode(mode) -> bool (opens a mode with its content, as the old toolbar buttons did),
  *   resumeMode?(mode) -> bool (shows a mode again as it was left; absent: openMode),
-   *   onSessionShown?(),
    *   modeFor?(viewId, modes) -> the mode a view with several should open on (absent or unknown: the last it showed),
-   *   modeViews?: { [mode]: viewId } (default MODE_VIEW), optionalViews?: viewId[] (default OPTIONAL_VIEWS) } */
+   *   modeViews?: { [mode]: viewId } (default MODE_VIEW), optionalViews?: viewId[] (views that join when opened and leave on Close) } */
   function createChatRightStack(deps) {
     const d = deps || {};
     const bench = d.bench;
     const modeViews = d.modeViews || MODE_VIEW;
-    const optionalViews = d.optionalViews || OPTIONAL_VIEWS;
+    const optionalViews = d.optionalViews || [];
     // A view's modes in the order listed: the first is the one it opens on until it has shown another.
     const viewModes = Object.keys(modeViews).reduce((out, mode) => { (out[modeViews[mode]] = out[modeViews[mode]] || []).push(mode); return out; }, {});
     const lastMode = {};
@@ -124,7 +129,48 @@
       }
     }
 
-    // The rail's layout pass, while this stack is active. info = { visible, mode, panel?, chatView? }.
+    // Row 204 (D10), Chat only: a panel that asks to show while nobody asked for it stays closed. Its view gets its
+    // icon (a contextual one joins the rail) and, for an open (info.explicit), its badge; a view on screen keeps its own panel.
+    function presentQuietly(info, viewId, mode) {
+      applyPanelChrome(info || {}, false, mode);
+      lastMode[viewId] = mode;
+      const was = shownMode;
+      shownMode = '';
+      guarded(() => {
+        if (!bench.hasView(viewId)) bench.addView(viewId);
+        const state = railState();
+        if (state && state.visible) state.collapse();
+      });
+      suspendedMode = mode;
+      if (info && info.explicit === true && typeof d.onQuiet === 'function') d.onQuiet(viewId);
+      // Another view's panel was on screen: it comes back as it was left (its scope, its page), not opened afresh.
+      const active = bench.getActiveView();
+      if (was && active && active !== viewId && bench.isViewVisible(active)) { suspendedMode = was; onViewShown(active); }
+      return true;
+    }
+
+    // The panel on screen stops showing: its view's drawer follows (a contextual view leaves the rail). closeRail: the
+    // rail's state machine still says open and is told to close first.
+    function closeShown(closeRail) {
+      const shownView = viewOf(shownMode);
+      shownMode = '';
+      let removed = false;
+      guarded(() => {
+        const state = closeRail ? railState() : null;
+        if (state && state.visible) state.collapse();
+        // The panel's own Close (or a rule that closed it) while its view shows: the stack follows.
+        if (bench.isViewVisible(shownView) && bench.getActiveView(shownView) === shownView) {
+          removed = optionalViews.indexOf(shownView) >= 0;
+          if (removed) bench.removeView(shownView);
+          else bench.collapseStackOf(shownView);
+        }
+      });
+      if (removed) afterRemove();
+      return true;
+    }
+
+    // The rail's layout pass, while this stack is active. info = { visible, mode, panel?, chatView?, explicit?, userAsked?, waiting? }
+    // (userAsked: the person asked for this panel, or the opt-in Auto-open artifacts did).
     function present(info) {
       const visible = Boolean(info && info.visible);
       const mode = String((info && info.mode) || 'artifact');
@@ -132,11 +178,18 @@
       // was already open when the room came on screen: the tab would cover the chat in the dock.
       const viewId = viewOf(mode);
       const shows = visible && Boolean(viewId) && (!d.modeViews || bench.hasView(viewId) || (info && info.explicit === true));
+      const asked = Boolean(info && info.userAsked === true);
+      if (shows && !d.modeViews && !asked && !bench.isViewVisible(viewId)) {
+        // A panel on screen that hands the column back to Artifacts closed itself (Escape in Changes, a file preview
+        // that lost its chat or its folder): its view closes. Nobody asked for Artifacts, so nothing opens in its place.
+        if (mode === 'artifact' && shownMode && shownMode !== mode && !(info && info.explicit === true)) return closeShown(true);
+        return presentQuietly(info, viewId, mode);
+      }
       applyPanelChrome(info || {}, shows, mode);
       if (shows) {
-        // Reveal on a new mode or an explicit open only: the rail presents on every render pass, and a stack the
-        // solver keeps folded would otherwise force a workbench render each time.
-        const reveal = shownMode !== mode || (info && info.explicit === true);
+        // Workspace and Board: reveal on a new mode or an explicit open only (the rail presents on every render pass,
+        // and a stack the solver keeps folded would otherwise force a render each time). Chat: only on a user-asked open.
+        const reveal = d.modeViews ? shownMode !== mode || (info && info.explicit === true) : asked;
         shownMode = mode;
         lastMode[viewId] = mode;
         suspendedMode = '';
@@ -148,29 +201,26 @@
         });
         return true;
       }
-      // A panel that never showed (no chat to show it for) is no dismissal: its view keeps showing.
+      // A panel that never showed (no chat to show it for) is no dismissal: its view keeps showing. In Chat neither is an
+      // open one that lost its chat for now (info.waiting: signed out, no chat selected): the drawer stays as it was.
       if (!shownMode) return true;
-      const shownView = viewOf(shownMode);
-      shownMode = '';
-      guarded(() => {
-        // The panel's own Close (or a rule that closed it) while its view shows: the stack follows.
-        if (bench.isViewVisible(shownView) && bench.getActiveView(shownView) === shownView) {
-          if (optionalViews.indexOf(shownView) >= 0) bench.removeView(shownView);
-          else bench.collapseStackOf(shownView);
-        }
-      });
-      return true;
+      if (!d.modeViews && info && info.waiting === true) { shownMode = ''; return true; }
+      return closeShown(false);
     }
 
-    // A view became shown (a tab, a strip button, a reveal). Opens its mode, or closes the panel for Session.
+    // Chat's drawer goes back to the view open before a contextual one; that view's panel opens once presenting ends.
+    function afterRemove() {
+      if (typeof bench.afterRemove === 'function') bench.afterRemove();
+    }
+
+    // A view became shown (a tab, a strip button, a reveal). Opens its mode, or closes the panel for Activity.
     function onViewShown(viewId) {
       if (presenting) return;
       const state = railState();
       const resume = suspendedMode;
       suspendedMode = '';
-      if (viewId === 'session' || viewId === 'activity') {
+      if (viewId === 'activity') {
         if (state && state.visible) guarded(() => state.collapse());
-        if (viewId === 'session' && typeof d.onSessionShown === 'function') d.onSessionShown();
         return;
       }
       // The panel already shows one of this view's modes (Notes inside Project): it only needs its host.
@@ -202,6 +252,7 @@
       const state = railState();
       if (state && state.visible && viewOf(state.mode) === viewId) guarded(() => state.collapse());
       guarded(() => bench.removeView(viewId));
+      afterRemove();
       return true;
     }
 
@@ -281,5 +332,5 @@
     return Object.assign({}, stack, { views, ids, releaseViews });
   }
 
-  return { createChatRightStack, createRoomStack, parkSidePanel, setPanelAccess, registerRoom, roomStack, MODE_VIEW, OPTIONAL_VIEWS };
+  return { createChatRightStack, createRoomStack, parkSidePanel, setPanelAccess, registerRoom, roomStack, MODE_VIEW };
 });

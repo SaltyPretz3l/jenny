@@ -8,6 +8,8 @@ const {
   validateExtraArgs,
 } = require('./backend-config');
 const { modelFamily } = require('../llama-server-gguf-files');
+const { extraArgsOwnDrafting } = require('../llama-server-extra-args');
+const { isRecord: isPlainObject } = require('../value-utils');
 
 const FALLBACK_DEFAULTS = Object.freeze({
   draftNMax: 4,
@@ -22,10 +24,6 @@ function canonicalizeModelToken(modelTag) {
   const key = String(modelTag).trim().toLowerCase();
   const base = key.slice(key.lastIndexOf('/') + 1).split(':', 1)[0];
   return base.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-}
-
-function isPlainObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function sanitizePositiveInteger(value, fallback) {
@@ -220,16 +218,6 @@ function ngramResult(capabilities, reason) {
   });
 }
 
-function profileOwnsSpecType(profileExtraArgs) {
-  return Array.isArray(profileExtraArgs) && profileExtraArgs.some((arg) => {
-    if (typeof arg !== 'string') {
-      return false;
-    }
-    const flagName = arg.split('=', 1)[0];
-    return flagName === '--spec-type' || flagName === '--model-draft';
-  });
-}
-
 function profileDisablesFit(profileExtraArgs) {
   if (!Array.isArray(profileExtraArgs)) {
     return false;
@@ -261,7 +249,7 @@ function resolveAccelerationArgs({
   if (!capabilities || capabilities.ok !== true) {
     return offResult('capabilities_unknown');
   }
-  if (profileOwnsSpecType(profileExtraArgs)) {
+  if (extraArgsOwnDrafting(profileExtraArgs)) {
     return offResult('profile_owns_spec_type');
   }
   if (profileDisablesFit(profileExtraArgs)) {

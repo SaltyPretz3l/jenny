@@ -75,8 +75,36 @@ function createProjectWorkspaceServiceResolver(service, { gitFactory = options =
     const automationService = service.hostMode !== 'server' && service.automationService && captured.root_path
       ? createProjectAutomationService(service.automationService, { authority: captured, owner, rootContext, configService })
       : null;
+    // Row 224 B6: target discovery for exactly this project root. The toolchain holder is read
+    // at call time because the IPC layer attaches it after this resolver is built.
+    const workspaceTargetsService = service.hostMode !== 'server' && captured.root_path
+      ? Object.freeze({
+        async discover() {
+          owner.requireCurrent(authority);
+          const toolchain = service.workspaceToolchain;
+          if (typeof toolchain?.discoverTargets !== 'function') return { ok: false, code: 'helper_unavailable' };
+          return toolchain.discoverTargets(captured.root_path);
+        },
+      }) : null;
+    // Row 224 C8a: the language servers' errors for a file of exactly this project root.
+    const workspaceLspService = service.hostMode !== 'server' && captured.root_path
+      ? Object.freeze({
+        async fileErrors(relative, options) {
+          owner.requireCurrent(authority);
+          const agent = service.workspaceToolchain?.lspAgent;
+          if (typeof agent?.fileErrors !== 'function') return { status: 'unavailable', reason: 'helper_unavailable' };
+          return agent.fileErrors(captured.root_path, relative, options);
+        },
+        // Row 224 C8c: the agent's `lsp` tool; the root is the captured one, never an argument.
+        async query(args) {
+          owner.requireCurrent(authority);
+          const agent = service.workspaceToolchain?.lspAgent;
+          if (typeof agent?.query !== 'function') return { status: 'unavailable', reason: 'helper_unavailable' };
+          return agent.query(captured.root_path, args);
+        },
+      }) : null;
     const bundle = Object.freeze({ configService, workspaceGitService, artifactService, workspaceTestRunnerService, automationService,
-      homeAssistantService: service.homeAssistantService || null });
+      workspaceTargetsService, workspaceLspService, homeAssistantService: service.homeAssistantService || null });
     captures.set(authority, { sessionId, bundle });
     return bundle;
   };

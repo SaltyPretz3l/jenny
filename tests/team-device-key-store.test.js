@@ -28,11 +28,11 @@ function fakeSafeStorage({ backend = 'dpapi', available = true } = {}) {
   };
 }
 
-function setup(t, { backend, available, ready = true } = {}) {
+function setup(t, { backend, available, ready = true, platform } = {}) {
   const dir = tempProfile(t, 'jenny-team-keys-');
   const filePath = path.join(dir, 'credentials.json');
   const secureStore = new SecureStore({ filePath, safeStorage: fakeSafeStorage({ backend, available }),
-    isSafeStorageReady: () => ready });
+    isSafeStorageReady: () => ready, platform });
   return { dir, filePath, secureStore, keys: createDeviceKeyStore({ getSecureStore: () => secureStore }) };
 }
 
@@ -83,10 +83,11 @@ test('a corrupt stored value is CMP-TEAM-0004, never a fresh key', (t) => {
   assertKeyUnavailable(() => keys.load(TEAM_ID));
 });
 
+// The platform is fixed: on Linux a keyring cause changes the reason word (the cases after these).
 for (const [name, options] of [
-  ['basic_text', { backend: 'basic_text' }],
-  ['not ready', { ready: false }],
-  ['encryption unavailable', { available: false }],
+  ['basic_text', { platform: 'win32', backend: 'basic_text' }],
+  ['not ready', { platform: 'win32', ready: false }],
+  ['encryption unavailable', { platform: 'win32', available: false }],
 ]) {
   test(`a ${name} store is CMP-TEAM-0004 with nothing written anywhere`, (t) => {
     const { keys, dir } = setup(t, options);
@@ -99,6 +100,42 @@ for (const [name, options] of [
     for (const value of Object.values(process.env)) assert.equal(value.includes(seed.toString('base64url')), false);
   });
 }
+
+// Plan F2: the reason follows the secure store's cause on Linux; every other failure keeps the old words.
+for (const [name, options, word] of [
+  ['basic_text on Linux', { platform: 'linux', backend: 'basic_text' }, 'team_keyring_missing'],
+  ['a locked keyring on Linux', { platform: 'linux', backend: 'gnome_libsecret', available: false }, 'team_keyring_locked'],
+  ['basic_text on Windows', { platform: 'win32', backend: 'basic_text' }, 'team_device_key_unavailable'],
+  ['a store not ready on Linux', { platform: 'linux', backend: 'gnome_libsecret', ready: false }, 'team_device_key_unavailable'],
+  ['encryption unavailable on macOS', { platform: 'darwin', backend: 'keychain', available: false }, 'team_device_key_unavailable'],
+]) {
+  test(`${name}: the key, the relay token and the join check say ${word}`, (t) => {
+    const { keys, dir } = setup(t, options);
+    const keyring = word.startsWith('team_keyring');
+    const calls = [() => keys.save(TEAM_ID, crypto.randomBytes(32)), () => keys.load(TEAM_ID), () => keys.remove(TEAM_ID), () => keys.has(TEAM_ID)];
+    for (const call of calls) assert.throws(call, (error) => error.code === TEAM_ERROR_CODES.DEVICE_KEY_UNAVAILABLE && error.reason === word);
+    const tokenWord = keyring ? word : 'team_relay_token_unavailable';
+    for (const call of [() => keys.saveRelayToken(TEAM_ID, 'owner-relay-token'), () => keys.loadRelayToken(TEAM_ID), () => keys.removeRelayToken(TEAM_ID)]) {
+      assert.throws(call, (error) => error.code === TEAM_ERROR_CODES.DEVICE_KEY_UNAVAILABLE && error.reason === tokenWord);
+    }
+    assert.equal(keys.available(), false);
+    assert.equal(keys.unavailableReason(), keyring ? word : null);
+    assert.deepEqual(fs.readdirSync(dir), [], 'nothing written');
+  });
+}
+
+test('a ready store, a write that throws and a corrupt value keep the old words and no keyring reason', (t) => {
+  const { secureStore, keys } = setup(t, { platform: 'linux', backend: 'gnome_libsecret' });
+  assert.equal(keys.unavailableReason(), null);
+  secureStore.set(deviceKeyName(TEAM_ID), 'not-a-key');
+  assert.throws(() => keys.load(TEAM_ID), (error) => error.reason === 'team_device_key_invalid');
+  const broken = createDeviceKeyStore({ getSecureStore: () => ({ getStatus: () => ({ ready: true, cause: 'keyring_locked' }),
+    get: () => '', set: () => { throw new Error('disk full'); }, delete: () => {} }) });
+  assert.throws(() => broken.save(TEAM_ID, crypto.randomBytes(32)), (error) => error.reason === 'team_device_key_unavailable');
+  assert.throws(() => broken.saveRelayToken(TEAM_ID, 'owner-relay-token'), (error) => error.reason === 'team_relay_token_unavailable');
+  assert.equal(broken.unavailableReason(), null, 'a ready status carries no keyring word');
+  assertKeyUnavailable(() => createDeviceKeyStore({ getSecureStore: () => null }).load(TEAM_ID));
+});
 
 test('a missing secure store is CMP-TEAM-0004, and the error message carries no seed', () => {
   const keys = createDeviceKeyStore({ getSecureStore: () => null });

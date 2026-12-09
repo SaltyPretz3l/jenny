@@ -12,12 +12,16 @@ const path = require('path');
 
 const { registerIpcInvokeHandlers } = require('../ipc-contract');
 const { t } = require('../i18n-main');
-const { filterDiffusionGgufs, pairProjector, splitGgufFiles } = require('../llama-server-gguf-files');
+const {
+  filterDiffusionGgufs, findModelFolders, pairProjectorBelow, splitGgufFiles, splitModelBytes,
+} = require('../llama-server-gguf-files');
 const { readGgufArchitecture } = require('../gguf-header');
 const { pickDrafter } = require('../backend/llama-server-acceleration');
 const { createGgufImportService } = require('../llama-server-gguf-import');
+const { scanFirstLoadField } = require('../llama-server-first-load-context');
 const { isLocalAbsolutePath, isManagedModelPath, managedModelKey } = require('../shell-config-engines');
 const { createEmbeddedMtpReader } = require('./gguf-embedded-mtp-cache');
+const { engineIpcReason: reasonFor, runCoordinatedEngineAction } = require('./managed-engine-ipc');
 const { normalizeSpec } = require('./llama-server-manager');
 const { validateRuntimeExecutable } = require('./llama-server-runtime');
 
@@ -33,7 +37,7 @@ const OLLAMA_BLOB_BASENAME = /^sha256-[0-9a-f]{64}$/i;
 const SHARD_PART = /^(.+)-\d{5}-of-(\d{5})\.gguf$/i;
 
 function registerLlamaServerIpcHandlers(ipcMainLike, {
-  getManager,
+  getManager, getBackendService = () => null, // the lifecycle coordinator's owner, when wired
   userDataPath = '',
   repoRoot = process.cwd(),
   getMainWindow = () => null,
@@ -65,9 +69,8 @@ function registerLlamaServerIpcHandlers(ipcMainLike, {
   const ggufImport = createGgufImportService({
     fsImpl, platform, userDataPath, repoRoot, getLibraryRoots, resolveBundledRuntime, log: logEvent,
     chooseRuntimeForArchitecture: (architecture) => getManager()?.runtimeChooser?.chooseForArchitecture?.(architecture) || null,
-    runtimeDownloadOffer,
+    runtimeDownloadOffer, bundledReads: (architecture) => getManager()?.runtimeChooser?.bundledReads?.(architecture) || 'yes',
   });
-  const reasonFor = (error) => String((error && error.message) || error);
   // One log line per call; never the key, never a status blob.
   const finish = (action, result) => {
     // The status poll repeats all session; only its failures are worth a line.
@@ -91,19 +94,18 @@ function registerLlamaServerIpcHandlers(ipcMainLike, {
     }
   };
 
-  const manage = (action, call) => async (_event, payload) => {
+  // `kind` marks a start / stop / restart: it runs as one coordinated engine transition.
+  const manage = (action, call, { kind = '' } = {}) => async (_event, payload) => {
     let manager = null;
     try {
       manager = getManager();
-      if (!manager) {
-        return finish(action, { ok: false, reason: 'manager_unavailable', state: 'stopped' });
-      }
-      return finish(action, { ok: true, ...await call(manager, payload) });
+      if (!manager) return finish(action, { ok: false, reason: 'manager_unavailable', state: 'stopped' });
+      const run = () => call(manager, payload);
+      const backendService = kind ? getBackendService() : null; // none: the call runs directly
+      return finish(action, { ok: true, ...await runCoordinatedEngineAction(backendService, { kind, action, payload, call: run }) });
     } catch (error) {
       let status = { state: 'stopped' };
-      try {
-        status = manager?.getStatus?.() || status;
-      } catch (_statusError) { /* fail soft */ }
+      try { status = manager?.getStatus?.() || status; } catch (_statusError) { /* fail soft */ }
       return finish(action, { ok: false, reason: reasonFor(error), ...status });
     }
   };
@@ -201,20 +203,12 @@ function registerLlamaServerIpcHandlers(ipcMainLike, {
       return null;
     }
   };
-  // A split model ("<name>-00001-of-00003.gguf") is as big as its whole set.
-  const modelBytes = (dir, main, mains) => {
-    const shard = SHARD_PART.exec(main);
-    const parts = shard ? mains.filter((name) => {
-      const other = SHARD_PART.exec(name);
-      return Boolean(other) && other[1].toLowerCase() === shard[1].toLowerCase() && other[2] === shard[2];
-    }) : [];
-    return (parts.length > 0 ? parts : [main])
-      .reduce((total, name) => total + (fileSize(path.join(dir, name)) ?? 0), 0);
-  };
   // The header's MTP-head verdict per model file, read once per file version.
   const readEmbeddedMtp = createEmbeddedMtpReader({ repoRoot, fsImpl });
-  const describeGgufDir = (tag, dir, source, mainGguf = '', files = readGgufs(dir)) => {
+  // `parent` ({dir, files}) is the model folder a quant subfolder sits in.
+  const describeGgufDir = (tag, dir, source, mainGguf = '', files = readGgufs(dir), parent = null) => {
     const resolvedMain = mainGguf || files.main[0] || '';
+    const sizes = resolvedMain ? splitModelBytes(dir, resolvedMain, files.main, { fsImpl }) : { sizeBytes: 0 };
     return {
       tag,
       dir,
@@ -223,8 +217,9 @@ function registerLlamaServerIpcHandlers(ipcMainLike, {
       drafterGguf: pickDrafter(files.drafters, resolvedMain),
       ...readEmbeddedMtp(tag, dir, resolvedMain),
       // Per model, exactly as the launch pairs it, never "the folder has one".
-      mmproj: Boolean(resolvedMain && pairProjector(dir, resolvedMain, files)),
-      sizeBytes: resolvedMain ? modelBytes(dir, resolvedMain, files.main) : 0,
+      mmproj: Boolean(resolvedMain && pairProjectorBelow(dir, resolvedMain, files, parent)),
+      ...sizes,
+      ...scanFirstLoadField(getManager(), dir, resolvedMain, sizes),
       source,
     };
   };
@@ -272,7 +267,9 @@ function registerLlamaServerIpcHandlers(ipcMainLike, {
   // `{userData}/models/<tag>/` and `{repoRoot}/.jenny/models/<tag>/` — one
   // directory per tag, never deeper, symlinks skipped (Dirent.isDirectory()
   // is false for them and lstat never follows).
+  let lastScanEntries = null;
   const scanLocalGgufs = async () => {
+    await getManager()?.firstLoad?.prepare?.();
     const builtInRoots = [
       userDataPath && path.join(userDataPath, 'models'),
       path.join(repoRoot, '.jenny', 'models'),
@@ -321,11 +318,40 @@ function registerLlamaServerIpcHandlers(ipcMainLike, {
     // a folder with one model keeps the folder name, so saved settings keep
     // their key. Built-in roots launch by tag, which picks the first main, so
     // they stay one entry per folder.
+    const firstShards = (files) => files.chat
+      .filter((name) => !SHARD_PART.test(name) || /-00001-of-\d{5}\.gguf$/i.test(name));
+    const stemTag = (main) => main.replace(/(-00001-of-\d{5})?\.gguf$/i, '');
     const modelsInFolder = (folder, files, perFile) => {
-      const mains = perFile
-        ? files.chat.filter((name) => !SHARD_PART.test(name) || /-00001-of-\d{5}\.gguf$/i.test(name)) : [];
+      const mains = perFile ? firstShards(files) : [];
       if (mains.length <= 1) return [{ tag: folder, main: files.chat[0] }];
-      return mains.map((main) => ({ tag: main.replace(/(-00001-of-\d{5})?\.gguf$/i, ''), main }));
+      return mains.map((main) => ({ tag: stemTag(main), main }));
+    };
+    // A tag folder with no model at its top level: the models of its quant
+    // subfolders (Hugging Face layout), the first subfolder only for a built-in
+    // root. One model in all lists under the folder name, several by file stem
+    // (with the subfolder's name when two stems are the same). The subfolders
+    // are found once per scan: the root scan and the size index both ask.
+    const quantFolders = new Map();
+    const foldersBelow = (dir) => {
+      if (!quantFolders.has(dir)) quantFolders.set(dir, findModelFolders(dir, { fsImpl, all: true }));
+      return quantFolders.get(dir);
+    };
+    const modelsBelow = async (folder, parent, perFile) => {
+      const found = [];
+      for (const sub of foldersBelow(parent.dir)) {
+        const files = await readScannedGgufs(sub.dir);
+        const mains = perFile ? firstShards(files) : [];
+        for (const main of mains.length > 0 ? mains : files.chat.slice(0, 1)) found.push({ dir: sub.dir, files, main, parent });
+        // A built-in root launches by tag: the first subfolder with a chat model.
+        if (!perFile && found.length > 0) break;
+      }
+      if (found.length === 1) return [{ ...found[0], tag: folder }];
+      const stems = found.map((model) => stemTag(model.main));
+      return found.map((model, index) => ({
+        ...model,
+        tag: stems.indexOf(stems[index]) === stems.lastIndexOf(stems[index])
+          ? stems[index] : `${stems[index]}-${path.basename(model.dir)}`,
+      }));
     };
     // A root's `.jenny-*` sub-folder is Jenny's own working space (the team
     // receiver stages parts in `.jenny-incoming`): never a model, never sized.
@@ -335,14 +361,18 @@ function registerLlamaServerIpcHandlers(ipcMainLike, {
         const dir = path.join(root, tagEntry.name);
         const files = await readScannedGgufs(dir);
         if (files.diffusion.length > 0 && files.chat.length === 0) continue;
-        for (const model of modelsInFolder(tagEntry.name, files, perFile)) {
+        const parent = { dir, files };
+        const below = files.main.length === 0 ? await modelsBelow(tagEntry.name, parent, perFile) : [];
+        const models = below.length > 0 ? below
+          : modelsInFolder(tagEntry.name, files, perFile).map((model) => ({ ...model, dir, files, parent: null }));
+        for (const model of models) {
           const key = managedModelKey(model.tag);
-          const entry = describeGgufDir(model.tag, dir, 'root', model.main, files);
+          const entry = describeGgufDir(model.tag, model.dir, 'root', model.main, model.files, model.parent);
           entries.push(entry);
-          const file = fileKey(dir, entry.mainGguf);
+          const file = fileKey(model.dir, entry.mainGguf);
           if (file && !rootEntryByFile.has(file)) rootEntryByFile.set(file, entry);
           entryKeys.add(key);
-          seen.add(seenKey(dir, key));
+          seen.add(seenKey(model.dir, key));
         }
       }
     };
@@ -366,28 +396,36 @@ function registerLlamaServerIpcHandlers(ipcMainLike, {
       });
     const sizeIndex = new Map();
     const indexedDirs = new Set();
-    const indexLibraryDir = async (dir) => {
+    const indexLibraryDir = async (dir, { below = false } = {}) => {
       // One readdir per directory per scan: roots, tag folders and persisted
       // model folders overlap, and the first entry for a size already wins.
       if (indexedDirs.has(dir)) return;
       indexedDirs.add(dir);
-      for (const mainGguf of (await readScannedGgufs(dir)).chat) {
-        const sizeBytes = fileSize(path.join(dir, mainGguf));
-        // A partial download (0 bytes) must never size-match anything.
-        if (!sizeBytes) continue;
-        if (!sizeIndex.has(sizeBytes)) sizeIndex.set(sizeBytes, { dir, mainGguf });
+      const top = await readScannedGgufs(dir);
+      // A tag folder without a model of its own indexes its quant subfolders.
+      const folders = below && top.main.length === 0
+        ? foldersBelow(dir).map((sub) => ({ dir: sub.dir, parent: { dir, files: top } }))
+        : [{ dir, parent: null }];
+      for (const folder of folders) {
+        const { chat } = await readScannedGgufs(folder.dir);
+        for (const mainGguf of chat) {
+          const sizeBytes = fileSize(path.join(folder.dir, mainGguf));
+          // A partial download (0 bytes) must never size-match anything.
+          if (!sizeBytes) continue;
+          if (!sizeIndex.has(sizeBytes)) sizeIndex.set(sizeBytes, { dir: folder.dir, mainGguf, parent: folder.parent });
+        }
       }
     };
     for (const root of libraryRoots) {
       const tagDirs = readDir(root).filter(isModelFolder);
       await scanRoot(root, { perFile: true });
       await indexLibraryDir(root);
-      for (const tagEntry of tagDirs) await indexLibraryDir(path.join(root, tagEntry.name));
+      for (const tagEntry of tagDirs) await indexLibraryDir(path.join(root, tagEntry.name), { below: true });
     }
     for (const root of builtInRoots) {
       await indexLibraryDir(root);
       for (const tagEntry of readDir(root).filter(isModelFolder)) {
-        await indexLibraryDir(path.join(root, tagEntry.name));
+        await indexLibraryDir(path.join(root, tagEntry.name), { below: true });
       }
     }
 
@@ -446,7 +484,7 @@ function registerLlamaServerIpcHandlers(ipcMainLike, {
       // mtp-*.gguf drafter is found) even though that directory is already
       // listed under its own folder name: the tag is what the drawer matches.
       const entry = match
-        ? describeGgufDir(tag, match.dir, 'library', match.mainGguf, await readScannedGgufs(match.dir))
+        ? describeGgufDir(tag, match.dir, 'library', match.mainGguf, await readScannedGgufs(match.dir), match.parent)
         : {
             tag,
             dir: path.dirname(blobPath),
@@ -457,12 +495,14 @@ function registerLlamaServerIpcHandlers(ipcMainLike, {
             source: 'ollama',
           };
       entry.sizeBytes = sizeBytes;
+      delete entry.ramBytes; // the blob's size, not the library set's
       entries.push(entry);
       entryKeys.add(key);
     }
+    lastScanEntries = entries.filter((entry) => !superseded.has(entry))
+      .sort((left, right) => left.tag.localeCompare(right.tag)).slice(0, MAX_LOCAL_GGUF_ENTRIES);
     return {
-      entries: entries.filter((entry) => !superseded.has(entry))
-        .sort((left, right) => left.tag.localeCompare(right.tag)).slice(0, MAX_LOCAL_GGUF_ENTRIES),
+      entries: lastScanEntries,
       diffusion: diffusion.sort((left, right) => left.dir.localeCompare(right.dir) || left.file.localeCompare(right.file))
         .slice(0, 64),
     };
@@ -474,11 +514,11 @@ function registerLlamaServerIpcHandlers(ipcMainLike, {
     'llamaServer.getStatus': manage('get_status', (manager) => manager.getStatus()),
     'llamaServer.start': manage('start', async (manager, payload) => launched(
       await manager.start(normalizeSpec(payload, { platform }))
-    )),
-    'llamaServer.stop': manage('stop', (manager) => manager.stop()),
+    ), { kind: 'llama-server' }),
+    'llamaServer.stop': manage('stop', (manager) => manager.stop(), { kind: 'llama-server' }),
     'llamaServer.restart': manage('restart', async (manager, payload) => launched(
       await manager.restart(normalizeSpec(payload, { platform }))
-    )),
+    ), { kind: 'llama-server' }),
     'llamaServer.listLocalGgufs': async () => {
       try {
         return finish('list_local_ggufs', { ok: true, entries: await listLocalGgufs() });
@@ -535,8 +575,8 @@ function registerLlamaServerIpcHandlers(ipcMainLike, {
         return finish('choose_library_folder', { ok: false, reason: reasonFor(error) });
       }
     },
-    // Row 107 Move and add: main moves only files and into folders its own
-    // pickers returned (see llama-server-gguf-import.js).
+    // Row 107 Move and add: main moves only files its own pickers returned or its own scan listed
+    // (row 205 C8, by tag), and into folders its pickers returned (see llama-server-gguf-import.js).
     'llamaServer.planGgufImport': async (_event, payload) => guarded('plan_gguf_import', async () => {
       await getManager()?.runtimeChooser?.prepare?.();
       return ggufImport.plan(payload?.path);
@@ -544,6 +584,10 @@ function registerLlamaServerIpcHandlers(ipcMainLike, {
     'llamaServer.importGguf': async (_event, payload) => guarded('import_gguf', () => ggufImport.start(payload || {})),
     'llamaServer.ggufImportStatus': async () => guarded('gguf_import_status', () => ggufImport.status(), { quiet: true }),
     'llamaServer.cancelGgufImport': async () => guarded('cancel_gguf_import', () => ggufImport.cancel()),
+    'llamaServer.addScannedGguf': async (_event, payload) => guarded('add_scanned_gguf', async () => {
+      await getManager()?.runtimeChooser?.prepare?.();
+      return ggufImport.addScanned(payload?.tag, async () => lastScanEntries || listLocalGgufs());
+    }),
   }, authorization || {});
   return Object.assign(channels.concat(registerIpcInvokeHandlers(ipcMainLike, {
     'llamaServer.chooseRuntime': chooseRuntime,

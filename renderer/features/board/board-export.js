@@ -5,10 +5,11 @@
  * board text XML-escaped, only svg/g/rect/text/tspan/line/path/polygon/image/defs/marker/clipPath/title written, a
  * picture only as a data URI of the four picture types, colours from `palette` (hex strings read from the theme).
  * boardToExcalidraw: a rectangle and bound text per card and group, a bound arrow per connector, ids from the item ids,
- * seeds from a small hash (no clock, no randomness). boardToMarkdown: an outline in reading order with Markdown
+ * seeds from a small hash (no clock, no randomness). boardToCanvas: a JSON Canvas 1.0 file, built by
+ * board-export-canvas.js. boardToMarkdown: an outline in reading order with Markdown
  * characters escaped, so a card cannot forge a heading, a link or an image. svgToPngBase64 draws through an Image and a
  * canvas, refused past 16,384 px a side or 64 megapixels. createBoardTransferActions is the Export menu and the Import
- * call: the four page-built files save through jennyShell.dialog.saveFile (as renderer-sketch-export.js does); the
+ * call: the five page-built files save through jennyShell.dialog.saveFile (as renderer-sketch-export.js does); the
  * .jennyboard file and import go through the source (main shows the dialog). Every outcome is one notice, except a
  * dialog the person closed, which says nothing; nothing exported is ever inserted into the page as markup. */
 (function (root, factory) {
@@ -285,6 +286,14 @@
     return JSON.stringify({ type: 'excalidraw', version: 2, elements, appState: { viewBackgroundColor: '#ffffff', gridSize: null }, files: {} }, null, 2);
   }
 
+  /* ---------------------------------------------------------------- JSON Canvas */
+
+  /** The board as a JSON Canvas 1.0 file; the builder is board-export-canvas.js, loaded before this file. */
+  function boardToCanvas(board) {
+    const canvas = globalThis.rendererBoardExportCanvas || (typeof require === 'function' ? require('./board-export-canvas') : null);
+    return canvas.boardToCanvas(board, { titleOf: cardTitle, groupsOf: (source) => sections(source).groups.map((entry) => entry.group) });
+  }
+
   /* ---------------------------------------------------------------- Markdown */
 
   /** One line of board text as Markdown text: every character that could start markup is escaped. */
@@ -409,16 +418,29 @@
       : jt('board.transfer.picturesMissing', '{count} pictures could not be included.', { count });
   }
 
+  /** What reading a JSON Canvas file changed, one sentence each: notes cut, items turned into notes, items left out. */
+  function changesNotice(changes) {
+    const c = changes && typeof changes === 'object' ? changes : {};
+    const n = (key) => (Number.isInteger(c[key]) && c[key] > 0 ? c[key] : 0);
+    return [
+      n('cut') === 1 ? jt('board.transfer.noteCut', '1 note was too long and was cut.') : n('cut') ? jt('board.transfer.notesCut', '{count} notes were too long and were cut.', { count: n('cut') }) : '',
+      n('converted') === 1 ? jt('board.transfer.itemConverted', '1 item became a note.') : n('converted') ? jt('board.transfer.itemsConverted', '{count} items became notes.', { count: n('converted') }) : '',
+      n('dropped') === 1 ? jt('board.transfer.itemDropped', '1 item was left out.') : n('dropped') ? jt('board.transfer.itemsDropped', '{count} items were left out.', { count: n('dropped') }) : '',
+    ].filter(Boolean).join(' ');
+  }
+
   /** One plain sentence per outcome; `context` is 'export' or 'import'. */
   function outcomeText(result, context) {
     const r = result || {};
     const importing = context === 'import';
     if (r.ok) return importing ? jt('board.transfer.imported', 'Board imported.') : jt('board.transfer.saved', 'Saved as {name}.', { name: r.name });
     switch (r.reason) {
-      case 'too_large': return importing ? jt('board.transfer.fileTooLarge', 'That file is larger than 64 MB.') : jt('board.transfer.boardTooLarge', 'This board is too large to export.');
+      case 'too_large': return importing && r.limit === 'canvas_bytes' ? jt('board.transfer.canvasTooLarge', 'That canvas file is larger than 8 MB.')
+        : importing ? jt('board.transfer.fileTooLarge', 'That file is larger than 64 MB.') : jt('board.transfer.boardTooLarge', 'This board is too large to export.');
       case 'picture_too_large': return jt('board.transfer.pictureTooLarge', 'This board is too large for a picture. Try the SVG.');
       case 'not_json':
       case 'format': return jt('board.transfer.notBoard', 'That file is not a Jenny board.');
+      case 'canvas_format': return jt('board.transfer.notCanvas', 'That file is not a JSON Canvas file.');
       case 'version': return jt('board.transfer.newer', 'That board was made by a newer version of Jenny.');
       case 'unknown_key': return jt('board.transfer.unknownKey', 'That file holds more than a Jenny board, so it was not imported.');
       case 'asset': return jt('board.transfer.asset', 'A picture in that file is damaged, so it was not imported.');
@@ -485,6 +507,7 @@
     async function build(kind, boardId, board) {
       if (kind === 'markdown') return { content: boardToMarkdown(board), ext: 'md', format: 'markdown', filter: jt('board.export.filterMarkdown', 'Markdown') };
       if (kind === 'excalidraw') return { content: boardToExcalidraw(board), ext: 'excalidraw', format: 'plain', filter: jt('board.export.filterExcalidraw', 'Excalidraw drawing') };
+      if (kind === 'canvas') return { content: boardToCanvas(board), ext: 'canvas', format: 'plain', filter: jt('board.export.filterCanvas', 'JSON Canvas') };
       const read = await readPictures(boardId, board);
       const svg = boardToSvg(board, { palette: readPalette(windowRef), pictures: read.pictures });
       if (kind === 'svg') return { content: svg, ext: 'svg', format: 'plain', filter: jt('board.export.filterSvg', 'SVG image'), skipped: read.skipped };
@@ -525,7 +548,7 @@
       note('importFile', result);
       if (closed(result)) return '';
       const ok = Boolean(result && result.ok && result.board && typeof result.board.id === 'string');
-      tell(ok ? join(outcomeText(result, 'import'), picturesNotice(result.skippedPictures)) : outcomeText(result && result.ok ? { ok: false } : result, 'import'), ok);
+      tell(ok ? join(outcomeText(result, 'import'), picturesNotice(result.skippedPictures), changesNotice(result.changes)) : outcomeText(result && result.ok ? { ok: false } : result, 'import'), ok);
       return ok ? result.board.id : '';
     }
 
@@ -545,6 +568,7 @@
           item(jt('board.export.svg', 'Drawing (SVG)'), 'svg', built, () => exportAs('svg', boardId)),
           item(jt('board.export.excalidraw', 'Excalidraw file'), 'excalidraw', built, () => exportAs('excalidraw', boardId)),
           item(jt('board.export.markdown', 'Outline (Markdown)'), 'markdown', built, () => exportAs('markdown', boardId)),
+          item(jt('board.export.canvas', 'JSON Canvas file (.canvas)'), 'canvas', built, () => exportAs('canvas', boardId)),
           item(jt('board.export.jennyboard', 'Jenny board file (.jennyboard)'), 'jennyboard', packaged, () => exportPackage(boardId)),
         ].concat(typeof onCopyToTeam === 'function' ? [{ label: jt('board.team.copyTo', 'Copy to a team project…'), value: 'copy-team', action: onCopyToTeam }] : []),
       });
@@ -558,5 +582,5 @@
     };
   }
 
-  return { boardToSvg, boardToExcalidraw, boardToMarkdown, svgToPngBase64, readPalette, outcomeText, createBoardTransferActions };
+  return { boardToSvg, boardToExcalidraw, boardToCanvas, boardToMarkdown, svgToPngBase64, readPalette, outcomeText, createBoardTransferActions };
 });

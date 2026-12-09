@@ -21,11 +21,13 @@ const {
   fail,
   section,
   succeed,
-  validateChangeDiffRequest,
   validateListChangesRequest,
   validateSessionRequest,
   validateSetViewRequest,
 } = require('./chat-workspace-contract');
+const changeReads = require('./chat-workspace-change-reads');
+const { getLinkedChatDetail } = require('./chat-workspace-linked-detail');
+const instructions = require('./chat-workspace-instructions');
 const { ChangesCache, boundedSet } = require('./chat-workspace-changes-cache');
 const { createChangeNotifier } = require('./chat-workspace-change-notifier');
 const {
@@ -210,41 +212,18 @@ class ChatWorkspaceService {
     }
   }
 
-  async getChangeDiff(raw) {
-    const checked = validateChangeDiffRequest(raw);
-    if (!checked.ok) return fail(checked.reason);
-    const { session_id: sessionId, path, scope } = checked.value;
-    const known = this._readSession(sessionId);
-    if (!known.ok) return fail(known.reason);
-    const captured = this._authority(sessionId);
-    if (!captured.ok) return fail('unavailable');
-    const { authority } = captured;
-    if (!authority.root_path) return fail('no_workspace');
-    let result;
-    try {
-      const gitService = this._resolveGitService(authority, sessionId);
-      result = scope === 'branch'
-        ? await this._branchCompare.getBranchChangeDiff({
-          gitService, root: authority.root_path, path, registryBase: registryBaseRef(this._worktreeEntries(), authority.root_path),
-        })
-        : await this._changeSummary.getChangeDiff({ gitService, root: authority.root_path, path });
-    } catch {
-      result = { ok: false, reason: 'git_failed' };
-    }
-    if (result.ok !== true) {
-      if (result.reason === 'path_not_changed' || result.reason === 'path_outside_workspace') {
-        this._log('WARN', 'chat_workspace.change_diff_refused', { reason: result.reason });
-      }
-      return fail(result.reason);
-    }
-    return succeed({
-      path: result.path,
-      change: result.change,
-      binary: result.binary === true,
-      truncated: result.truncated === true,
-      diff: result.diff,
-    });
-  }
+  // One file's diff, and a range of its unchanged lines (chat-workspace-change-reads.js).
+  getChangeDiff(raw) { return changeReads.getChangeDiff(this, raw); }
+
+  getFileRange(raw) { return changeReads.getFileRange(this, raw); }
+
+  // One linked chat's model, first prompt and latest steps for its page in Background tasks (chat-workspace-linked-detail.js).
+  getLinkedChatDetail(raw) { return getLinkedChatDetail(this, raw); }
+
+  // The folder's instruction files for the Instructions dialog; agentj.md alone may be written (chat-workspace-instructions.js).
+  getInstructionFile(raw) { return instructions.getInstructionFile(this, raw); }
+
+  writeInstructionFile(raw) { return instructions.writeInstructionFile(this, raw); }
 
   // ---- invalidation sources (existing main-process hooks only) -------------
 
@@ -376,9 +355,11 @@ class ChatWorkspaceService {
   }
 
   _backgroundTasks(sessionId, authority, sampledAt) {
-    let rows = null;
+    // A switched-off activity monitor is not a broken source: it lists no runs and still counts as read.
+    let rows = [];
     const failedSources = [];
     if (this._isActivityEnabled()) {
+      rows = null;
       try {
         const all = this._getWorkspaceTestSource()?.getActivityRuns?.();
         if (Array.isArray(all)) {
@@ -512,8 +493,9 @@ class ChatWorkspaceService {
       .then((value) => {
         if (value?.status !== 'estimated') return value;
         const previous = this._previews.get(sessionId);
-        changed = !previous || previous.used_tokens !== value.used_tokens
-          || JSON.stringify(previous.breakdown) !== JSON.stringify(value.breakdown);
+        changed = !previous || previous.used_tokens !== value.used_tokens || previous.compact_at_tokens !== value.compact_at_tokens
+          || previous.auto_compact_ratio !== value.auto_compact_ratio
+          || JSON.stringify([previous.breakdown, previous.breakdown_detail]) !== JSON.stringify([value.breakdown, value.breakdown_detail]);
         boundedSet(this._previews, sessionId, value);
         return value;
       });

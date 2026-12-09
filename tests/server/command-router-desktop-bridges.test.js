@@ -18,6 +18,16 @@ test('hosted/browser commands cannot reach the desktop chatWorkspace operations'
     ['chatWorkspace.listChanges', { schema_version: 1, session_id: sessionId }],
     ['chatWorkspace.getChangeDiff', { schema_version: 1, session_id: sessionId, path: 'a.txt' }],
     ['chat-workspace:get-change-diff', { path: '../../secret' }],
+    ['chatWorkspace.getFileRange', {
+      schema_version: 1, session_id: sessionId, path: 'a.txt', scope: 'working_tree', start_line: 1, line_count: 10, fingerprint: '0'.repeat(64),
+    }],
+    ['chat-workspace:get-file-range', { path: '../../secret' }],
+    ['chatWorkspace.getLinkedChatDetail', { schema_version: 1, session_id: sessionId, linked_session_id: 'sess_child' }],
+    ['chat-workspace:get-linked-chat-detail', { linked_session_id: 'sess_child' }],
+    ['chatWorkspace.getInstructionFile', { schema_version: 1, session_id: sessionId, file: 'agentj' }],
+    ['chat-workspace:get-instruction-file', { file: 'agentj' }],
+    ['chatWorkspace.writeInstructionFile', { schema_version: 1, session_id: sessionId, file: 'agentj', text: 'x' }],
+    ['chat-workspace:write-instruction-file', { file: 'agentj', text: 'x' }],
   ];
   for (const [operation, params] of operations) {
     const raw = command(f.a, operation, params, { session_id: sessionId });

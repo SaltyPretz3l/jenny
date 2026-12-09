@@ -178,7 +178,11 @@ function createDecisionAdapter({ backend, exactApprovals = false } = {}) {
   // `{ toolName, callId }`, or null when that resolve would answer stale. Reads only; settles nothing.
   function peekApproval({ sessionId, streamId, approvalId, decisionRevision: revision } = {}) {
     const entry = findApproval({ sessionId, streamId, approvalId, revision });
-    return entry ? { toolName: text(entry.pending.toolName, 128), callId: text(entry.pending.callId, 128) } : null;
+    if (!entry) return null;
+    // Row 223 Phase 5: the call's input, for a team host's protected-path check (read only, never sent anywhere).
+    const input = entry.pending.toolInput;
+    return { toolName: text(entry.pending.toolName, 128), callId: text(entry.pending.callId, 128),
+      ...(input && typeof input === 'object' ? { input } : {}) };
   }
 
   // Row 175 (D14): whether a plan decision (and its feedback) can apply to a waiting approval of this tool.
@@ -186,8 +190,9 @@ function createDecisionAdapter({ backend, exactApprovals = false } = {}) {
     return planOptions(toolName, approved, planDecision, feedback) !== null;
   }
 
+  // Row 223 Phase 5: `guidance` (a team host's Deny with guidance, labelled by the host) rides on a deny only.
   function resolveApproval({
-    sessionId, streamId, approvalId, decisionRevision: revision, approved, planDecision, feedback,
+    sessionId, streamId, approvalId, decisionRevision: revision, approved, planDecision, feedback, guidance,
   } = {}) {
     const entry = findApproval({ sessionId, streamId, approvalId, revision });
     if (!entry || typeof approved !== 'boolean') return { ok: false, reason: 'decision_stale' };
@@ -195,7 +200,7 @@ function createDecisionAdapter({ backend, exactApprovals = false } = {}) {
     if (!options) return { ok: false, reason: 'plan_decision_invalid' };
     const settled = approved
       ? backend.approveToolCall?.(entry.key, options)
-      : backend.denyToolCall?.(entry.key);
+      : backend.denyToolCall?.(entry.key, typeof guidance === 'string' && guidance ? { guidance } : undefined);
     if (settled !== true) return { ok: false, reason: 'decision_stale' };
     return { ok: true, approval_id: entry.key, approved };
   }

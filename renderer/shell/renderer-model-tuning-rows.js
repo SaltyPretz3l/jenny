@@ -15,7 +15,7 @@
 
   // The sidecar's own auto-compact ratio (sidecar/ai/context/token_budget.py).
   var RATIO_DEFAULT = 0.9;
-  var CONTEXT_BOUNDS = { min: 2048, max: 262144 };
+  var CONTEXT_BOUNDS = { min: 2048, max: 1048576 };
   var CUSTOM_CONTEXT = 'custom';
   var ADVANCED_KEYS = ['topP', 'topK', 'minP', 'repetitionPenalty', 'presencePenalty'];
 
@@ -169,23 +169,26 @@
         placeholder: key === 'ratio'
           ? jt('models.tuning.ratioPlaceholder', 'Default ({percent}%)', { percent: Math.round(RATIO_DEFAULT * 100) })
           : jt('models.tuning.modelDefault', 'Model default'),
-        disabled: ctx.disabled,
-        dataset: { 'model-tuning-field': key },
+        disabled: ctx.disabled || ctx.locked === true,
+        // A locked control (api-provider replies) is no tuning field: no draft, no dirty state, never re-enabled.
+        dataset: ctx.locked ? { 'model-tuning-locked': 'true' } : { 'model-tuning-field': key },
       });
     }
     return rowHtml({
       escapeHtml: ctx.escapeHtml, actionButton: ctx.actionButton, key: key,
       label: copy.label, desc: copy.desc, tip: copy.tip, controlHtml: control,
-      note: key === 'contextLength' ? ctx.contextNote : '', revertable: key !== 'contextLength',
+      note: key === 'contextLength' ? ctx.contextNote : '', revertable: key !== 'contextLength' && !ctx.locked,
       stack: key === 'contextLength',
     });
   }
 
   // Memory (context + summarize) and Replies (temperature, maximum output and
-  // the Advanced sampling fold). ctx.showContext drops the context row.
+  // the Advanced sampling fold). ctx.showContext drops the context row. An
+  // api-provider model brings its own Memory rows (ctx.memoryHtml) and a status
+  // line over the locked Replies (ctx.repliesStatus): createApiTuning below.
   function tuningSectionsHtml(ctx) {
     var esc = ctx.escapeHtml;
-    var memory = (ctx.showContext ? fieldRow(ctx, 'contextLength') : '') + fieldRow(ctx, 'ratio');
+    var memory = ctx.memoryHtml != null ? ctx.memoryHtml : (ctx.showContext ? fieldRow(ctx, 'contextLength') : '') + fieldRow(ctx, 'ratio');
     var setCount = ADVANCED_KEYS.filter(function (key) { return ctx.profile[key] != null && String(ctx.profile[key]) !== ''; }).length;
     var fold = '<details class="model-tuning-fold" data-model-tuning-fold' + (ctx.advancedOpen ? ' open' : '') + '>'
       + '<summary class="model-tuning-fold-summary">' + esc(jt('models.tuning.advancedSampling', 'Advanced sampling'))
@@ -194,7 +197,7 @@
       + ADVANCED_KEYS.map(function (key) { return fieldRow(ctx, key); }).join('')
       + '</details>';
     return sectionHtml(esc, jt('models.tuning.memory', 'Memory'), null, memory)
-      + sectionHtml(esc, jt('models.tuning.replies', 'Replies'), null,
+      + sectionHtml(esc, jt('models.tuning.replies', 'Replies'), ctx.repliesStatus != null ? ctx.repliesStatus : null,
         fieldRow(ctx, 'temperature') + fieldRow(ctx, 'maxOutputTokens') + fold);
   }
 
@@ -224,7 +227,241 @@
     return jt('models.tuning.contextCustomInvalid', 'Enter a whole number of tokens from {min} to {max}.', { min: num(b.min), max: num(b.max) });
   }
 
-  return {
+  // A generation-profile field's bounds: main's hydrated ones over the drawer's fallback.
+  function resolveProfileBounds(fallback, hydratedBounds) {
+    var hydrated = hydratedBounds || {};
+    return {
+      min: hydrated.min == null ? fallback.min : hydrated.min,
+      max: hydrated.max == null ? fallback.max : hydrated.max,
+      integer: typeof hydrated.integer === 'boolean' ? hydrated.integer : fallback.integer === true,
+    };
+  }
+
+  // Main drops a value outside its field's bounds, or a decimal in a whole-number
+  // field (services/shell-config-model-tuning.js), so a generation-profile field
+  // refuses it here rather than Apply saving the model default instead.
+  // boundsFor(key) -> { min, max, integer }. Returns whether any field is invalid.
+  function syncProfileFieldStates(host, keys, boundsFor) {
+    var anyInvalid = false;
+    (keys || []).forEach(function (key) {
+      var row = host?.querySelector?.('[data-model-tuning-row="' + key + '"]');
+      var input = row?.querySelector?.('[data-model-tuning-field]');
+      var raw = String(input?.value || '').trim();
+      var b = boundsFor(key);
+      var value = Number(raw);
+      var invalid = raw !== ''
+        && (!Number.isFinite(value) || (b.integer && !Number.isSafeInteger(value)) || value < b.min || value > b.max);
+      anyInvalid = anyInvalid || invalid;
+      if (input) {
+        if (invalid) input.setAttribute('aria-invalid', 'true');
+        else input.removeAttribute('aria-invalid');
+      }
+      var note = row?.querySelector?.('[data-model-tuning-note]');
+      if (!note) return;
+      var params = { min: num(b.min), max: num(b.max) };
+      note.textContent = !invalid ? '' : b.integer
+        ? jt('runtime.limits.fieldError', 'Enter a whole number from {min} to {max}.', params)
+        : jt('settings.field.invalidNumber', 'Enter a number from {min} to {max}.', params);
+      note.dataset.invalid = invalid ? 'true' : 'false';
+    });
+    return anyInvalid;
+  }
+
+  // Tune drawer for an api-provider model (Claude through the owner's own key).
+  // Only the "Summarize at" token point is tunable: the window is the provider's
+  // own and the reply controls are not Jenny's to set, so those render greyed
+  // with their reasons. Markup, the dirty/invalid reads and the apply payload
+  // live here so the drawer itself stays small. Row 166 P2 (C11).
+  function createApiTuning(rowsApi) {
+
+    var ENGINE = 'api-provider';
+    var PREFIX = ENGINE + '/';
+    var CUSTOM = 'custom';
+    var PRESETS = [100000, 150000, 400000, 600000];
+    var FALLBACK_BOUNDS = { min: 65536, max: 10000000, default: 200000 };
+    var SELECT_ID = 'modelTuningCompactTokens';
+    var CUSTOM_ID = 'modelTuningCompactCustom';
+
+    function rows() {
+      return rowsApi;
+    }
+
+    function num(value) {
+      return Number(value).toLocaleString(globalThis.jennyI18n?.tag?.());
+    }
+
+    // 200000 -> 200K, 1000000 -> 1M.
+    function formatTokens(value) {
+      var n = Number(value) || 0;
+      return n >= 1000000 ? String(Number((n / 1000000).toFixed(2))) + 'M' : Math.round(n / 1000) + 'K';
+    }
+
+    function engineOf(modelId) {
+      return String(modelId || '').indexOf(PREFIX) === 0 ? ENGINE : '';
+    }
+
+    function instanceIdOf(modelId) {
+      var notice = globalThis.rendererApiProviderNotice;
+      if (typeof notice?.instanceIdOf === 'function') return notice.instanceIdOf(modelId);
+      var rest = String(modelId || '').slice(PREFIX.length);
+      return rest.indexOf('/') > 0 ? rest.slice(0, rest.indexOf('/')) : '';
+    }
+
+    function instanceOf(modelId) {
+      return globalThis.rendererApiProviderNotice?.getInstance?.(instanceIdOf(modelId)) || null;
+    }
+
+    function subtitle(modelId) {
+      return jt('models.tuning.apiRunsOn', 'Runs on {provider} (your API key).', { provider: instanceOf(modelId)?.label || instanceIdOf(modelId) });
+    }
+
+    // The model's window as the provider reports it (Limits… in Settings), or 0.
+    function windowTokens(modelId) {
+      var modelPart = String(modelId || '').slice(PREFIX.length + instanceIdOf(modelId).length + 1);
+      var model = (instanceOf(modelId)?.models || []).find(function (candidate) { return candidate.id === modelPart; });
+      return Number(model?.limits?.context_length) || 0;
+    }
+
+    function boundsOf(state) {
+      var b = state?.compactTokensBounds || {};
+      return {
+        min: Number(b.min) || FALLBACK_BOUNDS.min,
+        max: Number(b.max) || FALLBACK_BOUNDS.max,
+        default: Number(b.default) || FALLBACK_BOUNDS.default,
+      };
+    }
+
+    function savedOf(state, modelId) {
+      var value = state?.compactTokensByModel?.[modelId];
+      return value == null ? null : Number(value);
+    }
+
+    function noteText() {
+      return jt('models.tuning.apiSummarizeNote', 'Jenny also summarizes at 90% of the window, whichever comes first.');
+    }
+
+    function contextRowHtml(ctx) {
+      var r = rows();
+      var windowSize = windowTokens(ctx.modelId);
+      var label = jt('models.tuning.contextWindow', 'Context window');
+      var control = ctx.selectField({
+        id: 'modelTuningApiContext', label: '', ariaLabel: label, value: '',
+        options: [{ value: '', label: windowSize ? formatTokens(windowSize) : jt('models.tuning.apiWindowUnknown', 'Not reported') }],
+        disabled: true, dataset: { 'model-tuning-locked': 'true' },
+      });
+      var copy = r.fieldCopy('contextLength', ctx.contextBounds);
+      return r.rowHtml({
+        escapeHtml: ctx.escapeHtml, actionButton: ctx.actionButton, key: 'apiContext',
+        label: label, desc: copy.desc, controlHtml: control, stack: true,
+        note: jt('models.tuning.apiWindowNote', 'Set by the provider. Change it with Limits… in Settings › API providers.'),
+      });
+    }
+
+    function summarizeRowHtml(ctx) {
+      var r = rows();
+      var bounds = boundsOf(ctx.state);
+      var saved = savedOf(ctx.state, ctx.modelId);
+      var custom = saved != null && PRESETS.indexOf(saved) < 0;
+      var label = jt('models.tuning.summarizeAt', 'Summarize at');
+      var options = [{ value: '', label: jt('models.tuning.apiSummarizeDefault', 'Default ({tokens})', { tokens: formatTokens(bounds.default) }) }]
+        .concat(PRESETS.map(function (step) { return { value: String(step), label: formatTokens(step) }; }))
+        .concat([{ value: CUSTOM, label: jt('models.tuning.contextCustom', 'Custom…') }]);
+      var control = ctx.selectField({
+        id: SELECT_ID, label: '', ariaLabel: jt('models.tuning.apiSummarizeAria', 'Summarize at, in tokens'),
+        value: custom ? CUSTOM : (saved == null ? '' : String(saved)), options: options, disabled: ctx.disabled,
+        dataset: { 'model-tuning-field': 'compactTokens' },
+      })
+        + '<span class="model-tuning-context-custom" data-model-tuning-compact-custom' + (custom ? '' : ' hidden') + '>'
+        + ctx.numberInput({
+          id: CUSTOM_ID, label: '', ariaLabel: jt('models.tuning.apiSummarizeCustomAria', 'Custom summarize point, in tokens'),
+          value: custom ? String(saved) : '', min: bounds.min, max: bounds.max, step: 1, allowEmpty: true,
+          placeholder: jt('models.tuning.contextCustomPlaceholder', 'Tokens'), disabled: ctx.disabled,
+          dataset: { 'model-tuning-field': 'compactCustom' },
+        })
+        + '</span>';
+      return r.rowHtml({
+        escapeHtml: ctx.escapeHtml, actionButton: ctx.actionButton, key: 'compactTokens', label: label,
+        desc: jt('models.tuning.apiSummarizeDesc', 'Older turns are summarized once the chat reaches this many tokens.'),
+        tip: jt('models.tuning.apiSummarizeTip', 'Every message re-sends the whole chat, so a long chat costs more per message. Summarizing sooner keeps each message cheaper; later keeps more detail. {min} to {max} tokens, default {default}.',
+          { min: num(bounds.min), max: num(bounds.max), default: num(bounds.default) }),
+        note: noteText(), controlHtml: control, revertable: true, stack: true,
+      });
+    }
+
+    // The tuning-sections context for a model: another engine's context comes back untouched.
+    function extend(engineType, state, modelId, ctx) {
+      if (engineType !== ENGINE) return ctx;
+      var shown = Object.assign({}, ctx, { state: state, modelId: modelId, locked: true });
+      return Object.assign(shown, {
+        memoryHtml: contextRowHtml(shown) + summarizeRowHtml(shown),
+        repliesStatus: jt('models.tuning.apiRepliesStatus', 'Jenny does not tune these for API models. Maximum output is under Limits… in Settings › API providers.'),
+      });
+    }
+
+    // null for Default; a number (NaN while Custom is empty or not a number) otherwise; undefined without the row.
+    function read(host) {
+      var select = host?.querySelector?.('#' + SELECT_ID);
+      if (!select) return undefined;
+      if (select.value === '') return null;
+      if (select.value !== CUSTOM) return Number(select.value);
+      var raw = String(host.querySelector('#' + CUSTOM_ID)?.value || '').trim();
+      return raw === '' ? NaN : Number(raw);
+    }
+
+    function dirty(host, state, modelId) {
+      var value = read(host);
+      return value !== undefined && value !== savedOf(state, modelId);
+    }
+
+    // Shows the token field only for Custom (seeded with the saved size), paints the
+    // invalid message like the context window's, and answers whether Apply is blocked.
+    function sync(host, state, modelId) {
+      var value = read(host);
+      if (value === undefined) return false;
+      var wrap = host.querySelector('[data-model-tuning-compact-custom]');
+      var input = wrap?.querySelector('input');
+      var custom = host.querySelector('#' + SELECT_ID).value === CUSTOM;
+      if (custom && wrap?.hidden && input && !input.value) {
+        var saved = savedOf(state, modelId);
+        if (saved != null) input.value = String(saved);
+        input.focus?.();
+      }
+      if (wrap) wrap.hidden = !custom;
+      var bounds = boundsOf(state);
+      var invalid = value !== null && !(Number.isSafeInteger(value) && value >= bounds.min && value <= bounds.max);
+      var note = host.querySelector('[data-model-tuning-row="compactTokens"] [data-model-tuning-note]');
+      if (note) {
+        note.textContent = invalid ? rows().contextInvalidText(bounds) : noteText();
+        note.dataset.invalid = invalid ? 'true' : 'false';
+      }
+      return invalid;
+    }
+
+    // Apply's only word to the service: the token point, or null for Default.
+    function value(host) {
+      var current = read(host);
+      return current === undefined ? null : current;
+    }
+
+    function status(engineType, result) {
+      return engineType === ENGINE && result?.status === 'applied'
+        ? jt('models.tuning.apiSaved', 'Saved. Applies from the next message.') : '';
+    }
+
+    return {
+      ENGINE: ENGINE,
+      dirty: dirty,
+      engineOf: engineOf,
+      extend: extend,
+      formatTokens: formatTokens,
+      status: status,
+      subtitle: subtitle,
+      sync: sync,
+      value: value,
+    };
+  }
+
+  var exported = {
     ADVANCED_KEYS: ADVANCED_KEYS,
     CONTEXT_BOUNDS: CONTEXT_BOUNDS,
     CUSTOM_CONTEXT: CUSTOM_CONTEXT,
@@ -233,11 +470,17 @@
     contextInvalidText: contextInvalidText,
     contextValueInvalid: contextValueInvalid,
     fieldCopy: fieldCopy,
+    fieldRow: fieldRow,
     hiddenHtml: hiddenHtml,
     ratioPercent: ratioPercent,
     readContextValue: readContextValue,
+    resolveProfileBounds: resolveProfileBounds,
     rowHtml: rowHtml,
     sectionHtml: sectionHtml,
+    syncProfileFieldStates: syncProfileFieldStates,
     tuningSectionsHtml: tuningSectionsHtml,
   };
+  // An api-provider model's rows (row 166 P2, C11), over this module's own row grammar.
+  exported.api = createApiTuning(exported);
+  return exported;
 });

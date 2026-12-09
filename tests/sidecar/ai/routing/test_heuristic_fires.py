@@ -6,12 +6,11 @@ from typing import Any
 
 import pytest
 
-from sidecar.ai.routing.heuristic_fires import emit_continuation_relevance, emit_heuristic_fire
+from sidecar.ai.routing.heuristic_fires import emit_heuristic_fire
 from sidecar.ai.routing.loop_events import HeuristicFireEvent
 from sidecar.ai.routing.loop_runtime import LoopRuntime
 from sidecar.ai.routing.plan_presentation import final_prose_nudge
 from sidecar.ai.routing.propose_presentation import final_propose_nudge
-from sidecar.ai.routing.tool_budget_filter import apply_budget_aware_tool_filter
 from sidecar.ai.routing.tool_loop_calls import _ToolCallPhasesMixin
 from sidecar.ai.tools.models import GenerationResult, ToolCallRequest
 from sidecar.runtime.chat_models import ChatRequestContext
@@ -19,12 +18,6 @@ from tests.sidecar.ai.routing.test_plan_presentation import _loop, _reply
 from tests.sidecar.ai.routing.test_promise_nudge import _PROMISE, _descriptor, _run_turn
 from tests.sidecar.ai.routing.test_promise_nudge import _reply as promise_reply
 from tests.sidecar.ai.routing.test_propose_routing import _loop as propose_loop
-from tests.sidecar.ai.routing.test_tool_budget_filter_probe_parity import (
-    _filter_input,
-    _force_budget_pressure,
-    _incident_tool_contract,
-    _IncidentFilterKernel,
-)
 from tests.sidecar.ai.routing.test_tool_loop import (
     _build_router,
     _mermaid_descriptor,
@@ -196,40 +189,6 @@ def test_cycle_hint_fire() -> None:
     assert [event.detail for event in fires(events, "loop_cycle_hint")] == [{"code": reason.code}]
     _, control, _ = _turn([promise_reply("All done.")])
     assert fires(control, "loop_cycle_hint") == []
-
-
-@pytest.mark.parametrize("latest, history, plan, enabled, expected", [
-    ("continue", "Fix the parser.", None, True, 1),
-    ("continue", "", None, True, 0),
-    ("Fix another file.", "Fix the parser.", None, True, 0),
-    ("continue", "Fix the parser.", {"title": "Approved"}, True, 0),
-    ("continue", "Fix the parser.", None, False, 0),
-])
-def test_continuation_relevance_fire(  # noqa: PLR0913 - parameterized filter truth table.
-    monkeypatch: pytest.MonkeyPatch, latest: str, history: str,
-    plan: dict[str, str] | None, enabled: bool, expected: int,
-) -> None:
-    _force_budget_pressure(monkeypatch)
-    base = _filter_input(_IncidentFilterKernel())
-    context = replace(
-        base, latest_user_content=latest,
-        semantic_history=[{"role": "user", "content": history}],
-        request_context=replace(base.request_context, approved_plan=plan),
-        tool_search_enabled=enabled,
-    )
-    contract = _incident_tool_contract()
-    apply_budget_aware_tool_filter(
-        context, tool_contract=contract, tool_payload=list(contract.prompt_schemas),
-        tool_statuses=contract.status_entries,
-    )
-    events: list[Any] = []
-    loop = SimpleNamespace(
-        runtime=LoopRuntime(emit=events.append), request_context=context.request_context,
-        tool_resolution_context=context.tool_resolution_context, latest_user_content=latest,
-        working_messages=context.semantic_history,
-    )
-    emit_continuation_relevance(loop)
-    assert len(fires(events, "continuation_relevance")) == expected
 
 
 def test_emission_failure_does_not_change_the_nudge() -> None:

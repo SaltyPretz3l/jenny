@@ -81,6 +81,7 @@
     ['renderer/features/board/board-views.js', 'rendererBoardViews'],
     ['renderer/features/board/board-list-view.js', 'rendererBoardListView'],
     // Export and Import board… (slice B10): the page reads it softly and disables both controls without it.
+    ['renderer/features/board/board-export-canvas.js', 'rendererBoardExportCanvas'],
     ['renderer/features/board/board-export.js', 'rendererBoardExport'],
     ['renderer/features/board/board-page-workbench.js', 'rendererBoardPageWorkbench'],
     ['renderer/features/board/board-chat-dock.js', 'rendererBoardChatDock'],

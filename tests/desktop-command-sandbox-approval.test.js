@@ -237,3 +237,22 @@ test('a program missing from the sandbox image is named, even when a pipe hides 
   assert.match(bare.output, /sandbox image has only Node\.js .* and Python 3\. Give the user/u);
   assert.equal(bare.metadata.failure_class, 'precondition_unmet');
 });
+
+test('the sandbox is handed the project .env variables on the desktop only, and never a broken answer', async () => {
+  const seen = [];
+  const run = async (change) => {
+    const setup = fixture('auto');
+    const execute = setup.service.commandSandbox.execute;
+    setup.service.commandSandbox.execute = (args, context, authorize) => { seen.push(context.env); return execute(args, context, authorize); };
+    change(setup.service);
+    assert.equal((await executeSandboxCommand(setup.service, setup.options)).success, true);
+  };
+  const asked = [];
+  await run((service) => { service.workspaceToolchain = { sandboxEnv: (root) => { asked.push(root); return { APP_ENV: 'dev', 'BAD NAME': 'x' }; } }; });
+  await run(() => {});
+  await run((service) => { service.workspaceToolchain = { sandboxEnv: () => ({}) }; });
+  await run((service) => { service.workspaceToolchain = { sandboxEnv: () => { throw new Error('store gone'); } }; });
+  await run((service) => { service.hostMode = 'server'; service.workspaceToolchain = { sandboxEnv: () => ({ APP_ENV: 'dev' }) }; });
+  assert.deepEqual(seen, [{ APP_ENV: 'dev' }, null, null, null, null]);
+  assert.deepEqual(asked, ['/workspace']);
+});

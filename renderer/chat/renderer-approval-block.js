@@ -48,6 +48,8 @@
     approvalCardStateKey,
     approvalKeepsReceipt,
     deriveApprovalReceipt,
+    formatParkedWhen,
+    parkedNoteText,
     receiptDecision,
     renderResolvedReceipt,
     renderSpokenReceipt,
@@ -86,6 +88,12 @@
     settingsChangeSubject,
   } = needSibling(globalThis.rendererApprovalBlockCards
     || (canRequire ? require('./renderer-approval-block-cards') : null), 'renderSettingsChangeApproval', 'renderer-approval-block-cards');
+
+  // Row 206 C11 to C13: the card's one layout, its one box and the dock load with the Chat workbench
+  // list. A card drawn before they arrive keeps its earlier layout, in the chat; the next render moves it.
+  const cardLayoutModule = () => globalThis.rendererApprovalCardLayout || (canRequire ? require('./renderer-approval-card-layout') : null);
+  const editDiffModule = () => globalThis.rendererApprovalEditDiff || (canRequire ? require('./renderer-approval-edit-diff') : null);
+  const dockModule = () => globalThis.rendererApprovalDock || (canRequire ? require('./renderer-approval-dock') : null);
 
   const stringUtils = (function resolveStringUtils() {
     if (typeof globalThis !== 'undefined' && globalThis.stringUtils) {
@@ -264,7 +272,7 @@
     // The runtime no longer waits on this approval: a paused reply offers
     // Resume in place of the three buttons, and a withdrawn one folds to one
     // quiet receipt line.
-    const cardState = source.cardState === 'paused' || source.cardState === 'inactive'
+    const cardState = source.cardState === 'paused' || source.cardState === 'inactive' || source.cardState === 'parked'
       ? source.cardState : 'live';
     // Row 166 D10: the same step's later edits, offered on a live card that can itself be allowed.
     const oneOffOnly = source.oneOffOnly === true || source.one_off_only === true;
@@ -295,10 +303,13 @@
         : `<div class="tool-approval-block"${rowIdentity} data-approval-status="inactive">${receipt}</div>`;
     }
     const promptTag = mode === 'inline' ? 'p' : 'div';
+    const editDiff = editDiffModule();
+    const layout = editDiff ? cardLayoutModule() : null;
     const kickerLabel = cardState === 'paused'
       ? jt('approval.block.paused', 'Paused')
-      : jt('approval.block.needed', 'Approval needed');
-    const kickerMarkup = mode === 'inline'
+      : (cardState === 'parked' ? jt('approval.block.waiting', 'Waiting for you') : jt('approval.block.needed', 'Approval needed'));
+    // In the one layout the title is the question, so only a card that is not being waited on says its state.
+    const kickerMarkup = mode === 'inline' && (!layout || cardState !== 'live')
       ? `<div class="tool-approval-kicker"><span class="tool-approval-kicker-dot" aria-hidden="true"></span>${escapeHtml(kickerLabel)}</div>`
       : '';
     // The headline says what will happen. A model-authored purpose wins it when
@@ -311,9 +322,14 @@
     const headline = purpose || prompt;
     const attributionMarkup = purpose
       ? `<span class="tool-approval-intent-source">${escapeHtml(jt('approval.block.jennySays', 'Jenny says'))}</span> ` : '';
-    const promptMarkup = `<${promptTag} class="tool-approval-prompt"`
-      + ` data-approval-intent="${purpose ? 'stated' : 'derived'}">`
-      + `${attributionMarkup}${escapeHtml(headline)}</${promptTag}>`;
+    // Row 206 D5 A: the first line is the app's own question, never the model's words; Jenny's stated
+    // reason is the second line, marked as hers. `ask` says what the exact fields are: a command, an edit, a write.
+    const ask = layout && exactApproval && !exactUnavailable ? editDiff.describeExactApproval(exactApproval, toolName) : null;
+    const title = layout ? ownCopy?.prompt || layout.approvalTitle(ask, boundedText(displayToolName, 80)) : headline;
+    const promptMarkup = layout
+      ? layout.headMarkup(title, promptTag, escapeHtml) + layout.jennyMarkup(purpose, escapeHtml)
+      : `<${promptTag} class="tool-approval-prompt" data-approval-intent="${purpose ? 'stated' : 'derived'}">`
+        + `${attributionMarkup}${escapeHtml(headline)}</${promptTag}>`;
     // "Another chat" (session_stop), "App settings" (settings_change) and "Scheduled checks"
     // (schedule_change) are the backend's own scopes (shown via approval.scope.anotherChat /
     // approval.scope.appSettings / chat.approval.schedule.scope).
@@ -327,17 +343,25 @@
     // Bounded like the policy strings above: this also renders from persisted
     // and replayed payloads, which never passed through the backend sanitizer.
     const reason = modelFree ? '' : boundedText(source.reason, REASON_TEXT_MAX_CHARS);
-    const consequence = modelFree ? (ownCopy?.consequence || '') : reason || localizedPolicyConsequence;
+    // One of the four stock defaults, matched on the reason exactly as it arrived, folds under "Why
+    // Jenny asks". Every other reason stays in full view; the policy's consequence joins the facts line.
+    const why = layout && !modelFree ? layout.whySentence(layout.stockReasonKind(source.reason, toolName), ask ? ask.kind : 'tool') : '';
+    const statedConsequence = (why ? '' : reason) || (layout ? '' : localizedPolicyConsequence);
+    const consequence = modelFree ? (ownCopy?.consequence || '') : statedConsequence;
     const consequenceMarkup = consequence
       ? `<div class="tool-approval-consequence">${escapeHtml(consequence)}</div>`
       : '';
     // Neutral, uncoloured chips: identity, then the scope, then what the
     // payload itself declares. No severity tint -- a warning on every
     // side-effecting call teaches the reader to click through it.
-    const chips = [{ field: 'tool', label: asksComputer ? jt('approval.block.computer.tool', 'Computer') : displayToolName }];
+    // In the one layout the title names the tool, so the tool is a fact only on a card whose title is the app's own reading.
+    const chips = layout && !modelFree ? [] : [{ field: 'tool', label: asksComputer ? jt('approval.block.computer.tool', 'Computer') : displayToolName }];
     if (browserCopy) chips.push({ field: 'browser', label: browserCopy.fact });
     else if (computerCopy) for (const label of computerCopy.facts) chips.push({ field: 'computer', label });
     else if (policyScope && !modelFree) chips.push({ field: 'scope', label: localizedPolicyScope });
+    const consequenceFact = !layout || modelFree || consequence ? ''
+      : localizedPolicyConsequence || (policyScope || why ? '' : translatePolicyText('approvalConsequence', POLICY_FALLBACK));
+    if (consequenceFact) chips.push({ field: 'consequence', label: consequenceFact });
     if (settingsReady) {
       const count = settingsChange.rows.length;
       chips.push({ field: 'settings', label: jtn('approval.block.settingsCount', count, { count }, '1 setting', '{count} settings') });
@@ -352,11 +376,11 @@
     if (sendsMessage) {
       chips.push({ field: 'send', label: jt('approval.block.sessionMessageFact', 'Sends a message to another chat') });
     }
-    const factsMarkup = `<ul class="tool-approval-facts">`
+    const factsMarkup = layout ? layout.factsMarkup(chips, why, escapeHtml) : `<ul class="tool-approval-facts">`
       + chips.map((chip) => `<li class="tool-approval-fact"`
         + ` data-approval-fact="${escapeHtml(chip.field)}">${escapeHtml(chip.label)}</li>`).join('')
       + `</ul>`;
-    const policyMarkup = consequence || policyScope || modelFree
+    const policyMarkup = layout || consequence || policyScope || modelFree
       ? `${consequenceMarkup}${factsMarkup}`
       : `<div class="tool-approval-policy-fallback">${escapeHtml(translatePolicyText('approvalConsequence', POLICY_FALLBACK))}</div>${factsMarkup}`;
     // The exact command/argument being approved, verbatim (bounded): the
@@ -384,9 +408,10 @@
     } else if (exactUnavailable) {
       commandMarkup = renderExactUnavailable(exactUnavailable, escapeHtml);
     } else if (exactApproval) {
-      commandMarkup = renderExactApproval(exactApproval, escapeHtml)
+      // Row 206 C13: one box with every exact field whole (a command, a before and after, a new file).
+      commandMarkup = (layout ? editDiff.renderExactPayload(exactApproval, toolName, escapeHtml) : renderExactApproval(exactApproval, escapeHtml))
         + (round ? renderRoundApproval(round, toolName, escapeHtml) : '');
-    } else if (commandText && commandText !== headline) {
+    } else if (commandText && commandText !== title) { // the preview is dropped only where the first line already says it
       const clipped = commandText.length > COMMAND_PREVIEW_MAX_CHARS
         ? jt('approval.block.clippedCommand', '{command}… (+{count} more chars)', { command: commandText.slice(0, COMMAND_PREVIEW_MAX_CHARS), count: commandText.length - COMMAND_PREVIEW_MAX_CHARS })
         : commandText;
@@ -411,7 +436,7 @@
     const commandScope = toolName === RUN_COMMAND_TOOL ? normalizeCommandScope(source.alwaysAllowScope) : null;
     const commandCopy = commandScope && commandScope.kind !== 'none' ? commandAlwaysAllowCopy(commandScope, escapeHtml) : null;
     const alwaysWithheld = sendsMessage || ownCardOnly || withholdsAllow || oneOffOnly
-      || (toolName === RUN_COMMAND_TOOL && !commandCopy);
+      || (toolName === RUN_COMMAND_TOOL && !commandCopy) || cardState === 'parked';
     // Session review 2026-11-17 D1: Python's Always is a grant for this chat only, and the button says so.
     const chatGrant = !commandCopy && source.alwaysAllowScope?.kind === 'chat';
     const alwaysTitle = commandCopy ? commandCopy.title : chatGrant
@@ -466,7 +491,32 @@
       }) : '')
       + `<span class="tool-approval-paused-note">${escapeHtml(jt('approval.block.pausedNote', 'Resume to answer.'))}</span>`
       + `</div>`;
-    const actionsMarkup = cardState === 'paused' ? pausedActionsMarkup : `<div class="tool-approval-actions">`
+    // Row 186: a request kept for the owner. Allow once and Deny only, answered by the waiting request's own
+    // id: no approval id, so the live click path never picks them up. Never Always allow, a round or a remember
+    // offer. A card that withholds Allow keeps withholding it.
+    const parkedId = normalizeText(source.parkedId);
+    const parkedButton = cardState === 'parked' ? resolveActionButton() : null;
+    const parkedAnswered = source.parkedAnswered === true; // allowed; the turn is picking the answer up
+    const parkedNote = cardState === 'parked' ? parkedNoteText({ askedAt: source.parkedAskedAt, expiresAt: source.parkedExpiresAt, origin: source.parkedOrigin }, source.now) : '';
+    const parkedActionsMarkup = cardState !== 'parked' ? '' : `<div class="tool-approval-actions">`
+      + (parkedButton && parkedId && !withholdsAllow ? parkedButton({
+        id: 'approve-parked', plain: true, className: 'tool-approve-btn', disabled: parkedAnswered,
+        label: jt('approval.block.allowOnce', 'Allow once'),
+        title: jt('approval.block.waitingAllowTitle', 'Allow this tool call. The turn carries on from here.'),
+        ariaLabel: jt('approval.block.allowOnceAriaLabel', 'Allow {tool} once', { tool: displayToolName }),
+        dataset: { 'parked-id': parkedId },
+      }) : '')
+      + (parkedButton && parkedId ? parkedButton({
+        id: 'deny-parked', plain: true, className: 'tool-deny-btn', disabled: parkedAnswered,
+        label: jt('approval.block.deny', 'Deny'),
+        title: jt('approval.block.waitingDenyTitle', 'Deny this tool call. The turn ends.'),
+        ariaLabel: jt('approval.block.denyAriaLabel', 'Deny {tool}', { tool: displayToolName }),
+        dataset: { 'parked-id': parkedId },
+      }) : '')
+      + `</div>${parkedNote ? `<p class="tool-approval-parked-note">${escapeHtml(parkedNote)}</p>` : ''}`;
+    // What "always" covers is read before the buttons, so the note sits above them.
+    const actionsMarkup = cardState === 'parked' ? parkedActionsMarkup : cardState === 'paused' ? pausedActionsMarkup : `${scopeNote}${rememberMarkup ? scopeNoteMarkup(escapeHtml(jt('approval.block.rememberLinkedNote',
+      'Always allow saves a rule you can remove in Activity > Permissions. Each message is still recorded.'))) : ''}<div class="tool-approval-actions">`
       + roundMarkup
       + (withholdsAllow ? '' : `<button class="tool-approve-btn${roundMarkup ? ' tool-approve-btn--quiet' : ''}" type="button" data-action="approve"`
       + ` data-approval-scope="once"${buttonIdentity}`
@@ -474,25 +524,27 @@
       + alwaysAllowMarkup + rememberMarkup
       + `<button class="tool-deny-btn" type="button" data-action="deny"${buttonIdentity}`
       + ` title="${escapeHtml(jt('approval.block.denyTitle', 'Deny this tool call'))}" aria-label="${escapeHtml(jt('approval.block.denyAriaLabel', 'Deny {tool}', { tool: displayToolName }))}">${escapeHtml(jt('approval.block.deny', 'Deny'))}</button>`
-      + `</div>${scopeNote}${rememberMarkup ? scopeNoteMarkup(escapeHtml(jt('approval.block.rememberLinkedNote',
-        'Always allow saves a rule you can remove in Activity > Permissions. Each message is still recorded.'))) : ''}`;
+      + `</div>`;
 
-    const approvalStatus = cardState === 'paused' ? 'paused' : 'pending';
+    const approvalStatus = cardState === 'paused' || cardState === 'parked' ? cardState : 'pending';
     const block = `<div class="tool-approval-block"`
       + `${rowIdentity}`
-      + `${mode === 'card' && cardState === 'paused' ? ' data-approval-status="paused"' : ''}>`
-      + `${kickerMarkup}${promptMarkup}${policyMarkup}${commandMarkup}${actionsMarkup}`
-      + `</div>`;
+      + `${mode === 'card' && approvalStatus !== 'pending' ? ` data-approval-status="${approvalStatus}"` : ''}>`
+      // The one layout: the question, Jenny's line, a reason in full, the box, the facts line, the buttons.
+      + (layout ? `${kickerMarkup}${promptMarkup}${consequenceMarkup}${commandMarkup}${factsMarkup}` : `${kickerMarkup}${promptMarkup}${policyMarkup}${commandMarkup}`)
+      + `${actionsMarkup}</div>`;
 
     if (mode === 'inline') {
       // An exact-content message approval, or a request with no Allow, is decided only on its own
       // card, never by a batch.
-      return `<div class="approval-gap-row" role="status" aria-live="polite"`
+      const row = `<div class="approval-gap-row" role="status" aria-live="polite"`
         + `${rowIdentity}`
         + `${sendsMessage || ownCardOnly || withholdsAllow ? ' data-approval-exact="true"' : ''}`
         + ` data-approval-status="${approvalStatus}">`
         + `${block}`
         + `</div>`;
+      // Row 206 C11: a card that waits for an answer is drawn in the pane's dock; the chat keeps a row with no height.
+      return source.docked === true && approvalStatus === 'pending' ? (dockModule()?.dockedRowMarkup?.(rowIdentity, row) || row) : row;
     }
     return block;
   }
@@ -503,6 +555,7 @@
     approvalCardStateKey,
     approvalKeepsReceipt,
     deriveApprovalReceipt,
+    formatParkedWhen,
     normalizeSessionMessageApproval,
     normalizeScheduleChangeApproval,
     scheduleChangeSubject: (value) => scheduleChangeSubject(normalizeScheduleChangeApproval(value)),

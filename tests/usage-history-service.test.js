@@ -36,14 +36,14 @@ function usage(overrides = {}) {
   };
 }
 
-test('usage history creates schema v2, discards undated legacy aggregates, and restarts', () => {
+test('usage history creates schema v3, discards undated legacy aggregates, and restarts', () => {
   withTempDir((userDataPath) => {
     fs.writeFileSync(path.join(userDataPath, 'cost-tracker.json'), JSON.stringify({ total_cost_usd: 9 }));
     const nowMs = Date.parse('2026-08-17T12:00:00.000Z');
     const service = new UsageHistoryService({ userDataPath, now: () => nowMs });
     assert.equal(fs.existsSync(path.join(userDataPath, 'cost-tracker.json')), false);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(userDataPath, 'usage-history.json'), 'utf8')), {
-      schema_version: 2,
+      schema_version: 3,
       updated_at: '2026-08-17T12:00:00.000Z',
       turns: [],
     });
@@ -259,7 +259,7 @@ test('stream identity deduplicates retries and session deletion removes retained
 test('future schema is unavailable and read-only without overwrite', () => {
   let writes = 0;
   const store = {
-    readWithStatus: () => ({ missing: false, corrupted: false, value: { schema_version: 3, turns: [] } }),
+    readWithStatus: () => ({ missing: false, corrupted: false, value: { schema_version: 4, turns: [] } }),
     writeImmediate: () => { writes += 1; },
   };
   const service = new UsageHistoryService({ store });
@@ -269,7 +269,7 @@ test('future schema is unavailable and read-only without overwrite', () => {
   assert.equal(writes, 0);
 });
 
-test('schema v1 rows migrate to v2 defaults without changing retained token values', () => {
+test('schema v1 rows migrate to current defaults without changing retained token values', () => {
   const writes = [];
   const service = new UsageHistoryService({
     store: {
@@ -300,7 +300,7 @@ test('schema v1 rows migrate to v2 defaults without changing retained token valu
   assert.equal(row.outcome, 'complete');
   assert.equal(row.outcome_detail, '');
   assert.equal(row.estimated, false);
-  assert.equal(writes.at(-1).schema_version, 2);
+  assert.equal(writes.at(-1).schema_version, 3);
 });
 
 test('canonical outcomes, bounded details, speed samples, and per-model aggregates are normalized', () => {
@@ -521,5 +521,21 @@ test('hostile or oversized inference summaries are bounded, sanitized or dropped
     assert.equal(rows.length, 3, 'every usage row was still recorded');
     assert.equal(normalizeTurnRow({ stream_id: 's', recorded_at: '2026-10-15T12:00:00.000Z', inference_performance: { summaries: [terminalSummary(1)] } })
       .inference_performance.summaries.length, 1);
+  });
+});
+
+test('getLatestSessionInferencePerformance returns the latest detached performance record for a session', () => {
+  withTempDir((userDataPath) => {
+    const nowMs = Date.parse('2026-10-15T12:00:00.000Z');
+    const service = new UsageHistoryService({ userDataPath, now: () => nowMs });
+    service.recordTurnUsage('session-a', usage(), { streamId: 's1', inferencePerformance: { summaries: [terminalSummary(1, { terminal_decode_tps: 60 })] } });
+    service.recordTurnUsage('session-b', usage(), { streamId: 's2', inferencePerformance: { summaries: [terminalSummary(2, { terminal_decode_tps: 99 })] } });
+    service.recordTurnUsage('session-a', usage(), { streamId: 's3', inferencePerformance: { summaries: [terminalSummary(3, { terminal_decode_tps: 84 })] } });
+    service.recordTurnUsage('session-a', usage(), { streamId: 's4' }); // turn without perf does not erase earlier perf
+    const latest = service.getLatestSessionInferencePerformance('session-a');
+    assert.equal(latest.summaries[0].terminal_decode_tps, 84);
+    latest.summaries[0].terminal_decode_tps = 1;
+    assert.equal(service.getLatestSessionInferencePerformance('session-a').summaries[0].terminal_decode_tps, 84, 'detached copy');
+    assert.equal(service.getLatestSessionInferencePerformance('session-missing'), null);
   });
 });

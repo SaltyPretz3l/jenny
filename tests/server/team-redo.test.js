@@ -1,18 +1,19 @@
 'use strict';
 
 // new-test-file: row 175 item 6 (D7), F13 (D8) and F18 are new team host operations (server/command-router-redo.js):
-// regenerate and edit-and-resend the latest turn, branch, ask a teammate and hand the driver seat. Through the real
+// regenerate and edit-and-resend the latest turn, branch and ask a teammate (row 223 C4 retired the handed driver
+// seat with the seat itself). Through the real
 // router on the team project fixture: P has Alice admin, Carl writer, Rae reader; Q has Bob admin; the owner joined
 // neither; Pia is pending.
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
+const { createRedoHandlers } = require('../../server/command-router-redo');
 const { command, createFixture, createSession } = require('../helpers/command-router-fixture');
 const { BOUNDED, assertNoNames, reasonOf, setup } = require('./helpers/team-approvals-fixture');
 
-const OPS = ['team.project.regenerate', 'team.project.edit_resend', 'team.project.branch', 'team.project.ask',
-  'team.project.hand_driver'];
+const OPS = ['team.project.regenerate', 'team.project.edit_resend', 'team.project.branch', 'team.project.ask'];
 
 // A finished turn in `sessionId`: a prompt by `author` and its answer, nothing running.
 function seedTurn(s, sessionId, author, id = 'message_q') {
@@ -48,7 +49,7 @@ const endTurn = (s, sessionId) => assert.ok(s.h.backend.sessionStore.clearActive
 const regen = (s, who, extra = {}) => s.send(who, 'team.project.regenerate',
   { project_id: s.P, session_id: s.sP, message_id: 'message_q', ...extra });
 
-test('prompter regenerates the latest turn: a new turn on the same prompt as the caller, who becomes the driver', BOUNDED, async (t) => {
+test('prompter regenerates the latest turn: a new turn on the same prompt as the caller, and no driver seat', BOUNDED, async (t) => {
   const s = await setup(t);
   seedTurn(s, s.sP, 'carl');
   const calls = stubRegenerate(s);
@@ -61,8 +62,10 @@ test('prompter regenerates the latest turn: a new turn on the same prompt as the
   assert.equal(calls.length, 1);
   assert.deepEqual([calls[0].sessionId, calls[0].editedMessageId, calls[0].prompt, calls[0].approvalMode],
     [s.sP, 'message_q', 'secret prompt', 'prompt']);
-  assert.equal(s.h.leases.get(s.sP).member_id, s.member('carl'));
-  assert.ok(events.some((e) => e.type === 'control_changed' && e.payload.member_id === s.member('carl')));
+  // Row 223 C4: there is no driver seat to take, and the answer names none.
+  assert.equal(s.h.leases.get(s.sP), null);
+  assert.equal(Object.hasOwn(answer, 'control_generation'), false);
+  assert.equal(events.some((e) => e.type === 'control_changed'), false);
   assert.ok(events.some((e) => e.type === 'session_changed' && e.payload.reason === 'chat_saved'));
   assertNoNames(JSON.stringify(answer), 'the answer');
   // A turn runs now: a second regenerate waits for it.
@@ -99,7 +102,7 @@ test('a prompt with attachments is not redone (the restart would drop them)', BO
   assert.equal(calls.length, 0);
 });
 
-test('edit and resend replaces the latest prompt; an older message, a running turn or another driver refuses', BOUNDED, async (t) => {
+test('edit and resend replaces the latest prompt; an older message or a running turn refuses; a lease does not', BOUNDED, async (t) => {
   const s = await setup(t);
   seedTurn(s, s.sP, 'carl', 'message_old');
   seedTurn(s, s.sP, 'carl');
@@ -108,12 +111,9 @@ test('edit and resend replaces the latest prompt; an older message, a running tu
     { project_id: s.P, session_id: s.sP, message_id: messageId, prompt });
   assert.equal(reasonOf(await edit('carl', 'message_old')), 'team_turn_not_latest');
   assert.equal(reasonOf(await regen(s, 'carl', { message_id: 'message_missing' })), 'team_turn_not_latest');
-  // Another member holds the conversation: the caller does not take it over.
+  // Row 223 C4: another member's lease (an older client's) no longer holds the conversation.
   const taken = await s.send('alice', 'control.acquire', {}, { session_id: s.sP });
   assert.equal(taken.ok, true, JSON.stringify(taken));
-  assert.equal(reasonOf(await edit('carl', 'message_q')), 'control_lease_unavailable');
-  assert.equal((await s.send('alice', 'control.release', {}, { session_id: s.sP,
-    control_generation: taken.lease.generation })).ok, true);
   // A waiting approval or question is a turn that waits, and so is a running one.
   s.h.backend.pendingToolApprovals.set('approval_x', { approvalId: 'approval_x', sessionId: s.sP, streamId: 'stream_x' });
   assert.equal(reasonOf(await edit('carl', 'message_q')), 'session_active');
@@ -185,36 +185,6 @@ test('ask a teammate: one event to the asked member only, a project member, at m
   assertNoNames(JSON.stringify(events.filter((e) => e.type === 'teammate_asked').map((e) => e.payload)), 'the event');
 });
 
-test('hand the driver seat: to a writer viewing it, who holds the lease on their device; refused otherwise', BOUNDED, async (t) => {
-  const s = await setup(t);
-  const events = spyEvents(s);
-  const hand = (who, target, extra = {}) => s.send(who, 'team.project.hand_driver',
-    { project_id: s.P, session_id: s.sP, member_id: s.member(target) }, extra);
-  const taken = await s.send('alice', 'control.acquire', {}, { session_id: s.sP });
-  assert.equal(taken.ok, true);
-  assert.equal(reasonOf(await hand('carl', 'alice')), 'control_lease_required');
-  assert.equal(reasonOf(await hand('alice', 'carl')), 'team_hand_refused', 'Carl is not viewing it');
-  assert.equal((await s.send('carl', 'session.view', {}, { session_id: s.sP })).ok, true);
-  assert.equal((await s.send('rae', 'session.view', {}, { session_id: s.sP })).ok, true);
-  assert.equal(reasonOf(await hand('alice', 'rae')), 'team_hand_refused', 'a reader cannot drive');
-  const snapshot = await s.look('alice', s.sP);
-  assert.deepEqual(new Set(snapshot.snapshot.viewers), new Set([s.member('alice'), s.member('carl'), s.member('rae')]));
-  assert.equal(snapshot.snapshot.control.member_id, s.member('alice'));
-  const answer = await hand('alice', 'carl');
-  assert.equal(answer.ok, true, JSON.stringify(answer));
-  assert.equal(answer.member_id, s.member('carl'));
-  const lease = s.h.leases.get(s.sP);
-  assert.deepEqual([lease.member_id, lease.device_id], [s.member('carl'), s.device('carl')]);
-  assert.ok(events.some((e) => e.type === 'control_changed' && e.payload.member_id === s.member('carl')
-    && e.payload.generation === lease.generation));
-  // Carl's client takes it up: an acquire on the handed lease is a heartbeat of the same generation.
-  const adopted = await s.send('carl', 'control.acquire', {}, { session_id: s.sP });
-  assert.equal(adopted.ok, true, JSON.stringify(adopted));
-  assert.equal(adopted.lease.generation, lease.generation);
-  assert.equal(reasonOf(await s.send('alice', 'control.heartbeat', {}, { session_id: s.sP,
-    control_generation: taken.lease.generation })), 'control_lease_required');
-});
-
 test('who may: owner outside, reader, pending, another project and a conversation of another project are refused', BOUNDED, async (t) => {
   const s = await setup(t);
   seedTurn(s, s.sP, 'carl');
@@ -222,7 +192,7 @@ test('who may: owner outside, reader, pending, another project and a conversatio
   const R = (await s.h.ok(s.send('alice', 'team.project.create', { name: 'Third' }))).project_id;
   const sR = (await s.h.ok(s.send('alice', 'sessions.create', { title: 'Secret Title', project_id: R }))).session.session_id;
   const paramsOf = (operation, sessionId = s.sP, projectId = s.P) => ({ project_id: projectId, session_id: sessionId,
-    ...(operation === 'team.project.ask' || operation === 'team.project.hand_driver' ? { member_id: s.member('carl') }
+    ...(operation === 'team.project.ask' ? { member_id: s.member('carl') }
       : { message_id: 'message_q' }), ...(operation === 'team.project.edit_resend' ? { prompt: 'x' } : {}) });
   for (const operation of OPS) {
     for (const [who, expected] of [['owner', 'team_not_found'], ['rae', 'role_forbidden'], ['pia', 'member_pending'],
@@ -245,22 +215,25 @@ test('who may: owner outside, reader, pending, another project and a conversatio
   }
 });
 
-test('the single-owner host has none of the five operations', BOUNDED, async (t) => {
+test('the single-owner host has none of the four operations; no host has the handed seat', BOUNDED, async (t) => {
   const fx = createFixture();
   t.after(() => fx.close());
   const sessionId = await createSession(fx);
   for (const operation of OPS) {
     const params = { project_id: 'project_alpha', session_id: sessionId,
-      ...(operation === 'team.project.ask' || operation === 'team.project.hand_driver' ? { member_id: 'member_x' }
+      ...(operation === 'team.project.ask' ? { member_id: 'member_x' }
         : { message_id: 'message_1' }), ...(operation === 'team.project.edit_resend' ? { prompt: 'x' } : {}) };
     const answer = await fx.router.dispatch(command(fx.a, operation, params), fx.contextA);
     assert.equal(reasonOf(answer), 'team_not_found', operation);
   }
   const snapshot = await fx.router.dispatch(command(fx.a, 'sessions.snapshot', {}, { session_id: sessionId }), fx.contextA);
   assert.equal(Object.hasOwn(snapshot.snapshot, 'viewers'), false);
+  const handed = await fx.router.dispatch(command(fx.a, 'team.project.hand_driver', { project_id: 'project_alpha',
+    session_id: sessionId, member_id: 'member_x' }), fx.contextA);
+  assert.equal(reasonOf(handed), 'invalid_command_envelope', 'row 223 C4: an unknown operation');
 });
 
-// H3: the branch's gate runs again inside the conversation's queue; the redo answers the lease it holds.
+// H3: the branch's gate runs again inside the conversation's queue.
 const turns = async (count) => { for (let i = 0; i < count; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
 
 test('H3: a branch queued behind a redo is checked again: its member revoked meanwhile forks nothing', BOUNDED, async (t) => {
@@ -287,16 +260,137 @@ test('H3: a branch queued behind a redo is checked again: its member revoked mea
   assert.equal(s.h.backend.sessionStore.getSessionIds().length, before, 'nothing was forked');
 });
 
-test('a redo answers the control generation of the lease it holds, so the client can release it', BOUNDED, async (t) => {
+// ---- Row 223 Phase 5: the ask's note and the reviewer tag (command-router-redo.js) -------------------------------
+
+// The ask handler on stubs: `roles` answers projectRoleOf, `review` is the port (null: none), `live` the waiting approval ids.
+function askHarness({ roles = { member_asked: 'writer' }, review = null, live = ['approval_1'] } = {}) {
+  const published = [];
+  const waiting = new Map(live.map((id) => [id, { sessionId: 'session_1' }]));
+  waiting.set('approval_other', { sessionId: 'session_other' });
+  const handlers = createRedoHandlers({ backend: { pendingToolApprovals: waiting }, conversationGate: { gate: () => null },
+    allows: () => true, receipts: null, runReceipt: null, queue: null,
+    teamCommands: { projectRoleOf: (memberId) => roles[memberId] ?? null },
+    trustedAuthor: () => ({ member_id: 'member_asker' }), publish: (type, payload, options) => published.push({ type, payload, options }),
+    bumpRevision: () => 'rev_1', chatOptions: () => ({}), sessionBusy: () => false, canAdmit: () => true,
+    approvals: review ? { review } : null });
+  const ask = (extra = {}) => handlers.dispatch({ operation: 'team.project.ask', request_id: 'request_1',
+    params: { project_id: 'project_1', session_id: 'session_1', member_id: 'member_asked', ...extra } }, { deviceId: 'device_1' });
+  return { published, ask };
+}
+
+const reviewSpy = ({ parked = [], tagParkedAnswer = true } = {}) => {
+  const calls = { tag: [], tagParked: [], isParked: [] };
+  return { calls, port: { isParked: (approvalId, sessionId) => { calls.isParked.push([approvalId, sessionId]); return parked.includes(approvalId); },
+    tag: (args) => { calls.tag.push(args); }, tagParked: (args) => { calls.tagParked.push(args); return tagParkedAnswer; } } };
+};
+
+test('an ask\'s note is one line of at most 200 code points; it rides on the event and nowhere else', async () => {
+  const separator = `one${String.fromCharCode(0x2028)}two`;
+  for (const [name, note] of [['201 characters', 'x'.repeat(201)], ['201 astral code points', '\u{1F642}'.repeat(201)],
+    ['a line break', 'one\ntwo'], ['a carriage return', 'one\rtwo'], ['a tab', 'one\ttwo'], ['a separator', separator],
+    ['a lone surrogate', 'one\uD800'], ['not text', 7]]) {
+    const h = askHarness();
+    assert.equal(reasonOf(await h.ask({ note })), 'invalid_command_parameters', name);
+    assert.deepEqual(h.published, [], `${name}: nothing published`);
+  }
+  for (const note of ['x'.repeat(200), '\u{1F642}'.repeat(200), 'Can you look at the second file?']) {
+    const h = askHarness();
+    assert.equal((await h.ask({ note })).ok, true, note.slice(0, 20));
+    assert.deepEqual(h.published.map((entry) => entry.type), ['teammate_asked']);
+    assert.equal(h.published[0].payload.note, note);
+    assert.equal(Object.hasOwn(h.published[0].payload, 'tagged'), false);
+  }
+  const empty = askHarness();
+  assert.equal((await empty.ask({ note: '' })).ok, true);
+  assert.equal(Object.hasOwn(empty.published[0].payload, 'note'), false, 'an empty note adds nothing');
+});
+
+test('tagging an approval needs its id, a reviewer who may answer it, and the review wiring', async () => {
+  const spy = reviewSpy();
+  const noId = askHarness({ review: spy.port });
+  assert.equal(reasonOf(await noId.ask({ tag_approval: true })), 'invalid_command_parameters');
+  assert.deepEqual(noId.published, []);
+  for (const role of ['reader', 'viewer']) {
+    const h = askHarness({ review: spy.port, roles: { member_asked: role } });
+    assert.equal(reasonOf(await h.ask({ approval_id: 'approval_1', tag_approval: true })), 'team_reviewer_unavailable', role);
+    assert.deepEqual(h.published, [], `${role}: no tag, no event`);
+  }
+  const none = askHarness({ review: null });
+  assert.equal(reasonOf(await none.ask({ approval_id: 'approval_1', tag_approval: true })), 'team_reviewer_unavailable', 'no review port');
+  assert.deepEqual([spy.calls.tag, spy.calls.tagParked], [[], []]);
+  // Asking a reader without a tag stays an ordinary ask.
+  const plain = askHarness({ review: spy.port, roles: { member_asked: 'reader' } });
+  assert.equal((await plain.ask({ approval_id: 'approval_1' })).ok, true);
+  assert.equal(Object.hasOwn(plain.published[0].payload, 'tagged'), false);
+  assert.deepEqual([spy.calls.tag, spy.calls.tagParked], [[], []]);
+});
+
+test('tagging a live approval names the reviewer, announces a review change, then the ask with note and tagged', async () => {
+  for (const role of ['writer', 'admin']) {
+    const spy = reviewSpy();
+    const h = askHarness({ review: spy.port, roles: { member_asked: role } });
+    assert.deepEqual(await h.ask({ approval_id: 'approval_1', tag_approval: true, note: 'Please check the path' }), { ok: true });
+    assert.deepEqual(spy.calls.tag, [{ approvalId: 'approval_1', sessionId: 'session_1', memberId: 'member_asked', by: 'member_asker',
+      note: 'Please check the path' }]);
+    assert.deepEqual(spy.calls.tagParked, []);
+    assert.deepEqual(h.published.map((entry) => entry.type), ['session_changed', 'teammate_asked'], role);
+    assert.deepEqual(h.published[0].payload, { session_id: 'session_1', reason: 'review' });
+    assert.deepEqual(h.published[1].payload, { session_id: 'session_1', project_id: 'project_1', asker_member_id: 'member_asker',
+      asked_member_id: 'member_asked', approval_id: 'approval_1', note: 'Please check the path', tagged: true });
+    assert.deepEqual([...h.published[1].options.audience], ['member_asked']);
+    assert.equal(h.published[1].options.bucket, 'project:project_1');
+  }
+  const noNote = reviewSpy();
+  const bare = askHarness({ review: noNote.port });
+  assert.equal((await bare.ask({ approval_id: 'approval_1', tag_approval: true })).ok, true);
+  assert.equal(noNote.calls.tag[0].note, '', 'no note tags with an empty one');
+});
+
+test('tagging a parked approval goes to the parked coordinator; one it does not know is stale', async () => {
+  const spy = reviewSpy({ parked: ['approval_parked'] });
+  const h = askHarness({ review: spy.port, live: [] });
+  assert.deepEqual(await h.ask({ approval_id: 'approval_parked', tag_approval: true, note: 'Back from lunch?' }), { ok: true });
+  assert.deepEqual(spy.calls.isParked, [['approval_parked', 'session_1']]);
+  assert.deepEqual(spy.calls.tag, [], 'not the live port');
+  assert.equal(spy.calls.tagParked.length, 1);
+  const [{ approvalId, sessionId, reviewer }] = spy.calls.tagParked;
+  assert.deepEqual([approvalId, sessionId], ['approval_parked', 'session_1']);
+  assert.deepEqual({ ...reviewer, at: typeof reviewer.at }, { member_id: 'member_asked', by: 'member_asker', at: 'string', note: 'Back from lunch?' });
+  assert.equal(Number.isNaN(Date.parse(reviewer.at)), false);
+  assert.deepEqual(h.published.map((entry) => entry.type), ['teammate_asked'], 'the parked record tells its own change');
+  assert.equal(h.published[0].payload.tagged, true);
+  // The coordinator no longer holds it: stale, with no event.
+  const gone = reviewSpy({ parked: ['approval_parked'], tagParkedAnswer: false });
+  const lost = askHarness({ review: gone.port, live: [] });
+  assert.equal(reasonOf(await lost.ask({ approval_id: 'approval_parked', tag_approval: true })), 'decision_stale');
+  assert.deepEqual(lost.published, []);
+  // Neither live nor parked, or live in another conversation: stale, with and without a tag.
+  for (const approvalId of ['approval_missing', 'approval_other']) {
+    const h2 = askHarness({ review: reviewSpy().port });
+    assert.equal(reasonOf(await h2.ask({ approval_id: approvalId })), 'decision_stale', approvalId);
+    assert.equal(reasonOf(await h2.ask({ approval_id: approvalId, tag_approval: true })), 'decision_stale', approvalId);
+    assert.deepEqual(h2.published, []);
+  }
+  const noReview = askHarness();
+  assert.equal(reasonOf(await noReview.ask({ approval_id: 'approval_missing' })), 'decision_stale', 'without the port nothing is parked');
+});
+
+test('through the real team router: the note rides on the event; a tag needs the approval id, a writer and the review wiring', BOUNDED, async (t) => {
   const s = await setup(t);
-  seedTurn(s, s.sP, 'carl');
-  stubRegenerate(s);
-  const answer = await regen(s, 'carl');
-  assert.equal(answer.ok, true, JSON.stringify(answer));
-  const lease = s.h.leases.get(s.sP);
-  assert.equal(lease.member_id, s.member('carl'));
-  assert.equal(answer.control_generation, lease.generation);
-  // The client releases with it: the conversation is free at once.
-  assert.equal((await s.send('carl', 'control.release', {}, { session_id: s.sP, control_generation: answer.control_generation })).ok, true);
-  assert.equal(s.h.leases.get(s.sP), null);
+  const events = spyEvents(s);
+  const ask = (who, memberId, extra = {}) => s.send(who, 'team.project.ask', { project_id: s.P, session_id: s.sP, member_id: memberId, ...extra });
+  assert.equal((await ask('carl', s.member('alice'), { note: 'Can you look at this?' })).ok, true);
+  const asked = events.filter((e) => e.type === 'teammate_asked');
+  assert.equal(asked[0].payload.note, 'Can you look at this?');
+  assert.equal(Object.hasOwn(asked[0].payload, 'tagged'), false);
+  assert.equal(reasonOf(await ask('carl', s.member('alice'), { note: 'one\ntwo' })), 'invalid_command_parameters');
+  assert.equal(reasonOf(await ask('carl', s.member('alice'), { note: 'x'.repeat(401) })), 'invalid_command_parameters');
+  assert.equal(reasonOf(await ask('carl', s.member('alice'), { tag_approval: true })), 'invalid_command_parameters');
+  const approval = s.openApproval(s.sP);
+  assert.equal(reasonOf(await ask('carl', s.member('rae'), { approval_id: approval.approvalId, tag_approval: true })), 'team_reviewer_unavailable',
+    'a reader cannot be asked to review');
+  assert.equal(reasonOf(await ask('carl', s.member('alice'), { approval_id: approval.approvalId, tag_approval: true })), 'team_reviewer_unavailable',
+    'a host without the review wiring tags nothing');
+  assert.equal(events.filter((e) => e.type === 'teammate_asked').length, 1, 'no refusal published an event');
+  assert.equal(events.some((e) => e.type === 'session_changed' && e.payload.reason === 'review'), false);
 });

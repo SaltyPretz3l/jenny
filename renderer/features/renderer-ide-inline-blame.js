@@ -80,6 +80,8 @@
     let disposed = false;
 
     const enabled = () => getIde()?.inlineBlame !== false;
+    // The editor the caret is in: a focused split group's file, else the primary's.
+    const isFocused = (path) => (editorHost?.getFocusedPath?.() || editorHost?.getActivePath?.()) === path;
     const versionOf = (path) => (typeof editorHost?.getAltVersionId === 'function' ? editorHost.getAltVersionId(path) : 0);
 
     function clear() {
@@ -160,12 +162,12 @@
 
     function stillCurrent(token, path, line, version) {
       return !disposed && token === generation && last && last.path === path && last.line === line
-        && editorHost?.getActivePath?.() === path && versionOf(path) === version && enabled();
+        && isFocused(path) && versionOf(path) === version && enabled();
     }
 
     async function update(path, line) {
       const token = generation;
-      if (!enabled() || !editorHost || typeof gitClient?.blameFile !== 'function' || editorHost.getActivePath?.() !== path) { clear(); return; }
+      if (!enabled() || !editorHost || typeof gitClient?.blameFile !== 'function' || !isFocused(path)) { clear(); return; }
       if ((editorHost.getDocumentKind && editorHost.getDocumentKind(path) !== 'file') || editorHost.isLargeFile?.(path) === true) { clear(); return; }
       const headLine = headLineFor(path, line);
       if (!Number.isInteger(headLine) || headLine < 1) { clear(); return; }

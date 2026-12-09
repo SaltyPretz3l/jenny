@@ -11,8 +11,8 @@ const test = require('node:test');
 const { writeReadyMarker } = require('../../server/team/ready-marker');
 const { createOutputStream: sink, createTeamHostFixture, writeSingleOwnerConfig } = require('./helpers/team-host-fixture');
 
-const doctor = (options) => require('../../server/team/team-doctor').runTeamDoctor(options);
-const bridgeOk = { resolveBinary: () => '/app/build/sidecar/jenny-team-bridge',
+const doctor = (options) => require('../../server/team/team-doctor').runTeamDoctor({ platform: 'linux', ...options });
+const bridgeOk = { pythonUsable: () => true, resolveBinary: () => '/app/build/sidecar/jenny-team-bridge',
   probeBridge: async () => ({ ok: true, line: 'jenny-team-bridge protocol 1', protocol: 1 }) };
 
 function headless(t) {
@@ -33,6 +33,7 @@ test('team-doctor says a team config is one, and passes when the key, the projec
   assert.deepEqual(lines.slice(1), [
     'Host key file: present',
     'Projects root: present',
+    'Python: present',
     'Team bridge: jenny-team-bridge protocol 1',
     'Team server: not running, or not ready yet',
   ]);
@@ -46,16 +47,58 @@ test('team-doctor fails with a missing key, a missing projects root or no bridge
   fs.rmSync(fx.keyFile);
   writeReadyMarker({ userDataPath: fx.profile, bootEpoch: 'boot' });
   const output = sink();
-  const result = await doctor({ configPath: fx.configPath, output, resolveBinary: () => null });
+  const result = await doctor({ configPath: fx.configPath, output, resolveBinary: () => null, pythonUsable: () => true });
   assert.deepEqual(result, { ok: false, reason: 'team_check_failed' });
   assert.deepEqual(output.text().trimEnd().split('\n').slice(1), [
     'Host key file: missing or invalid; run team-keygen with the team server stopped',
     'Projects root: missing (team_projects_root_missing); create projects/ in the data volume',
+    'Python: present',
     'Team bridge: not found in this image or checkout; build it with npm run build:team-bridge',
     'Team server: running and ready',
   ]);
   const text = output.text();
   for (const secret of [fx.secrets, fx.root]) assert.equal(text.includes(secret), false);
+});
+
+test('team-doctor on a Windows host has no Python row and does not fail for one', async (t) => {
+  const { fx, projectsRoot } = headless(t);
+  fs.mkdirSync(projectsRoot, { recursive: true });
+  const output = sink();
+  const result = await doctor({ configPath: fx.configPath, output, ...bridgeOk, platform: 'win32', pythonUsable: () => false, isLive: () => false });
+  assert.equal(result.ok, true);
+  assert.equal(output.text().includes('Python'), false);
+});
+
+test('team-doctor says Python present or missing, for the configured or the default interpreter, and prints no path', async (t) => {
+  const { fx, projectsRoot } = headless(t);
+  fs.mkdirSync(projectsRoot, { recursive: true });
+  const configured = path.join(fx.root, 'venv-python');
+  const asked = [];
+  const run = async (pythonUsable) => {
+    const output = sink();
+    const result = await doctor({ configPath: fx.configPath, output, ...bridgeOk, pythonUsable, isLive: () => false });
+    return { result, rows: output.text().trimEnd().split('\n'), text: output.text() };
+  };
+  const present = await run((candidate) => { asked.push(candidate); return true; });
+  assert.equal(present.result.ok, true);
+  assert.equal(present.rows[3], 'Python: present');
+  assert.equal(present.rows[4].startsWith('Team bridge:'), true, 'the Python line comes before the bridge line');
+  const missing = await run((candidate) => { asked.push(candidate); return false; });
+  assert.deepEqual(missing.result, { ok: false, reason: 'team_check_failed' });
+  assert.equal(missing.rows[3], 'Python: missing');
+  assert.deepEqual(asked, ['/opt/jenny-venv/bin/python', '/opt/jenny-venv/bin/python'], 'no python_executable: the default');
+
+  fx.writeConfig({ team: { projects_root: projectsRoot }, extra: { python_executable: configured } });
+  asked.length = 0;
+  const named = await run((candidate) => { asked.push(candidate); return false; });
+  assert.deepEqual(asked, [configured]);
+  for (const text of [present.text, missing.text, named.text]) {
+    for (const secret of [configured, '/opt/jenny', fx.root]) assert.equal(text.includes(secret), false);
+  }
+  // The real check: an absolute executable file passes, an absent or relative path does not.
+  const { lockPythonUsable } = require('../../services/host/profile-ownership');
+  assert.deepEqual([process.execPath, configured, 'python3', '', fx.root].map((value) => lockPythonUsable(value)),
+    [true, false, false, false, false], 'a file that can run; not a missing path, a bare name, nothing, or a folder');
 });
 
 test('team-doctor refuses a config that is not a team config, or one that does not load, with one reason', async (t) => {
@@ -89,7 +132,7 @@ test('through main a failed check exits 1 after the rows, with one closed reason
   const rows = confirmOutput.text().trimEnd().split('\n');
   assert.match(rows[0], /^Configuration: team host/);
   assert.equal(rows[1], 'Host key file: missing or invalid; run team-keygen with the team server stopped');
-  assert.equal(rows.length, 5);
+  assert.equal(rows.length, process.platform === 'win32' ? 5 : 6); // a Windows host has no Python row
   assert.equal(errorOutput.text(), 'team-doctor refused: team_check_failed\n');
   for (const text of [confirmOutput.text(), errorOutput.text()]) {
     for (const secret of [fx.secrets, fx.root, fx.profile]) assert.equal(text.includes(secret), false);

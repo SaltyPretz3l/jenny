@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from sidecar.ai.engines.ollama_warmup import warm_in_background
 from sidecar.protocol import ALLOWED_NOTIFICATION_METHODS
 from sidecar.runtime.local_engine.load_failure import (
     build_load_failure_payload,
@@ -107,7 +108,7 @@ def test_initialize_dispatch_installs_background_failure_writer(
             write_message=writer, read_message=lambda: {},
         )
         assert outcome.initialized is True
-        thread = engine._warmup_model_async("qwen3:8b")
+        thread = warm_in_background(engine, "qwen3:8b")
         thread.join(timeout=2)
         assert not thread.is_alive()
         assert len(written) == 1
@@ -127,7 +128,7 @@ def test_late_listener_receives_an_already_failed_warmup(monkeypatch: pytest.Mon
         raise RuntimeError("memory exhausted")
 
     monkeypatch.setattr(engine, "_post", fail)
-    thread = engine._warmup_model_async("qwen3:8b")
+    thread = warm_in_background(engine, "qwen3:8b")
     thread.join(timeout=2)
     assert not thread.is_alive()
     received: list[dict] = []
@@ -149,7 +150,7 @@ def test_listener_installs_while_a_warmup_is_in_flight(monkeypatch: pytest.Monke
         return {"done": True}
 
     monkeypatch.setattr(engine, "_post", blocked_post)
-    thread = engine._warmup_model_async("qwen3:8b")
+    thread = warm_in_background(engine, "qwen3:8b")
     started = time.monotonic()
     try:
         engine.set_load_failure_listener(lambda _payload: None)
@@ -168,6 +169,6 @@ def test_a_new_load_clears_the_previous_failure(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(engine, "_probe_catalog", lambda _name: ("present", None))
     monkeypatch.setattr(engine, "get_model_info", lambda _name: None)
     monkeypatch.setattr(engine, "_claim_residency", lambda: None)
-    monkeypatch.setattr(engine, "_warmup_model_async", lambda _name: None)
+    monkeypatch.setattr(engine, "_post", lambda *_a, **_k: {"done": True})
     engine.load_model("qwen3:8b")
     assert engine.last_load_failure is None

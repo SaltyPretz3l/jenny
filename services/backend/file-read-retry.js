@@ -43,8 +43,9 @@ const RENAME_RETRY_DELAYS_MS = Object.freeze([20, 60, 150]);
 const RENAME_RETRY_COOLDOWN_MS = 5_000;
 const renameRetryExhaustedAt = new Map(); // target path -> ms; only paths still locked, a success deletes
 
-function renameWithRetrySync(from, to, { delaysMs = RENAME_RETRY_DELAYS_MS, sleep = sleepSync, now = Date.now } = {}) {
-  const coolingDown = now() - (renameRetryExhaustedAt.get(to) ?? -Infinity) < RENAME_RETRY_COOLDOWN_MS;
+// `ignoreCooldown` (the exit flush) takes the full bounded delays even while the path cools down.
+function renameWithRetrySync(from, to, { delaysMs = RENAME_RETRY_DELAYS_MS, sleep = sleepSync, now = Date.now, ignoreCooldown = false } = {}) {
+  const coolingDown = !ignoreCooldown && now() - (renameRetryExhaustedAt.get(to) ?? -Infinity) < RENAME_RETRY_COOLDOWN_MS;
   const delays = coolingDown ? [] : delaysMs;
   for (let attempt = 0; ; attempt += 1) {
     try {
@@ -54,10 +55,42 @@ function renameWithRetrySync(from, to, { delaysMs = RENAME_RETRY_DELAYS_MS, slee
     } catch (error) {
       if (!isTransientReadError(error)) throw error;
       if (attempt >= delays.length) {
-        if (delays.length) renameRetryExhaustedAt.set(to, now());
+        if (delays.length) {
+          // Paths that stopped being written (a deleted chat) would otherwise stay forever.
+          for (const [held, at] of renameRetryExhaustedAt) if (now() - at >= RENAME_RETRY_COOLDOWN_MS) renameRetryExhaustedAt.delete(held);
+          renameRetryExhaustedAt.set(to, now());
+        }
         throw error;
       }
       sleep(delays[attempt]);
+    }
+  }
+}
+
+// The asynchronous twin for debounced and user-initiated writes, which may wait
+// on timers: an outside program can hold the target for 13 s to 90 s+ (observed
+// 2026-12-06), so it rides out ~6.9 s of transient failures without ever
+// blocking the main thread. It ignores the sync cooldown; a success clears it.
+// `isSuperseded()` is asked after each wait: a write a newer one replaced removes
+// its temp file and answers false instead of renaming stale bytes. True once renamed.
+const RENAME_ASYNC_RETRY_DELAYS_MS = Object.freeze([50, 100, 250, 500, 1000, 2000, 3000]);
+const sleepAsync = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function renameWithRetryAsync(from, to, {
+  delaysMs = RENAME_ASYNC_RETRY_DELAYS_MS, sleep = sleepAsync, isSuperseded = () => false,
+} = {}) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await fs.promises.rename(from, to);
+      renameRetryExhaustedAt.delete(to);
+      return true;
+    } catch (error) {
+      if (attempt >= delaysMs.length || !isTransientReadError(error)) throw error;
+      await sleep(delaysMs[attempt]);
+      if (isSuperseded()) {
+        await fs.promises.unlink(from).catch(() => {});
+        return false;
+      }
     }
   }
 }
@@ -115,10 +148,13 @@ function corruptedReadResult(filePath, error, defaultValue, logger, options) {
 
 module.exports = {
   READ_RETRY_DELAYS_MS,
+  RENAME_ASYNC_RETRY_DELAYS_MS,
   TRANSIENT_READ_ERROR_CODES,
   corruptedReadResult,
   isTransientReadError,
   readFileWithRetry,
+  renameWithRetryAsync,
+  sleepAsync,
   renameWithRetrySync,
   unreadableReadResult,
 };

@@ -131,6 +131,26 @@ test('the first tick diffs the index state, purges hidden or deleted chats and i
   assert.deepEqual(h.calls, [], 'caught up');
 });
 
+// Owner, 2026-12-07: a move between projects keeps updated_at, so the fingerprint holds. The
+// index's own project_id must still send the chat to its new project's searches.
+test('a chat moved to another project is re-indexed though its fingerprint did not change', async () => {
+  const moved = chat('moved', { project_id: 'project_b' });
+  const stayed = chat('stayed');
+  const fp = c => `${c.updated_at}|${c.message_count}`;
+  const state = [
+    { session_id: 'moved', fingerprint: fp(moved), project_id: 'project_a' },
+    { session_id: 'stayed', fingerprint: fp(stayed), project_id: 'project_a' },
+  ];
+  const h = harness({ chats: [moved, stayed], state, messages: { moved: [row(1)], stayed: [row(2)] } });
+  h.clock.now += 60_000;
+  await h.pump.tick();
+  assert.deepEqual(h.indexed(), ['moved']);
+  assert.equal(h.calls.find(call => call.method === 'conversations.index_session').params.project_id, 'project_b');
+  h.calls.length = 0;
+  await h.pump.tick();
+  assert.deepEqual(h.indexed(), [], 'the new project is remembered after the re-index');
+});
+
 test('it indexes at most 3 changed chats per tick, newest first', async () => {
   const chats = ['c1', 'c2', 'c3', 'c4', 'c5'].map((id, index) => chat(id, { minutesAgo: 10 + index }));
   const h = harness({ chats: [chats[3], chats[1], chats[4], chats[0], chats[2]] });

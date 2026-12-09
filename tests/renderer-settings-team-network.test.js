@@ -39,7 +39,7 @@ test('off: one switch row and the Reconnect code row; Invite someone says invite
   assert.equal(h.q('#teamNet').getAttribute('aria-checked'), 'false');
   assert.equal(group(h).querySelector('.team-net-path'), null, 'no picture while off');
   assert.match(text(group(h)), /Reconnect code.*Helps a member’s Jenny find this PC again after its address changes\. It holds no secret\..*Show code/);
-  assert.match(text(h.q('[data-team-group="invite"] .settings-group-copy')), /Invites work on this network only\. To invite someone elsewhere, turn on internet joining under Network\./);
+  assert.match(text(h.q('[data-settings-field="teamElsewhereRow"] .settings-field-help')), /Invites work on this network only\. To invite someone elsewhere, turn on internet joining under Network\./);
 });
 
 test('the switch asks first: nothing is sent until Turn on or Turn off; Cancel leaves the setting as it was', async (t) => {
@@ -184,7 +184,7 @@ test('a store push keeps the open fold and a half-typed field; a typed token sur
 test('the Reconnect code is shown with Copy; the line under Invite someone follows the verdict', async (t) => {
   const h = owner(t, on('mapped'), { hostReconnectCode: { ok: true, code: CODE } });
   await flush();
-  assert.match(text(h.q('[data-team-group="invite"] .settings-group-copy')), /New invites work from other networks too\./);
+  assert.match(text(h.q('[data-settings-field="teamElsewhereRow"] .settings-field-help')), /New invites work from other networks too\./);
   h.click('[data-team-action="net-code"]');
   await flush();
   assert.equal(text(group(h).querySelector('.team-set-code code')), CODE);
@@ -193,9 +193,9 @@ test('the Reconnect code is shown with Copy; the line under Invite someone follo
   await flush();
   assert.deepEqual(h.copied, [CODE]);
   await pushHost(h, on('mapping_unavailable'));
-  assert.match(text(h.q('[data-team-group="invite"] .settings-group-copy')), /People outside this network cannot join yet: see Network below\./);
+  assert.match(text(h.q('[data-settings-field="teamElsewhereRow"] .settings-field-help')), /People outside this network cannot join yet: see Network below\./);
   await pushHost(h, on('checking'));
-  assert.doesNotMatch(text(h.q('[data-team-group="invite"] .settings-group-copy')), /network/i, 'nothing while checking');
+  assert.doesNotMatch(text(h.q('[data-settings-field="teamElsewhereRow"] .settings-field-help')), /network/i, 'nothing while checking');
 });
 
 test('the join field takes a 489-character invite; an invite from a newer Jenny gets its sentence', async (t) => {
@@ -207,7 +207,7 @@ test('the join field takes a 489-character invite; an invite from a newer Jenny 
   h.type('#teamPcName', 'Tower');
   const field = h.q('#teamInviteCode');
   assert.equal(field.getAttribute('maxlength'), '512');
-  assert.equal(field.getAttribute('placeholder'), 'jteam2_…');
+  assert.equal(field.getAttribute('placeholder'), 'Code or invite');
   h.type('#teamInviteCode', invite);
   h.click('[data-team-action="join"]');
   await flush();

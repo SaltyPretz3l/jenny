@@ -130,6 +130,7 @@
       activeStreamSessionId: '',
       sendPreflight: null,
       pendingToolApprovals: new Map(),
+      parkedToolApprovals: new Map(),
       toolCallsByStream: new Map(),
       queuedSendBySession: new Map(),
       turnClockBySession: new Map(),
@@ -156,7 +157,6 @@
         // remains only as the legacy projection fallback.
         planMode: false,
         contextPreferences: {
-          historyScope: 'session',
           includePersonality: true,
           includeMemory: true,
           memoryOptOut: false,
@@ -478,6 +478,7 @@
         usageScope: 'usageScope',
         usageStats: 'usageStats',
         usageByModel: 'usageByModel',
+        usageByDay: 'usageByDay',
         usageRecentMeta: 'usageRecentMeta',
         usageRecentTurns: 'usageRecentTurns',
         usageMore: 'usageMore',

@@ -331,3 +331,103 @@ test('finalization rejects a replacement and canonical persistence retires exact
     [image('capacity-reused')]
   ), 1);
 });
+
+// Row 143 S2: audio clips carry receipts beside images, resolved against the audio folder.
+function wavBytes(label) {
+  const pcm = Buffer.alloc(3200);
+  pcm.write(label.slice(0, 16), 0, 'latin1');
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0, 'latin1');
+  header.writeUInt32LE(36 + pcm.length, 4);
+  header.write('WAVEfmt ', 8, 'latin1');
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(16000, 24);
+  header.writeUInt32LE(32000, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write('data', 36, 'latin1');
+  header.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([header, pcm]);
+}
+
+function audioFixture(t) {
+  const base = fixture(t);
+  const audio = (name) => base.attachmentAssetStore.saveAudioBufferSync(wavBytes(name), {
+    displayName: `${name}.wav`, sourceKind: 'file', durationMs: 100,
+  });
+  return { ...base, audio };
+}
+
+test('an imported audio clip gets a receipt that authorizes its own session only', (t) => {
+  const { authority, audio, image, session } = audioFixture(t);
+  session('session-a');
+  session('session-b');
+  const clip = audio('owned-clip');
+  const picture = image('owned-picture');
+  assert.equal(authority.registerImportedAssets(authority.captureImportScope('session-a'), [clip, picture]), 2);
+
+  assert.equal(authority.authorizeManagedSend([clip, picture], {
+    requestedSessionId: 'session-a',
+    resolvedSessionId: 'session-a',
+  }).count, 2);
+  assert.throws(() => authority.authorizeManagedSend([clip], {
+    requestedSessionId: 'session-b',
+    resolvedSessionId: 'session-b',
+  }), /Audio attachment is not authorized for this session/);
+});
+
+test('registerImportedImages still ignores audio entries', (t) => {
+  const { authority, audio, session } = audioFixture(t);
+  session('session-a');
+  const clip = audio('images-only');
+  assert.equal(authority.registerImportedImages(authority.captureImportScope('session-a'), [clip]), 0);
+  assert.throws(() => authority.authorizeManagedSend([clip], {
+    requestedSessionId: 'session-a',
+    resolvedSessionId: 'session-a',
+  }), /Audio attachment is not authorized/);
+});
+
+test('a managed audio clip with no receipt or canonical reference is refused', (t) => {
+  const { authority, audio, session } = audioFixture(t);
+  session('session-a');
+  assert.throws(() => authority.authorizeManagedSend([audio('arbitrary-clip')], {
+    requestedSessionId: 'session-a',
+    resolvedSessionId: 'session-a',
+  }), /Audio attachment is not authorized for this session/);
+});
+
+test('a canonical historical audio reference authorizes a resend', (t) => {
+  const { authority, audio, session } = audioFixture(t);
+  const clip = audio('historical-clip');
+  session('session-a', { messages: [{ role: 'user', attachments: [clip] }] });
+  assert.equal(authority.authorizeManagedSend([clip], {
+    requestedSessionId: 'session-a',
+    resolvedSessionId: 'session-a',
+  }).count, 1);
+});
+
+test('an image path declared as audio fails the audio store check, and the reverse', (t) => {
+  const { authority, audio, image, session } = audioFixture(t);
+  session('session-a');
+  const picture = image('kind-swap-picture');
+  const clip = audio('kind-swap-clip');
+  assert.throws(() => authority.registerImportedAssets(authority.captureImportScope('session-a'), [
+    { ...picture, kind: 'audio' },
+  ]), /Audio attachments must come from the app-managed local asset store/);
+  assert.throws(() => authority.registerImportedAssets(authority.captureImportScope('session-a'), [
+    { ...clip, kind: 'image' },
+  ]), /Image attachments must come from the app-managed local asset store/);
+});
+
+test('a receipt taken as audio does not authorize the same id sent as an image', (t) => {
+  const { authority, audio, session } = audioFixture(t);
+  session('session-a');
+  const clip = audio('receipt-kind');
+  authority.registerImportedAssets(authority.captureImportScope('session-a'), [clip]);
+  assert.throws(() => authority.authorizeManagedSend([{ ...clip, kind: 'image' }], {
+    requestedSessionId: 'session-a',
+    resolvedSessionId: 'session-a',
+  }), /Image attachments must come from the app-managed local asset store/);
+});

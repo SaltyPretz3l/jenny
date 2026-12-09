@@ -11,7 +11,9 @@ const { FileJsonStore } = require('./backend/file-json-store');
 const { normalizeText } = require('./shared/normalize');
 
 const USAGE_ROLLUP_FILE = 'usage-rollup.json';
-const USAGE_ROLLUP_SCHEMA_VERSION = 1;
+// 2 (row 166 P2c) adds the prompt-cache counters and the estimated spend. A version-1
+// file loads with them at 0 and is rewritten at version 2 on load.
+const USAGE_ROLLUP_SCHEMA_VERSION = 2;
 const MAX_ROLLUP_DAYS = 1830; // five years of daily buckets; older days merge into `archived`.
 const MAX_MODELS_PER_DAY = 12;
 const MAX_ID_CHARS = 160;
@@ -24,7 +26,13 @@ const COUNTER_FIELDS = Object.freeze([
   'generation_tokens',
   'generation_duration_ms',
   'estimated_turns',
+  'cache_read_input_tokens',
+  'cache_creation_input_tokens',
+  'cache_creation_1h_input_tokens',
 ]);
+const CACHE_COUNTER_FIELDS = Object.freeze(COUNTER_FIELDS.filter((field) => field.startsWith('cache_')));
+const COST_DECIMALS = 1e6;
+const MAX_COST_USD = 1e12;
 const DAY_KEY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 function isObject(value) {
@@ -44,6 +52,28 @@ function counter(value) {
 
 function clampSum(current, delta) {
   return Math.min(Math.max(current + delta, 0), Number.MAX_SAFE_INTEGER);
+}
+
+// Estimated USD: a float kept to 6 decimals so adding then subtracting a row cancels.
+function money(value) {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) && numeric > 0
+    ? Math.min(Math.round(numeric * COST_DECIMALS) / COST_DECIMALS, MAX_COST_USD)
+    : 0;
+}
+
+function addMoney(current, delta) {
+  return Math.min(Math.max(Math.round((current + delta) * COST_DECIMALS) / COST_DECIMALS, 0), MAX_COST_USD);
+}
+
+// A model entry carries estimated_cost_usd only while it is above zero.
+function addModelCost(entry, delta) {
+  const next = addMoney(entry.estimated_cost_usd || 0, delta);
+  if (next > 0) {
+    entry.estimated_cost_usd = next;
+  } else {
+    delete entry.estimated_cost_usd;
+  }
 }
 
 function own(map, key) {
@@ -80,6 +110,7 @@ function emptyBucket() {
   for (const field of COUNTER_FIELDS) {
     bucket[field] = 0;
   }
+  bucket.estimated_cost_usd = 0;
   bucket.hours = new Array(24).fill(0);
   bucket.models = {};
   return bucket;
@@ -148,6 +179,7 @@ function foldModels(models) {
   for (const name of ranked.slice(MAX_MODELS_PER_DAY - 1)) {
     other.turns = clampSum(other.turns, models[name].turns);
     other.total_tokens = clampSum(other.total_tokens, models[name].total_tokens);
+    addModelCost(other, models[name].estimated_cost_usd || 0);
     delete models[name];
   }
   put(models, OTHER_MODEL, other);
@@ -157,11 +189,14 @@ function foldModels(models) {
 function addModel(models, name, entry) {
   const existing = own(models, name);
   if (!existing) {
-    put(models, name, { provider: entry.provider, turns: entry.turns, total_tokens: entry.total_tokens });
+    const created = { provider: entry.provider, turns: entry.turns, total_tokens: entry.total_tokens };
+    addModelCost(created, entry.estimated_cost_usd || 0);
+    put(models, name, created);
     return;
   }
   existing.turns = clampSum(existing.turns, entry.turns);
   existing.total_tokens = clampSum(existing.total_tokens, entry.total_tokens);
+  addModelCost(existing, entry.estimated_cost_usd || 0);
   if (entry.provider) {
     existing.provider = entry.provider;
   }
@@ -183,7 +218,12 @@ function normalizeModels(raw) {
     if (turns === 0 && totalTokens === 0) {
       continue;
     }
-    addModel(models, name, { provider: boundedText(entry.provider), turns, total_tokens: totalTokens });
+    addModel(models, name, {
+      provider: boundedText(entry.provider),
+      turns,
+      total_tokens: totalTokens,
+      estimated_cost_usd: money(entry.estimated_cost_usd),
+    });
   }
   return foldModels(models);
 }
@@ -194,6 +234,7 @@ function normalizeBucket(raw) {
   for (const field of COUNTER_FIELDS) {
     bucket[field] = counter(source[field]);
   }
+  bucket.estimated_cost_usd = money(source.estimated_cost_usd);
   if (Array.isArray(source.hours)) {
     for (let hour = 0; hour < 24; hour += 1) {
       bucket.hours[hour] = counter(source.hours[hour]);
@@ -207,6 +248,7 @@ function mergeBucketInto(target, source) {
   for (const field of COUNTER_FIELDS) {
     target[field] = clampSum(target[field], source[field]);
   }
+  target.estimated_cost_usd = addMoney(target.estimated_cost_usd, source.estimated_cost_usd);
   for (let hour = 0; hour < 24; hour += 1) {
     target.hours[hour] = clampSum(target.hours[hour], source.hours[hour]);
   }
@@ -291,6 +333,10 @@ function contributionOf(row) {
     // Rounded so adding and later subtracting the same row is exactly symmetric.
     generation_duration_ms: counter(Math.round(Number(row.generation_duration_ms))),
     estimated: row.estimated === true,
+    cache_read_input_tokens: counter(row.cache_read_input_tokens),
+    cache_creation_input_tokens: counter(row.cache_creation_input_tokens),
+    cache_creation_1h_input_tokens: counter(row.cache_creation_1h_input_tokens),
+    estimated_cost_usd: row.cost_source === 'estimated' ? money(row.cost_usd) : 0,
   };
 }
 
@@ -311,6 +357,7 @@ function bumpModel(bucket, c, sign) {
   }
   entry.turns = clampSum(entry.turns, sign);
   entry.total_tokens = clampSum(entry.total_tokens, sign * c.total_tokens);
+  addModelCost(entry, sign * c.estimated_cost_usd);
   if (sign > 0 && c.provider) {
     entry.provider = c.provider;
   }
@@ -327,6 +374,10 @@ function addToBucket(bucket, c, sign) {
   bucket.generation_tokens = clampSum(bucket.generation_tokens, sign * c.generation_tokens);
   bucket.generation_duration_ms = clampSum(bucket.generation_duration_ms, sign * c.generation_duration_ms);
   bucket.estimated_turns = clampSum(bucket.estimated_turns, c.estimated ? sign : 0);
+  for (const field of CACHE_COUNTER_FIELDS) {
+    bucket[field] = clampSum(bucket[field], sign * c[field]);
+  }
+  bucket.estimated_cost_usd = addMoney(bucket.estimated_cost_usd, sign * c.estimated_cost_usd);
   bucket.hours[c.hour] = clampSum(bucket.hours[c.hour], sign);
   bumpModel(bucket, c, sign);
   if (sign > 0) {
@@ -431,6 +482,18 @@ function createUsageRollupStore({ userDataPath = '', store = null, logger = null
     }
   };
 
+  // An older file (schema 1) is rewritten at the current version once it has been normalized.
+  const migrateOlderSchema = (version) => {
+    if (readOnlyReason || !Number.isInteger(version) || version >= USAGE_ROLLUP_SCHEMA_VERSION) {
+      return;
+    }
+    try {
+      persist();
+    } catch (error) {
+      log('WARN', 'usage_rollup.migrate_persist_failed', { errorCode: boundedText(error?.code, 40) });
+    }
+  };
+
   return {
     /**
      * Read the file; seed from `seedRows` only when it does not exist yet. Never throws.
@@ -462,6 +525,7 @@ function createUsageRollupStore({ userDataPath = '', store = null, logger = null
             log('WARN', 'usage_rollup.future_schema', { observedVersion: Number(status.value.schema_version) });
           }
           rollup = normalizeRollup(status.value);
+          migrateOlderSchema(Number(status.value?.schema_version));
         }
       } catch (error) {
         rollup = emptyRollup();
@@ -489,6 +553,18 @@ function createUsageRollupStore({ userDataPath = '', store = null, logger = null
 
     snapshot() {
       return JSON.parse(JSON.stringify(rollup));
+    },
+
+    /** Cloned buckets for the given local day keys only (a missing day is absent), without copying the whole ledger. */
+    peekDays(keys) {
+      const days = {};
+      for (const key of Array.isArray(keys) ? keys : []) {
+        const bucket = own(rollup.days, key);
+        if (bucket) {
+          put(days, key, JSON.parse(JSON.stringify(bucket)));
+        }
+      }
+      return { first_recorded_at: rollup.first_recorded_at, days };
     },
   };
 }

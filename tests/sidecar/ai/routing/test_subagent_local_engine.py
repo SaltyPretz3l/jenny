@@ -317,7 +317,7 @@ def test_guidance_offers_the_local_alias_only_to_a_cloud_parent_with_a_helper() 
     assert "Local engine" not in render_subagent_model_guidance(local_parent)
 
 
-def test_a_local_helper_under_a_cloud_parent_keeps_the_local_step_budget() -> None:
+def test_a_local_helper_under_a_cloud_parent_runs_locally_with_the_shared_step_budget() -> None:
     from sidecar.ai.routing.delegate_contracts import DelegateTask
     from sidecar.ai.routing.subagent_model_routing import SubagentModelRoute, invoke_routed_task
 
@@ -331,5 +331,9 @@ def test_a_local_helper_under_a_cloud_parent_keeps_the_local_step_budget() -> No
     invoke_routed_task(
         router=_router(_routed_parent()), parent_context=_context(),
         task=DelegateTask(1, "x", model="local"), identity=None, invoke=invoke,
-        invocation_kwargs={"iteration_budget_override": 60}, route=route, local_step_budget=10)
-    assert seen["iteration_budget_override"] == 10
+        invocation_kwargs={"iteration_budget_override": 60}, route=route)
+    from sidecar.ai.routing.subagent_local_engine import LOCAL_SUBAGENT_ENGINE_TYPE
+
+    # Local and cloud helpers read one setting, so the override passes through unclipped.
+    assert seen["iteration_budget_override"] == 60
+    assert seen["inference_provider"] == LOCAL_SUBAGENT_ENGINE_TYPE

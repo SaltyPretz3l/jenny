@@ -3,13 +3,10 @@
 // Owns the managed Strata server (row 200 S2 step 4) for the lifetime of the
 // app: the sibling of services/main/ninfer-manager.js. The lifecycle module
 // (services/strata-lifecycle.js) spawns ONE server and hands back a handle;
-// this manager adds the explicit state machine, one serial operation chain,
-// the launch plan (the runtime's discovery, pack check and engine config),
-// identity retention for the chat GPU handoff and the opt-in GPU watchdog.
-//
-//   stopped -> starting -> ready -> stopping -> stopped
-//                   \-> stopped (start failed)      ready -> crashed (child exit,
-//                                                            watchdog trip)
+// the shared state machine (services/managed-server-state-machine.js) owns
+// the states, the serial chain, the latches and identity retention. This
+// adapter adds the launch plan (the runtime's discovery, pack check and engine
+// config), the chat GPU handoff and the opt-in GPU watchdog.
 //
 // One managed server owns the GPU, ranked llama-server < NInfer < Strata (plan
 // S2 step 6). A launch here first stops every lower-ranked manager (confirmed)
@@ -28,8 +25,7 @@ const { createNinferGpuWatchdog } = require('../ninfer-gpu-watchdog');
 const {
   MAX_CONTEXT, MIN_CONTEXT, STRATA_DRAFTING, STRATA_KV_FORMATS, STRATA_SLOTS, normalizeStrataSettings,
 } = require('../strata-settings');
-
-const STATES = Object.freeze(['stopped', 'starting', 'ready', 'stopping', 'crashed']);
+const { createManagedServerStateMachine, exitReason } = require('../managed-server-state-machine');
 
 // Only the keys a caller may steer; everything else is dropped so an IPC
 // payload can never smuggle launch arguments in.
@@ -73,47 +69,50 @@ function createStrataManager({
   log = () => {},
   now = Date.now,
 } = {}) {
-  let state = 'stopped';
   let handle = null;
-  let startupAbortController = null;
-  let generation = 0;
   let lastSpec = null;
   let currentPlan = null;
-  let retainedIdentity = null;
-  let chain = Promise.resolve();
-  let cleanupPending = false;
-  // stopSync() (emergency shutdown) sets this: no launch queued behind it runs.
-  let halted = false;
-  let earlyExits = new Map();
-  const status = {
-    pid: 0,
-    port: 0,
-    // The id the sidecar addresses the model by; displayName is the human label.
-    alias: '',
-    displayName: '',
-    // 'verifying' (pack check), 'loading' (server starting) or '' (idle/ready).
-    phase: '',
-    slots: 0,
-    kv: '',
-    contextSize: 0,
-    contextFit: 0,
-    fitSource: '',
-    vision: false,
-    drafting: 'off',
-    runtimeLabel: '',
-    identityRetained: false,
-    identityReused: false,
-    lastError: '',
-    // 'watchdog' when the GPU watchdog stopped the server; '' otherwise.
-    stoppedBy: '',
-    watchdogWatts: 0,
-    watchdogTempC: 0,
-    changedAt: 0,
-  };
-
-  function getStatus() {
-    return { state, ...status };
-  }
+  const sm = createManagedServerStateMachine({
+    kind: 'strata',
+    initialStatus: {
+      pid: 0,
+      port: 0,
+      // The id the sidecar addresses the model by; displayName is the human label.
+      alias: '',
+      displayName: '',
+      // 'verifying' (pack check), 'loading' (server starting) or '' (idle/ready).
+      phase: '',
+      slots: 0,
+      kv: '',
+      contextSize: 0,
+      contextFit: 0,
+      fitSource: '',
+      vision: false,
+      drafting: 'off',
+      runtimeLabel: '',
+      identityRetained: false,
+      identityReused: false,
+      lastError: '',
+      // 'watchdog' when the GPU watchdog stopped the server; '' otherwise.
+      stoppedBy: '',
+      watchdogWatts: 0,
+      watchdogTempC: 0,
+      changedAt: 0,
+    },
+    onStateChange,
+    log,
+    now,
+    launchGate,
+    downPatch: { pid: 0, runtimeLabel: '', vision: false, phase: '' },
+    onDown: () => watchdog.stop(),
+    reconcile: () => reconcileRetainedPid({
+      userDataPath: resolveUserDataPath(),
+      pidFileName: lifecycle.STRATA_PID_FILENAME,
+      logger: (level, event, details) => log(level, String(event).replace(/^llama\.server\./, 'strata.server.'), details),
+    }),
+    stopFailureDetail: false,
+  });
+  const { status, getStatus } = sm;
 
   function resolveUserDataPath() {
     return String((typeof userDataPath === 'function' ? userDataPath() : userDataPath) || '');
@@ -133,23 +132,6 @@ function createStrataManager({
     log,
   });
 
-  function setState(next, patch = {}) {
-    if (!STATES.includes(next)) {
-      throw new Error(`strata_manager_invalid_state:${next}`);
-    }
-    state = next;
-    const down = ['stopped', 'crashed'].includes(next);
-    if (down) watchdog.stop();
-    Object.assign(status, patch, {
-      ...(down ? { pid: 0, runtimeLabel: '', vision: false, phase: '' } : {}),
-      changedAt: now(),
-    });
-    try {
-      return onStateChange(getStatus());
-    } catch (_error) { /* observers never break the state machine */ }
-    return undefined;
-  }
-
   function getApiKey() {
     return String(handle?.apiKey || '');
   }
@@ -159,32 +141,13 @@ function createStrataManager({
     return String(handle?.baseUrl || '');
   }
 
-  function serialize(task) {
-    const run = chain.then(task, task);
-    chain = run.catch(() => {});
-    return run;
-  }
-
-  function reconcileCleanup() {
-    if (!cleanupPending) return true;
+  // The model the runtime's discovery already knows, so the first `starting`
+  // push (before the plan) names it.
+  function discoveredModelId() {
     try {
-      const settled = reconcileRetainedPid({
-        userDataPath: resolveUserDataPath(),
-        pidFileName: lifecycle.STRATA_PID_FILENAME,
-        logger: (level, event, details) => log(level, String(event).replace(/^llama\.server\./, 'strata.server.'), details),
-      });
-      if (settled && settled.confirmed === true) {
-        cleanupPending = false;
-        return true;
-      }
-    } catch (_error) { /* fail closed: still unconfirmed */ }
-    return false;
-  }
-
-  function abortStartup() {
-    if (startupAbortController) {
-      startupAbortController.abort();
-      startupAbortController = null;
+      return String(getRuntime()?.getState?.()?.model?.id || '');
+    } catch (_error) {
+      return '';
     }
   }
 
@@ -194,20 +157,14 @@ function createStrataManager({
   }
 
   function onChildExit(startGeneration, info) {
-    if (startGeneration !== generation) return;
-    if (state === 'starting') {
-      if (info && info.pid) earlyExits.set(info.pid, info);
-      return;
-    }
-    if (state !== 'ready') return;
-    if (handle && handle.pid && info && info.pid && info.pid !== handle.pid) return;
+    if (!sm.exitIsCrash(startGeneration, info, handle && handle.pid)) return;
     const code = info && info.code != null ? info.code : null;
     const signal = info && info.signal ? String(info.signal) : '';
     handle = null;
     currentPlan = null;
-    setState('crashed', {
+    sm.setState('crashed', {
       contextSize: 0, identityReused: false, stoppedBy: '',
-      lastError: `strata_exited:${code != null ? code : signal || 'unknown'}`,
+      lastError: `strata_exited:${exitReason(info)}`,
     });
     log('WARN', 'strata.server.crashed_pending_recovery', { port: status.port, alias: status.alias, code, signal });
   }
@@ -220,7 +177,7 @@ function createStrataManager({
     for (const [kind, other] of pairs) {
       if (!other || typeof other.stop !== 'function') continue;
       const before = other.getStatus?.() || {};
-      const stopped = await other.stop();
+      const stopped = await other.stop({ stoppedBy: 'engine_switch' });
       const failure = String(stopped?.lastError || '');
       const refusal = `${kind.replace(/-/gu, '_')}_stop_unconfirmed`; // llama_server_stop_unconfirmed, like the GPU hand-off's
       if (failure === 'stop_unconfirmed' || failure.startsWith('stop_failed')) return refusal;
@@ -233,10 +190,10 @@ function createStrataManager({
   }
 
   function failLaunch(abortController, reason, patch = {}) {
-    if (startupAbortController === abortController) startupAbortController = null;
+    sm.endStartup(abortController);
     handle = null;
     currentPlan = null;
-    setState('stopped', { contextSize: 0, identityReused: false, lastError: reason, ...patch });
+    sm.setState('stopped', { contextSize: 0, identityReused: false, lastError: reason, ...patch });
     log('WARN', 'strata.server.start_failed', { reason });
     emitStartupAuditMark('strata-failed', { source: 'main', reason });
     return getStatus();
@@ -248,7 +205,7 @@ function createStrataManager({
     try {
       const plan = await runtime.plan({
         settings, userDataPath: resolveUserDataPath(), abortSignal: abortController.signal,
-        onPhase: (phase) => { if (startGeneration === generation && state === 'starting') setState('starting', { phase }); },
+        onPhase: (phase) => { if (sm.isCurrent(startGeneration) && sm.state === 'starting') sm.setState('starting', { phase }); },
       });
       return plan && typeof plan === 'object' ? plan : { error: 'strata_plan_failed' };
     } catch (error) {
@@ -268,15 +225,14 @@ function createStrataManager({
       abortSignal: abortController.signal,
       onExit: (info) => onChildExit(startGeneration, info),
     });
-    if (startGeneration !== generation) {
+    if (!sm.isCurrent(startGeneration)) {
       // stopSync() ran while the child was coming up (emergency shutdown).
       try { nextHandle.stopSync?.(); } catch (_error) { /* best effort only */ }
       return null;
     }
-    const early = nextHandle.pid ? earlyExits.get(nextHandle.pid) : null;
-    earlyExits = new Map();
+    const early = sm.takeEarlyExit(nextHandle.pid);
     if (early) {
-      const reason = `strata_exited:${early.code != null ? early.code : early.signal || 'unknown'}`;
+      const reason = `strata_exited:${exitReason(early)}`;
       throw Object.assign(new Error(reason), { reason });
     }
     return nextHandle;
@@ -292,7 +248,7 @@ function createStrataManager({
     currentPlan = plan;
     noteLearnedWindow(plan, nextHandle);
     log('INFO', 'strata.server.started', { baseUrl: nextHandle.baseUrl, pid: nextHandle.pid, slots: plan.slots });
-    const observed = setState('ready', {
+    const observed = sm.setState('ready', {
       pid: nextHandle.pid || 0,
       port: nextHandle.port || lifecycle.DEFAULT_STRATA_PORT,
       alias: nextHandle.modelId || plan.modelId,
@@ -305,20 +261,14 @@ function createStrataManager({
     });
     watchdog.start();
     emitStartupAuditMark('strata-ready', { source: 'main', pid: nextHandle.pid || 0 });
-    // Callers resume only once the sidecar holds this launch's key; a
-    // stop()/restart() must not queue behind a stalled re-broker.
-    await new Promise((resolve) => {
-      Promise.resolve(observed).then(resolve, resolve);
-      abortController.signal.addEventListener('abort', () => resolve(), { once: true });
-    });
-    if (startupAbortController === abortController) startupAbortController = null;
+    await sm.awaitObserver(observed, abortController);
   }
 
   function startingPatch(plan, settings) {
     const source = plan || {};
     return {
       port: lifecycle.DEFAULT_STRATA_PORT,
-      alias: source.modelId || status.alias,
+      alias: source.modelId || status.alias || discoveredModelId(),
       displayName: source.displayName || status.displayName || 'Inkling 2 Mini',
       phase: plan ? 'loading' : 'verifying',
       slots: source.slots || settings.slots,
@@ -329,49 +279,43 @@ function createStrataManager({
       vision: Boolean(source.vision ?? settings.vision),
       drafting: source.drafting || settings.drafting,
       runtimeLabel: source.version || '',
-      lastError: '', stoppedBy: '', watchdogWatts: 0, watchdogTempC: 0,
+      lastError: '', watchdogWatts: 0, watchdogTempC: 0,
     };
   }
 
   // One launch. A retained identity carries its plan and key, so it skips the
   // plan step (no re-verification on the image-generation round trip).
   async function launch({ settings, plan: retainedPlan = null, launchExtras = {} }) {
-    if (halted) return refusedStatus('strata_halted');
-    if (!reconcileCleanup()) {
-      setState('stopped', { lastError: 'stop_unconfirmed' });
-      log('WARN', 'strata.server.launch_refused', { reason: 'stop_unconfirmed' });
-      return getStatus();
-    }
+    const refused = sm.admitLaunch();
+    if (refused) return refused;
     const reuseIdentity = Boolean(launchExtras.retainedApiKey);
-    if (!reuseIdentity) retainedIdentity = null;
+    if (!reuseIdentity) sm.dropRetainedIdentity();
     emitStartupAuditMark('strata-start', { source: 'main' });
     // The GPU is reserved (`starting`) before the lower managers' stops are
     // awaited: their launch gates read this state, so a Use queued behind a
     // stop is refused instead of racing this launch.
-    const startGeneration = ++generation;
-    earlyExits = new Map();
-    const abortController = new AbortController();
-    startupAbortController = abortController;
-    setState('starting', startingPatch(retainedPlan, settings));
+    const startGeneration = sm.beginLaunch();
+    const abortController = sm.beginStartup();
+    sm.setState('starting', startingPatch(retainedPlan, settings));
     const exclusivity = await stopLowerFirst();
-    if (startGeneration !== generation) {
-      if (startupAbortController === abortController) startupAbortController = null;
+    if (!sm.isCurrent(startGeneration)) {
+      sm.endStartup(abortController);
       return getStatus();
     }
     if (exclusivity) return failLaunch(abortController, exclusivity);
     const plan = retainedPlan || await resolvePlan(settings, abortController, startGeneration);
-    if (startGeneration !== generation) {
-      if (startupAbortController === abortController) startupAbortController = null;
+    if (!sm.isCurrent(startGeneration)) {
+      sm.endStartup(abortController);
       return getStatus();
     }
     if (plan.error) return failLaunch(abortController, plan.error);
-    setState('starting', startingPatch(plan, settings));
+    sm.setState('starting', startingPatch(plan, settings));
     try {
       const nextHandle = await startServer(plan, launchExtras, abortController, startGeneration);
       if (!nextHandle) return getStatus();
       await promoteReady(plan, nextHandle, reuseIdentity, abortController);
     } catch (error) {
-      if (error && error.cleanupUnconfirmed === true) cleanupPending = true;
+      if (error && error.cleanupUnconfirmed === true) sm.markCleanupUnconfirmed();
       return failLaunch(abortController, String(error?.reason || error?.message || error));
     }
     return getStatus();
@@ -379,13 +323,13 @@ function createStrataManager({
 
   function launchFromSpec(spec) {
     lastSpec = spec;
-    if (halted) return refusedStatus('strata_halted');
+    if (sm.isHalted()) return sm.haltedStatus();
     return launch({ settings: effectiveSettings(spec) });
   }
 
   // Would a ready server have to be replaced to honor `spec`?
   function needsRelaunch(spec) {
-    if (state !== 'ready') return true;
+    if (sm.state !== 'ready') return true;
     if (!spec) return false;
     const wanted = effectiveSettings(spec);
     const plan = currentPlan || {};
@@ -399,178 +343,84 @@ function createStrataManager({
     const plan = currentPlan;
     handle = null;
     currentPlan = null;
-    retainedIdentity = null;
+    sm.dropRetainedIdentity();
     watchdog.stop();
-    if (!current) {
-      if (!reconcileCleanup()) {
-        setState('stopped', { lastError: 'stop_unconfirmed' });
-      } else if (state !== 'stopped' || status.lastError) {
-        setState('stopped', { lastError: '', stoppedBy });
-      }
-      return getStatus();
-    }
-    generation += 1; // retire the exit hook of the handle we are stopping
-    setState('stopping');
-    let stopError = '';
-    try {
-      const result = await current.stop();
-      if (result && result.confirmed === false) {
-        stopError = 'stop_unconfirmed';
-        cleanupPending = true;
-      }
-    } catch (error) {
-      cleanupPending = true;
-      stopError = 'stop_failed';
-      log('WARN', 'strata.server.stop_failed', { message: String(error && error.message || error) });
-    }
-    if (retainIdentity && !stopError && current.apiKey && plan) {
-      retainedIdentity = { apiKey: current.apiKey, plan, spec: lastSpec };
-    }
+    if (!current) return sm.settleIdleStop(stoppedBy);
+    const stopError = await sm.stopTrackedChild(current);
     if (stoppedBy === 'watchdog' && !stopError) {
-      setState('crashed', {
+      sm.setState('crashed', {
         contextSize: 0, identityReused: false, identityRetained: false,
         lastError: 'strata_watchdog_tripped', stoppedBy: 'watchdog',
         watchdogWatts: Math.round(Number(trip?.watts) || 0), watchdogTempC: Math.round(Number(trip?.tempC) || 0),
       });
       return getStatus();
     }
-    setState('stopped', {
-      contextSize: 0, identityReused: false,
-      identityRetained: Boolean(retainedIdentity), lastError: stopError, stoppedBy: stopError ? '' : stoppedBy,
-    });
-    return getStatus();
-  }
-
-  function tripWatchdog(trip) {
-    const tripPid = status.pid;
-    if (state === 'ready' && handle && handle.pid === tripPid) abortStartup();
-    return serialize(async () => {
-      if (state !== 'ready' || !handle || (tripPid && handle.pid !== tripPid)) return getStatus();
-      log('WARN', 'strata.server.watchdog_stop', { pid: handle.pid, watts: trip.watts, tempC: trip.tempC });
-      return stopCurrent({ stoppedBy: 'watchdog', trip });
+    return sm.finishStop({
+      stopError, stoppedBy, patch: { contextSize: 0 },
+      identity: retainIdentity && current.apiKey && plan ? { apiKey: current.apiKey, plan, spec: lastSpec } : null,
     });
   }
 
-  function launchRefusal() {
-    try {
-      return String(launchGate() || '');
-    } catch (_error) {
-      return '';
-    }
-  }
-
-  // True while an earlier stop could not be confirmed and the recorded server
-  // pid is still alive: the lower managers' launch gates treat it as running.
-  function cleanupUnconfirmed() {
-    return !reconcileCleanup();
-  }
-
-  function refusedStatus(refusal) {
-    log('WARN', 'strata.server.launch_refused', { reason: refusal, state });
-    if (state !== 'ready') status.lastError = refusal;
-    return getStatus();
-  }
+  const tripWatchdog = (trip) => sm.tripWatchdog(trip, { getHandle: () => handle, stopCurrent });
 
   function resumeRetainedIdentity() {
-    const identity = retainedIdentity;
-    retainedIdentity = null;
-    status.identityRetained = false;
-    if (state === 'ready') return Promise.resolve(getStatus());
-    if (!identity) {
-      log('WARN', 'strata.server.identity_restore_skipped', { state });
-      status.lastError = 'strata_identity_missing';
-      return Promise.resolve(getStatus());
-    }
-    lastSpec = identity.spec;
-    return launch({ settings: effectiveSettings(identity.spec), plan: identity.plan, launchExtras: { retainedApiKey: identity.apiKey } });
+    return sm.resumeRetainedIdentity((identity) => {
+      lastSpec = identity.spec;
+      return launch({ settings: effectiveSettings(identity.spec), plan: identity.plan, launchExtras: { retainedApiKey: identity.apiKey } });
+    });
   }
 
   // Start / recover / switch in one call (ready and matching is a no-op).
   function ensureRunning(rawSpec, { reuseIdentity = false } = {}) {
     const spec = normalizeStrataSpec(rawSpec);
-    return serialize(async () => {
-      if (reuseIdentity) return resumeRetainedIdentity();
-      if (!needsRelaunch(spec)) return getStatus();
-      const refusal = launchRefusal();
-      if (refusal) return refusedStatus(refusal);
-      if (state === 'ready') await stopCurrent();
-      return launchFromSpec(spec || (state === 'crashed' ? lastSpec : null));
+    return sm.ensureRunning({
+      reuseIdentity,
+      resume: resumeRetainedIdentity,
+      needsRelaunch: () => needsRelaunch(spec),
+      stopCurrent,
+      relaunch: () => launchFromSpec(spec || (sm.state === 'crashed' ? lastSpec : null)),
     });
   }
 
   function restart(rawSpec) {
     const spec = normalizeStrataSpec(rawSpec);
-    const early = launchRefusal();
-    if (early) return Promise.resolve(refusedStatus(early));
-    abortStartup();
-    return serialize(async () => {
-      const refusal = launchRefusal();
-      if (refusal) return refusedStatus(refusal);
-      await stopCurrent();
-      return launchFromSpec(spec || lastSpec);
-    });
+    return sm.restart({ stopCurrent, relaunch: () => launchFromSpec(spec || lastSpec) });
   }
 
   // Boot path: autostarts only when Strata was the last-used managed server,
   // startup model loading is on and the backend boots openai-compatible.
   function startFromSettings({ engineType } = {}) {
-    return serialize(async () => {
-      if (state === 'ready') return { ...getStatus(), autostarted: false };
-      const settings = rawSettings();
-      const localEngines = getShellConfigService()?.getLocalEngines?.() || null;
-      if (settings?.lastUsed !== true || localEngines?.startupModelLoad === false) {
-        if (settings?.lastUsed === true) log('INFO', 'strata.server.autostart_disabled', { reason: 'startup_model_load_off' });
-        return { ...getStatus(), autostarted: false };
-      }
-      const activeEngine = String(engineType || getShellConfigService()?.getState?.()?.preferredEngineType || '');
-      if (activeEngine && activeEngine !== 'openai-compatible') {
-        log('INFO', 'strata.server.autostart_skipped', { reason: 'engine_not_active' });
-        return { ...getStatus(), autostarted: false };
-      }
-      const refusal = launchRefusal();
-      if (refusal) return { ...refusedStatus(refusal), autostarted: false };
-      const launched = await launchFromSpec(null);
-      return { ...launched, autostarted: true };
+    return sm.startFromSettings({
+      engineType,
+      getShellConfigService,
+      lastUsed: () => rawSettings()?.lastUsed === true,
+      launch: () => launchFromSpec(null),
     });
   }
 
   // stoppedBy 'engine_switch': a model load stops Strata and initializes the
   // sidecar for the new engine itself, so the stop must not re-broker it.
   function stop({ retainIdentity = false, stoppedBy = '' } = {}) {
-    abortStartup();
-    return serialize(() => stopCurrent({ retainIdentity, stoppedBy }));
-  }
-
-  function settled() {
-    return chain.then(() => getStatus());
+    return sm.stop(() => stopCurrent({ retainIdentity, stoppedBy }));
   }
 
   // Emergency path: synchronous, best effort; a launch completing afterwards
-  // kills its own child (generation bump).
+  // kills its own child, and no launch queued behind it runs.
   function stopSync() {
-    halted = true;
-    try { abortStartup(); } catch (_error) { /* best effort only */ }
     const current = handle;
     handle = null;
     currentPlan = null;
-    retainedIdentity = null;
-    generation += 1;
-    try {
-      if (current && typeof current.stopSync === 'function') current.stopSync();
-    } catch (_error) { /* best effort only */ }
-    if (state !== 'stopped') {
-      setState('stopped', { contextSize: 0, identityRetained: false, identityReused: false, stoppedBy: '' });
-    }
+    sm.emergencyStop(current, { contextSize: 0 });
   }
 
   return {
-    cleanupUnconfirmed,
+    cleanupUnconfirmed: sm.cleanupUnconfirmed,
     ensureRunning,
     getApiKey,
     getBaseUrl,
     getStatus,
     restart,
-    settled,
+    settled: sm.settled,
     start: ensureRunning,
     startFromSettings,
     stop,

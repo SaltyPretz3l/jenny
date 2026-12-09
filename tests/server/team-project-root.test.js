@@ -435,3 +435,15 @@ test('a file that vanishes between the listing and its lstat is skipped by the m
   t.mock.restoreAll();
   assert.deepEqual([measured.ok, measured.bytes, measured.files], [true, 3, 1]);
 });
+
+test('readListed says absent only for a file that is not there; a hard link or a link on the way is refused without it', async (t) => {
+  const { projectsRoot, folders } = setup(t);
+  const project = path.join(projectsRoot, 'project_files');
+  fs.mkdirSync(path.join(project, 'real'), { recursive: true });
+  fs.writeFileSync(path.join(project, 'real', 'one.txt'), 'one');
+  for (const relative of ['real/missing.txt', 'no-folder/deeper/new.txt']) {
+    assert.deepEqual(await folders.readListed('project_files', relative, 100), { ok: false, reason: 'team_download_changed', absent: true }, relative);
+  }
+  try { fs.linkSync(path.join(project, 'real', 'one.txt'), path.join(project, 'real', 'two.txt')); } catch { return; }
+  assert.deepEqual(await folders.readListed('project_files', 'real/two.txt', 100), { ok: false, reason: 'team_download_changed' });
+});

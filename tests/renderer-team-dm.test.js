@@ -161,9 +161,9 @@ test('the list: a two-person and a three-person conversation with names, count a
   assert.equal(rows[1].querySelector('.team-count').textContent, '2');
   assert.equal(rows[1].getAttribute('aria-label'), 'Olive Owner, 2 unread');
   assert.deepEqual(rows.map((r) => r.getAttribute('aria-current')), ['false', 'false']);
-  // Column order: Channels, Direct messages, then the people.
+  // Column order: Channels, Direct messages, then the aside that holds the people.
   const order = [...h.view.q('[data-team-region="lists"]').children].map((el) => el.className.split(' ')[0]);
-  assert.deepEqual(order, ['team-channels', 'team-directs', 'team-people']);
+  assert.deepEqual(order, ['team-channels', 'team-directs', 'team-aside']);
   h.listeners.chat({ team_id: OTHER, type: 'channels', partial: true, channels: [{ ...TWO, unread: 150, unread_capped: true }] });
   await flush();
   assert.equal(rowFor(h, DM_TWO).querySelector('.team-count').textContent, '99+');

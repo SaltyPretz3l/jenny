@@ -64,7 +64,9 @@ const UI_LANGUAGE_TAGS = Object.freeze([
 const SAFETY_MODES = Object.freeze(['normal', 'strict', 'paranoid']);
 const UNATTENDED_GUARD_MINUTES_DEFAULT = 0;
 const UNATTENDED_GUARD_MINUTES_MAX = 120;
-// 250 (owner 2026-11-11): above the 200-call reply budget plus the browser's 30 steps.
+// 250 (owner 2026-11-11), chosen above the then 200-call reply budget. The budget is
+// 500 since 2026-12-09, so a default Auto turn may now reach this check; a safety
+// guard, kept on purpose.
 const AUTO_APPROVE_STREAK_CAP_DEFAULT = 250;
 const AUTO_APPROVE_STREAK_CAP_MAX = 500;
 

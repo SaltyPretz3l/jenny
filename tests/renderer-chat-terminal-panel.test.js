@@ -227,6 +227,49 @@ test('tabs come from the pool list, the plus greys out at four, and the cross cl
   assert.equal(h.head().querySelector('[data-ct-add]').disabled, false);
 });
 
+test('closing the last tab keeps the panel empty on re-show until the user starts one; Start and a terminal from elsewhere clear that', async (t) => {
+  const h = await mountPanel(t, { entries: [entry(1)] });
+  await h.controller.open({ sessionId: 's1' });
+  h.tab(1).querySelector('[data-ct-close]').click();
+  await h.flush();
+  assert.equal(h.tabs().length, 0);
+  assert.match(h.text(), /No terminal is open\./);
+  h.controller.close();
+  h.pool.calls.length = 0;
+  await h.controller.open({ sessionId: 's1' });
+  assert.deepEqual(h.pool.calls.filter((c) => ['start', 'create', 'host'].includes(c[0])), [], 're-showing starts no terminal');
+  assert.match(h.text(), /No terminal is open\./);
+  assert.doesNotMatch(h.text(), /Start a terminal in/);
+  const start = h.panelEl.querySelector('[data-ct-start]');
+  assert.match(start.textContent, /Start terminal/);
+  start.click();
+  await h.flush();
+  assert.equal(h.tabs().length, 1, 'Start opens a terminal');
+  assert.doesNotMatch(h.text(), /No terminal is open\./);
+  // The mark is gone: closing the panel and showing it again with a terminal running just shows it.
+  h.controller.close();
+  await h.controller.open({ sessionId: 's1' });
+  assert.equal(h.tabs().length, 1);
+
+  // A terminal started from elsewhere (the model's terminal_run, Show in Workspace coming back) clears the mark too.
+  h.tab(1).querySelector('[data-ct-close]').click();
+  await h.flush();
+  assert.match(h.text(), /No terminal is open\./);
+  h.pool.entries.push(entry(1, { task: true }));
+  h.pool.emit({ type: 'changed' });
+  await h.flush();
+  assert.equal(h.tabs().length, 1);
+  h.tab(1).querySelector('[data-ct-close]').click();
+  await h.flush();
+  h.controller.close();
+  h.pool.root = 'D:\\Work\\other';
+  h.pool.emit({ type: 'root_reset' });
+  h.pool.entries = [entry(1, { running: false, cwd: '' })];
+  h.pool.calls.length = 0;
+  await h.controller.open({ sessionId: 's1' });
+  assert.deepEqual(names(h.pool, 'start'), [['start', 1]], 'another project root starts clean');
+});
+
 test('at the limit the plus stays disabled and says why; below it, it says New terminal', async (t) => {
   const h = await mountPanel(t, { entries: [entry(1), entry(2), entry(3)] });
   await h.controller.open({ sessionId: 's1' });

@@ -14,6 +14,7 @@ const { OTHER, DOT, MAYA, CHAN, CHAT_MEMBERS, flush, memberTeam, chatMember, mes
 
 // In `memberTeam()` this Jenny is Dot; `message()` is by Dot.
 const shell = (h) => h.view.q('.team-shell');
+const SAVE_GREY = 'Save as decisionDecisions belong to a project. Save one from a project’s channel or a Project Chat.'; // greyed in #team (Phase 4)
 const thRow = (h, seq) => h.view.q(`aside.team-thread .team-msg[data-message-id="${msgId(seq)}"]`);
 const thInput = (h) => h.view.q('aside.team-thread .team-composer__input');
 const chInput = (h) => h.view.q('[data-team-region="composer"] .team-composer__input');
@@ -78,7 +79,7 @@ test('a reply opens its root’s thread: R on a reply keeps the shown thread and
   assert.equal(h.sent('chatThread').length, 1, 'the same thread, not read again');
   assert.equal(h.window.document.activeElement, thInput(h));
   thRow(h, 3).querySelector('[data-team-msg-action="more"]').click();
-  assert.deepEqual(menuLabels(h), ['Add reaction', 'PinP', 'Copy with source', 'Edit', 'Delete'], 'no Mark unread or Reply in a thread');
+  assert.deepEqual(menuLabels(h), ['Add reaction', 'PinP', SAVE_GREY, 'Copy with source', 'Edit', 'Delete'], 'no Mark unread or Reply in a thread');
   assert.equal(aside(h).querySelector('[data-team-msg-action="reply"], .team-thread-link'), null);
 });
 

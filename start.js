@@ -100,6 +100,8 @@ function resolveLaunch({ argv = [], env = {}, cwd }) {
     if (!String(childEnv.JENNY_USER_DATA_DIR || '').trim()) {
       childEnv.JENNY_USER_DATA_DIR = path.join(os.tmpdir(), 'jenny-agent-profile');
     }
+    // The owner's moved real profile (row 216) never reaches an agent instance.
+    delete childEnv.JENNY_PROFILE_DIR;
     // Fixed CDP endpoint for WebSocket-driving automation and CI.
     const hasExplicitCdpArg = forwardedArgs.some((arg) => arg.startsWith('--remote-debugging-port'));
     if (!hasExplicitCdpArg) {

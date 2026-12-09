@@ -22,6 +22,7 @@ from sidecar.ai.feature_flags import FEATURE_SHELL_SECURITY, is_feature_flag_ena
 from sidecar.ai.tools.approval_presentation import (  # noqa: F401  (re-export: fan-out cap)
     approval_presentation_for_call,  # route_policy_runtime calls it through this module
 )
+from sidecar.ai.tools.builtins.self_kill_guard import self_kill_reason
 from sidecar.ai.tools.builtins.shell_security import (
     CommandVerdict,
     classify_command,
@@ -504,6 +505,12 @@ def _filter_single_call(
             code=CMP_TOOL_DISABLED,
             message="shell tool is disabled by configuration",
             retryable=False,
+        )
+    # Before any card or mode check: Auto runs project Python without a card (2026-12-06).
+    self_kill = self_kill_reason(shell_tool_name, call.arguments)
+    if self_kill is not None:
+        raise ToolExecutionFailure(
+            code=CMP_TOOL_COMMAND_BLOCKED, message=self_kill, retryable=False
         )
     if descriptor is None:
         return None

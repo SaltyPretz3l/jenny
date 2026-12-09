@@ -4,6 +4,7 @@ const {
   buildAutomaticCompactionSnapshot,
   fingerprintCompactionPrefix,
 } = require('./session-compaction-snapshot');
+const { isPlainObject } = require('../value-utils');
 
 const MID_TURN_TASK_PIN_MAX_CHARS = 8000;
 const MID_TURN_TASK_STUB = '[Original request summarized above]';
@@ -29,13 +30,13 @@ function persistAutomaticCompactionSnapshotUnsafe(ctx, params) {
     return false;
   }
   if (params.input_complete !== true) return false;
+  const boundaryCount = Number(candidate.boundaryMessageCount);
+  // A preflight summary replaces the pre-turn prefix; a first turn has none to replace.
+  if (!Number.isSafeInteger(boundaryCount) || boundaryCount <= 0) return false;
   candidate.attempted = true;
   const current = ctx.service?.sessionStore?.getSessionMessages?.(ctx.resolvedSessionId);
   const messages = Array.isArray(current) ? current : [];
-  const boundaryCount = Number(candidate.boundaryMessageCount);
-  const prefix = Number.isSafeInteger(boundaryCount) && boundaryCount > 0
-    ? messages.slice(0, boundaryCount)
-    : [];
+  const prefix = messages.slice(0, boundaryCount);
   const liveUserPresent = messages.some(
     (message) => String(message?.id || '') === String(candidate.currentUserMessageId || '')
   );
@@ -98,12 +99,6 @@ function persistAutomaticCompactionSnapshot(ctx, params) {
   }
 }
 
-function isPlainObject(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-
 function stageMidTurnCompactionCandidate(ctx, params) {
   try {
     const candidate = ctx?.automaticCompactionContext;
@@ -122,6 +117,7 @@ function stageMidTurnCompactionCandidate(ctx, params) {
       tokensBefore: params.tokens_before,
       tokensAfter: params.tokens_after,
       coveredThroughToolCallId,
+      missingLogged: false,
     };
     return true;
   } catch (_error) {
@@ -133,14 +129,14 @@ function commitMidTurnCompactionSnapshotUnsafe(ctx) {
   const candidate = ctx.automaticCompactionContext;
   const midTurn = candidate?.midTurn;
   if (!midTurn) return false;
+  // One-shot, except while the covered tool result is not stored yet (see below).
   candidate.midTurn = null;
 
   const current = ctx.service?.sessionStore?.getSessionMessages?.(ctx.resolvedSessionId);
   const messages = Array.isArray(current) ? current : [];
   const boundaryMessageCount = Number(candidate.boundaryMessageCount);
-  const prefix = Number.isSafeInteger(boundaryMessageCount) && boundaryMessageCount > 0
-    ? messages.slice(0, boundaryMessageCount)
-    : [];
+  // 0 on a session's first turn (empty prefix); a non-integer count fails the length check below.
+  const prefix = messages.slice(0, boundaryMessageCount);
   if (
     prefix.length !== boundaryMessageCount
     || fingerprintCompactionPrefix(prefix) !== candidate.boundaryFingerprint
@@ -174,12 +170,18 @@ function commitMidTurnCompactionSnapshotUnsafe(ctx) {
     && String(message?.tool_result?.call_id) === midTurn.coveredThroughToolCallId
   ));
   if (coveredIndex < 0) {
-    emitAutomaticSummaryLog(ctx, 'WARN', 'chat.automatic_summary_not_persisted', {
-      sessionId: ctx.resolvedSessionId,
-      streamId: ctx.streamId,
-      phase: 'tool_loop',
-      reason: 'covered_call_missing',
-    });
+    // The result may simply not be stored yet: keep the candidate for the next
+    // attempt (a later stage or any stream terminal) and log the miss once.
+    candidate.midTurn = midTurn;
+    if (!midTurn.missingLogged) {
+      midTurn.missingLogged = true;
+      emitAutomaticSummaryLog(ctx, 'WARN', 'chat.automatic_summary_not_persisted', {
+        sessionId: ctx.resolvedSessionId,
+        streamId: ctx.streamId,
+        phase: 'tool_loop',
+        reason: 'covered_call_missing',
+      });
+    }
     return false;
   }
 
@@ -194,11 +196,17 @@ function commitMidTurnCompactionSnapshotUnsafe(ctx) {
       const row = messages[index];
       if (row?.kind !== 'tool_result') continue;
       const callId = String(row?.tool_result?.call_id ?? '');
-      const useIndex = messages.findIndex((message, useAt) => (
-        useAt > userIndex && useAt < boundaryCount && message?.kind === 'tool_use'
-        && String(message?.tool_call?.call_id ?? '') === callId
-      ));
-      if (useIndex >= 0) {
+      // The result's own tool_use is the NEAREST earlier one with its id: an engine that reuses
+      // ids (call_1 each iteration) has older matches that belong to other results (row 230 audit).
+      let useIndex = -1;
+      for (let useAt = index - 1; useAt > userIndex; useAt -= 1) {
+        const message = messages[useAt];
+        if (message?.kind === 'tool_use' && String(message?.tool_call?.call_id ?? '') === callId) {
+          useIndex = useAt;
+          break;
+        }
+      }
+      if (useIndex >= 0 && useIndex < boundaryCount) {
         boundaryCount = useIndex;
         settled = false;
         break;

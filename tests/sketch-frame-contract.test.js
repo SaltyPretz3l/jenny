@@ -113,12 +113,14 @@ test('a file missing on disk is a 404 and is tried again on the next request', a
   assert.equal(await response.text(), 'built');
 });
 
-test('both frame schemes are registered in one call, standard and secure only', () => {
+test('the frame schemes and the media worker scheme are registered in one call', () => {
   const calls = [];
   assert.equal(registerFramePrivilegedSchemes({ registerSchemesAsPrivileged: (list) => calls.push(list) }), true);
   assert.equal(calls.length, 1, 'Electron keeps only the last call');
-  assert.deepEqual(calls[0].map((entry) => entry.scheme), [ARTIFACT_FRAME_SCHEME, SKETCH_FRAME_SCHEME]);
-  for (const entry of calls[0]) assert.deepEqual(entry.privileges, { standard: true, secure: true });
+  assert.deepEqual(calls[0].map((entry) => entry.scheme), [ARTIFACT_FRAME_SCHEME, SKETCH_FRAME_SCHEME, 'jenny-media']);
+  for (const entry of calls[0].slice(0, 2)) assert.deepEqual(entry.privileges, { standard: true, secure: true });
+  // The media worker (row 143) needs fetch on its own origin and nothing more.
+  assert.deepEqual(calls[0][2].privileges, { standard: true, secure: true, supportFetchAPI: true });
   assert.equal(registerFramePrivilegedSchemes(null), false);
   const handled = [];
   createSketchFrameProtocol().install({ sessionRef: { protocol: { handle: (scheme, handler) => handled.push([scheme, typeof handler]) } } });
@@ -159,8 +161,9 @@ test('the app page may embed the sketch scheme, and the packaged app carries the
 // Gate sitting 2026-11-14 (G8): when an iframe element's color-scheme differs from its document's, Chromium paints an
 // opaque Canvas backdrop behind the frame. On a dark palette the element inherited `dark` while the drawing core says
 // `light`, so white wedges showed outside the paper's rounded corners. The host gives the element the frame's scheme.
-test('the frame element carries the color-scheme the frame document declares (no opaque backdrop)', () => {
-  const bundle = fs.readFileSync(path.join(ROOT, 'sketch-frame.bundle.js'), 'utf8');
+test('the frame element carries the color-scheme the frame document declares (no opaque backdrop)', async () => {
+  await buildSketchBundles({ root: REPO_ROOT }); // a fresh checkout has no bundle until a build writes it
+  const bundle = fs.readFileSync(sketchBuildPlan(REPO_ROOT).frameOutput, 'utf8');
   const declared = (bundle.match(/color-scheme:\s*([a-z]+)/) || [])[1];
   assert.ok(declared, 'the drawing core declares its color-scheme');
   const css = fs.readFileSync(path.join(ROOT, 'styles/markdown-sketch.css'), 'utf8');

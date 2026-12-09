@@ -12,7 +12,6 @@ from sidecar.ai.tools.assembly import ToolAssemblyContext, assemble_tool_contrac
 from sidecar.ai.tools.builtins.filesystem_settings import configure_filesystem_tools
 from sidecar.ai.tools.builtins.git_ops_settings import configure_git_tools
 from sidecar.ai.tools.builtins.grep_search_settings import configure_grep_search
-from sidecar.ai.tools.builtins.lsp_settings import configure_lsp_tools
 from sidecar.ai.tools.builtins.shell_settings import configure_shell_security
 from sidecar.ai.tools.builtins.skills import configure_skill_tool, load_skill_tool
 from sidecar.ai.tools.catalog import (
@@ -91,7 +90,6 @@ glob_files_tool = _lazy_tool_handler("sidecar.ai.tools.builtins.glob_files", "gl
 grep_search_tool = _lazy_tool_handler(
     "sidecar.ai.tools.builtins.grep_search", "grep_search_tool"
 )
-lsp_tool = _lazy_tool_handler("sidecar.ai.tools.builtins.lsp.tools", "lsp_tool")
 run_command_tool = _lazy_tool_handler("sidecar.ai.tools.builtins.shell", "run_command_tool")
 check_background_job_tool = _lazy_tool_handler(
     "sidecar.ai.tools.builtins.shell", "check_background_job_tool"
@@ -139,16 +137,15 @@ def build_tool_bindings(
 
     ``configure=False`` only computes the binding set: it skips every
     ``configure_*`` call, which would otherwise reset process-global tool
-    settings (healing, distill, shell security, LSP, ...) to *config*.
+    settings (healing, distill, shell security, ...) to *config*.
     """
     shell_enabled = (
         include_shell
         if include_shell is not None
         else bool_config_flag(config, "tools_shell_enabled", default=False)
     )
-    lsp_enabled = bool_config_flag(config, "tools_lsp_enabled", default=False)
     if configure:
-        _configure_tool_settings(config, lsp_enabled=lsp_enabled)
+        _configure_tool_settings(config)
 
     bindings: dict[str, ToolHandler] = {
         "read_file": read_file_tool,
@@ -167,7 +164,6 @@ def build_tool_bindings(
     _add_runtime_feature_bindings(
         bindings,
         config=config,
-        lsp_enabled=lsp_enabled,
         shell_enabled=shell_enabled,
         configure=configure,
     )
@@ -183,14 +179,13 @@ def build_tool_bindings(
     )
 
 
-def _configure_tool_settings(config: Any | None, *, lsp_enabled: bool) -> None:
+def _configure_tool_settings(config: Any | None) -> None:
     configure_grep_search(config)
     configure_filesystem_tools(config)
     configure_git_tools(config)
     configure_distill(config)
     configure_tool_call_healing(config)
     configure_skill_tool(config)
-    _configure_lsp_bindings(config, enabled=lsp_enabled)
     from sidecar.ai.feature_flags import normalize_feature_flags
 
     raw_flags = (
@@ -225,12 +220,9 @@ def _add_runtime_feature_bindings(
     bindings: dict[str, ToolHandler],
     *,
     config: Any | None,
-    lsp_enabled: bool,
     shell_enabled: bool,
     configure: bool = True,
 ) -> None:
-    if lsp_enabled:
-        bindings["lsp"] = lsp_tool
     if shell_enabled:
         bindings["run_command"] = run_command_tool
         bindings["run_temp_script"] = run_temp_script_tool
@@ -336,13 +328,6 @@ def _add_knowledge_bindings(
     bindings["knowledge_search"] = knowledge_search_tool
     bindings["knowledge_view"] = knowledge_view_tool
     bindings["knowledge_exec"] = knowledge_exec_tool
-
-
-def _configure_lsp_bindings(config: Any | None, *, enabled: bool) -> None:
-    if enabled:
-        configure_lsp_tools(config)
-        return
-    configure_lsp_tools(config, detected_servers={})
 
 
 def build_default_registry(

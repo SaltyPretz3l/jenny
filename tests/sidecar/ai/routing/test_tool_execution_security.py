@@ -1363,3 +1363,51 @@ def test_allowed_shell_read_without_a_bound_root_asks_for_any_path(tmp_path) -> 
     assert _prompt_shell_approval("cat ../secret.txt", workspace_root=None) is not None
     # Inside the kernel's global root, but this request binds no root: still asks.
     assert _prompt_shell_approval(f'cat "{Path(__file__)}"', workspace_root=None) is not None
+
+
+# ---- 2026-12-06: a call that would end Jenny itself is refused before any card ----
+
+
+def test_python_that_would_end_jenny_is_hard_denied_before_any_card() -> None:
+    from sidecar.ai.error_codes import CMP_TOOL_COMMAND_BLOCKED
+
+    descriptor = SimpleNamespace(
+        name="python_execute",
+        side_effecting=True,
+        input_schema={"type": "object", "properties": {"code": {"type": "string"}}},
+        source_kind="builtin",
+        tool_family="python",
+        server_name="jenny_builtin",
+    )
+    kernel = SimpleNamespace(
+        _config=RuntimeConfig(),
+        _is_direct_deferred_tool_call=lambda call, context: False,
+        _mcp_client=SimpleNamespace(tool_descriptor=lambda name: descriptor),
+    )
+    incident = ToolCallRequest(
+        tool_id="python_execute",
+        arguments={"code": 'import subprocess\nsubprocess.run(["taskkill", "/F", "/IM", "python.exe"])'},
+        call_id="call-self-kill",
+    )
+    benign = ToolCallRequest(
+        tool_id="python_execute",
+        arguments={"code": "print(1)"},
+        call_id="call-benign",
+    )
+
+    result = filter_tool_calls_by_policy(
+        kernel,
+        (incident, benign),
+        mode="assist",
+        mode_allows_side_effecting=True,
+        resolution_context=None,
+        tool_contract=_Contract(descriptor),
+    )
+
+    assert [denied.call.call_id for denied in result.denied] == ["call-self-kill"]
+    denied = result.denied[0]
+    assert denied.error_code == CMP_TOOL_COMMAND_BLOCKED
+    assert denied.metadata["hard_blocked"] is True
+    assert denied.decision.stage == "hard_safety_deny"
+    assert "would end Jenny itself" in denied.decision.reason
+    assert all(call.call_id != "call-self-kill" for call in result.allowed)

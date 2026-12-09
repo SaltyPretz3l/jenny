@@ -13,6 +13,7 @@
  */
 
 const { CHANGE_ID, PRIMARY_SETTINGS_KEYS, PRIMARY_SETTINGS_LIMITS, VALUE_TOKEN } = require('./primary-settings-contract');
+const { isRecord } = require('./value-utils');
 
 const SCHEMA_VERSION = 1;
 const PRIMARY_LAUNCH_RUN_MODES = Object.freeze(['ask', 'auto', 'plan', 'propose']);
@@ -74,10 +75,6 @@ const DEFAULT_PRIMARY_CHAT = Object.freeze({
 const PERMISSION_ID = /^lp_[0-9a-f]{32}$/;
 const INVISIBLE_CHARS = /[\p{Cc}\p{Cf}]/u; // control and format characters, as primary-chat-manage-service.js
 const RULE_ID = /^ar_[0-9a-f]{32}$/;
-
-function isRecord(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 // True when the stored block belongs to a newer schema than this build understands.
 function isReadOnlyPrimaryChat(value) {

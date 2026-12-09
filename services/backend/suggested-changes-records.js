@@ -8,6 +8,7 @@
 const crypto = require('crypto');
 const relations = require('./suggested-changes-relations');
 const { normalizeApplyAttempt, pinDriftedSiblings } = require('./suggested-changes-receipt');
+const { isRecord } = require('../value-utils');
 
 const SUGGESTED_CHANGES_SCHEMA_VERSION = 1;
 const MAX_ENTRIES = 200;
@@ -33,10 +34,6 @@ const RELATION_KINDS = new Set(['import', 'defines', 'declared']);
 const FACT_KINDS = new Set(['import_missing', 'import_removed']);
 const MAX_FACTS = 10;
 const MAX_RELATIONS = 20;
-
-function isRecord(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 function boundedId(value) {
   const text = typeof value === 'string' ? value.trim() : '';

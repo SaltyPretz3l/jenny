@@ -8,6 +8,8 @@ const path = require('path');
 const { DATA_ERROR_CODES } = require('../backend/error-codes');
 const { createArchive, buildDefaultArchiveRoot } = require('./archive-service');
 const { KNOWN_RUNTIME_CHILDREN } = require('./cleanup-service');
+const { STORAGE_ROOT_CHILDREN, separateStorageRoot } = require('./storage-root-paths');
+const { createBudget, measureRoots } = require('./storage-usage-walk');
 const { collectDataInventory, collectWorkspaceInventory, countSessionAttachmentsAsync } = require('./data-inventory');
 const { PortablePreferencesStore, projectPortableShellConfig } = require('./portable-preferences-store');
 const {
@@ -131,6 +133,7 @@ class DataLifecycleService extends EventEmitter {
     userDataPath,
     documentsPath,
     runtimePath = '',
+    storageRoot = '',
     appVersion = '0.0.0',
     sessionStore = null,
     attachmentStore = null,
@@ -148,6 +151,10 @@ class DataLifecycleService extends EventEmitter {
     this.userDataPath = path.resolve(userDataPath);
     this.documentsPath = path.resolve(documentsPath);
     this.runtimePath = runtimePath ? path.resolve(runtimePath) : '';
+    // Where models, engines and runtimes live (row 216 phase 2): the profile unless a folder of its own.
+    const separateRoot = separateStorageRoot(this.userDataPath, storageRoot);
+    this.hasSeparateStorageRoot = Boolean(separateRoot);
+    this.storageRoot = separateRoot || this.userDataPath;
     this.appVersion = String(appVersion || '0.0.0');
     this.sessionStore = sessionStore;
     this.attachmentStore = attachmentStore;
@@ -235,7 +242,18 @@ class DataLifecycleService extends EventEmitter {
     this.emit('progress', progress);
   }
 
+  // The separate models folder and the size of the folders removal would take (never the rest of it).
+  async _storageModelsSummary() {
+    const measured = await measureRoots(
+      STORAGE_ROOT_CHILDREN.map((name) => ({ path: path.join(this.storageRoot, name) })),
+      { budget: createBudget({ now: this.nowProvider }) },
+    );
+    return { path: this.storageRoot, bytes: measured.bytes, partial: measured.partial === true };
+  }
+
   async getOverview() {
+    // Started first: the walk is the slowest part (time-sliced, capped by its budget).
+    const storageModels = this.hasSeparateStorageRoot ? this._storageModelsSummary() : null;
     await this._ensureWorkspaceRecovery();
     const workspaceRoot = this._workspaceRoot();
     const summaries = this.sessionStore?.listSessions?.() || [];
@@ -252,8 +270,9 @@ class DataLifecycleService extends EventEmitter {
       },
       workspace: { available: Boolean(workspaceRoot), name: workspaceRoot ? path.basename(workspaceRoot) : '' },
       freshProfile: isMeaningfullyFresh({ userDataPath: this.userDataPath, sessionStore: this.sessionStore }),
-      defaultArchiveRoot: buildDefaultArchiveRoot(this.documentsPath),
+      defaultArchiveRoot: buildDefaultArchiveRoot(this.documentsPath, process.env, this.userDataPath),
       appearance: portablePreferences?.appearance || { paletteId: 'obsidian' },
+      ...(storageModels ? { storageModels: await storageModels } : {}),
     });
   }
 
@@ -277,13 +296,14 @@ class DataLifecycleService extends EventEmitter {
     });
   }
 
-  _assertArchiveDestinationRetained(destinationRoot, removeWorkspaceData, removeSkills = false) {
-    const archiveRoot = destinationRoot || buildDefaultArchiveRoot(this.documentsPath);
+  _assertArchiveDestinationRetained(destinationRoot, removeWorkspaceData, removeSkills = false, removeStorageModels = false) {
+    const archiveRoot = destinationRoot || buildDefaultArchiveRoot(this.documentsPath, process.env, this.userDataPath);
     const cleanupRoots = [this.userDataPath];
     if (this.runtimePath) {
       cleanupRoots.push(...KNOWN_RUNTIME_CHILDREN.map((name) => path.join(this.runtimePath, name)));
       if (removeSkills) cleanupRoots.push(path.join(this.runtimePath, 'skills'));
     }
+    if (removeStorageModels) cleanupRoots.push(...STORAGE_ROOT_CHILDREN.map((name) => path.join(this.storageRoot, name)));
     const workspaceRoot = this._workspaceRoot();
     if (removeWorkspaceData && workspaceRoot) cleanupRoots.push(path.join(workspaceRoot, '.jenny'));
     if (cleanupRoots.some((cleanupRoot) => isSameOrWithin(cleanupRoot, archiveRoot))) {
@@ -330,7 +350,7 @@ class DataLifecycleService extends EventEmitter {
         }
       }
       const result = await createArchive({
-        destinationRoot: options.destinationRoot || buildDefaultArchiveRoot(this.documentsPath),
+        destinationRoot: options.destinationRoot || buildDefaultArchiveRoot(this.documentsPath, process.env, this.userDataPath),
         entries: inventory.entries,
         encrypted: options.encrypted !== false,
         passphrase: options.encrypted === false ? '' : options.passphrase,
@@ -440,7 +460,7 @@ class DataLifecycleService extends EventEmitter {
 
   findRestoreCandidates() {
     return this._result('', 'ready', {
-      candidates: findRestoreCandidates(buildDefaultArchiveRoot(this.documentsPath)),
+      candidates: findRestoreCandidates(buildDefaultArchiveRoot(this.documentsPath, process.env, this.userDataPath)),
       freshProfile: isMeaningfullyFresh({ userDataPath: this.userDataPath, sessionStore: this.sessionStore }),
     });
   }
@@ -572,9 +592,12 @@ class DataLifecycleService extends EventEmitter {
           && requestedWorkspaceRemoval;
       // The user's own skills go only on an explicit choice (row 103).
       const removeSkills = choice !== REMOVAL_CHOICES.APP_ONLY && options.removeSkills === true;
+      // The models folder (row 216 phase 2) goes only when it is a folder of its own and the owner chose it.
+      const removeStorageModels = this.hasSeparateStorageRoot && choice !== REMOVAL_CHOICES.APP_ONLY
+        && options.removeStorageModels === true;
       let archiveResult = null;
       if (choice === REMOVAL_CHOICES.ARCHIVE_AND_REMOVE) {
-        this._assertArchiveDestinationRetained(options.archive?.destinationRoot, removeWorkspaceData, removeSkills);
+        this._assertArchiveDestinationRetained(options.archive?.destinationRoot, removeWorkspaceData, removeSkills, removeStorageModels);
         archiveResult = await this._createArchive(operation, options.archive || {});
       }
       if (choice === REMOVAL_CHOICES.PERMANENT && options.confirmation !== 'REMOVE JENNY') {
@@ -590,6 +613,7 @@ class DataLifecycleService extends EventEmitter {
         operationId: operation.id,
         removeWorkspaceData,
         removeSkills,
+        removeStorageModels,
         // Only a permanent removal may take all of .jenny; an archived removal
         // deletes just the children the archive carries.
         workspaceRemovalScope: choice === REMOVAL_CHOICES.PERMANENT ? 'all' : 'archived',

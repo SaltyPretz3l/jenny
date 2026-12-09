@@ -17,6 +17,9 @@ const MAIN_BOOT_MODES = Object.freeze({
   UNINSTALL: 'uninstall',
   PRIMARY: 'primary',
   SECOND_INSTANCE: 'second-instance',
+  // The profile moved or its folder is invalid: profile-location.js has shown
+  // why and exited. Nothing starts, not even the uninstall assistant.
+  PROFILE_BLOCKED: 'profile-blocked',
 });
 
 function isUninstallAssistantMode(argv = process.argv) {
@@ -26,12 +29,14 @@ function isUninstallAssistantMode(argv = process.argv) {
 function resolveMainBootMode({
   app,
   argv = process.argv,
+  profileBlocked = false,
   packagedSmokeConfig = {},
   onSecondInstance = () => {},
   shouldAutoStart = shouldAutoStartMainProcess,
   acquireLock = applySingleInstance,
 } = {}) {
   if (!shouldAutoStart()) return MAIN_BOOT_MODES.INERT;
+  if (profileBlocked) return MAIN_BOOT_MODES.PROFILE_BLOCKED;
   // The uninstall assistant runs beside a live app by design; it never locks.
   if (isUninstallAssistantMode(argv)) return MAIN_BOOT_MODES.UNINSTALL;
   if (shouldBypassSingleInstanceForPackagedSmoke(packagedSmokeConfig)) return MAIN_BOOT_MODES.PRIMARY;

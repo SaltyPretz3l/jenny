@@ -117,6 +117,45 @@ test('Windows packaging re-records the sidecar hash after signing changed the by
   }
 });
 
+test('Windows packaging re-records a one-dir sidecar runtime folder digest when signing changed a file in it', async () => {
+  const afterPack = require('../build/afterPack');
+  const { hashRuntimeTreeSync } = require('../services/backend/packaged-sidecar-runtime-tree');
+  const appOutDir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'jenny-win-afterpack-'));
+  try {
+    const sidecarDir = path.join(appOutDir, 'resources', 'sidecar');
+    const runtimeDir = path.join(sidecarDir, 'sidecar-runtime');
+    fs.mkdirSync(runtimeDir, { recursive: true });
+    fs.writeFileSync(path.join(sidecarDir, 'sidecar.exe'), 'launcher');
+    fs.writeFileSync(path.join(runtimeDir, 'helper.exe'), 'unsigned helper');
+    const unsignedTree = hashRuntimeTreeSync(runtimeDir);
+    const manifestPath = path.join(sidecarDir, 'manifest.json');
+    const manifest = {
+      artifact_name: 'sidecar.exe', sha256: sha256Hex('launcher'), layout: 'onedir',
+      runtime_dir: 'sidecar-runtime', runtime_files: unsignedTree.files, runtime_sha256: unsignedTree.sha256,
+    };
+    fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+    const before = fs.readFileSync(manifestPath, 'utf8');
+    await afterPack({ electronPlatformName: 'win32', appOutDir });
+    assert.equal(fs.readFileSync(manifestPath, 'utf8'), before, 'an unsigned build is left byte for byte');
+
+    fs.writeFileSync(path.join(runtimeDir, 'helper.exe'), 'signed helper');
+    await afterPack({ electronPlatformName: 'win32', appOutDir });
+    const refreshed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    assert.equal(refreshed.runtime_sha256, hashRuntimeTreeSync(runtimeDir).sha256);
+    assert.equal(refreshed.unsigned_runtime_sha256, unsignedTree.sha256);
+    assert.equal(refreshed.sha256, sha256Hex('launcher'));
+
+    fs.writeFileSync(path.join(runtimeDir, 'extra.dll'), 'not from the build');
+    await assert.rejects(afterPack({ electronPlatformName: 'win32', appOutDir }), /holds \d+ files, the manifest lists/);
+    assert.equal(JSON.parse(fs.readFileSync(manifestPath, 'utf8')).runtime_sha256, refreshed.runtime_sha256);
+
+    fs.rmSync(runtimeDir, { recursive: true, force: true });
+    await assert.rejects(afterPack({ electronPlatformName: 'win32', appOutDir }), /runtime folder missing/);
+  } finally {
+    fs.rmSync(appOutDir, { recursive: true, force: true });
+  }
+});
+
 test('Windows packaging leaves an unsigned sidecar manifest byte for byte', async () => {
   const afterPack = require('../build/afterPack');
   const appOutDir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'jenny-win-afterpack-'));

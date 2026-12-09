@@ -396,7 +396,7 @@ test('store: a custom channel torn after its channel.json is a leftover the star
     name: 'Torn' })).ok, true);
 });
 
-test('migration: a schema 2 record loads as schema 3 with the team name and no profile; the next write stores schema 3', async (t) => {
+test('migration: a schema 2 record loads with the team name and no profile; the next write stores the current schema', async (t) => {
   const fx = createChatFixture(t);
   const first = fx.openStore();
   await fx.createChannel(first);
@@ -405,7 +405,7 @@ test('migration: a schema 2 record loads as schema 3 with the team name and no p
   assert.equal((await first.archiveChannel({ channelId: 'chan_project_apollo' })).ok, true);
   const asSchema2 = (relative) => {
     const doc = fx.readDoc(relative);
-    for (const key of ['name', 'topic', 'created_by', 'changes', 'profile_rev']) delete doc[key];
+    for (const key of ['name', 'topic', 'created_by', 'changes', 'profile_rev', 'project_id', 'jenny', 'jenny_log']) delete doc[key];
     if (doc.archived) doc.archived = { at: doc.archived.at };
     fx.writeDoc(relative, { ...doc, schema_version: 2 });
   };
@@ -420,11 +420,26 @@ test('migration: a schema 2 record loads as schema 3 with the team name and no p
   assert.equal(fx.readDoc('chan_team/channel.json').schema_version, 2, 'reading writes nothing');
   await fx.postOk(store);
   const written = fx.readDoc('chan_team/channel.json');
-  assert.equal(CHANNEL_SCHEMA_VERSION, 3);
-  assert.deepEqual([written.schema_version, written.name, written.topic, written.created_by, written.changes],
-    [3, 'team', '', null, []]);
+  assert.equal(CHANNEL_SCHEMA_VERSION, 5);
+  assert.deepEqual([written.schema_version, written.name, written.topic, written.created_by, written.changes,
+    written.project_id, written.jenny], [5, 'team', '', null, [], null, { model: null, reasoning_effort: null, read_files: true }]);
   // A newer record is refused as a newer schema, never read as corrupt.
   const newer = fx.readDoc('chan_team/channel.json');
-  fx.writeDoc('chan_team/channel.json', { ...newer, schema_version: 4 });
+  fx.writeDoc('chan_team/channel.json', { ...newer, schema_version: CHANNEL_SCHEMA_VERSION + 1 });
   assert.equal(fx.newStore().open().error.reason, 'team_chat_schema_unsupported');
+});
+
+test('row 226: an overview row carries the channel\'s Jenny settings and its newest 20 log entries', async (t) => {
+  const f = await channelsFixture(t);
+  const { alice } = f.seats;
+  const channelId = await f.create(alice, 'Design');
+  const fresh = await f.overviewRow(alice, channelId);
+  assert.deepEqual([fresh.jenny, fresh.jenny_log], [{ model: null, reasoning_effort: null, read_files: true }, []]);
+  for (let at = 0; at < 25; at += 1) {
+    assert.equal((await f.chat.store.setJenny({ channelId, actorId: alice.member_id, readFiles: at % 2 === 1 })).changed, true);
+  }
+  const row = await f.overviewRow(f.seats.bob, channelId);
+  assert.deepEqual(row.jenny, { model: null, reasoning_effort: null, read_files: false }, 'the last change turned reading off');
+  assert.equal(row.jenny_log.length, 20);
+  assert.deepEqual(row.jenny_log, f.header(channelId).jenny_log.slice(-20), 'the newest 20, oldest first');
 });

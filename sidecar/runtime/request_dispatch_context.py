@@ -1,4 +1,6 @@
-"""Desktop-only, content-free context.preview RPC. Does not admit inference."""
+"""Desktop-only, content-free context.preview RPC (does not admit inference),
+and context.set_auto_compact_ratio (row 206 C26), which updates one model's
+ratio in the running sidecar's one live map."""
 
 from __future__ import annotations
 
@@ -6,13 +8,20 @@ import dataclasses
 import json
 from typing import Any
 
+from sidecar.ai.config_models import AUTO_COMPACT_RATIO_MAX, AUTO_COMPACT_RATIO_MIN
+from sidecar.ai.config_parsing import _as_optional_bounded_float
 from sidecar.ai.context.preview import preview_context
 from sidecar.ai.context.prompt_cache import resolve_current_date
+from sidecar.ai.context.token_budget import resolve_auto_compact_ratio
 from sidecar.ai.error_codes import CMP_PROTO_VERSION_MISMATCH
-from sidecar.protocol import CONTEXT_PREVIEW_METHOD
-from sidecar.runtime.chat_helpers import context_calibration_from_params
+from sidecar.protocol import CONTEXT_PREVIEW_METHOD, CONTEXT_SET_AUTO_COMPACT_RATIO_METHOD
+from sidecar.runtime.chat_helpers import (
+    context_calibration_from_params,
+    tool_trim_mark_from_params,
+)
 from sidecar.runtime.chat_models import ChatRequestContext
 from sidecar.runtime.chat_normalization import (
+    memory_policy_from_params,
     normalize_context_blocks,
     normalize_tool_preferences,
     session_role_from_params,
@@ -23,6 +32,8 @@ from sidecar.runtime.outcomes import ProcessOutcome
 from sidecar.runtime.rpc import error_response, result_response, validate_accept_version
 
 MAX_ID_CHARS = 128
+MAX_MODEL_ID_CHARS = 256
+_RATIO_FIELDS = {"accept_version", "model", "ratio"}
 
 _FIELDS = {
     "accept_version",
@@ -37,6 +48,8 @@ _FIELDS = {
     "preferred_model",
     "context_calibration",
     "session_role",
+    "memory_policy",
+    "tool_trim_mark",
 }
 
 
@@ -72,6 +85,8 @@ def process_context_preview(
         if mode not in {"ask", "auto", "plan", "propose"}:
             raise ValueError("invalid preview mode")
         calibration = context_calibration_from_params(params)
+        # chat.send's own validator: absent stays absent (no always-on row counted).
+        memory_policy = memory_policy_from_params(params)
         kernel = container.stack.router
         requested_model = params.get("preferred_model")
         request = None
@@ -93,8 +108,11 @@ def process_context_preview(
                 tool_preferences=normalize_tool_preferences(params.get("tool_preferences")),
                 context_blocks=tuple(normalize_context_blocks(params.get("context_blocks"))),
                 workspace_root_present=execution.workspace_root_present,
-                # The tool-budget probe reads it here, like a send's.
+                # The preview's count source reads it here, like a send's.
                 context_calibration=calibration,
+                memory_policy=memory_policy,
+                # Row 230: the preview applies the stored mark and never moves it.
+                tool_trim_mark=tool_trim_mark_from_params(params),
             )
     except (ValueError, TypeError):
         response = error_response(
@@ -115,4 +133,63 @@ def process_context_preview(
         if request is not None
         else {"status": "unavailable", "reason": "model_not_active"}
     )
+    return ProcessOutcome(initialized, False, result_response(message_id, result), [])
+
+
+def _valid_ratio_request(params: Any) -> bool:
+    if not isinstance(params, dict) or set(params) != _RATIO_FIELDS:
+        return False
+    model, ratio = params["model"], params["ratio"]
+    if not isinstance(model, str) or model != model.strip():
+        return False
+    if not 0 < len(model) <= MAX_MODEL_ID_CHARS:
+        return False
+    if ratio is None:
+        return True
+    # The initialize parser's own check: a finite, non-bool number in the valid range.
+    bounded = _as_optional_bounded_float(
+        ratio, min_value=AUTO_COMPACT_RATIO_MIN, max_value=AUTO_COMPACT_RATIO_MAX
+    )
+    return bounded is not None
+
+
+def process_set_auto_compact_ratio(
+    message_id: Any, params: Any, initialized: bool, container: Any
+) -> ProcessOutcome:
+    """Sets (ratio null: clears) one model's entry in the live map, in place.
+
+    The map is the parsed config's (RuntimeConfig.token_budget_auto_compact_ratio_by_model),
+    shared by every replace() copy the router and the budget checks hold, so the next
+    check reads the new value; nothing is re-initialized. The result carries the stored
+    entry and the ratio a budget check now resolves for that model (capped as it caps it).
+    """
+    version_error = validate_accept_version(
+        method=CONTEXT_SET_AUTO_COMPACT_RATIO_METHOD,
+        message_id=message_id,
+        params=params,
+        invalid_params_code=-32602,
+        version_mismatch_code=CMP_PROTO_VERSION_MISMATCH,
+    )
+    if version_error is not None:
+        return ProcessOutcome(initialized, False, version_error, [])
+    if not _valid_ratio_request(params):
+        response = error_response(
+            message_id, code=-32602, message="Invalid auto-compact ratio request"
+        )
+        return ProcessOutcome(initialized, False, response, [])
+    config = getattr(getattr(container, "stack", None), "config", None)
+    ratios = getattr(config, "token_budget_auto_compact_ratio_by_model", None)
+    if not isinstance(ratios, dict):
+        response = error_response(message_id, code=-32603, message="No live auto-compact ratio map")
+        return ProcessOutcome(initialized, False, response, [])
+    model = params["model"]
+    if params["ratio"] is None:
+        ratios.pop(model, None)
+    else:
+        ratios[model] = float(params["ratio"])
+    result = {
+        "model": model,
+        "ratio": ratios.get(model),
+        "effective_ratio": resolve_auto_compact_ratio(config, model_id=model),
+    }
     return ProcessOutcome(initialized, False, result_response(message_id, result), [])

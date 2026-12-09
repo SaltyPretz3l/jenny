@@ -136,6 +136,7 @@
     border-color: Highlight;
     background: Highlight;
     color: HighlightText;
+    forced-color-adjust: none; /* else the text backplate (Canvas) hides HighlightText */
   }
 }
 

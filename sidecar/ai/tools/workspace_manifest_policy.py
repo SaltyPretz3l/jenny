@@ -27,6 +27,7 @@ from sidecar.ai.tools.builtins.owned_process import (
     get_owned_process_service,
 )
 from sidecar.ai.tools.contracts import ToolExecutionFailure
+from sidecar.ai.tools.workspace_inventory_memo import get_oversized_inventory_memo
 from sidecar.ai.tools.workspace_path_identity import is_link_object
 
 IGNORE_FILE_MAX_BYTES: Final[int] = 32 * 1024
@@ -42,6 +43,9 @@ INVENTORY_REASON_MALFORMED_OUTPUT = "malformed_output"
 INVENTORY_REASON_OUTPUT_TRUNCATED = "output_truncated"
 INVENTORY_REASON_PATH_BUDGET = "path_budget"
 INVENTORY_REASON_TIME_BUDGET = "time_budget"
+_OVERSIZED_REASONS: Final[frozenset[str]] = frozenset(
+    {INVENTORY_REASON_OUTPUT_TRUNCATED, INVENTORY_REASON_PATH_BUDGET}
+)
 
 INVENTORY_STATUS_COMPLETE = "complete"
 INVENTORY_STATUS_DEGRADED = "degraded"
@@ -420,11 +424,18 @@ def empty_classification_counts() -> dict[str, int]:
 
 
 def _read_git_inventory(root: Path, *, timeout_seconds: float) -> _GitInventory:
+    # A listing too large to read stays too large while git's index is unchanged.
+    memo = get_oversized_inventory_memo()
+    remembered = memo.recall(root)
+    if remembered:
+        return _GitInventory(None, frozenset(), remembered)
     timeout = min(GIT_INVENTORY_MAX_SECONDS, max(0.0, float(timeout_seconds)))
     result, degraded_reason = _run_git_inventory_command(root, timeout_seconds=timeout)
-    if result is None:
-        return _GitInventory(None, frozenset(), degraded_reason)
-    return _parse_git_inventory_result(result)
+    inventory = (_GitInventory(None, frozenset(), degraded_reason) if result is None
+                 else _parse_git_inventory_result(result))
+    if inventory.degraded_reason in _OVERSIZED_REASONS:
+        memo.remember(root, inventory.degraded_reason)
+    return inventory
 
 
 def _run_git_inventory_command(

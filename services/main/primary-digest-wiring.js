@@ -52,6 +52,8 @@ function attachPrimaryDigests(backendService, {
       waitNotices: () => backendService.sessionRuntime?.waitNotices,
       projectNotesService: () => backendService.projectNotesService, chatWorkspaceService: () => backendService.chatWorkspace,
       pendingApprovals: () => backendService.pendingToolApprovals,
+      // Row 186: requests stored for the owner count too, so the digest names a chat that waited overnight.
+      parkedApprovals: () => backendService.listParkedApprovals?.({ exact: false })?.parked,
       visibleChat: () => require('../backend/memory-reflection-eligibility').visibleChatPredicate(backendService),
       primaryChatEnabled: () => backendService.featureFlags?.primary_chat !== false,
       log,

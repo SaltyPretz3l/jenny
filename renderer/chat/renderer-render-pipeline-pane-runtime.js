@@ -92,6 +92,16 @@
       appendClientLog,
     }) || null;
     subagentMonitorController?.bind?.();
+    // Open by id (a helper's row in Runs when its card is not drawn): the monitors of the live panes, by pane.
+    if (subagentMonitorController && monitorWindow) {
+      const monitors = monitorWindow.rendererSubagentMonitors || (monitorWindow.rendererSubagentMonitors = new Map());
+      const dispose = subagentMonitorController.dispose;
+      monitors.set(paneId, subagentMonitorController);
+      subagentMonitorController.dispose = (...args) => {
+        if (monitors.get(paneId) === subagentMonitorController) monitors.delete(paneId);
+        return dispose(...args);
+      };
+    }
     return subagentMonitorController;
   }
 

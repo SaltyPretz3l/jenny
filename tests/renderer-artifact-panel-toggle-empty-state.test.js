@@ -30,6 +30,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadRendererApp, waitForUi } = require('./helpers/renderer-shell-harness');
 
+// Row 204 (D5): a side panel left open is saved with Chat's drawer open on it; the panel prefs alone open nothing.
+const seedDrawerOnArtifacts = (win) => win.localStorage.setItem('jenny.chat.layout.v2', JSON.stringify({ v: 2, profile: 'chat', rightDrawer: { open: true, activeView: 'artifacts' } }));
+
 function bootOptions(overrides = {}) {
   return {
     windowInnerWidth: 1600,
@@ -144,6 +147,7 @@ test('persisted enabled prefs show the empty panel at boot with zero artifacts',
       width: 460,
       userDismissed: false,
     },
+    beforeRendererBoot: seedDrawerOnArtifacts,
   }));
   t.after(() => app.dispose());
   const { window } = app;

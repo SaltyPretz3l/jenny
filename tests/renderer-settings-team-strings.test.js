@@ -31,6 +31,8 @@ const REASONS = [
   'team_request_invalid', 'team_join_in_progress', 'team_already_joined', 'team_limit_reached', 'team_disposed',
   'team_change_unconfirmed', 'team_connection_stopped', 'device_revoked', 'team_device_key_unavailable',
   'team_device_key_invalid', 'team_device_key_missing',
+  // Plan F2: the secure store's keyring cause (SecureStore.getStatus().cause) as the reason word
+  'team_keyring_missing', 'team_keyring_locked',
   // 1f-2 as built (the host this Jenny runs)
   'team_host_platform_unavailable', 'team_host_exit_unconfirmed', 'team_host_busy', 'team_host_key_unavailable',
   'team_host_key_invalid', 'team_host_config_write_failed', 'team_host_stopped', 'team_host_not_deployed',
@@ -55,12 +57,25 @@ const REASONS = [
   ...MODEL_REASONS,
   // Row 201 (OD-4, OD-5): the sharer's Ollama share set and the owner's pool context length.
   'team_pool_context_invalid', 'team_sharing_invalid',
+  // Row 218: a pairing code, on the owner's page and the joiner's.
+  'team_pair_code_invalid', 'team_pair_no_network', 'team_pair_not_found', 'team_pair_used', 'team_pair_failed', 'team_pair_port_busy',
+  'team_pair_busy', 'team_pair_unavailable', 'team_host_not_running',
+  // Row 223 Phase 3: Jenny in channels, a project's sub-channels, Continue in Project Chat (the project settings'
+  // three are on PROJECT_REASONS above).
+  'team_jenny_forbidden', 'team_jenny_not_in_dm', 'team_jenny_busy', 'team_jenny_unavailable', 'channel_no_audience_node',
+  'model_not_in_pool', 'team_jenny_failed', 'team_promote_root_invalid', 'team_psub_cap',
+  // Row 223 Phase 4 (also on PROJECT_REASONS): the brain and Catch me up.
+  'team_brain_conflict', 'team_brain_full', 'team_catch_up_empty',
 ];
 
 // Reason-like words in the 3-9 client's source that are event or push names, never failure reasons.
 // Row 175: project_notice and project_waiting are team.onProject push kinds; approval_unattended is a host event.
 const NOT_REASONS = new Set(['control_changed', 'decision_changed', 'session_changed', 'team_gone', 'team_project_changed',
-  'project_notice', 'project_waiting', 'approval_unattended']);
+  'project_notice', 'project_waiting', 'approval_unattended',
+  // Row 223 Phase 1: host events the client forwards (typing, the shared queue, the GPU wait).
+  'team_conv_typing', 'team_conv_queue_changed', 'team_conv_gpu_wait', 'team_conv_thread_changed',
+  // A message kind (project-conversation-copy.js), not a reason.
+  'team_message']);
 
 test('every reason word in the shared-project client source is on its closed list (so a missing sentence fails)', () => {
   const dir = path.join(__dirname, '..', 'services', 'team');
@@ -85,12 +100,66 @@ test('every listed reason has its own sentence, never the generic one or the raw
   }
 });
 
+// Row 223 Phase 3: the owner's exact sentences, each its own entry (and the moved chat reasons keep theirs).
+test('row 223 Phase 3: the Jenny, sub-channel, promote and settings reasons read the approved sentences', () => {
+  const said = (reason) => strings.errorText({ code: 'CMP-HOST-0001', reason });
+  assert.deepEqual(Object.entries({
+    team_jenny_forbidden: 'Only this project’s writers and admins can ask Jenny here.',
+    team_jenny_not_in_dm: 'Jenny can’t be asked in a direct message.',
+    team_jenny_busy: 'Jenny is already replying here, or busy with other replies. Ask again in a minute.',
+    team_jenny_unavailable: 'Jenny isn’t available in channels on this team.',
+    channel_no_audience_node: 'No shared GPU can read this channel right now. Ask again when a teammate’s PC is on.',
+    model_not_in_pool: 'No shared model is ready for channel replies. The host can pick one in Team settings.',
+    team_jenny_failed: 'Jenny couldn’t finish this reply. Nothing was posted.',
+    team_promote_root_invalid: 'This thread can’t be moved any more.',
+    team_psub_cap: 'This project has 16 channels, the most it can have.',
+    team_settings_conflict: 'Someone changed this just now. Try again.',
+    team_settings_unavailable: 'Project settings can’t be read right now. Try again in a moment.',
+    team_settings_write_failed: 'The team server could not save the change. Nothing was changed.',
+    team_brain_full: 'This project has 30 decisions, the most it can hold. Archive one, or ask an admin to delete an archived one.',
+    team_catch_up_empty: 'There is nothing here to catch up on yet.',
+  }).filter(([reason, sentence]) => said(reason) !== sentence), []);
+  assert.equal(new Set(['team_jenny_forbidden', 'team_jenny_not_in_dm', 'team_jenny_busy', 'team_jenny_unavailable', 'team_jenny_failed']
+    .map(said)).size, 5, 'each reason has its own sentence');
+  // The chat reasons moved to renderer-settings-team-reasons.js keep their words.
+  assert.equal(said('team_chat_archived'), 'This channel is archived.');
+  assert.equal(said('team_thread_limit'), 'This thread or chat has reached its limit.');
+  assert.equal(said('team_answer_invalid'), said('team_chat_answer_invalid'));
+  const moved = require('../renderer/shell/renderer-settings-team-reasons').reasons((_key, fallback) => fallback);
+  assert.equal(moved.team_chat_dm_members_invalid(), 'Someone you picked is no longer on the team. Pick again.');
+});
+
+test('row 223 Phase 6: the Changes tab and inline edit reasons read the approved sentences', () => {
+  const said = (reason) => strings.errorText({ code: 'CMP-HOST-0001', reason });
+  assert.deepEqual(Object.entries({
+    team_change_not_found: 'That change is no longer in the list. Refresh Changes to see what is there now.',
+    team_change_not_revertable: 'This change cannot be put back: it was already reverted, or no copy was kept.',
+    team_change_conflict: 'This file changed since you opened it. Nothing was saved. Reload it to see what is there now.',
+    team_change_pending: 'Jenny is waiting for approval to change this file. Answer that first.',
+    team_changes_unavailable: 'The team host cannot read its saved changes right now. Try again shortly.',
+    team_changes_off: 'Shared changes are turned off on this team host.',
+    team_file_not_text: 'Only text files up to 512 KB can be edited here.',
+    team_file_write_failed: 'The team host could not save the file. Try again.',
+  }).filter(([reason, sentence]) => said(reason) !== sentence), []);
+});
+
 test('a lost host key and a set-aside credentials file each say what happened and that nothing changed', () => {
   assert.equal(strings.errorText({ code: 'CMP-TEAM-0004', reason: 'team_host_key_missing' }),
     'This PC’s key for this team is missing, so the team cannot be started here. Nothing was changed.');
   assert.equal(strings.errorText({ code: 'CMP-TEAM-0004', reason: 'team_host_key_set_aside' }),
     'This PC’s key for this team is missing because Jenny’s saved credentials file was damaged. Jenny kept the damaged '
     + 'file in its data folder, with a name starting secure-state.json.corrupt. Nothing was changed.');
+});
+
+test('a missing and a locked keyring each say what to install or unlock, apart from the generic storage sentence', () => {
+  const storage = strings.errorText({ code: 'CMP-TEAM-0004', reason: 'team_device_key_unavailable' });
+  assert.equal(storage, 'Jenny cannot use this PC’s secure storage right now.');
+  assert.equal(strings.errorText({ code: 'CMP-TEAM-0004', reason: 'team_host_key_unavailable' }), storage);
+  assert.equal(strings.errorText({ code: 'CMP-TEAM-0004', reason: 'team_keyring_missing' }),
+    'This PC has no keyring Jenny can use. Install and start one (GNOME Keyring or KWallet), then restart Jenny.');
+  assert.equal(strings.errorText({ code: 'CMP-TEAM-0004', reason: 'team_keyring_locked' }),
+    'Jenny cannot open this PC’s keyring. Unlock it when it asks. If there is none, install and start one '
+    + '(GNOME Keyring or KWallet). Then restart Jenny.');
 });
 
 test('every CMP-TEAM code has a sentence when the reason is unknown', () => {
@@ -238,4 +307,26 @@ test('an invite made on the server’s own PC says where it was made; one a memb
   const nameOf = (id) => (id === 'member_a' ? 'Arjun' : '');
   assert.equal(strings.activityText({ kind: 'invite_created', actor_member_id: null }, nameOf), 'An invite was created on the server’s PC');
   assert.equal(strings.activityText({ kind: 'invite_created', actor_member_id: 'member_a' }, nameOf), 'Arjun created an invite');
+});
+
+test('row 218: the pairing entries of the activity log; the two reasons the owner and the joiner word differently', () => {
+  const { PAIR_AUDIT_KINDS } = require('../server/team/audit-log');
+  const nameOf = (id) => (id === 'member_a' ? 'Olive' : '');
+  assert.deepEqual(PAIR_AUDIT_KINDS.map((kind) => strings.activityText({ kind, actor_member_id: 'member_a' }, nameOf)),
+    ['Olive showed a pairing code.', 'A pairing code was used to ask to join.', 'PCs without the code tried to connect during a pairing.']);
+  assert.equal(strings.errorText({ reason: 'team_pair_no_network' }), 'This PC is not on a local network a code can reach. Ask for an invite instead.');
+  assert.equal(strings.errorText({ reason: 'team_pair_no_network', host: true }), 'This PC is not on a local network a code can reach. Send an invite instead.');
+  assert.equal(strings.errorText({ reason: 'team_pair_failed' }), 'Pairing did not work. Ask for an invite instead.');
+  assert.equal(strings.errorText({ reason: 'team_pair_failed', host: true }), 'Pairing did not start. Send an invite instead.');
+});
+
+test('row 218: the key sentences; keyed escapes everything and bolds only the key', () => {
+  const team = { member_state: 'pending', state: 'pending', device_fingerprint: '7f3a91c205' };
+  assert.equal(strings.ownKeyText(team), 'Read this key to the owner: 7F3A 91C2 05. They let you in only if it matches what they see.');
+  assert.equal(strings.ownKeyText({ ...team, member_state: 'active', state: 'online' }), '', 'nothing once they are in');
+  assert.equal(strings.admitHint('Maya', '7f3a91c205'), 'Ask Maya to read you the key on their screen. Admit only if it is 7F3A 91C2 05.');
+  assert.equal(strings.keyOf('7f3a91c205'), 'key 7F3A 91C2 05');
+  assert.equal(strings.keyed(strings.ownKeyText(team, strings.KEY_MARK), '7F3A <91C2>'),
+    'Read this key to the owner: <b class="team-key">7F3A &lt;91C2&gt;</b>. They let you in only if it matches what they see.');
+  assert.equal(strings.keyed('<b>x</b> ' + strings.KEY_MARK, 'k'), '&lt;b&gt;x&lt;/b&gt; <b class="team-key">k</b>');
 });

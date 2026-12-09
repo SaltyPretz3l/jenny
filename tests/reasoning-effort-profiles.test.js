@@ -166,4 +166,7 @@ test('managed Ollama clamp discards graded efforts on non-qwen3.8 models (CMP-AI
   );
   assert.equal(supportsOllamaGradedThinking('qwen-3.8-preview'), true);
   assert.equal(supportsOllamaGradedThinking('qwen3.6:35b'), false);
+  // A finetune names itself first; the family follows a separator.
+  assert.equal(supportsOllamaGradedThinking('ukisai/Swift-1.5-Qwen3.8-27B:Q6_K_S'), true);
+  assert.equal(supportsOllamaGradedThinking('MyQwen3.8-27B'), false);
 });

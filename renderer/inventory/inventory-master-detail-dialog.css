@@ -1,0 +1,290 @@
+/* renderer/inventory/inventory-master-detail-dialog.css
+ *
+ * The two-pane dialog (renderer/inventory/master-detail-dialog.js, built on the help overlay): a list rail on the start
+ * side (clamp(230px, 34%, 290px) wide when side by side), the selected item beside it, a footer row under both, as tall
+ * as its content between min(420px, 80vh) and min(80vh, 640px). Calm on purpose: no cards, thin dividers, the selected
+ * option marked by the rail selection background, a muted meta line, a count after each group name, an optional search
+ * field at the top of the list. With no items the list is the only pane (`.inv-md-dialog--single`). The footer is a
+ * tinted flex row with two slots and one accent text link, for the callers.
+ *
+ * Load order: styles.css imports this sheet after views-home-setup.css, so its equal-specificity rules beat the shared
+ * inventory field rules there (the Instructions editor relies on that). The help overlay's own heading and subtitle
+ * live in styles/chat-help-overlay-v2.css.
+ */
+
+/* Only the dialog that holds a master-detail body takes the larger frame. */
+.inv-help-overlay-dialog--wide:has(.inv-md-dialog) {
+  inline-size: min(860px, calc(100vw - 48px));
+  block-size: auto;
+  min-block-size: min(420px, 80vh);
+  max-block-size: min(80vh, 640px);
+}
+
+.inv-help-overlay-dialog--wide:has(.inv-md-dialog) .inv-help-overlay-body {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.inv-md-dialog {
+  display: grid;
+  grid-template-columns: minmax(0, 38fr) minmax(0, 62fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  flex: 1 1 auto;
+  min-block-size: 0;
+  border-block-start: 1px solid var(--border-default);
+}
+
+.inv-md-dialog__list,
+.inv-md-dialog__detail {
+  min-block-size: 0;
+  overflow-y: auto;
+}
+
+.inv-md-dialog__list {
+  padding: var(--space-3);
+  border-inline-end: 1px solid var(--border-default);
+}
+
+.inv-md-dialog__detail {
+  padding: var(--space-6) var(--space-7);
+  outline: none;
+}
+
+.inv-md-dialog__detail[hidden] {
+  display: none;
+}
+
+/* Nothing to list: the list pane is the whole body, with no divider and no blank detail pane. */
+.inv-md-dialog.inv-md-dialog--single {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+.inv-md-dialog--single .inv-md-dialog__list {
+  border-inline-end: 0;
+  border-block-end: 0;
+}
+
+.inv-md-dialog__list-note {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+  overflow-wrap: anywhere;
+}
+
+/* The footer row: a status slot at the start, a row of links at the end, one accent link style for both dialogs. */
+.inv-md-dialog__footer {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-6);
+  padding: var(--space-4) var(--radius-lg);
+  border-block-start: 1px solid var(--border-default);
+  background: color-mix(in srgb, var(--text-primary) 3%, transparent);
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+}
+
+.inv-md-dialog__footer:empty {
+  display: none;
+}
+
+.inv-md-dialog__footer-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-4);
+  min-inline-size: 0;
+}
+
+.inv-md-dialog__footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-6);
+  margin-inline-start: auto;
+}
+
+.inv-md-dialog__link {
+  appearance: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.inv-md-dialog__link:hover {
+  text-decoration: underline;
+}
+
+.inv-md-dialog__link:disabled {
+  color: var(--text-muted);
+  cursor: default;
+  text-decoration: none;
+}
+
+.inv-md-dialog__link:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.inv-md-dialog__listbox[hidden] {
+  display: none;
+}
+
+/* The gap sits between shown groups only, so a filtered-out first group leaves no blank space. */
+.inv-md-dialog__group:not([hidden]) ~ .inv-md-dialog__group:not([hidden]) {
+  margin-block-start: var(--space-4);
+}
+
+.inv-md-dialog__option[hidden] {
+  display: none;
+}
+
+.inv-md-dialog__group-heading {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+  font-weight: 500;
+}
+
+.inv-md-dialog__count {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
+}
+
+/* The list search: one field at the top of the rail, tinted like the shell's header search. */
+.inv-md-dialog__search {
+  padding: 0 var(--space-1) var(--space-3);
+}
+
+.inv-md-dialog__search .inv-text-field {
+  display: block;
+}
+
+.inv-md-dialog__search .inv-text-field-control {
+  inline-size: 100%;
+  block-size: 30px;
+  padding: 0 var(--space-5);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  color: var(--text-primary);
+  font-size: var(--font-size-body);
+}
+
+.inv-md-dialog__search .inv-text-field-control::placeholder {
+  color: var(--text-muted);
+}
+
+.inv-md-dialog__option {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-block-size: 36px;
+  padding: var(--space-3) var(--space-4);
+  justify-content: center;
+  border-radius: var(--rail-item-radius, var(--radius-sm));
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.inv-md-dialog__option:hover {
+  background: var(--rail-hover-bg);
+}
+
+.inv-md-dialog__option[aria-selected="true"] {
+  background: var(--rail-selected-bg);
+}
+
+.inv-md-dialog__option:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: calc(-1 * var(--focus-ring-width));
+}
+
+.inv-md-dialog__option[aria-disabled="true"] {
+  color: var(--text-muted);
+  opacity: 0.6;
+  cursor: default;
+}
+
+.inv-md-dialog__option[aria-disabled="true"]:hover {
+  background: transparent;
+}
+
+.inv-md-dialog__option-label {
+  overflow: hidden;
+  font-size: var(--font-size-body);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inv-md-dialog__option-meta {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inv-md-dialog__empty {
+  margin: 0;
+  padding: var(--space-6) var(--space-4);
+  color: var(--text-muted);
+  font-size: var(--font-size-body);
+}
+
+/* Side by side: the list is a rail, the detail takes the rest. The single state and the narrow stack keep their rules. */
+@container (min-width: 641px) {
+  .inv-md-dialog:not(.inv-md-dialog--single) {
+    grid-template-columns: clamp(230px, 34%, 290px) minmax(0, 1fr);
+  }
+}
+
+/* Narrow: the list sits above the detail instead of beside it. The query is on the overlay body (a size container, see
+ * chat-help-overlay-v2.css), not the viewport, so a narrow dialog stacks wherever it sits. The list takes its content
+ * height up to about 38% of the body; the detail takes the rest. The single state above keeps its own rows (it is
+ * more specific). */
+@container (max-width: 640px) {
+  .inv-md-dialog {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: fit-content(38%) minmax(0, 1fr) auto;
+  }
+
+  .inv-md-dialog__list {
+    border-inline-end: 0;
+    border-block-end: 1px solid var(--border-default);
+  }
+}
+
+/* Forced colours: backgrounds and shadows are dropped, so the selected row and the focus rings use outlines in system
+ * colours (the dialog's own border is in chat-help-overlay-v2.css). Nothing here opts out of forced colours. */
+@media (forced-colors: active) {
+  .inv-md-dialog__option[aria-selected="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  /* Thicker and in the text colour, so it reads apart from the selected outline. */
+  .inv-md-dialog__option:focus-visible,
+  .inv-md-dialog__option[aria-selected="true"]:focus-visible {
+    outline: 3px solid CanvasText;
+    outline-offset: -3px;
+  }
+
+  .inv-md-dialog__link:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}

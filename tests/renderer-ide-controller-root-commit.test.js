@@ -157,3 +157,18 @@ test('switching or closing a tab never cancels the pending auto-save of the file
   await settle();
   assert.equal(calls.cancel, 0);
 });
+
+test('a root commit resets the gutter HEAD cache synchronously, even from a non-repository root', async (t) => {
+  let resets = 0;
+  withGlobalModule('rendererIdeGutterDecorations', {
+    createIdeGutterDecorations: () => ({ schedule() {}, refreshActive() {}, resetForRoot: () => { resets += 1; }, dispose() {} }),
+  }, t);
+  const harness = createHarness();
+  t.after(() => harness.dispose());
+  await harness.controller.activateIde();
+  advanceToRootB(harness);
+  harness.bridge.jennyShell.workspaceIde.getState = () => new Promise(() => {});
+  const before = resets;
+  void harness.controller.handleWorkspaceRootCommitted({ context: ROOT_B });
+  assert.equal(resets, before + 1, 'not left to a git status notify the old root may never send');
+});

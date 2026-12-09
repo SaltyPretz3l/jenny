@@ -1,0 +1,3 @@
+C:\Users\Jo Smith\proj\src\a.cpp(3,9): error C2059: syntax error: ')'
+C:\Users\Jo Smith\proj\src\b.cpp(8): warning C4189: 'z': local variable is initialized but not referenced
+C:\Users\Other\proj\src\c.cpp(1): error C2059: not this root

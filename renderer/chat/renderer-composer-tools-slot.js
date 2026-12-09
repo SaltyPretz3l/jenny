@@ -23,6 +23,7 @@
     strict_safety: () => ({ text: jt('composer.chatPanel.computer.strictSafety', 'Off in strict safety mode'), fix: 'settings', label: toolSettings() }),
     engine_not_local: () => ({ text: jt('composer.chatPanel.computer.notLocal', 'Needs a model on this computer') }),
     not_windows: () => ({ text: jt('composer.chatPanel.computer.notWindows', 'Windows only for now') }),
+    not_installed: () => ({ text: jt('composer.chatPanel.computer.notInstalled', 'Window helper not installed') }),
   };
   function extractToolEntries(list) {
     return (Array.isArray(list) ? list : []).map(model.normalizeToolEntry).filter((entry) => entry.name);

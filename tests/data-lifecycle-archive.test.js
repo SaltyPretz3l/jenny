@@ -7,6 +7,7 @@ const os = require('os');
 const path = require('path');
 
 const {
+  buildDefaultArchiveRoot,
   createArchive,
   extractArchive,
   readManifest,
@@ -20,6 +21,7 @@ const {
   validateLogicalPath,
   validateManifest,
 } = require('../services/data-lifecycle/archive-format');
+const { DataLifecycleService } = require('../services/data-lifecycle/data-lifecycle-service');
 const { linkDirectory } = require('./helpers/platform-skips');
 
 const roots = [];
@@ -34,6 +36,20 @@ test.afterEach(() => {
   while (roots.length) {
     fs.rmSync(roots.pop(), { recursive: true, force: true });
   }
+});
+
+test('default archive root sits beside a moved profile, else under Documents', () => {
+  const docs = path.join('C:', 'Users', 'me', 'Documents');
+  assert.equal(buildDefaultArchiveRoot(docs, {}), path.join(docs, 'Jenny Archives'));
+  assert.equal(buildDefaultArchiveRoot(docs, { JENNY_PROFILE_DIR: '   ' }), path.join(docs, 'Jenny Archives'));
+  const profile = path.join(path.parse(docs).root, 'Jenny', 'profile');
+  assert.equal(
+    buildDefaultArchiveRoot(docs, { JENNY_PROFILE_DIR: ` ${profile} ` }, profile),
+    path.join(path.dirname(profile), 'Archives')
+  );
+  // A different profile in use (a throwaway JENNY_USER_DATA_DIR) archives under Documents.
+  assert.equal(buildDefaultArchiveRoot(docs, { JENNY_PROFILE_DIR: profile }, path.join(docs, 'scratch')), path.join(docs, 'Jenny Archives'));
+  assert.equal(buildDefaultArchiveRoot(docs, { JENNY_PROFILE_DIR: profile }), path.join(docs, 'Jenny Archives'));
 });
 
 test('encrypted archive round-trips buffers and files and verifies before returning', async () => {
@@ -515,4 +531,39 @@ test('restore rejects archive-controlled KDF work factors', () => {
     code: 'CMP-DATA-0008',
     reason: 'unsupported_kdf_profile',
   });
+});
+
+// Row 216 phase 2: an archive is built from named profile sources, never by walking a folder, so
+// a models folder (storageRoot) outside the profile can never end up in it.
+test('a profile archive never lists or carries anything under a separate storage root', async () => {
+  const root = tempRoot();
+  const userDataPath = path.join(root, 'profile');
+  const storageRoot = path.join(root, 'llmmodels', 'jenny');
+  fs.mkdirSync(path.join(userDataPath, 'personality', 'default-workspace'), { recursive: true });
+  fs.writeFileSync(path.join(userDataPath, 'personality', 'default-workspace', 'AGENTS.md'), 'profile data');
+  for (const name of ['models', 'engines', 'runtimes', 'other']) {
+    fs.mkdirSync(path.join(storageRoot, name), { recursive: true });
+    fs.writeFileSync(path.join(storageRoot, name, 'weights.bin'), `MODELMARKER-${name}`);
+  }
+  const archiveFiles = async (storageRootOption) => {
+    const service = new DataLifecycleService({
+      userDataPath, documentsPath: path.join(root, 'documents'), ...storageRootOption,
+    });
+    const result = await service.createArchive({ encrypted: false, destinationRoot: path.join(root, 'archives') });
+    assert.equal(result.ok, true);
+    const manifest = JSON.parse(fs.readFileSync(path.join(result.archivePath, 'manifest.json'), 'utf8'));
+    const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((dirent) => (
+      dirent.isDirectory() ? walk(path.join(dir, dirent.name)) : [path.join(dir, dirent.name)]
+    ));
+    for (const file of walk(result.archivePath)) {
+      assert.equal(fs.readFileSync(file, 'latin1').includes('MODELMARKER'), false, file);
+    }
+    return manifest.entries.map((entry) => entry.logical_path).sort();
+  };
+
+  const withRoot = await archiveFiles({ storageRoot });
+  assert.equal(withRoot.includes('personality/AGENTS.md'), true, 'profile data is still archived');
+  assert.equal(withRoot.some((logicalPath) => /models|engines|runtimes|other|weights/.test(logicalPath)), false);
+  assert.deepEqual(withRoot, await archiveFiles({}), 'the root changes nothing about what is archived');
+  assert.deepEqual(withRoot, await archiveFiles({ storageRoot: userDataPath }), 'a root equal to the profile is the same');
 });

@@ -126,7 +126,7 @@ class BackendHarness extends EventEmitter {
     const controller = this.activeStreams.get(streamId);
     if (!controller) return false;
     this.activeStreams.delete(streamId);
-    this.sessionStore.clearActiveTurn(controller.sessionId, { streamId });
+    this.sessionStore.clearActiveTurn(controller.sessionId, { stream_id: streamId });
     this.emit('chat-stream', { type, sessionId: controller.sessionId, streamId });
     controller.settle();
     return true;

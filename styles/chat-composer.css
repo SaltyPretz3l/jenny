@@ -20,7 +20,7 @@
 
 .composer-wrap {
   grid-column: 1;
-  grid-row: 2;
+  grid-row: 3;
   position: relative;
   z-index: var(--z-raised);
   width: 100%;
@@ -744,7 +744,8 @@
 .chat-view {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-rows: minmax(0, 1fr) auto;
+  /* The thread, the permission dock (row 206 C11, empty until a tool asks), the message box. */
+  grid-template-rows: minmax(0, 1fr) auto auto;
   position: relative;
   min-width: 0;
   min-height: 0;
@@ -764,6 +765,10 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+}
+
+.chat-view .approval-dock {
+  grid-row: 2;
 }
 
 /* Read-only notice on an old image chat (a retired plugin session). */

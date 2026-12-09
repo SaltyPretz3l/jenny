@@ -1,5 +1,12 @@
 'use strict';
 
+// One turn's saved events: the ceiling tool budget (1,090 calls at 3-5 events each)
+// plus up to 2 per reasoning round. Lockstep with sidecar/runtime/continuation_outcomes.py.
+const MAX_CONTINUATION_TURN_EVENTS = 16_384;
+// The same events as JSON. The Python resume carrier receives the whole array, so this
+// stays well inside the sidecar's 10 MiB JSON-RPC frame (sidecar/server.py).
+const MAX_CONTINUATION_EVENTS_BYTES = 4 * 1024 * 1024;
+
 // Existing application text projections have stable attempt-local IDs but no
 // wire sequence. Select their exact durable IDs; never invent a sidecar sequence.
 function isContinuationTextProjection(event) {
@@ -34,4 +41,10 @@ function isDecisionProjection(event, { decision, sessionId, turnId, streamId, pe
     && event.payload?.approval_id === `approval_${sessionId}_${streamId}_${decision.call_id}`
     && event.payload.parent_stream_id === streamId && event.payload.tool_name === call.tool_id);
 }
-module.exports = { isContinuationTextProjection, isContinuationEvent, isDecisionProjection };
+module.exports = {
+  MAX_CONTINUATION_EVENTS_BYTES,
+  MAX_CONTINUATION_TURN_EVENTS,
+  isContinuationTextProjection,
+  isContinuationEvent,
+  isDecisionProjection,
+};

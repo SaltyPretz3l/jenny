@@ -14,6 +14,9 @@
   const globalRef = typeof globalThis !== 'undefined' ? globalThis : {};
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   function noopAsync() { return Promise.resolve(); }
+  /* The out-of-credit card's Open Console target (host: the api-provider preset's console host,
+   * services/backend/api-provider-presets.js). The path must be confirmed against the live Console. */
+  const CONSOLE_BILLING_URL = 'https://console.anthropic.com/settings/billing';
 
   function createShellRecoveryActions(deps) {
     const {
@@ -224,6 +227,11 @@
         openSettingsSection('models', { source: 'error_recovery' });
         return;
       }
+      if (action === 'open_console') {
+        // window.open is denied-and-routed to shell.openExternal by the main window's navigation guard.
+        openConsoleBilling(windowRef);
+        return;
+      }
       if (action === 'open_pdf_addon_settings') {
         openSettingsSection('tools', { source: 'pdf_addon_tool_row', focusId: 'toolsPdfAddonHost' });
         return;
@@ -336,5 +344,11 @@
     return { resolveActionMessageId, openLogsForStream, handleErrorRecoveryAction, handleArtifactAction };
   }
 
-  return { createShellRecoveryActions };
+  // Settings, Usage and the low-credit line open the same page (row 166 P2e): window.open is routed
+  // to the system browser by the main window's navigation guard, and Jenny sends nothing there.
+  function openConsoleBilling(windowRef = globalRef) {
+    windowRef?.open?.(CONSOLE_BILLING_URL, '_blank', 'noopener,noreferrer');
+  }
+
+  return { createShellRecoveryActions, CONSOLE_BILLING_URL, openConsoleBilling };
 });

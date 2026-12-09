@@ -125,3 +125,19 @@ test('fileStatus names the file cards whose file is not there; a deleted or read
   const off = createBoardFiles({ getBoard: async () => ({ ok: false, reason: 'disabled' }) });
   assert.deepEqual(await off.resolveFile({ boardId: board.id, path: 'a' }), refused('disabled'));
 });
+
+test('checkProjectFile checks a path for a board that is not stored yet, against the named project\'s own folder', async (t) => {
+  const env = await setup(t);
+  const check = (projectId, p) => env.files.checkProjectFile({ projectId, path: p });
+  assert.deepEqual(check('project_alpha', 'src/app.js'), { ok: true, relativePath: 'src/app.js' });
+  assert.deepEqual(check('project_alpha', path.join(env.root, 'src', 'app.js')), { ok: true, relativePath: 'src/app.js' });
+  assert.deepEqual(check('project_alpha', path.join(env.outside, 'secret.txt')), refused('outside'));
+  assert.deepEqual(check('project_alpha', '../outside/secret.txt'), refused('outside'));
+  assert.deepEqual(check('project_alpha', 'into-outside/secret.txt'), refused('link'));
+  assert.deepEqual(check('project_alpha', 'src/gone.js'), refused('not_found'));
+  assert.deepEqual(check('project_alpha', 'docs'), refused('not_file'));
+  assert.deepEqual(check('project_general', 'src/app.js'), refused('no_root'));
+  assert.deepEqual(check('project_unknown', 'src/app.js'), refused('no_root'));
+  for (const raw of [null, {}, { projectId: 'nope', path: 'src/app.js' }, { projectId: 'project_alpha' }, { projectId: 'project_alpha', path: '' },
+    { projectId: 'project_alpha', path: 'a'.repeat(1025) }]) assert.deepEqual(env.files.checkProjectFile(raw), refused('invalid'));
+});

@@ -19,6 +19,10 @@
 // `team_chat_channel` event `updated`, `archived` or `unarchived` replaces them under the usual revision rules, and
 // `removed` drops the row.
 //
+// Row 223 Phase 3: a `project_sub` row (a project's sub-channel) holds the channel fields like a custom channel, its
+// `project_id` (which must be the project its id names; a row that disagrees is not listed) and an `audience` as a
+// project row does; its `updated`, `archived` and `unarchived` events apply like a custom channel's.
+//
 // A channel row also holds `reads` (another listed member's read position, at most one each, by member id) and
 // `pin_count` (null while unknown). An overview replaces both; `team_chat_read` moves one position up, or this
 // member's own back and forth like an answered read; a message or channel event not older than the channel's
@@ -40,11 +44,24 @@
 // Slice E59: a row also holds each followed thread's own unread count from a host that sends one, raised by a live
 // reply in a thread known to be followed and cleared by a thread mark's answer (chat-thread-counts.js, which also
 // says what the cache knows of who follows a thread). A channel read to the end keeps the threads' counts.
+//
+// Row 226: every row but a direct conversation's also holds the channel's Jenny settings, `jenny`, and the newest
+// JENNY_LOG_ROW_MAX entries of their log, `jenny_log`, from an overview whose fields have the host's shape (an older
+// host's row, or a malformed one, holds neither). A `team_chat_channel` event `jenny` (the new settings and one log
+// entry) replaces the settings and appends the entry under the usual revision rules; a malformed one is a gap.
+//
+// Row 226, the daily channel brief: a message's `brief_note` (its quiet line) and the brief keys of a Jenny reply's
+// `scope_note` reach the renderer as the host sent them; a malformed one drops that field (the scope note keeps its
+// other keys), never the message.
 
-const { LIMITS, channelKind, dmChannelId, isCount, isMemberId, isParticipantList, isPositive, validateMessage } = require('../host/team-chat-schema');
+const {
+  LIMITS, channelKind, dmChannelId, isCount, isMemberId, isParticipantList, isPositive, subChannelProject, validateMessage,
+} = require('../host/team-chat-schema');
 const { byMemberId, checkedRead, checkedReads, isPinCount } = require('./chat-live');
 const { channelFieldsCopy, checkedChannelFields, isNotify } = require('./chat-shapes');
 const counts = require('./chat-thread-counts');
+const { isJennyLogEntry, isJennySettings } = require('../host/team-chat-jenny-prefs');
+const { withoutBriefScope } = require('../host/team-chat-extras');
 
 const CHANNELS_MAX = LIMITS.CHANNELS_MAX;
 const OPEN_MAX = 8;
@@ -56,15 +73,31 @@ const isOwnParticipants = (value, memberId) => isParticipantList(value.participa
 
 const AUDIENCE_MAX = 8;
 
-// The kinds whose rows carry the channel fields (row 173).
-const hasChannelFields = (kind) => kind === 'team' || kind === 'channel';
+// The kinds whose rows carry the channel fields (row 173; row 223: a project's sub-channel too).
+const hasChannelFields = (kind) => kind === 'team' || kind === 'channel' || kind === 'project_sub';
+// The kinds whose rows name who can read them (a project's channel and its sub-channels).
+const hasAudience = (kind) => kind === 'project' || kind === 'project_sub';
 // The events that replace those fields.
 const FIELD_REASONS = new Set(['updated', 'archived', 'unarchived']);
+// Row 226: the Jenny settings log entries a row keeps (the overview sends at most this many, the newest).
+const JENNY_LOG_ROW_MAX = 20;
+
+// An overview row's Jenny settings and log as this member keeps them, or both undefined (absent, a dm, or malformed).
+function checkedJenny(value) {
+  const ok = value.kind !== 'dm' && isJennySettings(value.jenny) && Array.isArray(value.jenny_log)
+    && value.jenny_log.length <= JENNY_LOG_ROW_MAX && value.jenny_log.every(isJennyLogEntry);
+  return ok ? { jenny: { ...value.jenny }, jenny_log: value.jenny_log.map((entry) => ({ ...entry })) }
+    : { jenny: undefined, jenny_log: undefined };
+}
+
+// A `jenny` event's settings and entry, each a copy, or null.
+const checkedJennyEvent = (event) => (isJennySettings(event.jenny) && isJennyLogEntry(event.entry)
+  ? { jenny: { ...event.jenny }, entry: { ...event.entry } } : null);
 
 // A project row's audience as this member keeps it, or undefined: ascending member ids, this member among them.
 function checkedAudience(value, memberId) {
   const list = value.audience;
-  const ok = value.kind === 'project' && Array.isArray(list) && list.length >= 1 && list.length <= AUDIENCE_MAX
+  const ok = hasAudience(value.kind) && Array.isArray(list) && list.length >= 1 && list.length <= AUDIENCE_MAX
     && list.every((id, at) => isMemberId(id) && (at === 0 || list[at - 1] < id)) && list.includes(memberId);
   return ok ? list : undefined;
 }
@@ -75,6 +108,7 @@ function isOverviewChannel(value, memberId) {
     && isCount(value.floor_seq) && isCount(value.last_read_seq) && isNotify(value.notify) && isCount(value.unread)
     && typeof value.unread_capped === 'boolean' && typeof value.mention === 'boolean'
     && (value.kind !== 'dm' || isOwnParticipants(value, memberId))
+    && (value.kind !== 'project_sub' || value.project_id === subChannelProject(value.channel_id))
     && (!hasChannelFields(value.kind) || checkedChannelFields(value) !== null);
 }
 
@@ -85,7 +119,9 @@ const channelRow = (value, reads, pinCount) => ({ channel_id: value.channel_id, 
   unread: value.unread, unread_capped: value.unread_capped, mention: value.mention, reads, pin_count: pinCount,
   ...(hasChannelFields(value.kind) ? channelFieldsCopy(value) : {}),
   ...(value.kind === 'dm' ? { participants: [...value.participants] } : {}),
-  ...(value.kind === 'project' && Array.isArray(value.audience) ? { audience: [...value.audience] } : {}) });
+  ...(value.kind === 'project_sub' ? { project_id: value.project_id } : {}),
+  ...(hasAudience(value.kind) && Array.isArray(value.audience) ? { audience: [...value.audience] } : {}),
+  ...(value.jenny ? { jenny: { ...value.jenny }, jenny_log: value.jenny_log.map((entry) => ({ ...entry })) } : {}) });
 
 // The row as the renderer gets it: its own copy, with the threads' counts from a host that sends them.
 function channelCopy(channel) {
@@ -100,12 +136,29 @@ function channelCopy(channel) {
  */
 function checkedMessage(message, channelId) {
   try {
-    if (!validateMessage(message, channelId)) return null;
-    const { edits, ...record } = message;
+    const valid = validateMessage(message, channelId) ? message : withoutBadBriefParts(message, channelId);
+    if (!valid) return null;
+    const { edits, ...record } = valid;
     return record;
   } catch {
     return null;
   }
+}
+
+// Row 226: a record that fails only for its daily brief part. A quiet line's `brief_note` is checked away with a
+// well-formed stand-in, then dropped; a Jenny reply's scope note loses its brief keys. Anything else still fails.
+const STAND_IN_NOTE = Object.freeze({ kind: 'paused', reason: null, pc: null, time: null, since: null });
+function withoutBadBriefParts(message, channelId) {
+  if (!message || typeof message !== 'object' || !message.author || typeof message.author !== 'object') return null;
+  if (message.author.kind === 'system' && Object.hasOwn(message, 'brief_note')) {
+    const { brief_note: _note, ...rest } = message;
+    return validateMessage({ ...rest, brief_note: { ...STAND_IN_NOTE } }, channelId) ? rest : null;
+  }
+  if (message.author.kind === 'jenny' && message.scope_note && typeof message.scope_note === 'object') {
+    const repaired = { ...message, scope_note: withoutBriefScope(message.scope_note) };
+    return validateMessage(repaired, channelId) ? repaired : null;
+  }
+  return null;
 }
 
 function createChatCache({ memberId }) {
@@ -173,6 +226,7 @@ function createChatCache({ memberId }) {
   function countNew(channel, record) {
     if (record.seq <= channel.last_seq) return;
     channel.last_seq = record.seq;
+    if (record.author.kind === 'system') return; // a milestone pulse is one quiet line: never unread, never a mention (the host's recount skips it too)
     if (record.thread_root_id !== null) { counts.countReply(channel, record, memberId, known); return; }
     if (record.deleted !== null || record.seq <= channel.last_read_seq || counts.isOwn(record, memberId)) return;
     counts.countTimeline(channel, record, memberId);
@@ -200,7 +254,7 @@ function createChatCache({ memberId }) {
         if (!isOverviewChannel(value, memberId) || next.has(value.channel_id)) continue;
         const threads = counts.heldThreads(value);
         const fields = hasChannelFields(value.kind) ? checkedChannelFields(value) : {};
-        next.set(value.channel_id, { ...channelRow({ ...value, ...fields, audience: checkedAudience(value, memberId) }, checkedReads(value.reads, memberId),
+        next.set(value.channel_id, { ...channelRow({ ...value, ...fields, ...checkedJenny(value), audience: checkedAudience(value, memberId) }, checkedReads(value.reads, memberId),
           isPinCount(value.pin_count) ? value.pin_count : null), threads, own_mention: counts.ownMentionOf(value, threads) });
         for (const rootId of threads ? threads.keys() : []) known.learn(value.channel_id, rootId, true, false);
       }
@@ -301,7 +355,8 @@ function createChatCache({ memberId }) {
       // only follows `pruned` and `archived`.
       const ownsFields = Boolean(channel) && hasChannelFields(channel.kind);
       const fields = ownsFields && FIELD_REASONS.has(event.reason) ? checkedChannelFields(event, true) : null;
-      const applies = event.reason === 'pruned' || (event.reason === 'archived' && !ownsFields) || fields !== null;
+      const jennyChange = Boolean(channel) && channel.kind !== 'dm' && event.reason === 'jenny' ? checkedJennyEvent(event) : null;
+      const applies = event.reason === 'pruned' || (event.reason === 'archived' && !ownsFields) || fields !== null || jennyChange !== null;
       if (!channel || !isPositive(event.channel_rev) || !applies) return { status: 'gap' };
       const before = channel.rev;
       if (event.channel_rev > before + 1) return { status: 'gap' };
@@ -313,6 +368,12 @@ function createChatCache({ memberId }) {
       }
       // An event older than the held revision never replaces what a later one set.
       if (fields && event.channel_rev >= before) Object.assign(channel, fields);
+      // An entry the row already holds (an overview read after the change) is not added twice.
+      if (jennyChange && event.channel_rev >= before) {
+        const log = channel.jenny_log ?? [];
+        const held = log.some((entry) => JSON.stringify(entry) === JSON.stringify(jennyChange.entry));
+        Object.assign(channel, { jenny: jennyChange.jenny, jenny_log: held ? log : [...log, jennyChange.entry].slice(-JENNY_LOG_ROW_MAX) });
+      }
       if (event.reason === 'archived') channel.archived = true;
       else if (event.reason === 'unarchived' && event.channel_rev >= before) channel.archived = false;
       if (isCount(event.floor_seq) && event.floor_seq > channel.floor_seq) {

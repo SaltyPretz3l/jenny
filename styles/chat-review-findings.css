@@ -241,7 +241,8 @@
   position: relative;
 }
 
-.diff-line[data-review-severity] .diff-gutter::before {
+/* With two number columns (the Changes page) the dot marks the first only. */
+.diff-line[data-review-severity] .diff-gutter:not(.diff-gutter-new)::before {
   content: "";
   position: absolute;
   inset-block-start: 50%;
@@ -253,10 +254,10 @@
   background: var(--tl-status-muted);
 }
 
-.diff-line[data-review-severity="high"] .diff-gutter::before {
+.diff-line[data-review-severity="high"] .diff-gutter:not(.diff-gutter-new)::before {
   background: var(--tl-status-error);
 }
 
-.diff-line[data-review-severity="medium"] .diff-gutter::before {
+.diff-line[data-review-severity="medium"] .diff-gutter:not(.diff-gutter-new)::before {
   background: var(--tl-status-warn);
 }

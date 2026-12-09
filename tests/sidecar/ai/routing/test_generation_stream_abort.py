@@ -203,3 +203,148 @@ def test_runtime_without_a_cancel_handle_passes_none_to_the_provider() -> None:
 
     assert result.finish_reason == "stop"
     assert engine.handles == [None]
+
+
+def test_first_chunk_wait_uses_the_longer_model_load_grace() -> None:
+    from sidecar.ai.routing.generation_runtime_stream_phases import _ChunkSignal, _model_load_grace
+
+    assert _model_load_grace(SimpleNamespace(model_load_grace_seconds=90.0), 30.0) == 90.0
+    # Never shorter than the between-token window, even when misconfigured below it.
+    assert _model_load_grace(SimpleNamespace(model_load_grace_seconds=5.0), 30.0) == 30.0
+    assert _model_load_grace(SimpleNamespace(model_load_grace_seconds=None), 30.0) == 30.0
+    assert _model_load_grace(SimpleNamespace(), 30.0) == 30.0
+    assert {signal.name for signal in _ChunkSignal} == {"CONTINUE", "BUDGET_ABORT"}
+
+
+def test_stream_turn_state_starts_with_empty_buffers() -> None:
+    from sidecar.ai.routing.generation_runtime_stream_state import _StreamTurnState
+
+    state = _StreamTurnState(
+        kernel=None, runtime=None, emitted_event_types=set(), iteration=1, thinking_id="t",
+        phase_events_enabled=False, thinking_guard=None, thinking_budget_chars=0,  # type: ignore[arg-type]
+        pending_phase_summary=None,
+    )
+    assert (state.content_parts, state.content_tail, state.token_index) == ([], "", 0)
+    assert state.content_scanned_clean is True
+    assert state.current_phase is None and state.thinking_budget_aborted is False
+
+
+def _new_stream_state() -> Any:
+    from sidecar.ai.routing.generation_runtime_stream_state import _StreamTurnState
+
+    return _StreamTurnState(
+        kernel=None, runtime=None, emitted_event_types=set(), iteration=1, thinking_id="t",
+        phase_events_enabled=False, thinking_guard=None, thinking_budget_chars=0,  # type: ignore[arg-type]
+        pending_phase_summary=None,
+    )
+
+
+class _WholeTextBuffer:
+    """The buffering rule as it was before the tail scan: the whole text, every delta."""
+
+    def __init__(self) -> None:
+        self.parts: list[str] = []
+        self.text = ""
+        self.suppressed = False
+
+    def feed(self, delta: str) -> None:
+        from sidecar.ai.tools import sanitization as san
+
+        if not delta or self.suppressed:
+            return
+        if san.has_control_tokens(delta):
+            if self.parts:
+                self.suppressed = True
+                return
+            delta = san.drop_special_tokens(delta)
+            if not delta:
+                return
+        if san._POST_RESPONSE_ANALYSIS_RE.search(self.text + delta):
+            self.suppressed = True
+            return
+        delta = san.drop_special_tokens(delta)
+        if not self.parts:
+            delta = san.strip_visible_thought_sentinels(delta)
+        if not delta:
+            return
+        self.parts.append(delta)
+        self.text += delta
+
+
+def test_tail_scan_buffers_exactly_like_scanning_the_whole_text() -> None:
+    import random
+
+    pieces = [
+        "\n", "\n\n", "\n\n\n", "#", "##", "####", "#####", " ", "\t", "  \n ",
+        "Tool", "tool", "Call", "CALL", " Call", "Tool  Call", "Analy", "sis", "Analysis",
+        "REASON", "ing", "Reasoning", "Internal", "Response", "Responses", "x", "word ",
+        "The answer is 42.", "<|im_end|>", "<|im_", "end|>", "<eos>", "thought: ", "analysis>",
+        "ſ", "K", " ", " ", " " * 300, "a" * 40,
+    ]
+    rng = random.Random(207)
+    for _ in range(4000):
+        state, expected = _new_stream_state(), _WholeTextBuffer()
+        for _ in range(rng.randint(1, 40)):
+            delta = "".join(rng.choice(pieces) for _ in range(rng.randint(1, 4)))
+            state.buffer_content(delta)
+            expected.feed(delta)
+            assert state.content_suppressed is expected.suppressed, (expected.parts, delta)
+            assert state.content_parts == expected.parts, delta
+
+
+def test_tail_scan_finds_a_heading_split_across_deltas_at_any_point() -> None:
+    headings = [
+        "\n\n## Tool Call", "\n\n####Reasoning", "\n\n\n#   Analysis", "\n\n##\tTool \n Call",
+        "\n\n# Response", "\n\n#### INTERNAL", "\n\n## Tool Calls", "\n\n#####Analysis",
+    ]
+    leads = ["", "prose", "a" * 300, "words " * 60, " " * 300, "##"]
+    for lead in leads:
+        for heading in headings:
+            text = lead + heading + " and more"
+            for first in range(1, len(text)):
+                for second in (first + 1, first + 7, len(text)):
+                    deltas = [text[:first], text[first:second], text[second:]]
+                    state, expected = _new_stream_state(), _WholeTextBuffer()
+                    for delta in deltas:
+                        state.buffer_content(delta)
+                        expected.feed(delta)
+                    assert state.content_suppressed is expected.suppressed, deltas
+                    assert state.content_parts == expected.parts, deltas
+
+
+def test_post_response_analysis_scan_bound_matches_the_pattern() -> None:
+    import re
+    import sys
+
+    from sidecar.ai.routing import generation_runtime_stream_state as stream_state
+    from sidecar.ai.tools.sanitization import _POST_RESPONSE_ANALYSIS_RE
+
+    # The tail scan's bound (13 non-whitespace characters) is derived from this
+    # exact pattern: four '#' plus the longest keyword. Re-derive it if this fails.
+    assert _POST_RESPONSE_ANALYSIS_RE.pattern == (
+        r"\n{2,}#{1,4}\s*(?:Tool\s+Call|Analysis|Reasoning|Internal|Response)\b"
+    )
+    assert stream_state._ANALYSIS_MATCH_MAX_SOLID == 4 + len("Reasoning")
+    # The walk treats str.isspace() as the regex's \s; they must agree everywhere.
+    space = re.compile(r"\s")
+    assert all(
+        bool(space.match(chr(code))) == chr(code).isspace() for code in range(sys.maxunicode + 1)
+    )
+    text = "some prose here \n\n## Tool Ca"
+    # Thirteen non-whitespace characters back: "e", "here", "##", "Tool", "Ca".
+    assert stream_state._analysis_scan_start(text) == len(text) - len("e here \n\n## Tool Ca")
+    assert stream_state._analysis_scan_start("") == 0
+
+
+def test_a_provider_bounded_engine_gets_a_guard_without_the_repetition_check() -> None:
+    # Row 166 P1l: the Claude API route's paid thinking is not cut by the local-model check.
+    from sidecar.ai.engines.api_provider_anthropic import ApiProviderAnthropicEngine
+    from sidecar.ai.routing.generation_runtime_stream_state import _begin_stream_turn
+
+    def begin(engine: Any) -> Any:
+        kernel = SimpleNamespace(_engine=engine, _config=SimpleNamespace(feature_flags={}))
+        runtime = SimpleNamespace(request_id="r1", current_iteration=0)
+        return _begin_stream_turn(kernel, runtime=runtime, max_tokens=4096, event_types_sink=None)
+
+    assert begin(object.__new__(ApiProviderAnthropicEngine)).thinking_guard.repetition_check is False
+    assert begin(SimpleNamespace()).thinking_guard.repetition_check is True

@@ -373,6 +373,13 @@
       return _renderApprovalBlock({
         cardState: viewModel.approvalCard.state,
         resumeKey: viewModel.approvalCard.resumeKey,
+        parkedId: viewModel.approvalCard.parkedId,
+        parkedAskedAt: viewModel.approvalCard.askedAt,
+        parkedExpiresAt: viewModel.approvalCard.expiresAt,
+        parkedOrigin: viewModel.approvalCard.origin,
+        parkedAnswered: viewModel.approvalCard.answered,
+        // A waiting command or write shows its exact text or has no Allow.
+        ...(viewModel.approvalCard.state === 'parked' ? { exactApproval: viewModel.approvalCard.exactApproval } : {}),
         alwaysAllowScope: viewModel.approvalCard.alwaysAllowScope,
         rememberOffer: viewModel.approvalCard.rememberOffer,
         toolCallId: viewModel.callId,

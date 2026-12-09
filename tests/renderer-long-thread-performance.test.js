@@ -193,3 +193,51 @@ test('R2 1,250-turn chat: frame projection cost with the carry-over', () => {
   assert.ok(harness.counter.projectTurn <= 20, `20 frames re-projected ${harness.counter.projectTurn} turns`);
   assert.ok(elapsedMs < PERF_BUDGET_MS * 4, `20 frames took ${elapsedMs.toFixed(1)}ms`);
 });
+
+// Row 188 P1: Open WebUI cites 300 code blocks streaming in about 9 s. This streams one message with 300 fenced
+// blocks through the stream renderer in 256-character flushes. Measured 2026-12-06 on the owner's PC: 527 flushes
+// in about 1.1 s, the slowest about 10-15 ms. The ceilings are generous so the case guards regressions (a flush
+// falling back to a full render, a cost that grows with the block count) rather than machine speed.
+function buildCodeBlockMessage(blockCount) {
+  const languages = ['js', 'python', 'bash', 'json', 'ts'];
+  let source = '';
+  for (let index = 0; index < blockCount; index += 1) {
+    source += `Step ${index + 1}: here is the next piece of the change, with a short note on why.\n\n`;
+    source += `\`\`\`${languages[index % languages.length]}\n`;
+    for (let line = 0; line < 8; line += 1) source += `const value${index}_${line} = compute(${index}, ${line}); // line ${line}\n`;
+    source += '```\n\n';
+  }
+  return source;
+}
+
+test('R188 a message with 300 code blocks streams through the renderer within budget', () => {
+  const markdownUtils = require('../renderer/shared/markdown-utils');
+  // The first render in Node loads jsdom and DOMPurify (about 1 s); in the app they are already loaded globals.
+  markdownUtils.renderStreamingMarkdownUnits('warm-up `x`\n\n```js\nconst a = 1;\n```\n', {});
+  markdownUtils.clearMarkdownRenderCache();
+  const source = buildCodeBlockMessage(300);
+  const flushChars = 256;
+  let previousUnits = [];
+  let result;
+  let slowestMs = 0;
+  let flushes = 0;
+  const fullFlushes = [];
+  const startedAt = performance.now();
+  for (let end = flushChars; ; end += flushChars) {
+    const frameStartedAt = performance.now();
+    result = markdownUtils.renderStreamingMarkdownUnits(source.slice(0, Math.min(end, source.length)), { previousUnits });
+    slowestMs = Math.max(slowestMs, performance.now() - frameStartedAt);
+    if (flushes > 0 && result.renderMode !== 'incremental') fullFlushes.push(`${flushes}:${result.fallbackReason}`);
+    flushes += 1;
+    previousUnits = result.units;
+    if (end >= source.length) break;
+  }
+  const totalMs = performance.now() - startedAt;
+  assert.equal((result.html.match(/<pre\b/g) || []).length, 300, 'every code block rendered');
+  assert.deepEqual(fullFlushes, [], 'every flush after the first stays on the incremental path');
+  assert.ok(totalMs < 9000, `${flushes} flushes took ${totalMs.toFixed(1)}ms (Open WebUI's figure is 9 s)`);
+  assert.ok(slowestMs < 250, `the slowest flush took ${slowestMs.toFixed(1)}ms`);
+  markdownUtils.clearMarkdownRenderCache();
+  const fromScratch = markdownUtils.renderStreamingMarkdownUnits(source, {});
+  assert.equal(result.html, fromScratch.html, 'the streamed message matches a from-scratch render');
+});

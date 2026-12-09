@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from sidecar.ai.engines.base import EMPTY_ASSISTANT_CONTENT_PLACEHOLDER
+from sidecar.ai.engines.media_input import AudioClip
 from sidecar.ai.engines.ollama import OllamaEngine
 from sidecar.ai.engines.vision_input import VisionImage
 
@@ -85,3 +86,14 @@ def test_build_messages_drops_the_empty_content_placeholder_from_tool_call_rows(
     ]
     assert result[1]["content"] == EMPTY_ASSISTANT_CONTENT_PLACEHOLDER
 
+
+def test_build_messages_ignores_the_audio_key() -> None:
+    clip = AudioClip(duration_ms=1000, data=b"RIFF-clip")
+    rows = [{"role": "user", "content": "transcribe"}]
+
+    with_audio = OllamaEngine._build_messages(
+        "", "", [{**rows[0], "audio": [clip]}]
+    )
+
+    assert with_audio == OllamaEngine._build_messages("", "", rows)
+    assert "audio" not in with_audio[0]

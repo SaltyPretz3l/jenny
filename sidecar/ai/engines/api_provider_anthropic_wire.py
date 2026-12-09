@@ -3,29 +3,38 @@
 Pure request shaping, no I/O: headers, the message-history mapping, the tool
 payload, the adaptive-thinking switches and the request-keyed cache that
 replays signed thinking blocks inside one tool loop. SSE parsing lives in
-``api_provider_anthropic_stream``; the engine in ``api_provider_anthropic``.
+``api_provider_anthropic_stream``; the replay cache in
+``api_provider_anthropic_replay``; the engine in ``api_provider_anthropic``.
 
 Prompt-cache layout: tools render before ``system``. The base prompt and the
 leading system run are two system blocks with an ephemeral breakpoint each, so
 the first caches tools plus the base prompt and a per-turn row in the run (the
 memory recalled for this message, git context) costs only the run. The
 top-level ``cache_control`` auto-caches the conversation tail (three
-breakpoints, under the API's limit of four). Later system rows (wind-down and
-budget nudges) are demoted in place to user text so the cached prefix stays
-byte-stable between iterations.
+breakpoints; the history marker below is the fourth, the API's limit). Later
+system rows (wind-down and budget nudges) are demoted in place to user text so
+the cached prefix stays byte-stable between iterations. The per-turn context
+row (row 166 P2f) is user text, never a cached system block (the router demotes
+it; ``system_parts`` also stops at it). The previous turn's row is not
+replayed, so no earlier request ended where this history ends: the block right
+before the row carries its own breakpoint, and the next turn reads the history
+up to there instead of writing it again.
 """
 
 from __future__ import annotations
 
 import json
 import re
-import threading
-from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from sidecar.ai.context.context_rows import CONTEXT_ROLE, render_context_entries
+from sidecar.ai.context.turn_context import TURN_CONTEXT_HEADER, is_turn_context_row
+from sidecar.ai.engines.api_provider_anthropic_replay import (
+    MAX_REPLAY_BYTES,
+    ThinkingReplayCache,
+)
 from sidecar.ai.engines.base import EMPTY_ASSISTANT_CONTENT_PLACEHOLDER, EngineMessage
 from sidecar.ai.engines.vision_input import VisionImage
 
@@ -37,7 +46,9 @@ THINKING_BETA = "thinking-binding-controls-2026-08-01"
 DEFAULT_OUTPUT_CEILING = 64_000
 SMALL_WINDOW_OUTPUT_CEILING = 32_768
 _SYSTEM_JOINER = "\n\n"
-_EPHEMERAL = {"type": "ephemeral"}
+# Row 166 P2a (D2): one lifetime on every breakpoint; 5m is the API default, sent bare.
+_CACHE_MARKERS = {"5m": {"type": "ephemeral"}, "1h": {"type": "ephemeral", "ttl": "1h"}}
+CACHE_TTLS, DEFAULT_CACHE_TTL = tuple(_CACHE_MARKERS), "1h"
 _EFFORT_LEVELS = {
     "minimal": "low",
     "low": "low",
@@ -59,14 +70,9 @@ _ADAPTIVE_SINCE = (4, 6)
 _XHIGH_SINCE = (4, 7)
 _IMAGE_MEDIA_TYPES = frozenset({"image/jpeg", "image/png", "image/gif", "image/webp"})
 _EMPTY_TOOL_OUTPUT = "(no output)"
+# Replayed thinking blocks cannot carry a cache breakpoint.
+_UNMARKABLE_BLOCK_TYPES = frozenset({"thinking", "redacted_thinking"})
 
-# Replay cache bounds: one entry per tool call, so the count sits above the longest
-# cloud turn (500 calls plus 30 browser calls), with an aggregate byte ceiling because
-# a signed thinking block is an opaque blob of unbounded size. A finished chat turn's
-# blocks are not released; they wait here for FIFO eviction.
-DEFAULT_MAX_REPLAY_ENTRIES = 600
-MAX_REPLAY_BYTES = 8 * 1024 * 1024
-_NOMINAL_BLOCK_BYTES = 4096
 
 
 def static_headers() -> dict[str, str]:
@@ -150,89 +156,6 @@ def thinking_plan(requested: str | None, *, supported: bool, model: str) -> Thin
     if effort == "xhigh" and version < _XHIGH_SINCE:
         effort = "high"
     return ThinkingPlan(adaptive=True, effort=effort)
-
-
-# -- replay cache ----------------------------------------------------------------
-
-
-def _block_size(block: Mapping[str, Any]) -> int:
-    try:
-        return len(json.dumps(block, separators=(",", ":"), default=str))
-    except (TypeError, ValueError, RecursionError):
-        return _NOMINAL_BLOCK_BYTES
-
-
-class ThinkingReplayCache:
-    """Signed thinking blocks per request, keyed by the turn's tool_use ids.
-
-    Anthropic signs each thinking block against the conversation prefix, and Jenny does
-    not persist signatures, so blocks serve one request's tool loop (an approval pause
-    included) and are never offered to another request. FIFO eviction by first capture
-    on count and bytes.
-    """
-
-    def __init__(self, max_entries: int = DEFAULT_MAX_REPLAY_ENTRIES) -> None:
-        self._max_entries = max(1, int(max_entries))
-        self._blocks: dict[tuple[str, str], tuple[dict[str, Any], ...]] = {}
-        self._sizes: dict[tuple[str, str], int] = {}
-        self._order: OrderedDict[tuple[str, str], None] = OrderedDict()
-        self._total_bytes = 0
-        self._lock = threading.RLock()
-
-    def store(
-        self, request_key: str, tool_ids: Sequence[str], blocks: Sequence[Mapping[str, Any]]
-    ) -> None:
-        if not request_key or not blocks or not tool_ids:
-            return
-        frozen = tuple(dict(block) for block in blocks)
-        # A parallel round's ids share these blocks, so each id carries an equal share
-        # of the bytes: counting them whole per id evicted a busy turn's own blocks.
-        share = -(-sum(_block_size(block) for block in frozen) // len(tool_ids))
-        with self._lock:
-            for tool_id in tool_ids:
-                key = (request_key, str(tool_id))
-                self._total_bytes -= self._sizes.get(key, 0)
-                self._blocks[key] = frozen
-                self._sizes[key] = share
-                self._total_bytes += share
-                self._order.setdefault(key, None)
-            self._evict_locked()
-
-    def snapshot(self, request_key: str) -> dict[str, tuple[dict[str, Any], ...]]:
-        if not request_key:
-            return {}
-        with self._lock:
-            return {tid: blocks for (rk, tid), blocks in self._blocks.items() if rk == request_key}
-
-    def release(self, request_key: str) -> None:
-        if not request_key:
-            return
-        with self._lock:
-            for key in [key for key in self._order if key[0] == request_key]:
-                self._drop_locked(key)
-
-    def clear(self) -> None:
-        with self._lock:
-            self._blocks.clear()
-            self._sizes.clear()
-            self._order.clear()
-            self._total_bytes = 0
-
-    def __len__(self) -> int:
-        with self._lock:
-            return len(self._blocks)
-
-    def _drop_locked(self, key: tuple[str, str]) -> None:
-        self._order.pop(key, None)
-        self._blocks.pop(key, None)
-        self._total_bytes -= self._sizes.pop(key, 0)
-
-    def _evict_locked(self) -> None:
-        while self._order and (
-            len(self._order) > self._max_entries or self._total_bytes > MAX_REPLAY_BYTES
-        ):
-            self._drop_locked(next(iter(self._order)))
-        self._total_bytes = max(0, self._total_bytes)
 
 
 # -- messages ----------------------------------------------------------------------
@@ -382,7 +305,7 @@ def system_parts(
     segments: list[str] = []
     cursor = 0
     for message in messages:
-        if _role_of(message) != "system":
+        if _role_of(message) != "system" or is_turn_context_row(message):
             break
         text = _text_of(message.get("content"))
         if text.strip() and text.strip() != base_key:
@@ -391,7 +314,7 @@ def system_parts(
     return base, _SYSTEM_JOINER.join(segments), list(messages[cursor:])
 
 
-def system_blocks(base: str, run: str) -> list[dict[str, Any]]:
+def system_blocks(base: str, run: str, *, ttl: str = DEFAULT_CACHE_TTL) -> list[dict[str, Any]]:
     """One cached block for the base prompt and one for the leading run.
 
     The leading run holds per-turn rows (memory recalled for this message, the
@@ -401,10 +324,21 @@ def system_blocks(base: str, run: str) -> list[dict[str, Any]]:
     breakpoints with the top-level one, under the API's four).
     """
     return [
-        {"type": "text", "text": text, "cache_control": dict(_EPHEMERAL)}
+        {"type": "text", "text": text, "cache_control": dict(_CACHE_MARKERS[ttl])}
         for text in (base, run)
         if text.strip()
     ]
+
+
+def _mark_history_end(
+    turns: list[tuple[str, list[dict[str, Any]]]], row_index: int, marker: Mapping[str, Any]
+) -> None:
+    """Put ``marker`` on the last block before the turn-context row (row 166 P2f)."""
+    for _role, blocks in reversed(turns[:row_index]):
+        if blocks:
+            if blocks[-1].get("type") not in _UNMARKABLE_BLOCK_TYPES:
+                blocks[-1]["cache_control"] = dict(marker)
+            return
 
 
 def build_messages(
@@ -413,14 +347,21 @@ def build_messages(
     *,
     vision: bool,
     replay: Mapping[str, Sequence[dict[str, Any]]],
+    history_marker: Mapping[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     if not messages:
         return [{"role": "user", "content": [_text_block(prompt)]}] if prompt.strip() else []
     paired = _paired_call_ids(messages)
     turns: list[tuple[str, list[dict[str, Any]]]] = []
+    row_index: int | None = None
     for message in messages:
         role = _role_of(message)
         text = _text_of(message.get("content"))
+        # The router has already demoted the row to a user row and dropped its key,
+        # so its header finds it; the last one is this turn's. A match only moves a
+        # cache breakpoint.
+        if role in {"system", "user"} and text.startswith(TURN_CONTEXT_HEADER):
+            row_index = len(turns)
         if role == "system" and text.strip():
             turns.append(("user", [_text_block(text)]))
         elif role == "user":
@@ -434,6 +375,8 @@ def build_messages(
             block = _tool_result_block(message)
             if block is not None and block["tool_use_id"] in paired:
                 turns.append(("user", [block]))
+    if history_marker is not None and row_index:
+        _mark_history_end(turns, row_index, history_marker)
     return _merge_turns(turns)
 
 
@@ -497,6 +440,7 @@ def build_request(  # noqa: PLR0913 - explicit request-shaping contract.
     thinking: ThinkingPlan,
     vision: bool,
     replay: Mapping[str, Sequence[dict[str, Any]]],
+    cache_ttl: str = DEFAULT_CACHE_TTL,
 ) -> tuple[dict[str, Any], dict[str, str]]:
     """The request body plus the per-request headers (the thinking beta, when requested)."""
     system_base, system_run, remainder = system_parts(system, messages or [])
@@ -507,15 +451,16 @@ def build_request(  # noqa: PLR0913 - explicit request-shaping contract.
         # Without the block-binding field an edited history is a hard error on an
         # enforced account, so blocks are replayed only alongside it.
         replay=replay if thinking.adaptive else {},
+        history_marker=_CACHE_MARKERS[cache_ttl],
     )
     payload: dict[str, Any] = {
         "model": model,
         "max_tokens": max_tokens,
         "stream": True,
         "messages": history,
-        "cache_control": dict(_EPHEMERAL),
+        "cache_control": dict(_CACHE_MARKERS[cache_ttl]),
     }
-    if blocks := system_blocks(system_base, system_run):
+    if blocks := system_blocks(system_base, system_run, ttl=cache_ttl):
         payload["system"] = blocks
     tool_payload = build_tools(tools)
     if tool_payload:
@@ -544,6 +489,7 @@ def build_count_request(
     messages: Sequence[Any],
     tools: Sequence[dict[str, Any]],
     vision: bool,
+    cache_ttl: str = DEFAULT_CACHE_TTL,
 ) -> dict[str, Any] | None:
     """The ``/messages/count_tokens`` body for these router rows (row 183 W2).
 
@@ -561,7 +507,7 @@ def build_count_request(
         return None
     payload, _headers = build_request(
         model=model, max_tokens=1, system="", prompt="", messages=rows, tools=tools,
-        thinking=_NO_THINKING, vision=vision, replay={},
+        thinking=_NO_THINKING, vision=vision, replay={}, cache_ttl=cache_ttl,
     )
     if any(
         isinstance(block, dict) and block.get("type") == "image"
@@ -579,6 +525,7 @@ def build_count_request(
 __all__ = [
     "ANTHROPIC_VERSION",
     "DEFAULT_OUTPUT_CEILING",
+    "MAX_REPLAY_BYTES",
     "SMALL_WINDOW_OUTPUT_CEILING",
     "THINKING_BETA",
     "ThinkingPlan",

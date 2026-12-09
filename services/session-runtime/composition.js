@@ -30,6 +30,7 @@ const { RuntimeEligibilityCoordinator } = require('./eligibility');
 const { createRuntimeWaitNotices } = require('../backend/runtime-wait-notices');
 const { isPrimarySession, primaryChatEnabled } = require('../backend/primary-session');
 const { descendsFrom } = require('../session-directory-scope');
+const { attachParkedApprovals, noteParkedWorkChange } = require('../backend/parked-approval-service');
 
 function initializeSessionRuntimeComposition(service) {
   if (!Object.hasOwn(service?.featureFlags || {}, 'session_runtime')) return null;
@@ -39,7 +40,10 @@ function initializeSessionRuntimeComposition(service) {
   }
   const log = (level, event, details) => service._emitServiceLog?.(level, event, details);
   const limits = service.configService?.getState?.()?.sessionRuntime;
+  const storeLoadStartedAt = Date.now();
   const store = new RuntimeStore(path.join(userDataPath, 'session-runtime'), { logger: log });
+  // The store reads every work record it keeps before boot goes on (cold-launch plan C1).
+  log('INFO', 'session_runtime.store_loaded', { records: store.recordFiles.size, ms: Date.now() - storeLoadStartedAt });
   let scheduler;
   let eligibilityCoordinator;
   let waitNotices;
@@ -115,6 +119,8 @@ function initializeSessionRuntimeComposition(service) {
       try { emitCancelledPausedTurnTerminal(service, work, scheduler.incarnation); } catch (error) {
         log('WARN', 'session_runtime.paused_turn_terminal_failed', { message: String(error?.message || error) });
       }
+      // Row 186: a stored approval request whose paused turn was stopped by another path is void.
+      noteParkedWorkChange(service, work);
     },
     captureEligibility: sessionId => eligibilityCoordinator?.captureAdmission(sessionId),
     releaseEligibility: admission => eligibilityCoordinator?.releaseAdmission(admission),
@@ -155,6 +161,8 @@ function initializeSessionRuntimeComposition(service) {
   runtime.recoverPausedCancellations = () => recoverPausedCancellations(runtime);
   service.sessionRuntime = runtime;
   runtime.children = new RuntimeChildOperations(runtime, service);
+  // Row 186: approval requests that wait for the owner live beside the runtime store (desktop only).
+  service.detachParkedApprovals = attachParkedApprovals(service, { directory: path.join(userDataPath, 'session-runtime') });
   log('INFO', 'session_runtime.cancellation_recovery', recoverRuntimeCancellationTrees(runtime));
   runtime.maintainTerminalDetail = createRuntimeTerminalRetention(service, runtime);
   runtime.maintainTerminalDetail();

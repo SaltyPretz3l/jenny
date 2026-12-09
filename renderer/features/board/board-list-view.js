@@ -162,7 +162,7 @@
       const importOff = atLimit || Boolean(latest.importReason);
       newHost.insertAdjacentHTML('beforeend', actionButton({
         variant: 'ghost', size: 'sm', className: 'board-import-button', disabled: importOff, label: jt('board.list.import', 'Import board…'),
-        title: atLimit ? reason : latest.importReason || jt('board.list.importTitle', 'Add a board from a .jennyboard file'), dataset: { 'board-action': 'import' },
+        title: atLimit ? reason : latest.importReason || jt('board.list.importTitle', 'Add a board from a .jennyboard or .canvas file'), dataset: { 'board-action': 'import' },
       }));
       rows.textContent = '';
       boards.forEach((board) => rows.appendChild(buildRow(board, board.id === openId)));

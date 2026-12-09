@@ -109,13 +109,40 @@ test('the bar: code, @, attach and the mic, the Tools chip, the hint, the model 
   const m = mount(t, { open: opened(), gpus: GPUS });
   await flush();
   const parts = [...m.q('[data-conv-box="left"]').children].map((el) => (el.matches('.team-icon-btn') ? 'icon' : [...el.classList].find((c) => /^team-(conv-ctl--|composer__hint)/.test(c))));
-  assert.deepEqual(parts, ['icon', 'icon', 'icon', 'icon', 'team-conv-ctl--tools', 'team-conv-ctl--plan', 'team-composer__hint', 'team-conv-ctl--model']);
+  assert.deepEqual(parts, ['icon', 'icon', 'icon', 'icon', 'icon', 'team-conv-ctl--tools', 'team-conv-ctl--plan', 'team-conv-ctl--board', 'team-composer__hint', 'team-conv-ctl--model']);
   assert.ok(m.q('[data-conv-box="bar"] [data-project-action="send"]'));
   assert.deepEqual([chip(m).className, pill(m).className], ['inv-chip composer-tools-chip', 'inv-chip composer-model-pill']);
   assert.deepEqual([text(chip(m)), text(pill(m)), pill(m).title], ['Tools', 'qwen3.8-27b', 'The team default, set by the host in Settings › Team']);
   assert.equal(pill(m).querySelector('.composer-model-pill-dot').classList.contains('status-dot--ok'), true, 'the default is offered');
   assert.doesNotMatch(m.q('[data-conv-region="box"]').textContent, /Jenny answers with/);
   assert.equal(m.q('[data-conv-box="left"] [data-team-tab-action="share-settings"]'), null);
+});
+
+// The model menu's height limit is measured when it opens (the local composer's fitMenuRoom), not a fixed allowance for
+// the composer below. The menu is written again with every redraw, so the view's root carries the measure.
+test('the model menu takes its room from where it opens: set on the view while it is open, measured again on a resize, gone when it shuts', async (t) => {
+  const m = mount(t, { open: opened(), gpus: GPUS });
+  await flush();
+  const NAME = '--composer-model-popover-room';
+  const room = () => m.root.style.getPropertyValue(NAME);
+  let bottom = 640;
+  const proto = m.window.Element.prototype;
+  const real = proto.getBoundingClientRect;
+  proto.getBoundingClientRect = function rect() { return this.classList.contains('composer-model-popover') ? { bottom } : real.call(this); };
+  t.after(() => { proto.getBoundingClientRect = real; });
+  click(m, chip(m));
+  assert.equal(room(), '', 'the Tools panel sets none');
+  click(m, pill(m));
+  assert.equal(room(), '632px', 'no top rail in this document: the window top, less the margin');
+  bottom = 500;
+  m.window.dispatchEvent(new m.window.Event('resize'));
+  assert.equal(room(), '492px');
+  click(m, option(m, 'gemma4-12b'));
+  await flush();
+  assert.deepEqual([m.q('.composer-model-popover'), room()], [null, ''], 'shut: the stylesheet\'s limit again');
+  bottom = 300;
+  m.window.dispatchEvent(new m.window.Event('resize'));
+  assert.equal(room(), '', 'a resize with the menu shut measures nothing');
 });
 
 test('the Tools panel: title, tally, section, rows with their tool names, the always-on line; one popover at a time; Escape and an outside click close it', async (t) => {
@@ -221,20 +248,12 @@ test('a host with no file access: both switches off and disabled with the reason
   assert.equal(text(chip(older)), 'Toolsoff on this host', 'an older host sends nothing: the same');
 });
 
-test('somebody else drives: both controls disabled, not hidden; the popovers open read-only with the driver line; no call', async (t) => {
+test('row 223: a control lease in the snapshot gates nothing: an old seat of another member leaves the controls live', async (t) => {
   const m = mount(t, { open: opened({}, { control: { member_id: MAYA, expires_at: 0 } }), gpus: GPUS });
   await flush();
-  assert.deepEqual([chip(m).getAttribute('aria-disabled'), pill(m).getAttribute('aria-disabled')], ['true', 'true']);
-  assert.equal(m.q('[data-conv-box="composer"]').hidden, true, 'the sentence stands in the field\'s place; the two controls stay');
+  assert.deepEqual([chip(m).getAttribute('aria-disabled'), pill(m).getAttribute('aria-disabled')], [null, null]);
   click(m, chip(m));
-  assert.equal(text(m.q('.composer-chat-panel .team-conv-ro')), 'Maya is driving. Take control to change these.');
-  assert.deepEqual(['read', 'write'].map((id) => switchOf(m, id).disabled), [true, true]);
-  click(m, switchOf(m, 'write'));
-  click(m, pill(m));
-  assert.equal(text(m.q('.composer-model-popover .team-conv-ro')), 'Maya is driving. Take control to change these.');
-  assert.equal([...m.root.querySelectorAll('[data-pref-model]')].every((el) => el.disabled), true);
-  click(m, option(m, 'gemma4-12b'));
-  assert.equal(sent(m).length, 0);
+  assert.equal(m.q('.composer-chat-panel .team-conv-ro'), null, 'no read-only line');
 });
 
 test('a reader gets the same disabled controls with their own reason', async (t) => {
@@ -371,7 +390,7 @@ test('P3: the team default nobody ready offers draws the line and the error dot 
 
 test('unanswerable(): true when no ready PC offers the model this conversation would use (own pick, else the team default), including no GPUs at all; false while the pool is unknown', () => {
   const make = (pool, preferred) => controls.createControls({ root: { ownerDocument: {} }, pool: () => pool, session: () => ({ preferred_model: preferred }),
-    mayDrive: () => true, driver: () => null, role: () => 'writer', running: () => false, nameOf: (id) => id });
+    mayWrite: () => true, role: () => 'writer', running: () => false, nameOf: (id) => id });
   const gpus = { team_model: 'qwen3.8-27b', nodes: [node(DOT, 'Dot PC', THINKS), paused(MAYA, 'Maya PC', [{ name: 'gemma4-12b', thinking: false }])] };
   assert.equal(make(gpus, null).unanswerable(), false, 'the default is offered by a ready PC');
   assert.equal(make(gpus, 'qwen3.8-27b').unanswerable(), false);

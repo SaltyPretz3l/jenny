@@ -5,9 +5,19 @@
  * - The page shown per team: `proj:<project id>` (the project page) or `conv:<session id>` (a shared conversation),
  *   else none (the channel frame). These are not channel ids (every channel id starts with `chan_`), so they key
  *   their own frames, like the New message view's `channels.NEW`.
- * - Folds: open or folded per team, per member and per project, in memory; the first project is open by default.
+ * - Folds: open or folded per team, per member and per project, kept per team on this PC (renderer-team-list-prefs.js,
+ *   so they survive a restart); the first project is open until the member decides. The Projects heading folds the
+ *   whole section the same way (that fold is in the same record, written by the tab and given here as
+ *   `helpers.folded`); folded, the heading alone shows what waits inside.
+ * - Row 223 Phase 7 (C10): under a project its pinned chats come first (a pin in the glyph slot), then the other open
+ *   chats, then one "Resolved ({n})" row, folded shut by default (kept per member and project like the project folds; the
+ *   chat that is open stays drawn); a chat marked Needs review has the amber dot after its name. The order, the marks and
+ *   the menu entries are renderer-team-project-lifecycle.js's.
  * - The create field per team: the name typed so far, a refusal sentence, busy.
  *
+ * Row 223 Phase 3: under a project's own channel its sub-channels (rows of kind `project_sub`): the live ones in name order, indented one
+ * step, each a normal channel row; the archived ones after them, muted. A writer's "+" area also has "New channel" (`psub-new`),
+ * greyed at 16 live sub-channels, the host's cap; a folded project's unread and mention count its live sub-channels too.
  * A project row has a chevron (fold), its name (opens the page), "being deleted" where the data says so, and an
  * admin's waiting always-allow requests as a count. Under it, indented: its channel ("#{project}", the existing
  * project channel row; while the chat rows do not hold it yet, a row that opens nothing: "still loading"), its
@@ -23,11 +33,11 @@
  * to main's. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory();
+    module.exports = factory(require('./renderer-team-list-prefs'), require('./renderer-team-project-lifecycle'));
     return;
   }
-  root.rendererTeamProjectColumn = factory();
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  root.rendererTeamProjectColumn = factory(root.rendererTeamListPrefs, root.rendererTeamProjectLifecycle);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (prefs, lifecycle) {
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
@@ -38,10 +48,10 @@
   const PROJECT = 'proj:';
   const CONVERSATION = 'conv:';
   const NAME_MAX = 80;
-  const FOLDS_MAX = 512;
   const CREATE_ID = 'teamProjectNewName';
   const RENAME_ID = 'teamConversationRename';
   const TITLE_MAX = 80;
+  const PSUB_MAX = 16; // the host's cap on live sub-channels in one project
   const SVG = (paths) => '<svg viewBox="0 0 16 16" aria-hidden="true">' + paths + '</svg>';
   const CHEVRON = SVG('<path d="m4.5 6.5 3.5 3.5 3.5-3.5"/>');
   const PLUS = SVG('<path d="M8 3.5v9M3.5 8h9"/>');
@@ -139,7 +149,6 @@
   // ------------------------------------------------------------- tab state
 
   const views = new Map(); // team id -> 'proj:<id>' | 'conv:<id>'
-  const folds = new Map(); // team|member|project -> open
   const creating = new Map(); // team id -> { name, error, busy }
   const fresh = new Map(); // team id -> a page just opened whose row has not arrived yet
   const rowing = new Map(); // team id -> { sessionId, mode: 'rename' | 'confirm' | 'note', value, busy, note }: one conversation row
@@ -156,28 +165,26 @@
   // A page just created (a project, a conversation) is shown before the list names it; once listed it is settled.
   const isFresh = (teamId, page) => fresh.get(teamId) === page;
   function settle(teamId, page) { if (fresh.get(teamId) === page) fresh.delete(teamId); }
-  function foldKey(teamId, memberId, projectId) { return teamId + '|' + memberId + '|' + projectId; }
+  // A project's fold inside a team's record: this member's id and the project's.
+  const foldKey = (memberId, projectId) => memberId + '|' + projectId;
   function isOpen(teamId, memberId, projectId, index) {
-    const key = foldKey(teamId, memberId, projectId);
-    return folds.has(key) ? folds.get(key) : index === 0;
+    const kept = prefs.projectOpen(teamId, foldKey(memberId, projectId));
+    return kept === undefined ? index === 0 : kept;
   }
-  function toggle(teamId, memberId, projectId, index) {
-    const key = foldKey(teamId, memberId, projectId);
-    const open = !isOpen(teamId, memberId, projectId, index);
-    folds.delete(key);
-    folds.set(key, open);
-    while (folds.size > FOLDS_MAX) folds.delete(folds.keys().next().value);
-  }
+  function toggle(teamId, memberId, projectId, index) { prefs.setProjectOpen(teamId, foldKey(memberId, projectId), !isOpen(teamId, memberId, projectId, index)); }
   // A project gone from this member's list: its fold goes too.
-  function pruneFolds(teamId, memberId, projectIds) {
-    const prefix = teamId + '|' + memberId + '|';
-    const keep = new Set(projectIds);
-    for (const key of [...folds.keys()]) if (key.startsWith(prefix) && !keep.has(key.slice(prefix.length))) folds.delete(key);
-  }
+  function pruneFolds(teamId, memberId, projectIds) { prefs.pruneProjects(teamId, memberId + '|', projectIds); }
+  // The project's Resolved fold: shut until the member opens it.
+  const resolvedOpen = (teamId, memberId, projectId) => prefs.resolvedOpen(teamId, foldKey(memberId, projectId));
+  function toggleResolved(teamId, memberId, projectId) { prefs.setResolvedOpen(teamId, foldKey(memberId, projectId), !resolvedOpen(teamId, memberId, projectId)); }
   function createOf(teamId) { return creating.get(teamId) || null; }
-  function openCreate(teamId) { if (!creating.has(teamId)) creating.set(teamId, { name: '', error: '', busy: false }); }
+  // The field shows its section whatever the fold says, so opening it unfolds the section for good (the heading then tells the truth).
+  function openCreate(teamId) {
+    if (!creating.has(teamId)) creating.set(teamId, { name: '', error: '', busy: false });
+    if (prefs.read(teamId).folds.projects) prefs.write(teamId, { folds: { projects: false } });
+  }
   function closeCreate(teamId) { creating.delete(teamId); }
-  // A team left or gone: its pages and its field go; the folds are the member's own and stay for the session.
+  // A team left or gone: its pages and its field go; the folds are the member's own and stay on this PC.
   function forgetTeam(teamId) { views.delete(teamId); creating.delete(teamId); fresh.delete(teamId); rowing.delete(teamId); }
   function rowOf(teamId) { return rowing.get(teamId) || null; }
   function openRow(teamId, sessionId, mode, value = '') { rowing.set(teamId, { sessionId, mode, value, busy: false, note: '' }); }
@@ -203,11 +210,44 @@
     return inv().actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: label, title: label, dataset: { 'team-tab-action': action, ...dataset }, trustedHtml: svg });
   }
 
-  function rowButton(action, { name, title, current = false, muted = false, trailing = '', dataset = {}, extraClass = '', plus = false, disabled = false }) {
+  // "{name}, {facts}": a row's or a heading's name with what it carries, in words.
+  const withFacts = (name, facts) => jt('team.projects.rowWith', '{name}, {facts}', { name, facts });
+  // A chat row's unread messages as a number; 100 stands for "more than 99".
+  const unreadOf = (row) => (row ? (row.unread_capped === true ? 100 : Math.max(0, Number(row.unread) || 0)) : 0);
+
+  // The amber mark of approvals that wait (row 221 D4 A): the pending dot and the number, never the unread pill. The
+  // row it stands on says the count in words.
+  const waitMark = (count) => '<span class="team-wait" aria-hidden="true"><span class="status-dot status-dot--pending"></span>' + escapeHtml(String(count)) + '</span>';
+  // The grey pill of unread messages, as a channel row draws it (`unread`: 100 stands for "more than 99").
+  const unreadPill = (unread, mention) => '<span class="team-count"' + (mention ? ' data-mention="true"' : '') + ' aria-hidden="true">' + (unread > 99 ? '99+' : escapeHtml(String(unread))) + '</span>';
+
+  // A section's heading in the list (row 221, the list spec's C5): a button that folds the section, with
+  // `aria-expanded`, the tab's own action (`data-team-tab-action="section-fold"`, `data-section`). Folded, it shows what
+  // waits inside in the rows' own marks (`waits`: approvals; `unread`: messages, 100 for "more than 99") and says so in
+  // its name. `fact`: a quiet word at the heading's end ("3 online"); `add`: the heading's own control, trusted markup.
+  function sectionHead({ key, text, folded = false, waits = 0, unread = 0, mention = false, fact = '', add = '' }) {
+    const facts = [];
+    if (folded && waits > 0) facts.push(jtn('team.projects.approvalsWaiting', waits, {}, '{count} approval waiting', '{count} approvals waiting'));
+    if (folded && unread > 0) facts.push(unread > 99 ? jt('team.list.unreadMany', 'more than 99 unread') : jtn('team.list.unread', unread, {}, '{count} unread', '{count} unread'));
+    const verb = folded ? jt('team.list.unfold', 'Unfold {section}', { section: text }) : jt('team.list.fold', 'Fold {section}', { section: text });
+    const label = facts.length ? withFacts(verb, facts.join(', ')) : verb;
+    const fold = inv().actionButton({ plain: true, className: 'team-label-fold', ariaLabel: label, title: label, ariaExpanded: !folded,
+      dataset: { 'team-tab-action': 'section-fold', section: key }, trustedHtml: CHEVRON + '<span>' + escapeHtml(text) + '</span>' });
+    const marks = (folded && waits > 0 ? waitMark(waits) : '') + (folded && unread > 0 ? unreadPill(unread, mention) : '');
+    return '<h3 class="team-panel__label" data-team-section="' + escapeHtml(key) + '">' + fold + marks + (fact ? '<span class="team-panel__fact">' + escapeHtml(fact) + '</span>' : '') + add + '</h3>';
+  }
+
+  // `glyph`: the empty slot before the name, trusted markup ('' draws it empty, a conversation row's way; undefined draws
+  // no slot; `glyphClass`: a modifier on it). `meta`: a quiet word after the name, escaped (the project a "Jump to" row
+  // belongs to). `mark`: trusted markup right after the name, outside the trail. `tip`: a tooltip other than the name;
+  // `expanded`: the row folds something (`aria-expanded`).
+  function rowButton(action, { name, title, current = false, muted = false, trailing = '', dataset = {}, extraClass = '', glyph, glyphClass = '', meta = '', mark = '', tip = '', expanded, disabled = false }) {
     const html = inv().actionButton({
-      plain: true, className: 'team-row team-row--link' + extraClass, ariaLabel: title, title, disabled,
+      plain: true, className: 'team-row team-row--link' + extraClass, ariaLabel: title, title: tip || title, disabled, ...(expanded === undefined ? {} : { ariaExpanded: expanded }),
       dataset: { 'team-tab-action': action, 'team-project-row': 'true', ...dataset },
-      trustedHtml: '<span class="team-row__name"' + (muted ? ' data-muted="true"' : '') + ' dir="auto">' + (plus ? '<span aria-hidden="true">+</span> ' : '') + escapeHtml(name) + '</span>' + trailing,
+      trustedHtml: (glyph === undefined ? '' : '<span class="team-row__glyph' + (glyphClass ? ' ' + glyphClass : '') + '" aria-hidden="true">' + glyph + '</span>')
+        + '<span class="team-row__name"' + (muted ? ' data-muted="true"' : '') + ' dir="auto">' + escapeHtml(name) + '</span>' + mark
+        + (meta ? '<span class="team-row__meta" dir="auto">' + escapeHtml(meta) + '</span>' : '') + trailing,
     });
     return current ? html.replace(/^(<[a-z]+)/, '$1 aria-current="true"') : html.replace(/^(<[a-z]+)/, '$1 aria-current="false"');
   }
@@ -216,7 +256,7 @@
   // fall back to #team. It becomes the normal channel row once the chat rows list it.
   function loadingChannelRow(channelId, name) {
     const tip = jt('team.projects.channelLoading', 'This channel is still loading.');
-    return inv().actionButton({ plain: true, className: 'team-row', ariaLabel: jt('team.projects.rowWith', '{name}, {facts}', { name: '#' + name, facts: tip }), title: tip, dataset: { 'team-channel-loading': channelId },
+    return inv().actionButton({ plain: true, className: 'team-row', ariaLabel: withFacts('#' + name, tip), title: tip, dataset: { 'team-channel-loading': channelId },
       trustedHtml: '<span class="team-row__glyph" aria-hidden="true">#</span><span class="team-row__name" dir="auto">' + escapeHtml(name) + '</span>' }).replace(/^(<[a-z]+)/, '$1 aria-disabled="true"');
   }
 
@@ -232,11 +272,15 @@
     }
     if (activity && activity.approvals > 0) {
       words.push(jtn('team.projects.approvalsWaiting', activity.approvals, {}, '{count} approval waiting', '{count} approvals waiting'));
-      trailing += '<span class="team-count" aria-hidden="true">' + escapeHtml(String(activity.approvals)) + '</span>';
+      trailing += waitMark(activity.approvals);
     }
-    const label = words.length ? jt('team.projects.rowWith', '{name}, {facts}', { name: title, facts: words.join(', ') }) : title;
-    return rowButton('conv-open', { name: title, title: label, current: pv.current === conversationPage(row.session_id), trailing: trailing ? '<span class="team-row__trail">' + trailing + '</span>' : '',
-      dataset: { 'session-id': row.session_id } });
+    words.push(...lifecycle.words(row));
+    const label = words.length ? withFacts(title, words.join(', ')) : title;
+    const pinned = lifecycle.pinnedOf(row);
+    const status = lifecycle.statusOf(row);
+    return rowButton('conv-open', { name: title, title: label, glyph: pinned ? lifecycle.PIN : '', glyphClass: pinned ? 'team-row__glyph--pin' : '', muted: status === 'resolved',
+      mark: status === 'needs_review' ? lifecycle.reviewMark() : '', current: pv.current === conversationPage(row.session_id),
+      trailing: trailing ? '<span class="team-row__trail">' + trailing + '</span>' : '', dataset: { 'session-id': row.session_id } });
   }
 
   function conversationMenuButton(row, project, title) {
@@ -263,9 +307,60 @@
     const inside = rename
       ? globalThis.inventoryTextField({ id: RENAME_ID, value: state.value, ariaLabel: jt('team.projects.convNameLabel', 'Conversation name'), maxLength: TITLE_MAX, disabled: state.busy })
       : conversationLink(pv, row, title) + conversationMenuButton(row, project, title);
-    return '<div class="team-row--conv' + (rename ? ' team-inline-name' : '') + '" data-conv-row="' + escapeHtml(row.session_id) + '">' + inside + '</div>'
+    return '<div class="team-row--conv' + (rename ? ' team-inline-name' : '') + '" data-conv-row="' + escapeHtml(row.session_id) + '" data-team-status="' + lifecycle.statusOf(row) + '">' + inside + '</div>'
       + (state && state.mode === 'confirm' ? deleteConfirm(state, title, project) : '')
       + (state && state.note ? '<p class="team-set-note team-proj__note" role="status">' + escapeHtml(state.note) + '</p>' : '');
+  }
+
+  // What a folded project shows of its rows, and what the Projects heading adds up over every joined project: its
+  // channel's unread (100 stands for "more than 99"; `mention` when that channel mentions the member), the approvals
+  // waiting over its listed conversations, and whether a turn runs.
+  function foldedFacts(pv, row, listed = pv.channelRowOf('chan_' + row.id)) {
+    const live = pv.subsOf(row.id).live;
+    const unread = unreadOf(listed) + live.reduce((sum, sub) => sum + unreadOf(sub), 0);
+    const acts = lifecycle.openChats(pv.conversationsOf(row.id)).map((c) => pv.activity[c.session_id]).filter(Boolean); // a resolved chat is not counted
+    return { unread, mention: unread > 0 && (Boolean(listed && listed.mention) || live.some((sub) => sub.mention)), running: acts.some((a) => a.running), approvals: acts.reduce((sum, a) => sum + (a.approvals > 0 ? a.approvals : 0), 0) };
+  }
+  function projectTotals(pv) {
+    return pv.projects.reduce((all, row) => {
+      const one = foldedFacts(pv, row);
+      return { waits: all.waits + one.approvals, unread: all.unread + one.unread, mention: all.mention || one.mention };
+    }, { waits: 0, unread: 0, mention: false });
+  }
+  // The approvals waiting over every listed conversation of the joined projects (the hidden list's button counts them).
+  function waitingIn(pv) { return pv && pv.loaded ? projectTotals(pv).waits : 0; }
+
+  // A project's sub-channels under its channel: the live ones (name order), then the archived ones, muted like the Archived fold's.
+  function subRows(pv, row, helpers) {
+    const { live, archived } = pv.subsOf(row.id);
+    const draw = (sub, className, title) => helpers.channelRow(sub, { name: clean(sub.name), title, className });
+    const indent = ' team-row--sub';
+    const muted = ' team-row--archived';
+    return live.map((sub) => draw(sub, indent, '#' + clean(sub.name))).join('')
+      + archived.map((sub) => draw(sub, indent + muted, jt('team.channels.row.archived', '{channel}, archived', { channel: '#' + clean(sub.name) }))).join('');
+  }
+  // "New channel" in the project's "+" area, greyed with its reason at the host's cap.
+  // A reader sees the row greyed with the reason (a disabled button the sentence names the project in).
+  function newChannelRow(pv, row, name, writes) {
+    const label = jt('team.psub.new', 'New channel');
+    if (!writes) {
+      const reason = jt('team.psub.readerReason', 'Only {project}’s writers and admins can add channels.', { project: name });
+      return rowButton('psub-new', { name: label, disabled: true, extraClass: ' team-proj__new', glyph: '+', dataset: { 'project-id': row.id },
+        title: withFacts(label, reason), tip: reason }).replace(/^(<[a-z]+)/, '$1 aria-disabled="true"');
+    }
+    const full = pv.subsOf(row.id).live.length >= PSUB_MAX;
+    return rowButton('psub-new', { name: label, disabled: full, extraClass: ' team-proj__new', glyph: '+', dataset: { 'project-id': row.id },
+      title: full ? jt('settings.team.reason.psubCap', 'This project has 16 channels, the most it can have.') : jt('team.psub.newIn', 'New channel in {project}', { project: name }) });
+  }
+
+  // A project's chats: the open ones (pinned first), the Resolved row and, opened, the resolved ones; the chat that is open stays drawn.
+  function chatRows(pv, row) {
+    const current = pv.current.startsWith(CONVERSATION) ? idOf(pv.current) : '';
+    const shown = lifecycle.layout(pv.conversationsOf(row.id), { open: resolvedOpen(pv.teamId, pv.me, row.id), current });
+    const draw = (chats) => chats.map((conversation) => conversationRow(pv, conversation, row)).join('');
+    const fold = shown.fold ? rowButton('resolved-fold', { name: lifecycle.foldLabel(shown.fold.count), title: lifecycle.foldLabel(shown.fold.count), tip: lifecycle.foldTip(shown.fold.open),
+      glyph: CHEVRON, extraClass: ' team-row--resolved-fold', expanded: shown.fold.open, dataset: { 'project-id': row.id } }) : '';
+    return draw(shown.chats) + fold + draw(shown.resolved);
   }
 
   function projectBlock(pv, row, index, helpers) {
@@ -283,18 +378,35 @@
       facts.push(jtn('team.projects.requestsWaiting', requests, {}, '{count} always-allow request waits for you', '{count} always-allow requests wait for you'));
       trailing += '<span class="team-count" aria-hidden="true">' + escapeHtml(String(requests)) + '</span>';
     }
-    const label = facts.length ? jt('team.projects.rowWith', '{name}, {facts}', { name, facts: facts.join(', ') }) : name;
+    const channelId = 'chan_' + row.id;
+    const listed = pv.channelRowOf(channelId);
+    if (!open) {
+      // Folded: the row carries what its rows would show (the channel's unread count, a running turn, approvals waiting).
+      const { unread, mention, running, approvals } = foldedFacts(pv, row, listed);
+      if (unread > 0) {
+        facts.push(unread > 99 ? jt('team.projects.channelUnreadMany', 'more than 99 unread in its channel') : jtn('team.projects.channelUnread', unread, {}, '{count} unread in its channel', '{count} unread in its channel'));
+        trailing += unreadPill(unread, mention);
+      }
+      if (running) {
+        facts.push(jt('team.projects.running', 'running'));
+        trailing += '<span class="status-dot status-dot--active" aria-hidden="true"></span>';
+      }
+      if (approvals > 0) {
+        facts.push(jtn('team.projects.approvalsWaiting', approvals, {}, '{count} approval waiting', '{count} approvals waiting'));
+        trailing += waitMark(approvals);
+      }
+    }
+    const label = facts.length ? withFacts(name, facts.join(', ')) : name;
     const fold = open ? jt('team.projects.fold', 'Fold {project}', { project: name }) : jt('team.projects.unfold', 'Unfold {project}', { project: name });
     const chevron = inv().actionButton({ plain: true, className: 'team-proj__chev', ariaLabel: fold, title: fold, ariaExpanded: open,
       dataset: { 'team-tab-action': 'project-fold', 'project-id': row.id, 'project-index': String(index) }, trustedHtml: CHEVRON });
-    const channelId = 'chan_' + row.id;
-    const listed = pv.channelRowOf(channelId);
     const channel = listed ? helpers.channelRow(listed, { name, title: '#' + name }) : loadingChannelRow(channelId, name);
     const writes = row.role === 'admin' || row.role === 'writer' || row.role === 'owner';
-    const kids = channel + pv.conversationsOf(row.id).map((conversation) => conversationRow(pv, conversation, row)).join('')
+    const kids = channel + subRows(pv, row, helpers) + chatRows(pv, row)
       + (writes && !deleting ? rowButton('conv-new', { name: jt('team.projects.newConversation', 'New conversation'), disabled: pv.making === true,
         title: pv.making ? jt('team.projects.creatingConversation', 'A conversation is being created.') : jt('team.projects.newConversationIn', 'New conversation in {project}', { project: name }),
-        extraClass: ' team-proj__new', plus: true, dataset: { 'project-id': row.id } }) : '');
+        extraClass: ' team-proj__new', glyph: '+', dataset: { 'project-id': row.id } }) : '')
+      + (!deleting ? newChannelRow(pv, row, name, writes) : '');
     return '<div class="team-proj" data-open="' + open + '" data-team-project="' + escapeHtml(row.id) + '"><div class="team-proj__head">' + chevron
       + rowButton('project-open', { name, title: label, current: pv.current === projectPage(row.id), trailing, dataset: { 'project-id': row.id } })
       + '</div><div class="team-proj__kids">' + kids + '</div></div>';
@@ -323,11 +435,14 @@
   }
 
   // The section, or '' while the team is not online. `pv` is `columnView`'s; `helpers`: the tab view's
-  // `channelRow(channel, { name, title })`.
-  function sectionHtml(pv, helpers) {
+  // `channelRow(channel, { name, title, meta })` and `folded` (the member folded the section). Folded, the heading
+  // stands alone with what waits inside; an open create field or a load error shows the section anyway.
+  function sectionHtml(pv, helpers = {}) {
     if (!pv || (!pv.loaded && !pv.error)) return ''; // drawn once the list is read
     const add = pv.mayCreate ? iconButton('project-new', jt('team.projects.new', 'New project'), PLUS) : '';
-    const head = '<h3 class="team-panel__label"><span>' + escapeHtml(jt('team.projects.heading', 'Projects')) + '</span>' + add + '</h3>';
+    const folded = helpers.folded === true && !pv.error && !pv.create;
+    const head = sectionHead({ key: 'projects', text: jt('team.projects.heading', 'Projects'), folded, ...(folded ? projectTotals(pv) : {}), add });
+    if (folded) return '<div class="team-projects" data-team-projects data-folded="true">' + head + '</div>';
     let body;
     if (pv.error) body = '<p class="team-set-note team-proj__note" role="status">' + escapeHtml(pv.error) + '</p>';
     else {
@@ -345,6 +460,15 @@
     const mayCreate = team.role === 'owner' || team.role === 'member';
     if (!state) return { teamId: team.team_id, mayCreate, loaded: false };
     const byChannel = new Map((channelRows || []).filter(Boolean).map((row) => [row.channel_id, row]));
+    const order = new Intl.Collator(globalThis.jennyI18n?.tag?.() || undefined, { sensitivity: 'base', numeric: true });
+    const subs = new Map(); // project id -> { live, archived } sub-channel rows, each in name order
+    for (const sub of byChannel.values()) {
+      if (sub.kind !== 'project_sub' || typeof sub.project_id !== 'string') continue;
+      if (!subs.has(sub.project_id)) subs.set(sub.project_id, { live: [], archived: [] });
+      subs.get(sub.project_id)[sub.archived ? 'archived' : 'live'].push(sub);
+    }
+    for (const both of subs.values()) for (const list of [both.live, both.archived]) list.sort((a, b) => order.compare(String(a.name || ''), String(b.name || '')));
+    const none = Object.freeze({ live: Object.freeze([]), archived: Object.freeze([]) });
     const joined = new Set((state.projects || []).map((row) => row.id));
     // A row whose conversation is no longer listed loses its state.
     let open = rowOf(team.team_id);
@@ -356,7 +480,28 @@
       activity: state.activity || {}, requests: state.requests || {}, deleting: state.deleting || new Set(), create: createOf(team.team_id), rowing: open,
       conversationsOf: (projectId) => state.conversations.filter((row) => row.project_id === projectId),
       channelRowOf: (id) => byChannel.get(id) || null,
+      subsOf: (projectId) => subs.get(projectId) || none,
     };
+  }
+
+  // "Jump to" in the list's search: one row per joined project, its channel (when the chat rows hold it) and its
+  // conversations, in the list's order, each as `{ name, html() }` (`name`: the text matched against; `html()` draws
+  // the row, asked only for the few that match). Plain rows: no
+  // caret, menu or marks; the project's name is the quiet word on its channel and conversations, "Project" on its own.
+  function jumpEntries(pv, helpers) {
+    if (!pv || !pv.loaded) return [];
+    const where = jt('team.search.whereProject', 'Project');
+    return pv.projects.flatMap((row) => {
+      const name = clean(row.name);
+      const listed = pv.channelRowOf('chan_' + row.id);
+      return [{ name, html: () => rowButton('project-open', { name, title: withFacts(name, where), glyph: '', meta: where, dataset: { 'project-id': row.id } }) },
+        ...(listed ? [{ name: '#' + name, html: () => helpers.channelRow(listed, { name, title: withFacts('#' + name, name), meta: name }) }] : []),
+        ...pv.subsOf(row.id).live.map((sub) => ({ name: '#' + clean(sub.name), html: () => helpers.channelRow(sub, { name: clean(sub.name), title: withFacts('#' + clean(sub.name), name), meta: name }) })),
+        ...pv.conversationsOf(row.id).map((conversation) => {
+          const title = clean(conversation.title) || jt('team.projects.untitled', 'Untitled conversation');
+          return { name: title, html: () => rowButton('conv-open', { name: title, title: withFacts(title, name), glyph: '', meta: name, dataset: { 'session-id': conversation.session_id } }) };
+        })];
+    });
   }
 
   // The create and rename fields keep their caret at the end after the lists were written again under them.
@@ -367,6 +512,6 @@
     }
   }
 
-  return { PROJECT, CREATE_ID, RENAME_ID, TITLE_MAX, clean, plain, button, confirmBlock, writeKeeping, checkName, checkFolder, checkReason, isPage, projectPage, conversationPage, idOf, viewOf, show, isFresh, settle,
-    toggle, pruneFolds, createOf, openCreate, closeCreate, rowOf, openRow, closeRow, rowMenu, forgetTeam, sectionHtml, columnView, afterWrite };
+  return { PROJECT, CHEVRON, CREATE_ID, RENAME_ID, TITLE_MAX, PSUB_MAX, clean, plain, button, confirmBlock, withFacts, unreadOf, sectionHead, writeKeeping, checkName, checkFolder, checkReason, isPage, projectPage, conversationPage, idOf, viewOf, show, isFresh, settle,
+    toggle, pruneFolds, resolvedOpen, toggleResolved, createOf, openCreate, closeCreate, rowOf, openRow, closeRow, rowMenu, forgetTeam, sectionHtml, waitingIn, jumpEntries, columnView, afterWrite };
 });

@@ -5,6 +5,23 @@
  * shortcut catalog, about pane, etc.). Caller passes a title and a
  * pre-composed bodyHtml string. Optional extensions: headerHtml (trusted markup
  * between title and close), size:'wide', initialFocusSelector and onRender.
+ * Further options: subtitle (escaped text under the title, the dialog's
+ * description), inertTargets (made inert while open; the manager owns this when
+ * it takes the overlay), fallbackFocusTo (where focus lands when the opener is
+ * gone), initialFocus:'dialog' (focus lands on the dialog container instead of the
+ * close button; it wins over initialFocusSelector) and beforeClose(reason) (return
+ * false to keep the dialog open on Escape, 'escape', a click outside, 'outside', or
+ * the close button, 'close'; a throw lets it close; close() and destroy() never ask).
+ * A click outside is a primary-button press whose mousedown and mouseup both land on
+ * the scrim itself, so a text-selection drag that ends there does not close it.
+ * Every open() appends the host to the body again, so the last opened overlay is last.
+ * Header switcher: `switcher: { label, options: [{ value, label }], value, onChange }` draws the
+ * app's segmented control (compact) before the heading, hides the title visually (it stays the
+ * dialog's name) and adds `inv-help-overlay-header--switcher`. Choosing another option calls
+ * `onChange(value)` once and the shown selection goes back to `value` unless the caller closed or
+ * reopened the overlay: the caller decides what the choice means. `initialFocus: 'switcher'`
+ * focuses the selected option; `instant: true` opens without the entrance animation.
+ * The close button draws an SVG mark (every dialog on the shell).
  * The primitive owns:
  *   - the scrim + dialog container
  *   - the close `<button>` (so this remains the inventory file holding the
@@ -22,11 +39,11 @@
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(root, require('../shared/string-utils'));
+    module.exports = factory(root, require('../shared/string-utils'), function () { return require('./segmented-control'); });
     return;
   }
-  root.inventoryHelpOverlay = factory(root, root.stringUtils);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (root, stringUtils) {
+  root.inventoryHelpOverlay = factory(root, root.stringUtils, function () { return root.inventorySegmentedControl; });
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (root, stringUtils, loadSegmented) {
   'use strict';
 
   var escapeHtml = stringUtils && stringUtils.escapeHtml;
@@ -48,6 +65,11 @@
     '[tabindex]:not([tabindex="-1"])',
   ].join(',');
 
+  var CLOSE_MARK = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"'
+    + ' fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">'
+    + '<path d="M3.5 3.5l9 9m0-9l-9 9"/></svg>';
+  var SWITCHER_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
+
   function createHelpOverlay(deps) {
     var options = deps || {};
     var doc = options.document || (typeof document !== 'undefined' ? document : null);
@@ -61,6 +83,15 @@
     var open = false;
     var currentOnClose = null;
     var usingManager = false;
+    var currentBeforeClose = null;
+    var currentFallbackFocusEl = null;
+    var heldInert = [];
+    var scrimPressed = false;
+    var segmented = null;
+    var switcherEl = null;
+    var switcherState = null;
+    var switcherReverting = false;
+    var openSerial = 0;
 
     function ensureHost() {
       if (!doc || !doc.body) return null;
@@ -69,7 +100,6 @@
       hostEl.id = hostId;
       hostEl.className = 'inv-help-overlay-host';
       hostEl.hidden = true;
-      doc.body.appendChild(hostEl);
       return hostEl;
     }
 
@@ -77,8 +107,50 @@
       if (!dialogEl) return [];
       return Array.from(dialogEl.querySelectorAll(FOCUSABLE_SELECTOR))
         .filter(function (el) {
-          return el && el.offsetParent !== null || el === closeButtonEl;
+          if (!el || el.getAttribute('tabindex') === '-1') return false; // the unselected switcher option is not a Tab stop
+          return el.offsetParent !== null || el === closeButtonEl;
         });
+    }
+
+    // Escape, a click outside and the close button ask beforeClose first; its `false` keeps the dialog open.
+    function requestClose(reason) {
+      if (!open) return;
+      if (currentBeforeClose && (reason === 'escape' || reason === 'outside' || reason === 'close')) {
+        var allowed;
+        try { allowed = currentBeforeClose(reason) !== false; } catch (_e) { allowed = true; }
+        if (!allowed) return;
+      }
+      closeOverlay();
+    }
+
+    function holdInert(value) {
+      var targets = value;
+      if (typeof targets === 'function') {
+        try { targets = targets(); } catch (_e) { targets = []; }
+      }
+      if (!Array.isArray(targets)) targets = targets ? [targets] : [];
+      targets.forEach(function (target, index) {
+        if (!target || typeof target.setAttribute !== 'function' || targets.indexOf(target) !== index) return;
+        var hasProperty = 'inert' in target;
+        heldInert.push({
+          target: target,
+          hasProperty: hasProperty,
+          propertyValue: hasProperty ? Boolean(target.inert) : false,
+          attributeValue: target.hasAttribute('inert') ? target.getAttribute('inert') : null,
+        });
+        if (hasProperty) target.inert = true;
+        else target.setAttribute('inert', '');
+      });
+    }
+
+    function releaseInert() {
+      var held = heldInert;
+      heldInert = [];
+      held.forEach(function (entry) {
+        if (entry.hasProperty) entry.target.inert = entry.propertyValue;
+        if (entry.attributeValue !== null) entry.target.setAttribute('inert', entry.attributeValue);
+        else entry.target.removeAttribute('inert');
+      });
     }
 
     function handleKeydown(event) {
@@ -87,7 +159,7 @@
       if (key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        closeOverlay();
+        requestClose('escape');
         return;
       }
       if (key === 'Tab') {
@@ -103,7 +175,7 @@
         var last = focusable[focusable.length - 1];
         var activeEl = doc.activeElement;
         if (event.shiftKey) {
-          if (activeEl === first || !dialogEl.contains(activeEl)) {
+          if (activeEl === first || activeEl === dialogEl || !dialogEl.contains(activeEl)) {
             event.preventDefault();
             try { last.focus(); } catch (_e) { /* ignore */ }
           }
@@ -114,12 +186,93 @@
       }
     }
 
-    function handleScrimClick(event) {
-      if (!open || !hostEl) return;
-      if (event.target === hostEl) {
+    // A press closes only when a primary-button mousedown and its mouseup both land on the host itself.
+    function handleScrimDown(event) {
+      scrimPressed = !!open && !!hostEl && event.button === 0 && event.target === hostEl;
+      if (scrimPressed) event.preventDefault();
+    }
+
+    function handleScrimUp(event) {
+      var pressed = scrimPressed;
+      scrimPressed = false;
+      if (!pressed || !open || !hostEl) return;
+      if (event.button === 0 && event.target === hostEl) {
         event.preventDefault();
-        closeOverlay();
+        requestClose('outside');
       }
+    }
+
+    function switcherGroup() {
+      return switcherEl ? switcherEl.querySelector('.inv-segmented') : null;
+    }
+
+    // The helper's own click and arrow handling flips the selection; the caller decides what the choice means.
+    function handleSwitcherChange(event) {
+      event.stopPropagation();
+      var state = switcherState;
+      var group = switcherGroup();
+      if (switcherReverting || !state || !group) return;
+      var next = event.detail && event.detail.value != null ? String(event.detail.value) : '';
+      if (!next || next === state.value) return;
+      var serial = openSerial;
+      if (typeof state.onChange === 'function') {
+        try { state.onChange(next); } catch (_e) { /* the caller's problem; the old value stays shown */ }
+      }
+      if (!open || serial !== openSerial || switcherState !== state || !switcherGroup()) return;
+      var hadFocus = switcherEl.contains(doc.activeElement);
+      switcherReverting = true;
+      try { segmented.select(group, state.value); } finally { switcherReverting = false; }
+      var on = group.querySelector('[aria-checked="true"]');
+      if (hadFocus && on) {
+        try { on.focus(); } catch (_e) { /* ignore */ }
+      }
+    }
+
+    // One click must be one choice too: the document's own segmented handler would flip a declined switch back.
+    function stopHere(event) { event.stopPropagation(); }
+
+    // One arrow press must be one choice: where the app also listens on the document, it stops here.
+    function handleSwitcherKeydown(event) {
+      if (SWITCHER_KEYS.indexOf(String(event.key || '')) !== -1) event.stopPropagation();
+    }
+
+    function mountSwitcher(spec) {
+      if (!spec || typeof spec !== 'object') return '';
+      segmented = (root && typeof root.inventorySegmentedControl === 'function' && root.inventorySegmentedControl)
+        || (typeof loadSegmented === 'function' ? loadSegmented() : null);
+      if (typeof segmented !== 'function') return '';
+      var group = segmented({
+        ariaLabel: spec.label,
+        value: spec.value,
+        options: Array.isArray(spec.options) ? spec.options : [],
+        className: 'inv-segmented--compact',
+      });
+      if (!group) return '';
+      switcherState = { value: String(spec.value == null ? '' : spec.value), onChange: spec.onChange };
+      return '<div class="inv-help-overlay-switcher">' + group + '</div>';
+    }
+
+    function wireSwitcher() {
+      switcherEl = dialogEl ? dialogEl.querySelector('.inv-help-overlay-switcher') : null;
+      if (!switcherEl) {
+        switcherState = null;
+        return;
+      }
+      if (typeof segmented.initSegmentedHandlers === 'function') segmented.initSegmentedHandlers(switcherEl);
+      switcherEl.addEventListener('keydown', handleSwitcherKeydown);
+      switcherEl.addEventListener('inv-segmented-change', handleSwitcherChange);
+      switcherEl.addEventListener('click', stopHere);
+    }
+
+    function unwireSwitcher() {
+      if (switcherEl) {
+        switcherEl.removeEventListener('keydown', handleSwitcherKeydown);
+        switcherEl.removeEventListener('inv-segmented-change', handleSwitcherChange);
+        switcherEl.removeEventListener('click', stopHere);
+      }
+      switcherEl = null;
+      switcherState = null;
+      switcherReverting = false;
     }
 
     function openOverlay(config) {
@@ -135,11 +288,22 @@
       var headerHtml = typeof conf.headerHtml === 'string' ? conf.headerHtml : '';
       var wide = conf.size === 'wide';
       var initialFocusSelector = typeof conf.initialFocusSelector === 'string' ? conf.initialFocusSelector : '';
+      var focusDialog = conf.initialFocus === 'dialog';
+      var focusSwitcher = conf.initialFocus === 'switcher';
       var onRender = typeof conf.onRender === 'function' ? conf.onRender : null;
+      var subtitleText = typeof conf.subtitle === 'string' ? conf.subtitle.trim() : '';
+      var subtitleId = titleId + '-subtitle';
       currentOnClose = typeof conf.onClose === 'function' ? conf.onClose : null;
+      currentBeforeClose = typeof conf.beforeClose === 'function' ? conf.beforeClose : null;
+      currentFallbackFocusEl = conf.fallbackFocusTo || null;
+      openSerial += 1;
+      var switcherHtml = mountSwitcher(conf.switcher);
 
       var host = ensureHost();
       if (!host) return;
+      host.classList.toggle('inv-help-overlay-host--instant', conf.instant === true);
+      // Appended again on every open so the last opened overlay is last in DOM order.
+      doc.body.appendChild(host);
       savedFocusEl = doc.activeElement;
 
       host.innerHTML = '<div'
@@ -147,12 +311,19 @@
         + ' role="dialog"'
         + ' aria-modal="true"'
         + ' aria-labelledby="' + escapeHtml(titleId) + '"'
+        + (subtitleText ? ' aria-describedby="' + escapeHtml(subtitleId) + '"' : '')
         + ' tabindex="-1"'
         + '>'
-        + '<div class="inv-help-overlay-header">'
-        + '<h2 class="inv-help-overlay-title" id="' + escapeHtml(titleId) + '">'
+        + (switcherHtml ? '<div class="inv-help-overlay-header inv-help-overlay-header--switcher">' : '<div class="inv-help-overlay-header">')
+        + switcherHtml
+        + (subtitleText ? '<div class="inv-help-overlay-heading">' : '')
+        + (switcherHtml ? '<h2 class="inv-help-overlay-title sr-only" id="' : '<h2 class="inv-help-overlay-title" id="') + escapeHtml(titleId) + '">'
         + escapeHtml(titleText)
         + '</h2>'
+        + (subtitleText
+          ? '<p class="inv-help-overlay-subtitle" id="' + escapeHtml(subtitleId) + '">'
+            + escapeHtml(subtitleText) + '</p></div>'
+          : '')
         // headerHtml is trusted, caller-escaped markup (e.g. a search field).
         + (headerHtml ? '<div class="inv-help-overlay-header-extra">' + headerHtml + '</div>' : '')
         + '<button'
@@ -161,7 +332,7 @@
         + ' data-help-overlay-close="true"'
         + ' title="' + escapeHtml(closeLabel) + '"'
         + ' aria-label="' + escapeHtml(closeLabel) + '"'
-        + '>&times;</button>'
+        + '>' + CLOSE_MARK + '</button>'
         + '</div>'
         + '<div class="inv-help-overlay-body">'
         + bodyHtml
@@ -172,11 +343,14 @@
       dialogEl = host.querySelector('.inv-help-overlay-dialog');
       closeButtonEl = host.querySelector('[data-help-overlay-close]');
       open = true;
+      wireSwitcher();
 
       if (closeButtonEl) {
         closeButtonEl.addEventListener('click', handleCloseClick);
       }
-      host.addEventListener('mousedown', handleScrimClick);
+      scrimPressed = false;
+      host.addEventListener('mousedown', handleScrimDown);
+      host.addEventListener('mouseup', handleScrimUp);
 
       // usingManager reflects whether the manager actually took ownership
       // (open()'s truthy RETURN, not merely its presence) -- open() reports
@@ -186,10 +360,13 @@
       usingManager = !!(overlayManager && typeof overlayManager.open === 'function' && overlayManager.open({
         id: hostId,
         root: dialogEl,
-        onRequestClose: closeOverlay,
+        onRequestClose: requestClose,
         restoreFocusTo: savedFocusEl,
+        fallbackFocusTo: conf.fallbackFocusTo,
+        inertTargets: conf.inertTargets,
       }));
       if (!usingManager) {
+        holdInert(conf.inertTargets);
         // Escape + Tab-trap + focus-restore all come from the shared stack
         // when usingManager is true; no local keydown listener in that case
         // (that would be a second Escape handler racing the manager's -- the
@@ -203,7 +380,12 @@
 
       try {
         var initialTarget = null;
-        if (initialFocusSelector && dialogEl) {
+        if (focusDialog) {
+          initialTarget = dialogEl;
+        } else if (focusSwitcher && switcherEl) {
+          initialTarget = switcherEl.querySelector('[role="radio"][aria-checked="true"]')
+            || switcherEl.querySelector('[role="radio"][tabindex="0"]');
+        } else if (initialFocusSelector && dialogEl) {
           try { initialTarget = dialogEl.querySelector(initialFocusSelector); } catch (_e) { initialTarget = null; }
         }
         var focusTarget = initialTarget || closeButtonEl;
@@ -213,20 +395,24 @@
 
     function handleCloseClick(event) {
       event.preventDefault();
-      closeOverlay();
+      requestClose('close');
     }
 
     function closeOverlay() {
       if (!open) return;
       open = false;
+      scrimPressed = false;
+      unwireSwitcher();
       if (hostEl) {
-        hostEl.removeEventListener('mousedown', handleScrimClick);
+        hostEl.removeEventListener('mousedown', handleScrimDown);
+        hostEl.removeEventListener('mouseup', handleScrimUp);
         if (closeButtonEl) {
           closeButtonEl.removeEventListener('click', handleCloseClick);
         }
         hostEl.hidden = true;
         hostEl.innerHTML = '';
       }
+      currentBeforeClose = null;
       if (usingManager) {
         // The manager already validated it has an open()/close() pair when
         // usingManager was set; close() also performs the focus-restore
@@ -235,6 +421,8 @@
       } else if (doc) {
         doc.removeEventListener('keydown', handleKeydown, true);
       }
+      // Released before focus goes back: an inert opener cannot take it.
+      releaseInert();
       dialogEl = null;
       closeButtonEl = null;
 
@@ -248,11 +436,15 @@
         if (restoreTarget.isConnected === false) {
           restoreTarget = (restoreTarget.id && doc && doc.getElementById(restoreTarget.id)) || null;
         }
+        if (!restoreTarget && currentFallbackFocusEl && currentFallbackFocusEl.isConnected !== false) {
+          restoreTarget = currentFallbackFocusEl;
+        }
         if (restoreTarget && typeof restoreTarget.focus === 'function') {
           try { restoreTarget.focus(); } catch (_e) { /* ignore */ }
         }
       }
       savedFocusEl = null;
+      currentFallbackFocusEl = null;
       usingManager = false;
       if (onClose) {
         try { onClose(); } catch (_e) { /* swallow */ }

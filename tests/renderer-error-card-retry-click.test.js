@@ -364,3 +364,26 @@ test('View in logs button click carries the stream id too', async () => {
   assert.equal(payloads.length, 1);
   assert.equal(payloads[0].streamId, 'stream_abc');
 });
+
+// Row 186 audit F5: the stop for a paused step that changed while it waited is a calm card with the
+// backend's words and Retry; the sidecar's reason token is not shown as the card's message.
+test('the changed-while-it-waited card is calm, keeps Retry and hides the reason token', () => {
+  const reason = 'Continuation resume requires attention: decision_frozen_input_changed';
+  const card = {
+    id: 'msg_changed', session_id: 'sess_changed', stream_error: reason, error_code: 'CMP-TOOL-0008', retryable: false,
+    recovery_class: 'input_changed', recovery_title: 'Changed while it waited',
+    recovery_hint: 'Something this step depended on changed after it asked, so it did not run. Retry to have Jenny look again.',
+    next_action: 'retry_turn', recovery_actions: [{ id: 'retry_turn', kind: 'retry', label: 'Retry turn', priority: 10 }],
+  };
+  assert.equal(errorRecoveryUtils.resolveErrorSeverity(card), 'calm');
+  const root = new JSDOM(`<div id="root">${errorRecoveryUtils.renderTimelineErrorCard(card)}</div>`).window.document.getElementById('root');
+  assert.ok(root.querySelector('.chat-error-card--calm'));
+  assert.equal(root.querySelector('[role="alert"]'), null);
+  assert.equal(root.querySelector('.chat-error-card-title').textContent, 'Changed while it waited');
+  assert.match(root.querySelector('.chat-error-card-hint').textContent, /did not run/);
+  assert.equal(root.querySelector('.chat-error-card-message'), null);
+  assert.ok(root.querySelector('[data-inv-error-action="retry_turn"]'));
+  // The same stop without the class is today's red tool card with the raw reason.
+  const plain = errorRecoveryUtils.renderTimelineErrorCard({ ...card, recovery_class: 'tool', recovery_title: 'Tool failed' });
+  assert.ok(plain.includes('chat-error-card--danger') && plain.includes('decision_frozen_input_changed'));
+});

@@ -85,20 +85,33 @@ function registerLlamaServerRuntimeIpcHandlers(ipcMainLike, {
     return { ok: true, picked: true, path: selected };
   });
 
+  const optionsOf = (chooser, found) => chooser.optionsFor({
+    modelPath: found.entry.modelPath || '',
+    savedRuntimePath: typeof found.entry.runtimePath === 'string' ? found.entry.runtimePath : '',
+  });
+
+  // Row 205 D2: the build a model's failed load ran on, when the renderer asks from a failed load.
+  // Main works the number out itself and checks its own record of the failure: the renderer's
+  // word alone starts no download.
+  const failedBuildFor = (payload, current) => {
+    if (payload.afterFailedLoad !== true) return {};
+    const lastError = String(getManager()?.getStatus?.().lastError || '');
+    if (!/^llama_server_model_unsupported:/.test(lastError)) return {};
+    return Number.isSafeInteger(current?.build) && current.build > 0 ? { afterFailedBuild: current.build } : {};
+  };
+
   const runtimeOptions = guarded('runtime_options', async (payload) => {
     const chooser = getManager()?.runtimeChooser;
     if (!chooser) return { ok: false, reason: 'manager_unavailable' };
     const found = entryFor(payload.modelTag);
     if (!found) return { ok: false, reason: 'unknown_model' };
-    await chooser.prepare({ retryFailed: true });
-    const options = chooser.optionsFor({
-      modelPath: found.entry.modelPath || '',
-      savedRuntimePath: typeof found.entry.runtimePath === 'string' ? found.entry.runtimePath : '',
-    });
+    // A user asked what this model can run on: take a newer reviewed catalog first (row 205 S1b).
+    await Promise.all([chooser.prepare({ retryFailed: true }), chooser.catalog?.refresh?.()]);
+    const options = optionsOf(chooser, found);
     let download = null;
     if (runtimeDownload && options.architecture) {
       await runtimeDownload.warm?.();
-      download = runtimeDownload.offerFor({ architecture: options.architecture });
+      download = runtimeDownload.offerFor({ architecture: options.architecture, ...failedBuildFor(payload, options.current) });
     }
     return { ok: true, architecture: options.architecture, current: options.current, candidates: options.candidates, download };
   });
@@ -107,9 +120,12 @@ function registerLlamaServerRuntimeIpcHandlers(ipcMainLike, {
   const runtimeDownloadStart = guarded('runtime_download_start', async (payload) => {
     const chooser = getManager()?.runtimeChooser;
     if (!runtimeDownload || !chooser) return { ok: false, reason: 'manager_unavailable' };
+    // No catalog refresh here: the build that downloads is the one the offer named.
     await chooser.prepare();
+    const failed = payload.afterFailedLoad === true ? entryFor(payload.modelTag) : null;
     return runtimeDownload.start({
       architecture: typeof payload.architecture === 'string' ? payload.architecture.slice(0, 64) : '',
+      ...(failed ? failedBuildFor(payload, optionsOf(chooser, failed).current) : {}),
     });
   });
   // Polled once a second while a download runs, so it writes no log line of its own.

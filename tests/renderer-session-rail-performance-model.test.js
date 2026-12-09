@@ -13,10 +13,10 @@ const fx = require('./helpers/performance-snapshot-fixture.js');
 const view = (overrides = {}, ageMs = 0) => perf.buildPerformanceView({ snapshot: fx.snapshot(overrides), ageMs });
 const row = (v, key) => v.rows.find((entry) => entry.key === key);
 
-test('the section is not a summary section and the rows come in the PO order', () => {
+test('the section is not a summary section and the rows come in the 2x2 grid order', () => {
   assert.equal(SECTION_KEYS.includes('performance'), false);
   const v = view();
-  assert.deepEqual(v.rows.map((entry) => entry.label), ['Writing', 'Prompt reading', 'First token', 'Reused from cache']);
+  assert.deepEqual(v.rows.map((entry) => entry.label), ['Writing', 'First token', 'Prompt reading', 'Cached']);
   assert.equal(v.title, 'Performance');
 });
 
@@ -112,11 +112,15 @@ test('not_applicable is a dash; available_next_request is a short hint', () => {
   assert.equal(row(v, 'writing').state, 'available_next_request');
 });
 
-test('idle (no request yet) reads dashes, not zeros', () => {
+test('idle (no request yet) is one quiet line, never four rows of dashes', () => {
   const v = view({ inference: null });
-  assert.deepEqual(v.rows.map((entry) => entry.text), ['—', '—', '—', '—']);
+  assert.equal(v.rows.length, 0);
   assert.equal(v.header, '');
   assert.equal(v.live, false);
+  const html = perf.bodyHtml(v);
+  assert.match(html, /Speed and cache numbers show after your next reply\./);
+  assert.doesNotMatch(html, /—/);
+  assert.doesNotMatch(html, /session-rail-perf-row/);
 });
 
 test('first token: measuring while the request has not produced output yet', () => {
@@ -133,28 +137,110 @@ test('the counter off: the view is disabled and offers nothing', () => {
   assert.equal(perf.buildPerformanceView({ snapshot: null }).enabled, false);
 });
 
-test('scope line: host scope with free/total and the managed process; unknown stays unknown', () => {
-  const full = perf.describeScope(fx.gpu(), (k, d, p) => (p ? d.replace(/\{(\w+)\}/g, (m, n) => p[n]) : d));
-  assert.equal(full.headline, 'This PC · GPU 7.2 GB of 32.0 GB free');
-  assert.equal(full.detail, 'Engine · 24.1 GB dedicated · 0.2 GB shared');
-  const sharedUnknown = perf.describeScope(fx.gpu({ managed_process: { pid: 1, created_at: '1', basename: 'x', dedicated_bytes: 2 * fx.GiB, shared_bytes: null } }));
-  assert.equal(sharedUnknown.detail, 'Engine · 2.0 GB dedicated');
-  const none = perf.describeScope(fx.gpu({ managed_process: null }));
-  assert.equal(none.detail, '');
-  const unavailable = perf.describeScope(fx.gpu({ state: 'unavailable', adapter: null }));
-  assert.equal(unavailable.headline, 'This PC · GPU not reported');
-  assert.equal(perf.describeScope(null).headline, 'This PC · GPU not reported');
-  const stale = perf.describeScope(fx.gpu({ state: 'stale' }));
-  assert.match(stale.headline, /free · stale$/);
+const GB = fx.GiB;
+const warn = (state, extra = {}) => fx.warning({ warning_id: fx.UUID_A, state, last_confirmed_state: state, evidence_codes: ['low_headroom_latched'], ...extra });
+const spilled = (shared = 8.9 * GB) => ({ managed_process: { pid: 1, created_at: '1', basename: 'ninfer.exe', dedicated_bytes: 28 * GB, shared_bytes: shared } });
+const cue = (gpuOverrides, { settings = {}, titlebarLoadOn = false, nowMs = 5000 } = {}) => perf.buildPerformanceView({
+  snapshot: fx.snapshot({ settings: fx.settings(settings), gpu: fx.gpu(gpuOverrides) }), titlebarLoadOn, nowMs,
+});
+const ADAPTER = { adapter: { ...fx.gpu().adapter, dedicated_total_bytes: 31.8 * GB, dedicated_used_bytes: 29.7 * GB, dedicated_free_bytes: 2.1 * GB } };
+
+test('adapter usage: one used / total reading, retiring "free of total"', () => {
+  assert.equal(perf.formatAdapterUsage(ADAPTER.adapter), '29.7 / 31.8 GB');
+  assert.equal(perf.formatAdapterUsage({ ...ADAPTER.adapter, memory: { used_bytes: 29.4 * GB, total_bytes: 31.8 * GB } }), '29.4 / 31.8 GB', 'the shared main-process reading wins');
+  assert.equal(perf.formatAdapterUsage({ dedicated_total_bytes: 32 * GB, dedicated_used_bytes: null, dedicated_free_bytes: 2 * GB }), '30.0 / 32.0 GB', 'no used figure: total minus free');
+  assert.equal(perf.formatAdapterUsage(null), '');
+  assert.equal(perf.formatAdapterUsage({ dedicated_total_bytes: null, dedicated_used_bytes: 1 }), '');
 });
 
-test('markup: rows carry data-state, the scope line is last, values are escaped', () => {
+test('GPU cue (a): an active calibrated warning is an amber alert with a plain reason, details and a dismiss id', () => {
+  const reasons = { possible_spill: 'Spilling into shared memory. Replies may slow down.', possible_contention: 'Another app is using video memory.', low_headroom: 'Video memory is nearly full.' };
+  for (const [state, text] of Object.entries(reasons)) {
+    const v = cue({ ...ADAPTER, ...spilled(), warning: warn(state) });
+    assert.equal(v.gpu.kind, 'warning');
+    assert.equal(v.gpu.text, text);
+    assert.equal(v.gpu.warningId, fx.UUID_A);
+    assert.deepEqual(v.gpu.lines, ['Adapter: 29.7 / 31.8 GB used.', 'Engine: 28.0 GB video memory + 8.9 GB shared.']);
+    assert.equal(v.attention, 'warn');
+  }
+  const html = perf.bodyHtml(cue({ ...ADAPTER, ...spilled(), warning: warn('possible_spill') }));
+  assert.match(html, /session-rail-perf-alert/);
+  assert.match(html, /data-rail-performance-dismiss="true"/);
+  assert.match(html, /<details[^>]*data-rail-perf-details="warning"/);
+  assert.doesNotMatch(html, /<details[^>]* open/, 'details start closed');
+});
+
+test('GPU cue (a): titlebar load on or off does not change an active warning', () => {
+  const on = cue({ ...ADAPTER, warning: warn('low_headroom') }, { titlebarLoadOn: true });
+  const off = cue({ ...ADAPTER, warning: warn('low_headroom') }, { titlebarLoadOn: false });
+  assert.equal(on.gpu.kind, 'warning');
+  assert.deepEqual(on.gpu, off.gpu);
+});
+
+test('GPU cue (a): dismissed, disabled, unknown or clear warnings are not an alert', () => {
+  assert.notEqual(cue({ ...ADAPTER, warning: warn('possible_spill', { dismissed_until: 9000 }) }).gpu.kind, 'warning', 'dismissed until later');
+  assert.equal(cue({ ...ADAPTER, warning: warn('possible_spill', { dismissed_until: 4000 }) }).gpu.kind, 'warning', 'a lapsed dismissal alerts again');
+  assert.notEqual(cue({ ...ADAPTER, warning: warn('possible_spill') }, { settings: { gpu_warnings_enabled: false } }).gpu.kind, 'warning');
+  assert.notEqual(cue({ ...ADAPTER, warning: warn('unknown', { last_confirmed_state: 'possible_spill' }) }).gpu.kind, 'warning');
+  assert.notEqual(cue({ ...ADAPTER, warning: fx.warning({ state: 'clear' }) }).gpu.kind, 'warning');
+});
+
+test('GPU cue (b): shared memory of 1 GB or more with no warning is a quiet amber line with the same details', () => {
+  const v = cue({ ...ADAPTER, ...spilled() });
+  assert.equal(v.gpu.kind, 'spill');
+  assert.equal(v.gpu.text, 'Using 8.9 GB of shared memory. Replies may be slower.');
+  assert.deepEqual(v.gpu.lines, ['Adapter: 29.7 / 31.8 GB used.', 'Engine: 28.0 GB video memory + 8.9 GB shared.']);
+  assert.equal(v.attention, 'warn');
+  assert.equal(cue({ ...ADAPTER, ...spilled(GB) }).gpu.kind, 'spill', 'exactly 1 GiB counts');
+  assert.notEqual(cue({ ...ADAPTER, ...spilled(GB - 1) }).gpu.kind, 'spill');
+  assert.notEqual(cue({ ...ADAPTER, ...spilled(), state: 'stale' }).gpu.kind, 'spill', 'a stale reading is never claimed as current');
+  assert.equal(cue({ ...ADAPTER, ...spilled() }, { titlebarLoadOn: true }).gpu.kind, 'spill', 'the cue shows whether or not the title bar has the load');
+});
+
+test('GPU cue (c): healthy is one quiet line, or only a closed disclosure while the title bar shows the load', () => {
+  const quiet = cue(ADAPTER, { titlebarLoadOn: false });
+  assert.equal(quiet.gpu.kind, 'line');
+  assert.equal(quiet.gpu.text, 'GPU: 29.7 / 31.8 GB used');
+  assert.equal(quiet.attention, '');
+  const tucked = cue(ADAPTER, { titlebarLoadOn: true });
+  assert.equal(tucked.gpu.kind, 'hardware');
+  assert.equal(tucked.gpu.text, '');
+  const html = perf.bodyHtml(tucked);
+  assert.match(html, /<summary>Hardware memory<\/summary>/);
+  assert.doesNotMatch(html, /<details[^>]* open/);
+  assert.doesNotMatch(html.replace(/<details.*<\/details>/s, ''), /GB/, 'no raw memory line outside the disclosure');
+  assert.equal(cue({ ...ADAPTER, state: 'unavailable', adapter: null, managed_process: null }, { titlebarLoadOn: false }).gpu.text, 'GPU: not reported');
+  assert.equal(cue({ state: 'unavailable', adapter: null, managed_process: null }, { titlebarLoadOn: true }).gpu.kind, 'none');
+});
+
+test('counter off: the view is shown for an active warning only, with no turn numbers', () => {
+  const off = { show_counter: false };
+  const quiet = cue({ ...ADAPTER, ...spilled() }, { settings: off });
+  assert.equal(quiet.enabled, false, 'the spill cue and the healthy line need the counter');
+  assert.equal(quiet.attention, '');
+  const alert = cue({ ...ADAPTER, warning: warn('possible_spill') }, { settings: off });
+  assert.equal(alert.enabled, true);
+  assert.equal(alert.rows.length, 0);
+  const html = perf.bodyHtml(alert);
+  assert.match(html, /session-rail-perf-alert/);
+  assert.doesNotMatch(html, /session-rail-perf-grid|session-rail-perf-quiet/);
+  assert.equal(cue({ ...ADAPTER, warning: warn('possible_spill') }, { settings: { ...off, gpu_warnings_enabled: false } }).enabled, false);
+});
+
+test('a finished turn heads the section with the average; a live one with the rate; none with nothing', () => {
+  const finished = fx.observation({ phase: 'finished', terminal_decode_tps: 124.18, terminal_prefill_tps: 5200 });
+  assert.equal(view({ inference: fx.inference({ observation: finished }) }).header, '124 tok/s avg');
+  assert.equal(view().header, '182 tok/s');
+  assert.equal(view({ inference: null }).header, '');
+});
+
+test('markup: cells carry data-state, the GPU note follows the grid, values are escaped', () => {
   const html = perf.bodyHtml(perf.buildPerformanceView({ snapshot: fx.snapshot({
     gpu: fx.gpu({ managed_process: { pid: 1, created_at: '1', basename: '<img src=x onerror=1>', dedicated_bytes: fx.GiB, shared_bytes: 0 } }),
   }) }));
   assert.match(html, /data-row-key="writing" data-state="available"/);
-  assert.match(html, /session-rail-perf-scope/);
-  assert.ok(html.lastIndexOf('session-rail-perf-scope') > html.lastIndexOf('data-row-key="cache"'));
+  assert.match(html, /^<div class="session-rail-perf-grid"/);
+  assert.ok(html.indexOf('data-gpu-cue') > html.lastIndexOf('data-row-key="cache"'));
   assert.doesNotMatch(html, /<img/);
   const stale = perf.bodyHtml(view({ inference: fx.inference({ live_decode: fx.metric(180, 'stale', 900) }) }));
   assert.match(stale, /data-state="stale"[^>]*>.*session-rail-perf-meta">stale</s);

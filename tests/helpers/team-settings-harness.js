@@ -42,6 +42,11 @@ const hostState = (over = {}) => ({ state: 'running', team_id: TEAM, team_name: 
 const NONE = Object.freeze({ state: 'stopped', team_id: null, team_name: null, deployed: false, reason: null, since: 1 });
 const device = (id, label, over = {}) => ({ device_id: id, member_id: ME, label, state: 'active', fingerprint: '7f3a91c205',
   created_at: 1, last_seen_at: Date.UTC(2026, 10, 9, 12), ...over });
+// Row 218: a pairing code's id, its 15 digits and its 16-cell pattern, as the host answers them.
+const PAIR_ID = 'pair_0123456789abcdef';
+const PAIR_CODE = '482190357716042';
+const PAIR_PATTERN = Object.freeze([3, 9, 1, 12, 6, 14, 0, 8, 11, 5, 15, 2, 7, 13, 4, 10]);
+const pairing = (over = {}) => ({ pair_id: PAIR_ID, state: 'open', expires_at: Date.now() + 600_000, refused: 0, network: '192.168.1.20', ...over });
 const ROSTER = Object.freeze([
   { member_id: ME, display_name: 'Olive Owner', role: 'owner', state: 'active', devices: [device(DESK, 'Desk')] },
   { member_id: DOT, display_name: 'Dot', role: 'member', state: 'active', devices: [device('device_dot', 'Dot PC', { member_id: DOT })] },
@@ -52,7 +57,7 @@ const STORE = '../../renderer/team/renderer-team-store';
 const CHAT_STORE = '../../renderer/team/renderer-team-chat-store';
 const TAB = '../../renderer/team/renderer-team-tab';
 const MODEL_STORE = '../../renderer/team/renderer-team-model-store';
-const MODULES = ['strings', 'view', 'owner-view', 'gpu', 'network', 'lifecycle', 'models'].map((name) => `../../renderer/shell/renderer-settings-team-${name}`)
+const MODULES = ['strings', 'view', 'owner-view', 'pairing', 'gpu', 'network', 'lifecycle', 'models'].map((name) => `../../renderer/shell/renderer-settings-team-${name}`)
   .concat(SECTION, STORE, CHAT_STORE, TAB, MODEL_STORE, '../../renderer/team/renderer-team-tab-gate',
     ...['channels', 'dm-picker', 'gpus', 'tab-view', 'message-row', 'pop', 'marks', 'receipts', 'pins', 'files', 'timeline', 'attach', 'notice', 'chat-writes', 'message-actions', 'composer', 'presence', 'thread-data', 'thread', 'link', 'search', 'notify', 'export', 'palette', 'server', 'start', 'overview'].map((name) => `../../renderer/team/renderer-team-${name}`));
 
@@ -115,8 +120,10 @@ function harness({ host = NONE, teams = [], answers = {}, show = true, models = 
   globalThis.inventoryContextMenu = require('../../renderer/inventory/context-menu');
   globalThis.inventoryTextField = require('../../renderer/inventory/text-field');
   const stored = [];
-  const setItem = window.localStorage.setItem.bind(window.localStorage);
-  window.localStorage.setItem = (key, value) => { stored.push(`${key}=${value}`); setItem(key, value); };
+  // Patched on the prototype: assigning `localStorage.setItem` only stores an item named "setItem" and records nothing.
+  const storageProto = Object.getPrototypeOf(window.localStorage);
+  const setItem = storageProto.setItem;
+  storageProto.setItem = function recordedSetItem(key, value) { stored.push(`${key}=${value}`); return setItem.call(this, key, value); };
   const logged = [];
   const consoleSaved = {};
   for (const level of ['log', 'info', 'warn', 'error', 'debug']) {
@@ -150,6 +157,10 @@ function harness({ host = NONE, teams = [], answers = {}, show = true, models = 
     inviteCreate: () => ({ ok: true, invite_id: 'invite_one', expires_at: Date.UTC(2026, 10, 11, 14, 5) }),
     inviteReveal: () => ({ ok: true, invite: CODE }),
     deviceInvite: () => ({ ok: true, invite_id: 'invite_dev', expires_at: 3, invite: DEVICE_CODE }),
+    hostPairOpen: () => ({ ok: true, pairing: { ...pairing(), code: PAIR_CODE, pattern: [...PAIR_PATTERN] } }),
+    hostPairReveal: () => ({ ok: true, code: PAIR_CODE, pattern: [...PAIR_PATTERN] }),
+    hostPairCancel: () => ({ ok: true }),
+    pairPreview: () => ({ ok: true, pattern: [...PAIR_PATTERN], network: '192.168.1.20' }),
     chatOverview: () => overview(),
     chatHistory: () => ({ ok: true, messages: [], has_more: false }),
     chatMarkRead: (payload) => ({ ok: true, last_read_seq: payload.seq }),
@@ -389,7 +400,7 @@ const searchMatch = (seq, over = {}) => ({ channel_id: CHAN, message_id: msgId(s
 const pushMessages = (h, messages, reset = false) => chatPush(h, { type: 'messages', channel_id: CHAN, reset, messages });
 
 // The joiner's own key line (two-PC findings): [name, team row fields, shown], for the Team tab and the Settings joined row.
-const OWN_KEY_LINE = 'Your key: 7F3A 91C2 05. The owner sees the same characters before letting you in.';
+const OWN_KEY_LINE = 'Read this key to the owner: 7F3A 91C2 05. They let you in only if it matches what they see.';
 const OWN_KEY_CASES = [
   ['pending with a key', { state: 'pending', member_state: 'pending', device_fingerprint: '7f3a91c205' }, true],
   ['pending with no key', { state: 'pending', member_state: 'pending', device_fingerprint: null }, false],
@@ -397,7 +408,7 @@ const OWN_KEY_CASES = [
 ];
 
 module.exports = {
-  TEAM, OTHER, ME, DOT, MAYA, DESK, LAPTOP, CODE, DEVICE_CODE, CHAN, CHAT_MEMBERS,
+  TEAM, OTHER, ME, DOT, MAYA, DESK, LAPTOP, CODE, DEVICE_CODE, CHAN, CHAT_MEMBERS, PAIR_ID, PAIR_CODE, PAIR_PATTERN, pairing,
   flush, pushed, micro, snapshot, memberTeam, hostState, NONE, device, ROSTER, inventory, harness, shell, layout,
   chatChannel, chatMember, msgId, message, overview, openChat, heldAnswers,
   liveTimers, menu, menuLabels, type, key,

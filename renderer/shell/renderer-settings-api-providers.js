@@ -30,6 +30,7 @@
   // Fields whose value and focus survive a repaint (a push can land mid-typing).
   const KEPT_FIELDS = [
     'api-provider-key', 'api-provider-name', 'api-provider-search', 'api-provider-add-model', 'api-custom',
+    'api-provider-credit', 'api-provider-warn',
   ];
 
   function normalizeState(raw) {
@@ -66,6 +67,13 @@
     const refreshComposerModels = typeof options.refreshComposerModels === 'function'
       ? options.refreshComposerModels
       : () => windowRef?.rendererSnapshotRefresh?.instance?.refreshSnapshots?.();
+    // Tune… on a model row and Open Console: the shell owns both; resolved when clicked.
+    const openModelTuning = typeof options.openModelTuning === 'function'
+      ? options.openModelTuning
+      : (modelId, trigger) => windowRef?.rendererModelTuningDrawerController?.open?.(modelId, trigger);
+    const openConsole = typeof options.openConsole === 'function'
+      ? options.openConsole
+      : () => (windowRef?.rendererShellRecoveryActions || globalThis.rendererShellRecoveryActions)?.openConsoleBilling?.(windowRef);
     const view = viewModule.createView({
       inventory,
       textField: (opts) => (windowRef?.inventoryTextField || globalThis.inventoryTextField)?.(opts) || '',
@@ -75,6 +83,7 @@
     const ui = {
       editing: '', replacingKey: '', pinOpen: '', confirmRemove: '', query: '', busy: '',
       addPreset: '', customDraft: null, errors: {},
+      creditEditing: '', cacheTtlPending: {},
     };
     let generation = 0;
     let disposed = false;
@@ -101,17 +110,30 @@
       const kept = new Map();
       for (const element of host?.querySelectorAll('input') || []) {
         const key = keptFieldKey(element);
-        if (key) kept.set(key, element.value);
+        // A disabled field holds no typing: after the first credit it renders enabled with $5.00.
+        if (key && !element.disabled) kept.set(key, element.value);
       }
       const active = documentRef?.activeElement;
-      return { kept, focused: host?.contains(active) ? keptFieldKey(active) : '' };
+      const inHost = host?.contains(active);
+      // A segmented option has no field key: the group and the option's value find it again.
+      const group = inHost ? active.closest?.('[data-api-provider-cache-ttl]') : null;
+      return {
+        kept, focused: inHost ? keptFieldKey(active) : '',
+        option: group ? { instanceId: group.getAttribute('data-api-provider-cache-ttl'), value: active.getAttribute('data-value') } : null,
+      };
     }
 
     function restoreFields(snapshot) {
       for (const element of host?.querySelectorAll('input') || []) {
         const key = keptFieldKey(element);
-        if (key && snapshot.kept.has(key)) element.value = snapshot.kept.get(key);
+        // A disabled field (Warn me below once the credit is cleared) takes the new state, not the old text.
+        if (key && snapshot.kept.has(key) && !element.disabled) element.value = snapshot.kept.get(key);
         if (key && key === snapshot.focused) element.focus();
+      }
+      if (snapshot.option) {
+        const group = [...host?.querySelectorAll('[data-api-provider-cache-ttl]') || []]
+          .find((node) => node.getAttribute('data-api-provider-cache-ttl') === snapshot.option.instanceId);
+        [...group?.querySelectorAll('[data-value]') || []].find((node) => node.getAttribute('data-value') === snapshot.option.value)?.focus();
       }
     }
 
@@ -185,7 +207,7 @@
       for (const cleanup of hostCleanups.splice(0)) cleanup();
       host = node;
       if (host?.addEventListener) {
-        for (const [type, handler] of [['click', onClick], ['input', onInput], ['change', onChange], ['keydown', onKeyDown]]) {
+        for (const [type, handler] of [['click', onClick], ['input', onInput], ['change', onChange], ['keydown', onKeyDown], ['inv-segmented-change', onSegmentedChange]]) {
           host.addEventListener(type, handler);
           hostCleanups.push(() => node.removeEventListener(type, handler));
         }
@@ -248,8 +270,10 @@
       return result;
     }
 
+    // A number field reads '' for text the browser cannot parse: that is an invalid entry, not "clear".
     function inputValue(selector) {
-      return String(host?.querySelector(selector)?.value || '');
+      const input = host?.querySelector(selector);
+      return input?.validity?.badInput ? 'invalid' : String(input?.value || '');
     }
 
     function closeEditorState() {
@@ -257,6 +281,7 @@
       ui.pinOpen = '';
       ui.confirmRemove = '';
       ui.query = '';
+      ui.creditEditing = '';
     }
 
     async function saveKey(instanceId) {
@@ -308,6 +333,44 @@
       }
     }
 
+    // The credit estimate: the dollar field's text (empty clears it) goes out with the stored warning level.
+    async function saveCredit(instanceId) {
+      const instance = instanceById(instanceId);
+      const scope = `${instanceId}:credit`;
+      if (!instance || disposed || ui.busy) return;
+      const parsed = viewModule.parseUsd(inputValue(`[data-api-provider-credit="${instanceId}"]`));
+      if (!parsed.ok) {
+        ui.errors[scope] = viewModule.invalidAmountText();
+        render();
+        return;
+      }
+      // The service keeps the current warning level (or its $5.00 default) when none is sent.
+      const result = await run('credit', scope, async (bridge) => {
+        const reply = await bridge.setCredit({ instanceId, amountUsd: parsed.value });
+        if (reply?.ok) ui.creditEditing = '';
+        return reply;
+      });
+      if (result?.ok) (host?.querySelector('[data-action="apiProvidersCreditUpdate"]') || host?.querySelector(`[data-api-provider-credit="${instanceId}"]`))?.focus?.();
+    }
+
+    // Warn me below: only the level changes; the service keeps the count (amountUsd left out).
+    async function saveWarn(instanceId) {
+      const credit = instanceById(instanceId)?.credit;
+      const scope = `${instanceId}:warn`;
+      if (!credit || disposed) return;
+      const parsed = viewModule.parseUsd(inputValue(`[data-api-provider-warn="${instanceId}"]`));
+      if (!parsed.ok || parsed.value === null) {
+        ui.errors[scope] = viewModule.invalidAmountText();
+        render();
+        return;
+      }
+      if (parsed.value === credit.warnUsd) {
+        if (ui.errors[scope]) { delete ui.errors[scope]; render(); }
+        return;
+      }
+      await run('warn', scope, (bridge) => bridge.setCredit({ instanceId, warnUsd: parsed.value }));
+    }
+
     function pinValue(selector) {
       const value = Number.parseInt(inputValue(selector), 10);
       return Number.isFinite(value) && value > 0 ? value : undefined;
@@ -334,6 +397,20 @@
       apiProvidersClearPin: (_id, target) => run('pin', ui.editing, (bridge) => bridge.setModelPin({
         instanceId: ui.editing, modelId: target.getAttribute('data-model'), pin: {},
       })).then(() => { ui.pinOpen = ''; render(); }),
+      apiProvidersTune: (_id, target) => openModelTuning(target.getAttribute('data-model') || '', target),
+      apiProvidersOpenConsole: () => openConsole(),
+      apiProvidersCreditUpdate: (id) => {
+        ui.creditEditing = id;
+        render();
+        host?.querySelector(`[data-api-provider-credit="${id}"]`)?.focus?.();
+      },
+      apiProvidersCreditCancel: (id) => {
+        ui.creditEditing = '';
+        delete ui.errors[`${id}:credit`];
+        render();
+        host?.querySelector('[data-action="apiProvidersCreditUpdate"]')?.focus?.();
+      },
+      apiProvidersCreditSave: (id) => saveCredit(id),
       apiProvidersAddModel: async (id) => {
         const modelId = inputValue(`[data-api-provider-add-model="${id}"]`).trim();
         if (!modelId) return;
@@ -392,6 +469,8 @@
           ui.customDraft.authProfile = viewModule.TRANSPORT_AUTH[target.value]?.[0] || 'api_key_bearer';
           render();
         }
+      } else if (target.hasAttribute('data-api-provider-warn')) {
+        void saveWarn(target.getAttribute('data-api-provider-warn'));
       } else if (target.hasAttribute('data-api-provider-name')) {
         const instanceId = target.getAttribute('data-api-provider-name');
         const label = String(target.value || '').trim();
@@ -401,12 +480,40 @@
       }
     }
 
+    // The prompt cache lifetime saves at once; the value shows while the call runs and falls back if it fails.
+    function onSegmentedChange(event) {
+      const instanceId = event?.target?.getAttribute?.('data-api-provider-cache-ttl');
+      const instance = instanceId ? instanceById(instanceId) : null;
+      if (!instance || instance.cacheTtlSupported !== true) return;
+      const cacheTtl = event.detail?.value === '5m' ? '5m' : '1h';
+      if (disposed || ui.busy || cacheTtl === (instance.cacheTtl === '5m' ? '5m' : '1h')) {
+        render();
+        return;
+      }
+      ui.cacheTtlPending[instanceId] = cacheTtl;
+      void run('cache', `${instanceId}:cache`, async (bridge) => {
+        try {
+          return await bridge.setCacheTtl({ instanceId, cacheTtl });
+        } finally {
+          delete ui.cacheTtlPending[instanceId];
+        }
+      });
+    }
+
     function onKeyDown(event) {
       if (event.key !== 'Enter') return;
       const target = event.target;
       const keyFor = target?.getAttribute?.('data-api-provider-key');
       const modelFor = target?.getAttribute?.('data-api-provider-add-model');
-      if (keyFor) {
+      const creditFor = target?.getAttribute?.('data-api-provider-credit');
+      const warnFor = target?.getAttribute?.('data-api-provider-warn');
+      if (creditFor) {
+        event.preventDefault();
+        void saveCredit(creditFor);
+      } else if (warnFor) {
+        event.preventDefault();
+        void saveWarn(warnFor);
+      } else if (keyFor) {
         event.preventDefault();
         void saveKey(keyFor);
       } else if (modelFor) {

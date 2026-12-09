@@ -2,6 +2,8 @@
 // throttled and share one in-flight attempt, preferring the ready sidecar before
 // falling through to direct GPU telemetry while retaining the last-known sample
 // on failure. GPU probes stay decoupled from the two-second CPU/RAM stats tick.
+const { readAdapterMemory } = require('../performance/adapter-memory');
+
 const GPU_MEMORY_REFRESH_INTERVAL_MS = 15000;
 const MANUAL_REFRESH_MIN_INTERVAL_MS = 1500;
 
@@ -25,8 +27,15 @@ function createGpuMemorySampleController({
   let gpuMemoryLastRefreshOk = true;
   let gpuMemoryLastAttemptAt = 0;
 
+  // The card's used / total, read through the same function the Performance collector uses, so the
+  // title bar, the Health popover and Session show one reading (additive: usedMb and totalMb stay).
+  function withAdapterMemory(payload) {
+    const adapterMemory = readAdapterMemory(payload?.gpuMemory);
+    return adapterMemory ? { ...payload, gpuMemory: { ...payload.gpuMemory, adapterMemory } } : payload;
+  }
+
   function getCurrentSystemStatsPayload(baseStats = null, { fresh = false } = {}) {
-    return buildSystemStatsPayload(baseStats || getStats({ fresh }), {
+    return withAdapterMemory(buildSystemStatsPayload(baseStats || getStats({ fresh }), {
       arch: systemArch,
       platform: systemPlatform,
       gpuMemorySample,
@@ -36,7 +45,7 @@ function createGpuMemorySampleController({
           gpuMemoryLastAttemptAt || Date.parse(gpuMemorySample?.sampledAt) || Date.now()
         ).toISOString(),
       },
-    });
+    }));
   }
 
   function canUseSidecarVramPath() {

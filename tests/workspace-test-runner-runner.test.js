@@ -431,6 +431,30 @@ test('s3: env is sanitized (JENNY_*/credentials dropped) and user env merged on 
   assert.equal('API_KEY' in options.env, false, 'credential-shaped base keys are denied');
 });
 
+test('s3b: on Windows a user key replaces the base variable of any spelling; elsewhere both stay', async () => {
+  const spawnEnv = async (platform) => {
+    const fc = makeFakeChild();
+    let options = null;
+    const promise = runTestCommand({
+      command: 'pytest',
+      spawn: (_cmd, _args, opts) => { options = opts; return fc.child; },
+      env: { Path: 'C:/base', FOO: 'bar' },
+      userEnv: { PATH: 'C:/project' },
+      platform,
+      now: fixedClock(0, 1),
+    });
+    fc.emitClose(0, null);
+    await promise;
+    return options.env;
+  };
+  const win = await spawnEnv('win32');
+  assert.equal(win.PATH, 'C:/project');
+  assert.equal('Path' in win, false, 'one spelling in the block, so sort order never picks the winner');
+  const posix = await spawnEnv('linux');
+  assert.equal(posix.PATH, 'C:/project');
+  assert.equal(posix.Path, 'C:/base');
+});
+
 test('s11: a run that exceeds the timeout is killed and recorded as timeout', async () => {
   // RED-BECAUSE: runTestCommand rejects, so no timer/kill path runs.
   const fc = makeFakeChild();
@@ -495,4 +519,19 @@ test('s12: tokens in streamed output are redacted before they surface', async ()
   // masker left more of the token exposed. The masked form is `sk-***wxyz`.
   assert.equal(result.stderrTail, 'error: token sk-***wxyz expired', 'the whole tail is masked exactly');
   assert.equal(result.stderrTail.includes('sk-abcdefghijklmnop'), false, 'the raw token never surfaces');
+});
+
+// Row 224 slice D2: an exact argument list instead of a shell line.
+test('argv: the program is started as given, with no shell', async () => {
+  const fc = makeFakeChild();
+  const spawns = [];
+  const promise = runTestCommand({
+    command: 'npm test',
+    argv: ['/usr/bin/devcontainer', 'exec', 'sh', '-c', 'echo "a b" && exit 3'],
+    cwd: '/work',
+    spawn: (file, args, options) => { spawns.push({ file, args, shell: options.shell }); return fc.child; },
+  });
+  fc.emitClose(3, null);
+  assert.equal((await promise).status, 'failed');
+  assert.deepEqual(spawns, [{ file: '/usr/bin/devcontainer', args: ['exec', 'sh', '-c', 'echo "a b" && exit 3'], shell: false }]);
 });

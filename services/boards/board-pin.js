@@ -215,4 +215,4 @@ function createPictureResolver(backendService, fsApi = fs) {
   };
 }
 
-module.exports = { REFS_MAX, createBoardPins, createPictureResolver };
+module.exports = { EXCERPT_MAX, REFS_MAX, TITLE_MAX, createBoardPins, createPictureResolver, cutAt, cutNote, oneLine };

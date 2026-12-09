@@ -135,11 +135,13 @@ def test_ornith15_manual_repeat_penalty_overrides_app_profile_pin() -> None:
 
 
 def test_context_ceiling_order_matches_renderer_config_and_ollama() -> None:
-    # Renderer maximum from services/shell-config-compaction-tuning.js
-    # CONTEXT_LENGTH_STEPS (pinned by the tests/shell-config-service.test.js twin).
-    renderer_context_length_max = 262_144
+    # Renderer ceiling from services/shell-config-compaction-tuning.js
+    # CONTEXT_LENGTH_MAX (pinned by the tests/shell-config-service.test.js twin),
+    # and the largest preset in its CONTEXT_LENGTH_STEPS.
+    renderer_context_length_max = 1_048_576
+    renderer_largest_step = 262_144
 
-    # The renderer's largest step must survive the sidecar parse bound...
+    # The renderer's ceiling must survive the sidecar parse bound...
     assert (
         parse_runtime_config(
             {"context_length_override": renderer_context_length_max}
@@ -153,4 +155,8 @@ def test_context_ceiling_order_matches_renderer_config_and_ollama() -> None:
         ).context_length_override
         is None
     )
-    assert renderer_context_length_max <= _MAX_REQUEST_CONTEXT_LENGTH
+    # Every preset reaches Ollama unchanged. Ollama's own request cap stays
+    # below the ceiling on purpose (row 205 D3): a larger custom window is sent
+    # as the cap with a warning.
+    assert renderer_largest_step <= _MAX_REQUEST_CONTEXT_LENGTH
+    assert _MAX_REQUEST_CONTEXT_LENGTH < renderer_context_length_max

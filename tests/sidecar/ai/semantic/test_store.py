@@ -95,3 +95,35 @@ def test_close_is_idempotent_and_releases_the_file(tmp_path: Path) -> None:
 
     assert store.closed
     path.rename(tmp_path / "moved.db")
+
+
+def test_version_3_code_documents_with_several_chunks_are_rechunked(tmp_path: Path) -> None:
+    path = tmp_path / "c.db"
+    store = CatalogStore(path)
+    try:
+        assert store.add_root("k", "/r")
+        store.apply_scan("k", [ScanEntry("big.PY", 1, 1), ScanEntry("small.py", 1, 1),
+                               ScanEntry("notes.md", 1, 1)])
+        for doc in store.pending_documents(5):
+            count = 1 if doc.rel_path == "small.py" else 2
+            chunks = [ChunkInput(n, f"L{n + 1}-{n + 1}", f"text {n}") for n in range(count)]
+            assert store.replace_chunks(doc.doc_id, chunks, "sha", extraction={"kind": "text"})
+    finally:
+        store.close()
+    with closing(sqlite3.connect(path)) as connection:
+        connection.execute("UPDATE meta SET value = '3' WHERE key = 'schema_version'")
+        connection.commit()
+
+    store = CatalogStore(path)
+    try:
+        assert store.schema_version == SEMANTIC_CATALOG_SCHEMA_VERSION == 4
+        rows = store._connection.execute(
+            "SELECT d.rel_path, d.status, d.sha256, d.extraction_json, COUNT(c.chunk_id)"
+            " FROM documents d LEFT JOIN chunks c ON c.doc_id = d.doc_id"
+            " GROUP BY d.doc_id ORDER BY d.rel_path").fetchall()
+        by_path = {row[0]: row[1:] for row in rows}
+        assert by_path["big.PY"] == ("pending", None, None, 0)
+        assert by_path["small.py"][0] == "indexed" and by_path["small.py"][3] == 1
+        assert by_path["notes.md"][0] == "indexed" and by_path["notes.md"][3] == 2
+    finally:
+        store.close()

@@ -88,6 +88,7 @@ async function assembleContextForChat(service, options) {
     streamId,
     engineType,
     contextPreferences,
+    narrowedHistory = null,
     sessionSummary,
     prompt,
     recentUserTurns,
@@ -125,8 +126,10 @@ async function assembleContextForChat(service, options) {
     projectId: projectAuthority.project_id,
   });
   // Row 58 W3 recap lines; the memory_v2 kill switch turns them off with the rest.
-  if (memoryPolicy.recall && contextPreferences.history_scope !== 'fresh'
-    && service.featureFlags?.memory_v2_enabled === true) {
+  // A send narrowed to the current turn ('fresh': the lean debug option, a checkpoint recorded so) takes
+  // no other chat's content: no recap lines and no linked-session recall.
+  const currentTurnOnly = narrowedHistory === 'fresh';
+  if (memoryPolicy.recall && !currentTurnOnly && service.featureFlags?.memory_v2_enabled === true) {
     const candidates = recentChatCandidates(service, resolvedSessionId, memoryPolicy.project_id);
     if (candidates.length) memoryPolicy.recent_chats = candidates;
   }
@@ -323,8 +326,7 @@ async function assembleContextForChat(service, options) {
   const activeFileContextBlock = activeFileResult.status === 'fulfilled'
     ? String(activeFileResult.value?.value || '').trim() : '';
 
-  const linkedSessionEligible =
-    contextPreferences.history_scope !== 'fresh'
+  const linkedSessionEligible = !currentTurnOnly
     && Array.isArray(sessionSummary?.linked_session_ids)
     && sessionSummary.linked_session_ids.length > 0;
   const linkedSessionTimingStartedAt = Date.now();
@@ -443,10 +445,11 @@ async function assembleContextForChat(service, options) {
     }
   }
   // A host composition may describe where this conversation runs (`service.hostTurnContext`, absent on
-  // desktop; a team host: server/team/turn-context.js). Self-bounded, so it bypasses the trimmer.
-  const hostBlock = service.hostTurnContext?.build?.({
+  // desktop; a team host: server/team/turn-context.js, which reads the project brain). Self-bounded, so it bypasses the trimmer.
+  const hostBlock = await service.hostTurnContext?.build?.({
     sessionId: resolvedSessionId, projectId: projectAuthority.project_id || null, hasProjectFolder: Boolean(projectRoot),
   });
+  trustedExecution.assertCurrent();
   if (hostBlock) {
     appendContextBlock(hostBlock.kind, hostBlock.content);
     promptContributions.host_block = summarizeTextBlock(hostBlock.content);

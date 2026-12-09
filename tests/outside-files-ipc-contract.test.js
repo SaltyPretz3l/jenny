@@ -79,6 +79,37 @@ test('a file reaches the renderer only as a grant; reading it needs that id', as
   }
 });
 
+test('attaching an outside audio file awaits the media worker and resolves with the managed clip', async () => {
+  const { AttachmentAssetStore } = require('../services/attachment-asset-store');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-outside-audio-'));
+  const file = path.join(dir, 'memo.mp3');
+  fs.writeFileSync(file, 'not really audio');
+  const wav = Buffer.alloc(44);
+  wav.write('RIFF', 0, 'ascii');
+  wav.write('WAVEfmt ', 8, 'ascii');
+  const ipcMain = fakeIpcMain();
+  const { service } = registerOutsideFileIpc(ipcMain, {
+    app: { getPath: () => '' },
+    workspaceAuthorization: { authorize: () => true },
+    attachmentAssetStore: new AttachmentAssetStore({ rootDir: path.join(dir, 'assets'), nativeImage: null }),
+    isMediaAttachmentsEnabled: () => true,
+    getMediaWorker: () => ({ decodeAudio: async () => { await new Promise((resolve) => setTimeout(resolve, 10)); return { wav, durationMs: 900 }; } }),
+  });
+  try {
+    await service.intake([file]);
+    const pending = await ipcMain.handlers.get('outside-files:take-pending')({});
+    const [item] = pending.requests[0].items;
+    const attached = await ipcMain.handlers.get('outside-files:attach')({}, { id: item.id });
+    assert.equal(attached.ok, true);
+    assert.equal(attached.accepted.length, 1);
+    assert.equal(attached.accepted[0].kind, 'audio');
+    assert.equal(attached.accepted[0].durationMs, 900);
+  } finally {
+    service.dispose();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 const cleanups = [];
 function t_after(fn) { cleanups.push(fn); }
 test.after(() => { for (const fn of cleanups) fn(); });

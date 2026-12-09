@@ -94,7 +94,7 @@ def test_v1_cache_requires_writer_migration_and_reextraction(tmp_path):
     with pytest.raises(CatalogStoreError):
         CatalogStore(path, read_only=True)
     store = CatalogStore(path)
-    assert store.schema_version == 3  # v1 migrates straight to the current schema
+    assert store.schema_version == 4  # v1 migrates straight to the current schema
     assert store.counts("m")["chunks"] == 0
     assert store.pending_documents(1)[0].rel_path == "mixed.pdf"
     assert store.roots()[0].scan_complete_at is None

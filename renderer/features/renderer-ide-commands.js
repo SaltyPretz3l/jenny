@@ -171,6 +171,7 @@
         titleId: 'ideHelpOverlayTitle',
         bodyHtml: buildShortcutsHtml(registry),
         closeLabel: jt('ide.commands.closeShortcuts', 'Close shortcuts'),
+        inertTargets: () => [doc.getElementById('appShell')].filter(Boolean),
       });
     }
 
@@ -215,6 +216,7 @@
     keymapUtils.registerIdeKeymapCommands?.(registry, bag);
     resolveModule('rendererIdePaletteCommands', './renderer-ide-palette-commands').registerIdePaletteCommands?.(registry, bag);
     options.chipPicker?.registerCommands?.(registry);
+    options.debug?.registerCommands?.(registry); // row 224 C6: F5, F9, F10, F11 and their Shift forms
     options.follow?.registerCommands?.(registry);
 
     function getContext(target) {

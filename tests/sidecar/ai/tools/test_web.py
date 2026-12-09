@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import urllib.error
 import urllib.request
@@ -14,7 +15,7 @@ import html2text  # noqa: F401 - dev extra; fetch_url_tool markdown conversion n
 import pytest
 
 from sidecar.ai.tools.builtins import web as web_module
-from sidecar.ai.tools.builtins import web_http
+from sidecar.ai.tools.builtins import web_fetch_cache, web_http
 from sidecar.ai.tools.builtins.web import (
     _CachedFetchEntry,
     _ddg_http_request,
@@ -28,6 +29,7 @@ from sidecar.ai.tools.builtins.web import (
     fetch_url_tool,
     web_search_tool,
 )
+from sidecar.ai.tools.builtins.web_fetch_cache import CONTENT_MODES, coerce_content_mode
 from sidecar.ai.tools.builtins.web_http import (
     HostResolutionError,
     UrlReadResult,
@@ -578,6 +580,40 @@ class TestWebSearchTool:
         assert "blocked" in data["error"].lower()
         assert "network is available" in data["error"].lower()
         assert data["sources"] == []
+
+    @patch("sidecar.ai.tools.builtins.web.time.sleep", lambda *_a, **_k: None)
+    @patch("sidecar.ai.tools.builtins.web.urllib.request.urlopen")
+    def test_blocked_or_failed_scrape_never_logs_the_query_text(
+        self, mock_urlopen: MagicMock, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # Open WebUI 0.13.4 review (2026-12-07): at INFO and above, search logs must not
+        # carry the user's words (DEBUG may).
+        query_text = "my private medical question"
+        instant = _mock_response(json.dumps({"RelatedTopics": []}).encode())
+        forbidden = urllib.error.HTTPError(
+            "https://html.duckduckgo.com/html/?q=my+private+medical+question",
+            403,
+            "Forbidden",
+            {},
+            None,
+        )
+        mock_urlopen.side_effect = [instant, forbidden, forbidden, forbidden, forbidden]
+        with caplog.at_level(logging.INFO):
+            web_search_tool({"query": query_text}, None)
+        assert "blocked by DuckDuckGo" in caplog.text
+        assert "private medical" not in caplog.text
+        assert "private+medical" not in caplog.text
+
+        caplog.clear()
+        instant = _mock_response(json.dumps({"RelatedTopics": []}).encode())
+        broken = OSError(
+            "connection reset fetching https://html.duckduckgo.com/html/?q=my+private+medical+question"
+        )
+        mock_urlopen.side_effect = [instant, broken, broken, broken, broken, broken, broken]
+        with caplog.at_level(logging.INFO):
+            web_search_tool({"query": query_text}, None)
+        assert "private medical" not in caplog.text
+        assert "private+medical" not in caplog.text
 
     @patch("sidecar.ai.tools.builtins.web.time.sleep", lambda *_a, **_k: None)
     @patch("sidecar.ai.tools.builtins.web.urllib.request.urlopen")
@@ -1280,7 +1316,7 @@ def test_initial_dns_receives_fetch_deadline_and_remaining_budget(monkeypatch):
         deadlines.append(kwargs.get("deadline"))
         now[0] += 0.5
         return ValidatedUrl(url=url)
-    def load(_validated, *, timeout_s, deadline):
+    def load(_validated, *, timeout_s, deadline, content_mode="main"):
         assert deadline == 101.0
         budgets.append(timeout_s)
         raise TimeoutError("done")
@@ -1311,13 +1347,13 @@ class TestFetchBodySanitizingBound:
         from sidecar.ai.tools.builtins import web
 
         seen: list[int] = []
-        real = web.sanitize_tool_output
+        real = web_fetch_cache.sanitize_tool_output
 
         def spy(text, **kwargs):
             seen.append(len(text))
             return real(text, **kwargs)
 
-        monkeypatch.setattr(web, "sanitize_tool_output", spy)
+        monkeypatch.setattr(web_fetch_cache, "sanitize_tool_output", spy)
         body = ("lorem ipsum dolor sit amet " * 40_000).encode()  # ~1 MB
         assert len(body) > 1_000_000
         result = UrlReadResult(
@@ -1330,7 +1366,13 @@ class TestFetchBodySanitizingBound:
             redirect_chain=(),
         )
 
-        entry = web._build_cached_fetch_entry(ValidatedUrl(url="https://example.com"), result)
+        entry = web_fetch_cache.build_cached_fetch_entry(
+            ValidatedUrl(url="https://example.com"),
+            result,
+            content_mode="main",
+            max_chars=web._FETCH_CACHED_CONTENT_CHARS,
+            sanitize_input_chars=web._FETCH_SANITIZE_INPUT_CHARS,
+        )
 
         assert seen == [web._FETCH_SANITIZE_INPUT_CHARS]
         assert len(entry.content) == web._FETCH_CACHED_CONTENT_CHARS
@@ -1342,11 +1384,9 @@ class TestFetchBodySanitizingBound:
         assert data["content"] == "alphabeta\tgamma\ndelta"
 
     def test_a_cache_hit_is_not_resanitized(self, monkeypatch) -> None:
-        from sidecar.ai.tools.builtins import web
-
         _fetch_cache.set("https://example.com", _cached_entry("https://example.com"))
         monkeypatch.setattr(
-            web,
+            web_fetch_cache,
             "sanitize_tool_output",
             lambda *_a, **_k: pytest.fail("a cached entry must not be sanitized again"),
         )
@@ -1580,3 +1620,217 @@ class TestDdgHostFilterAndValidationMemo:
         web_ddg._validate_ddg_url("https://example.com/a", deadline=deadline)
 
         assert len(calls) == 2
+
+
+# ---- Row 185: main content wiring (the selector and emitter are stubbed out) ----
+
+_PAGE_URL = "https://example.com/doc"
+_TODAY_KEYS = [
+    "ok", "status_code", "url", "requested_url", "final_url", "redirected", "redirect_chain",
+    "cache_hit", "content_format", "max_chars", "timeout_s", "truncated", "content",
+    "source_url", "sources", "citations", "missing_source_metadata",
+]
+_HTML_PAGE = (
+    b"<html><body><nav>menu</nav><article><h1>Title</h1><p>Body text here.</p></article>"
+    b"</body></html>"
+)
+
+
+@pytest.fixture
+def main_content_flag() -> Iterator[None]:
+    """Give the fetch-main-content flag its default (on) again after the test."""
+    yield
+    configure_web_tools({"feature_flags": {"fetch_main_content": True}})
+
+
+def _stub_conversion(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, object]]:
+    from sidecar.ai.tools.builtins.web_extract import FetchConversion
+
+    calls: list[dict[str, object]] = []
+
+    def stub(html: str, *, content_mode: str, main_content: bool, base_url: str = "", **_kw):
+        calls.append({"mode": content_mode, "main_content": main_content, "base_url": base_url})
+        extraction = {"returned": content_mode, "reason": "stub"} if main_content else None
+        return FetchConversion(f"{content_mode} view", False, extraction)
+
+    monkeypatch.setattr(web_fetch_cache, "convert_html_for_fetch", stub)
+    return calls
+
+
+def _fetch_page(
+    payload: bytes = _HTML_PAGE,
+    content_type: str = "text/html",
+    **arguments: object,
+) -> dict[str, object]:
+    with (
+        patch(
+            "sidecar.ai.tools.builtins.web.validate_public_url",
+            return_value=ValidatedUrl(url=_PAGE_URL, pinned_ip="93.184.216.34"),
+        ),
+        patch(
+            "sidecar.ai.tools.builtins.web.read_url_response",
+            return_value=UrlReadResult(
+                payload=payload,
+                was_truncated=False,
+                content_type=content_type,
+                status_code=200,
+                requested_url=_PAGE_URL,
+                final_url=_PAGE_URL,
+                redirect_chain=(),
+            ),
+        ),
+    ):
+        result = fetch_url_tool({"url": _PAGE_URL, **arguments}, None)
+    return cast(dict[str, object], json.loads(result.output))
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("full", "full"),
+        (" FULL ", "full"),
+        ("Full", "full"),
+        ("main", "main"),
+        ("", "main"),
+        ("fulll", "main"),
+        ("everything", "main"),
+        (None, "main"),
+        (1, "main"),
+        (True, "main"),
+        (["full"], "main"),
+    ],
+)
+def test_coerce_content_mode(value: object, expected: str) -> None:
+    assert coerce_content_mode(value) == expected
+
+
+def test_content_modes_are_main_and_full() -> None:
+    assert CONTENT_MODES == ("main", "full")
+
+
+def test_a_nul_in_the_requested_url_skips_the_cache(main_content_flag: None) -> None:
+    key = web_fetch_cache.mode_cache_key
+    configure_web_tools({"feature_flags": {"fetch_main_content": True}})
+    assert key("https://a.example/", "full") == "https://a.example/\x00full"
+    assert key("https://a.example/\x00full", "main") == ""  # never the full entry above
+    configure_web_tools({"feature_flags": {"fetch_main_content": False}})
+    assert key("https://a.example/\x00full", "main") == "https://a.example/\x00full"
+
+
+class TestFetchMainContentWiring:
+    def test_content_defaults_to_main_and_passes_full_through(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls = _stub_conversion(monkeypatch)
+
+        default = _fetch_page()
+        full = _fetch_page(content="full")
+
+        assert default["content"] == "main view"
+        assert full["content"] == "full view"
+        assert [call["mode"] for call in calls] == ["main", "full"]
+        assert calls[0]["main_content"] is True
+        assert calls[0]["base_url"] == _PAGE_URL
+
+    @pytest.mark.parametrize("value", ["everything", 5, None, "", "fulll"])
+    def test_an_unknown_content_value_is_main(
+        self, monkeypatch: pytest.MonkeyPatch, value: object
+    ) -> None:
+        calls = _stub_conversion(monkeypatch)
+
+        data = _fetch_page(content=value)
+
+        assert data["content"] == "main view"
+        assert calls[0]["mode"] == "main"
+
+    def test_extraction_follows_content_format(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _stub_conversion(monkeypatch)
+
+        data = _fetch_page(content="full")
+
+        keys = list(data)
+        assert keys[keys.index("content_format") + 1] == "extraction"
+        assert data["extraction"] == {"returned": "full", "reason": "stub"}
+
+    def test_a_text_body_reports_not_html(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        calls = _stub_conversion(monkeypatch)
+
+        data = _fetch_page(b"plain words", "text/plain")
+
+        assert data["content"] == "plain words"
+        assert data["content_format"] == "text"
+        assert data["extraction"] == {"returned": "full", "reason": "not_html"}
+        assert calls == []
+
+    def test_main_and_full_are_separate_cache_entries(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls = _stub_conversion(monkeypatch)
+
+        first_main = _fetch_page()
+        first_full = _fetch_page(content="full")
+        second_main = _fetch_page()
+        second_full = _fetch_page(content="full")
+
+        assert [first_main["cache_hit"], first_full["cache_hit"]] == [False, False]
+        assert [second_main["cache_hit"], second_full["cache_hit"]] == [True, True]
+        assert second_main["content"] == "main view"
+        assert second_full["content"] == "full view"
+        assert len(calls) == 2
+
+    def test_a_cached_entry_keeps_its_extraction(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _stub_conversion(monkeypatch)
+        _fetch_page()
+
+        again = _fetch_page()
+
+        assert again["cache_hit"] is True
+        assert again["extraction"] == {"returned": "main", "reason": "stub"}
+
+
+class TestFetchMainContentFlagOff:
+    @pytest.fixture(autouse=True)
+    def _flag_off(self, main_content_flag: None) -> None:
+        configure_web_tools({"feature_flags": {"fetch_main_content": False}})
+
+    def test_an_html_page_is_exactly_todays_output(self) -> None:
+        from sidecar.ai.tools.builtins.web_extract import convert_html_to_markdown
+        from sidecar.ai.tools.sanitization import sanitize_tool_output
+
+        html = _HTML_PAGE.decode()
+
+        data = _fetch_page(content="full")
+
+        assert list(data) == _TODAY_KEYS
+        assert data["content_format"] == "markdown"
+        assert data["content"] == sanitize_tool_output(
+            convert_html_to_markdown(html)[0][: web_module._FETCH_SANITIZE_INPUT_CHARS],
+            max_chars=web_module._FETCH_CACHED_CONTENT_CHARS,
+            tool_name="fetch_url",
+        )
+
+    def test_a_text_page_has_todays_keys(self) -> None:
+        data = _fetch_page(b"plain words", "text/plain")
+
+        assert list(data) == _TODAY_KEYS
+        assert data["content"] == "plain words"
+
+    def test_the_cache_key_is_todays_for_both_modes(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _stub_conversion(monkeypatch)
+
+        _fetch_page(content="full")
+
+        assert _fetch_cache.get(_PAGE_URL) is not None
+        assert _fetch_page()["cache_hit"] is True
+
+    def test_flipping_the_flag_clears_the_cache(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _stub_conversion(monkeypatch)
+        _fetch_page()
+        assert _fetch_cache.get(_PAGE_URL) is not None
+
+        # Re-applying the same setting keeps the entry; changing it drops it.
+        configure_web_tools({"feature_flags": {"fetch_main_content": False}})
+        assert _fetch_cache.get(_PAGE_URL) is not None
+        configure_web_tools({"feature_flags": {"fetch_main_content": True}})
+        assert _fetch_cache.get(_PAGE_URL) is None
+        assert _fetch_page()["cache_hit"] is False

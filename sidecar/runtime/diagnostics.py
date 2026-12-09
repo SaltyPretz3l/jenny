@@ -661,6 +661,21 @@ def _runtime_preference(raw_config: Any, key: str, default: str) -> str:
     return default
 
 
+def resolve_sidecar_log_dir() -> Path:
+    """Folder for the sidecar's own log files.
+
+    Electron points this at the profile with JENNY_SIDECAR_LOG_DIR. Only an
+    absolute path of an existing folder counts; anything else (and a sidecar
+    started with no Electron) keeps the home-folder location. Never creates it.
+    """
+    override = read_environment_value("JENNY_SIDECAR_LOG_DIR")
+    if override:
+        candidate = Path(override)
+        if candidate.is_absolute() and candidate.is_dir():
+            return candidate
+    return Path.home() / ".companion" / "logs"
+
+
 def configure_sidecar_logging(
     path: Path,
     *,

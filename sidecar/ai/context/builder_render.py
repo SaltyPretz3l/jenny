@@ -13,6 +13,7 @@ from sidecar.ai.context.builder_shared import (
     MEMORY_RECALL_HEADING,
     LearnedLesson,
     RuntimeToolStatus,
+    code_search_guidance,
     format_tool_arguments_example,
     format_tool_call_example,
     loadable_tool_names,
@@ -208,6 +209,7 @@ class _BuilderRenderMixin:
             "a task is complete, unless a successful tool result for that "
             "exact action exists earlier in this conversation."
         )
+        guidance += code_search_guidance(available)
         guidance += shell_work_guidance(available)
 
         if any(status.name in {"knowledge_search", "knowledge_view"} for status in available):

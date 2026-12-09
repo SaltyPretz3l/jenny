@@ -117,18 +117,26 @@
       return artifacts;
     }
 
+    // Row 204: how many artifacts each chat had when its messages were last replaced, and which was newest. More than
+    // before with a new newest one is a turn's new artifacts: one `jenny:artifacts-arrived` event (the Chat rail's
+    // Artifacts dot). A chat's first count is not news, and neither are older messages paged in ahead of the rest.
+    const artifactCounts = new Map();
     function invalidateSessionArtifacts(sessionId, messages) {
       const key = String(sessionId || '').trim();
       if (!key) {
         return;
       }
       if (Array.isArray(messages)) {
-        artifactSessionCache.set(key, {
-          messagesRef: messages,
-          artifacts: buildArtifactsFromMessages(messages, { sessionId: key }),
-        });
+        const artifacts = buildArtifactsFromMessages(messages, { sessionId: key });
+        artifactSessionCache.set(key, { messagesRef: messages, artifacts });
+        const before = artifactCounts.get(key);
+        const newest = String(artifacts[artifacts.length - 1]?.id || '');
+        artifactCounts.set(key, { count: artifacts.length, newest });
+        if (before && artifacts.length > before.count && newest !== before.newest && typeof windowRef?.CustomEvent === 'function') {
+          windowRef.dispatchEvent?.(new windowRef.CustomEvent('jenny:artifacts-arrived', { detail: { sessionId: key } }));
+        }
       } else {
-        artifactSessionCache.delete(key);
+        artifactSessionCache.delete(key); // the count stays: it is what the next replaced list is compared with
       }
       artifactSurfaceController?.invalidateSessionArtifacts?.(key, Array.isArray(messages) ? { messages } : undefined);
     }
@@ -141,6 +149,9 @@
       }
       artifactSessionCache.delete(sourceSessionId);
       artifactSessionCache.delete(targetSessionId);
+      const counted = artifactCounts.get(sourceSessionId); // a draft chat's count moves with it, so its first artifact is news
+      artifactCounts.delete(sourceSessionId);
+      if (counted && !artifactCounts.has(targetSessionId)) artifactCounts.set(targetSessionId, counted);
       artifactSurfaceController?.rekeySessionArtifacts?.(sourceSessionId, targetSessionId);
       return targetSessionId;
     }
@@ -156,6 +167,7 @@
           artifactSessionCache.delete(key);
         }
       }
+      for (const key of [...artifactCounts.keys()]) if (!allowed.has(key)) artifactCounts.delete(key);
       artifactSurfaceController?.pruneSessionArtifacts?.(validSessionIds);
     }
 
@@ -177,6 +189,7 @@
 
     function resetArtifactsState() {
       artifactSessionCache.clear();
+      artifactCounts.clear();
       if (state.artifacts && typeof state.artifacts === 'object') {
         // WS3 auto-open once-per-session FIFO (never persisted).
         state.artifacts.autoOpenedSessionIds = [];
@@ -500,12 +513,12 @@
       const surface = ensureArtifactSurface();
       if (!surface) return false;
       if (mode === 'code_review') {
-        return ensureCodeReviewRail()?.openWorkingTree?.({ ownerSessionId: String(sidePanel.getSessionId() || '') }) === true;
+        return ensureCodeReviewRail()?.openWorkingTree?.({ ownerSessionId: String(sidePanel.getSessionId() || ''), focus: false }) === true; // the rail icon or the composer keeps the keyboard
       }
       if (mode === 'artifact') {
         const liveMode = surface.getArtifactReviewMode?.() || getArtifactReviewPreferenceState?.()?.mode;
         if (surface.isArtifactReviewVisible?.() === true && liveMode === 'artifact') return true;
-        surface.toggleArtifactReview?.({ artifactsOnly: true, focus: false }); // a tab or a saved layout opens it: the composer keeps the keyboard
+        surface.toggleArtifactReview?.({ artifactsOnly: true, focus: false, userAsked: true }); // a tab or a saved layout opens it: the composer keeps the keyboard
         return true;
       }
       // Notes loads its rail modules on first open; its entry owns that.
@@ -513,7 +526,16 @@
         const entry = rails?.ensureProjectNotesEntry?.();
         if (entry?.open) { void entry.open(); return true; }
       }
-      surface.openArtifactRail?.(mode, { focus: false });
+      // Row 204: Runs and Terminal are always on Chat's rail, but their panel loads on first use. Until it has, the
+      // panel's own entry opens it (it loads the scripts, then opens the mode); the mode alone would render nothing.
+      // Terminal always opens through its entry: that is where a failed start is tried again and a folder's first
+      // terminal starts. focus: false, as below.
+      const lazy = mode === 'background_tasks' ? rails?.backgroundTasksApi : mode === 'terminal' ? rails?.terminalApi : null;
+      if (lazy && (mode === 'terminal' || lazy.isLoaded?.() === false)) {
+        void Promise.resolve(lazy.open({ sessionId: String(sidePanel.getSessionId() || ''), focus: false })).catch(() => {});
+        return true;
+      }
+      surface.openArtifactRail?.(mode, { focus: false, userAsked: true }); // row 204: a rail icon, a tab or a menu entry asked
       surface.renderArtifactReviewPanel?.();
       return true;
     }
@@ -523,7 +545,7 @@
       if (mode === 'notes') return openRailMode(mode);
       const surface = ensureArtifactSurface();
       if (!surface) return false;
-      surface.openArtifactRail?.(mode, { focus: false });
+      surface.openArtifactRail?.(mode, { focus: false, userAsked: true });
       surface.renderArtifactReviewPanel?.();
       return true;
     }

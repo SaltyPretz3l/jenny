@@ -135,3 +135,25 @@ test('a canonical tool call or execution start cuts the pre-tool text segment be
     assert.deepEqual(order.slice(0, 2), ['segment', `event:${type}`], type);
   }
 });
+
+// Row 223 Phase 6: on a team host, an approved write waits for the Changes port's pre-write copy before the answer goes
+// back to the sidecar; a desktop (no server host mode) never calls it, and a denied call never reaches it.
+test('a server host awaits teamChanges.beforeWrite after an approval, before answering', async () => {
+  const order = [];
+  const seen = [];
+  const options = buildManagedSidecarChatSendOptions({
+    service: { hostMode: 'server', sessionExecutionAuthority: { requireCurrent() {}, noteApproved() {} }, _emitServiceLog() {},
+      teamChanges: { beforeWrite: async (input) => { seen.push(input); await new Promise((resolve) => { setTimeout(resolve, 5); }); order.push('copied'); } } },
+    controller: new AbortController(), streamId: 'stream_seg', resolvedSessionId: 'sess_seg', requestId: 'stream_seg', requestTraceId: 'trace_seg',
+    runtime: { handleNotification() {} }, toolContext: {}, handleToolNotification() {},
+    waitForToolApproval: async (_service, _stream, _session, _request, params) => (params.tool_call_id === 'call_no' ? false : { approved: true }),
+    turnEventCollector: { turnId: 'stream_seg' }, normalizedPreferences: {}, timeoutMs: 1_000,
+  });
+  const result = await options.onApprovalRequest({ tool_name: 'write_file', tool_call_id: 'call_1', tool_input: { path: 'a.md', content: 'x' } });
+  order.push('answered');
+  assert.equal(result.approved, true);
+  assert.deepEqual(order, ['copied', 'answered']);
+  assert.deepEqual(seen, [{ sessionId: 'sess_seg', streamId: 'stream_seg', callId: 'call_1', toolName: 'write_file', input: { path: 'a.md', content: 'x' } }]);
+  assert.equal(await options.onApprovalRequest({ tool_name: 'write_file', tool_call_id: 'call_no' }), false);
+  assert.equal(seen.length, 1, 'a denied call takes no copy');
+});

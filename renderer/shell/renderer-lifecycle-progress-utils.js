@@ -23,9 +23,9 @@
   var DEFAULT_STARFIELD_MIN_HOLD_MS = 900;
   var DEFAULT_STARFIELD_VISIBLE_FLOOR_MS = 260;
   // The full sky (hold plus the long collapse) is the first impression: a
-  // profile sees it once, then later launches show only the sky they earned and
-  // let input through as soon as the shell is ready (owner, 2026-10-19 and
-  // 2026-11-09).
+  // profile sees it once, then later launches fade the curtain quickly and let
+  // input through as soon as the shell is ready (owner, 2026-10-19, 2026-11-09
+  // and 2026-11-29).
   var STARTUP_FULL_SKY_SEEN_KEY = 'jenny.startup.fullSkySeen';
 
   function startupStorage(doc) {
@@ -561,7 +561,7 @@
     function resolveAnimatedExit() {
       var engine = typeof globalThis !== 'undefined' ? globalThis.rendererStartupStarfield : null;
       if (!engine || typeof engine.resolveStartupExit !== 'function') { return null; }
-      return engine.resolveStartupExit({ firstLaunch: !returningLaunch, skyElapsedMs: now() - startupSkyMountedAt });
+      return engine.resolveStartupExit({ firstLaunch: !returningLaunch });
     }
 
     // The fades are CSS transitions, so a busy page thread cannot stall them.

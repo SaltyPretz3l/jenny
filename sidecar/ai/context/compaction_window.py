@@ -1,4 +1,4 @@
-"""Shared compaction primitives and (later) the mid-turn summarisation window."""
+"""Shared compaction primitives, the mid-turn window, and the one cut every path uses."""
 
 import json
 from dataclasses import dataclass
@@ -9,6 +9,7 @@ from sidecar.ai.context.token_budget import (
     TokenizerBackend,
     estimate_messages_tokens,
 )
+from sidecar.ai.context.turn_context import is_turn_context_row
 
 _TOOL_PLACEHOLDER = "[tool output omitted for context space]"
 _SUMMARY_INPUT_SAFETY_TOKENS = 512
@@ -150,14 +151,17 @@ def _empty_mid_turn_window() -> MidTurnWindow:
     )
 
 
-def split_mid_turn_window(
+def split_mid_turn_window(  # noqa: PLR0913  # keyword-only cut inputs
     conversation: list[dict[str, Any]],
     budget: TokenBudget,
     backend: TokenizerBackend,
     *,
     num_tools: int,
     task_content: str | None = None,
+    tail_cap: int | None = None,
 ) -> MidTurnWindow:
+    """Cut after the turn's task at a pair start; the tail holds at most ``tail_cap``
+    (default: a quarter of the effective context)."""
     rows = [row for row in conversation if not is_mid_turn_nudge_row(row)]
     task_index = _find_task_index(rows, task_content)
     if task_index is None:
@@ -178,7 +182,11 @@ def split_mid_turn_window(
     eligible_starts = [index for index in pair_starts if index <= preserve_boundary]
     tail_start = eligible_starts[-1] if eligible_starts else pair_starts[0]
     pair_start_position = pair_starts.index(tail_start)
-    cap = int(budget.effective_context(num_tools) * MID_TURN_TAIL_MAX_RATIO)
+    cap = (
+        int(tail_cap)
+        if tail_cap is not None
+        else int(budget.effective_context(num_tools) * MID_TURN_TAIL_MAX_RATIO)
+    )
     while (
         estimate_messages_tokens(rows[tail_start:], backend) > cap
         and pair_start_position < len(pair_starts) - 1
@@ -477,3 +485,112 @@ def drop_oldest_rows(
         if tokens_remaining + _estimate_message_tokens(marker, backend) <= limit:
             break
     return [*rows[:keep], *([marker] if marker else []), *rows[keep + dropped:]], dropped
+
+# -- One cut for every compaction path (row 230) ------------------------------
+# Each mode cuts only where Electron's session store can persist it (see
+# split_for_compaction). The tail keeps about TAIL_MESSAGES recent messages,
+# sized from the room the landing target leaves after the fixed overhead; the
+# result should land at 50-60% of the trigger, and target_met says if it did.
+
+TAIL_MESSAGES = MID_TURN_PRESERVE_MESSAGES
+TARGET_RATIO = 0.55
+TARGET_HIGH_RATIO = 0.60
+
+COMPACTION_MODES = frozenset({"turn_boundary", "mid_turn", "manual"})
+
+
+@dataclass(frozen=True)
+class CompactionSplit:
+    summary_source: list[dict[str, Any]]
+    tail: list[dict[str, Any]]
+    mid_turn: MidTurnWindow | None = None
+
+
+def compaction_target(threshold: int) -> int:
+    """Where a compaction aims to land: about 55% of the trigger."""
+    return int(max(0, threshold) * TARGET_RATIO)
+
+
+def target_met(tokens_after: int, threshold: int) -> bool:
+    """True when the compacted request sits at or under 60% of the trigger."""
+    return int(tokens_after) <= int(max(0, threshold) * TARGET_HIGH_RATIO)
+
+
+def tail_token_cap(budget: TokenBudget, *, threshold: int, fixed_tokens: int) -> int:
+    """The most the kept tail may hold so the result can land on target.
+
+    The target less what no compaction frees (the leading system run, given as
+    ``fixed_tokens``) and the room the summary will take.
+    """
+    return max(0, compaction_target(threshold) - int(fixed_tokens) - budget.summary_reservation())
+
+
+def split_latest_user_round(
+    messages: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Return (older prefix, latest round); the round keeps its turn-context row."""
+    for index in range(len(messages) - 1, -1, -1):
+        if _row_role(messages[index]) == "user":
+            start = index - int(index > 0 and is_turn_context_row(messages[index - 1]))
+            return list(messages[:start]), list(messages[start:])
+    return list(messages), []
+
+
+def _split_manual(
+    conversation: list[dict[str, Any]],
+    backend: TokenizerBackend,
+    *,
+    tail_cap: int,
+) -> CompactionSplit:
+    starts = [i for i, row in enumerate(conversation) if i > 0 and _row_role(row) == "user"]
+    if not starts:
+        summary_source, tail = split_latest_user_round(conversation)
+        return CompactionSplit(summary_source, tail)
+    boundary = len(conversation) - TAIL_MESSAGES
+    eligible = [index for index in starts if index <= boundary]
+    position = starts.index(eligible[-1]) if eligible else len(starts) - 1
+    while (
+        position < len(starts) - 1
+        and estimate_messages_tokens(conversation[starts[position]:], backend) > tail_cap
+    ):
+        position += 1
+    start = starts[position]
+    return CompactionSplit(list(conversation[:start]), list(conversation[start:]))
+
+
+def split_for_compaction(  # noqa: PLR0913  # keyword-only inputs of one cut
+    conversation: list[dict[str, Any]],
+    budget: TokenBudget,
+    backend: TokenizerBackend,
+    *,
+    mode: str,
+    num_tools: int,
+    threshold: int,
+    fixed_tokens: int,
+    task_content: str | None = None,
+) -> CompactionSplit:
+    """Cut ``conversation`` (the rows after the leading system run) for ``mode``.
+
+    ``turn_boundary`` (preflight) keeps exactly the live round: Electron saves the
+    summary over the whole pre-turn prefix. ``mid_turn`` cuts after the task at a
+    pair start; Electron pulls its cut back so a tool batch is never split.
+    ``manual`` starts the tail on a user row, which the manual snapshot can anchor.
+    """
+    if mode not in COMPACTION_MODES:
+        raise ValueError(f"unknown compaction mode: {mode!r}")
+    cap = tail_token_cap(budget, threshold=threshold, fixed_tokens=fixed_tokens)
+    if mode == "manual":
+        return _split_manual(conversation, backend, tail_cap=cap)
+    if mode == "mid_turn":
+        window = split_mid_turn_window(
+            conversation,
+            budget,
+            backend,
+            num_tools=num_tools,
+            task_content=task_content,
+            tail_cap=cap,
+        )
+        if window.applicable:
+            return CompactionSplit(window.summary_source, window.tail, window)
+    summary_source, tail = split_latest_user_round(conversation)
+    return CompactionSplit(summary_source, tail)

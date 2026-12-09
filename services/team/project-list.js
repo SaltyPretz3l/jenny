@@ -71,6 +71,7 @@ const NOTICE_STREAM = new Set([...RUN_START, ...RUN_END, 'tool_approval_needed',
 const WORD_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const APPROVAL_ID = /^[!-~]{1,512}$/;
 const MINE_MAX = 32;
+const QUEUED_MAX = 8; // the host's LIMITS.QUEUE_MAX
 const TOLD_MAX = 1_000;
 const WRITERS = new Set(['writer', 'admin']);
 // Row 175 F9: the approvals a conversation shows waiting: the live ids, or the list's count while no live event named one.
@@ -98,6 +99,7 @@ function createProjectList({ manager, teamId, push = () => {}, log = () => {}, i
   isViewing = () => false }) {
   let projects = null; // [{ id, name, root_revision, role }] once read
   let filesSupported = false;
+  let fileCaps = null; // row 225: { files, bytes } a project may hold on this host, once a list said
   let conversations = []; // [{ session_id, title, project_id, updated_at? ... }] of known projects only
   let truncated = false;
   let projectsTruncated = false;
@@ -110,9 +112,11 @@ function createProjectList({ manager, teamId, push = () => {}, log = () => {}, i
   const taken = { projects: 0, conversations: 0 }; // reads whose rows the list took
   let stopped = false;
   const mine = new Map(); // row 175: session id -> { turnId, streamId } of this member's own turn
+  const queuedAsks = new Map(); // row 223 L10: session id -> [{ queueId, ahead }] of this member's asks waiting in Next up (at most 8 each)
   const told = new Set(); // row 175: notice keys pushed
   const waiting = new Map(); // row 175: session id -> Set<approval id> waiting for this member
   const seedWait = new Map(); // row 175 F9: session id -> approvals the list counted for this member, no id known yet
+  const seedSince = new Map(); // row 223 Phase 5: session id -> the host's `waiting.since` (ISO) of that seeded count
   let noticeSeq = 0;
 
   const say = (level, event, fields = {}) => { try { log(level, event, { team_id: teamId, ...fields }); } catch { /* best effort */ } };
@@ -126,6 +130,7 @@ function createProjectList({ manager, teamId, push = () => {}, log = () => {}, i
       }
     }
     return { team_id: teamId, projects: projects ? projects.map((row) => ({ ...row })) : null, files_supported: filesSupported,
+      ...(fileCaps ? { file_caps: { ...fileCaps } } : {}),
       projects_truncated: projectsTruncated, conversations: conversations.map((row) => ({ ...row })), conversations_truncated: truncated, activity: counts };
   }
 
@@ -199,6 +204,7 @@ function createProjectList({ manager, teamId, push = () => {}, log = () => {}, i
         projectsTruncated = answer.truncated === true;
         if (projectsTruncated) say('WARN', 'team.projects.projects_truncated', { kept: projects.length });
         filesSupported = answer.files_supported;
+        fileCaps = answer.file_caps ?? null;
         conversations = keepConversations(conversations);
       } else {
         conversations = keepConversations(answer.sessions);
@@ -267,8 +273,10 @@ function createProjectList({ manager, teamId, push = () => {}, log = () => {}, i
   function seedWaiting(row) {
     if (!row.waiting || waiting.get(row.session_id)?.size) return;
     const next = WRITERS.has(projectRoleOf(row.session_id)) ? row.waiting.approvals : 0;
-    if (next === (seedWait.get(row.session_id) ?? 0)) return;
+    const since = next > 0 && typeof row.waiting.since === 'string' ? row.waiting.since : '';
+    if (next === (seedWait.get(row.session_id) ?? 0) && since === (seedSince.get(row.session_id) ?? '')) return;
     if (next > 0) seedWait.set(row.session_id, next); else seedWait.delete(row.session_id);
+    if (since) seedSince.set(row.session_id, since); else seedSince.delete(row.session_id);
     tellWaiting(row.session_id);
   }
 
@@ -355,14 +363,20 @@ function createProjectList({ manager, teamId, push = () => {}, log = () => {}, i
       title: row && typeof row.title === 'string' ? row.title : '', notice: kind, notice_id: String(noticeSeq) });
   }
 
+  // The count, with the listed project and title, and the host's `since` while the count is the listed one (row 223
+  // Phase 5: a restarted window makes its Needs-you row from this).
   function tellWaiting(sessionId) {
-    pushSafely({ kind: 'project_waiting', team_id: teamId, session_id: sessionId,
-      count: (waiting.get(sessionId)?.size ?? 0) + (seedWait.get(sessionId) ?? 0) });
+    const row = conversations.find((entry) => entry.session_id === sessionId) || null;
+    const since = seedWait.has(sessionId) ? seedSince.get(sessionId) : '';
+    pushSafely({ kind: 'project_waiting', team_id: teamId, session_id: sessionId, project_id: row ? row.project_id : null,
+      title: row && typeof row.title === 'string' ? row.title : '', count: (waiting.get(sessionId)?.size ?? 0) + (seedWait.get(sessionId) ?? 0),
+      ...(since ? { since } : {}) });
   }
 
   // A live approval event of the conversation drops the listed placeholder (row 175 F9); the live ids count from here.
   function addWaiting(sessionId, approvalId) {
     const seeded = seedWait.delete(sessionId);
+    seedSince.delete(sessionId);
     let set = waiting.get(sessionId);
     if (!set && waiting.size < MAX_ACTIVITY) {
       set = new Set();
@@ -375,6 +389,7 @@ function createProjectList({ manager, teamId, push = () => {}, log = () => {}, i
 
   function dropWaiting(sessionId, approvalId = null) {
     const seeded = seedWait.delete(sessionId);
+    seedSince.delete(sessionId);
     const set = waiting.get(sessionId);
     if (!set || (approvalId !== null && !set.delete(approvalId))) { if (seeded) tellWaiting(sessionId); return; }
     if (approvalId === null || set.size === 0) waiting.delete(sessionId);
@@ -399,9 +414,44 @@ function createProjectList({ manager, teamId, push = () => {}, log = () => {}, i
     if (mine.get(sessionId)?.streamId === null) mine.delete(sessionId);
   }
 
+  // Row 223 L10: a send that joined Next up is no turn yet; its `queue_id` is kept, with the asks that waited ahead of it
+  // (`position` - 1). Nothing a started turn carries names its queue entry, so the binding is by author and order: a turn
+  // that starts here while this member has queued asks and no turn of theirs running is theirs once each ask ahead of the
+  // oldest one has started (a start, a dropped ask and our own removal move the count). An ask another member or an admin
+  // removed is not seen until the next drop, delete, disconnect or the cap of eight.
+  function queued(sessionId, queueId, position) {
+    unsent(sessionId);
+    if (typeof queueId !== 'string') return;
+    const list = (queuedAsks.get(sessionId) || []).filter((one) => one.queueId !== queueId);
+    list.push({ queueId, ahead: Number.isSafeInteger(position) && position > 1 ? position - 1 : 0 });
+    while (list.length > QUEUED_MAX) list.shift();
+    queuedAsks.delete(sessionId);
+    queuedAsks.set(sessionId, list);
+    while (queuedAsks.size > MINE_MAX) queuedAsks.delete(queuedAsks.keys().next().value);
+  }
+  // One ask left the queue ahead of the others (`id` is its queue id, or '' for another member's): the ones after it have one fewer ahead.
+  function queueMoved(sessionId, id) {
+    const list = queuedAsks.get(sessionId);
+    if (!list) return;
+    const at = id ? list.findIndex((one) => one.queueId === id) : -1;
+    if (at >= 0) list.splice(at, 1);
+    for (const one of at >= 0 ? list.slice(at) : list) one.ahead = Math.max(0, one.ahead - 1);
+    if (!list.length) queuedAsks.delete(sessionId);
+  }
+  const queueGone = (sessionId, queueId) => { if (queuedAsks.get(sessionId)?.some((one) => one.queueId === queueId)) queueMoved(sessionId, queueId); };
+  // A turn started with none of this member's running: theirs when the oldest queued ask has none ahead of it.
+  function queuedStart(sessionId) {
+    const first = (queuedAsks.get(sessionId) || [])[0];
+    if (!first) return false;
+    const mineNow = first.ahead === 0;
+    queueMoved(sessionId, mineNow ? first.queueId : '');
+    return mineNow;
+  }
+
   // This member's own turn's events (`mine`): the start binds its stream; the rest tell.
   function ownTurn(f) {
-    const entry = mine.get(f.sessionId);
+    let entry = mine.get(f.sessionId);
+    if (!entry && f.kind === 'started' && queuedStart(f.sessionId)) { entry = { turnId: null, streamId: null }; mine.set(f.sessionId, entry); }
     if (!entry) return;
     if (f.kind === 'started') {
       if (!entry.streamId && (!entry.turnId || !f.turnId || entry.turnId === f.turnId)) entry.streamId = f.streamId;
@@ -443,7 +493,8 @@ function createProjectList({ manager, teamId, push = () => {}, log = () => {}, i
     const row = conversations.find((entry) => entry.session_id === asked.session_id) || null;
     pushSafely({ kind: 'project_notice', team_id: teamId, session_id: asked.session_id, project_id: asked.project_id,
       title: row && typeof row.title === 'string' ? row.title : '', notice: 'asked', notice_id: String(noticeSeq),
-      asker_member_id: asked.asker_member_id, ...(asked.approval_id ? { approval_id: asked.approval_id } : {}) });
+      asker_member_id: asked.asker_member_id, ...(asked.approval_id ? { approval_id: asked.approval_id } : {}),
+      ...(typeof asked.note === 'string' && asked.note ? { note: asked.note } : {}), ...(asked.tagged === true ? { tagged: true } : {}) });
   }
 
   // A team host event (team-projects.js routes every event here).
@@ -468,15 +519,24 @@ function createProjectList({ manager, teamId, push = () => {}, log = () => {}, i
       void refresh();
       return;
     }
+    // Row 223 L10: asks the host dropped at their turn leave Next up (the ones of this member are forgotten).
+    if (type === 'team_conv_queue_changed') {
+      const change = checkedEvent(type, event);
+      if (change && isSessionId(change.session_id)) for (const id of change.dropped || []) queueMoved(change.session_id, id);
+      return;
+    }
     if (type === 'session_changed') {
       const change = checkedEvent(type, event);
-      if (change && (change.state === 'deleted' || change.reason === 'created' || change.reason === 'renamed')) {
+      // Row 223 Phase 5: `review` (a card began or stopped waiting durably) reads the list again for its waiting counts.
+      // Row 223 Phase 7: `status` (resolved, reopened, pinned) reads it again for the row's team_status and team_pinned.
+      if (change && (change.state === 'deleted' || ['created', 'renamed', 'review', 'status'].includes(change.reason))) {
         events += 1;
         if (change.state === 'deleted') {
           conversations = conversations.filter((row) => row.session_id !== change.session_id);
           activity.delete(change.session_id);
           titles.delete(change.session_id);
           mine.delete(change.session_id);
+          queuedAsks.delete(change.session_id);
           dropWaiting(change.session_id);
           tell();
         }
@@ -493,14 +553,18 @@ function createProjectList({ manager, teamId, push = () => {}, log = () => {}, i
   }
 
   return {
-    refresh, onEvent, view, clearActivity, readConversations: () => readTaken('conversations'), sending, sent, unsent,
+    refresh, onEvent, view, clearActivity, readConversations: () => readTaken('conversations'), sending, sent, unsent, queued, queueGone,
+    forgetQueued: () => queuedAsks.clear(),
     current: () => projects !== null && fresh.projects && fresh.conversations,
+    fileCaps: () => (fileCaps && fileCaps.files >= 1 && fileCaps.bytes >= 1 ? { ...fileCaps } : null),
+    // Row 225 wave 4: the sensitive names the host says this project carries, as its row listed them.
+    carriedOf: (projectId) => projects?.find((row) => row.id === projectId)?.carried ?? [],
     markStale() { fresh = { projects: false, conversations: false }; },
     knows: (projectId) => Boolean(projects && projects.some((row) => row.id === projectId)),
     projectOf: (sessionId) => conversations.find((row) => row.session_id === sessionId)?.project_id ?? null,
     conversationsOf: (projectId) => conversations.filter((row) => row.project_id === projectId).map((row) => ({ ...row })),
     // The renderer's counts for this team go to zero before the list stops (a replaced manager, a team gone offline).
-    stop() { clearWaiting(); stopped = true; activity.clear(); titles.clear(); conversations = []; projects = null; mine.clear(); told.clear(); waiting.clear(); seedWait.clear(); },
+    stop() { clearWaiting(); stopped = true; activity.clear(); titles.clear(); conversations = []; projects = null; mine.clear(); queuedAsks.clear(); told.clear(); waiting.clear(); seedWait.clear(); seedSince.clear(); },
     resources: () => ({ reads: (reads.projects ? 1 : 0) + (reads.conversations ? 1 : 0) }),
   };
 }

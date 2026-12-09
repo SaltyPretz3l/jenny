@@ -8,12 +8,22 @@
  */
 
 const { CHATWS_ERROR_CODES } = require('./backend/error-codes');
+const { isPlainObject } = require('./value-utils');
 
 const SCHEMA_VERSION = 1;
 const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/u;
 const MAX_CHANGE_PATH_CHARS = 1024;
 const REASON_PATTERN = /^[a-z][a-z0-9_]{0,63}$/u;
 const CHANGE_SCOPES = Object.freeze(['working_tree', 'branch']);
+// getFileRange caps, shared with the reader (workspace-file-lines.js).
+const MAX_RANGE_LINES = 400; // lines in one call
+const MAX_RANGE_FILE_BYTES = 16 * 1024 * 1024; // a larger file is refused
+// Every line takes at least one byte, so no readable file has more lines than bytes.
+const MAX_RANGE_START_LINE = MAX_RANGE_FILE_BYTES;
+const FINGERPRINT_PATTERN = /^[0-9a-f]{64}$/u;
+// Row 206 C39 (D20 A): the chat's own record of a file it wrote, the form the ledger keeps.
+const AFTER_HASH_PATTERN = /^sha256:[0-9a-f]{64}$/u;
+const AFTER_HASH_KINDS = Object.freeze(['diff_input_text', 'raw_bytes']);
 const SECTION_STATES = Object.freeze(['checking', 'available', 'stale', 'unavailable', 'not_applicable']);
 
 // reason -> [error code, retryable]. Anything unlisted degrades to UNAVAILABLE.
@@ -29,12 +39,20 @@ const REASON_CLASSES = Object.freeze({
   git_failed: [CHATWS_ERROR_CODES.UNAVAILABLE, true],
   root_changed: [CHATWS_ERROR_CODES.UNAVAILABLE, true],
   file_unreadable: [CHATWS_ERROR_CODES.UNAVAILABLE, true],
+  // getFileRange: the file moved on since its diff was read (read the diff again), or is not one this read serves.
+  file_changed: [CHATWS_ERROR_CODES.UNAVAILABLE, true],
+  not_a_regular_file: [CHATWS_ERROR_CODES.PATH_REFUSED, false],
+  file_binary: [CHATWS_ERROR_CODES.PATH_REFUSED, false],
+  file_too_large: [CHATWS_ERROR_CODES.PATH_REFUSED, false],
+  range_too_large: [CHATWS_ERROR_CODES.PATH_REFUSED, false],
+  // getLinkedChatDetail: the chat is not a direct child of the session (or does not exist): one answer for both.
+  not_linked: [CHATWS_ERROR_CODES.NOT_FOUND, false],
+  // getInstructionFile / writeInstructionFile: the folder has no such file, or the path was refused;
+  // the write's text is over what Jenny reads (the renderer keeps Save greyed past it).
+  file_missing: [CHATWS_ERROR_CODES.NOT_FOUND, false],
+  file_refused: [CHATWS_ERROR_CODES.PATH_REFUSED, false],
+  text_too_large: [CHATWS_ERROR_CODES.INVALID_REQUEST, false],
 });
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-    && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-}
 
 function stableReason(reason) {
   const token = typeof reason === 'string' ? reason : '';
@@ -126,6 +144,37 @@ function validateChangeDiffRequest(raw) {
   return { ok: true, value: { session_id: raw.session_id, path: raw.path, scope: raw.scope || 'working_tree' } };
 }
 
+// getFileRange: every key required, the scope included, so a request names exactly one file version and range.
+/* Two closed forms: the diff's `fingerprint` (the raw bytes), or (row 206 C39, This chat) the chat's
+ * `after_hash` with its `hash_kind`, in place of the fingerprint. Either way the path must be in the
+ * scope's changed-file list; neither form names a ref or a root. */
+function validateFileRangeRequest(raw) {
+  const byHash = isPlainObject(raw) && Object.hasOwn(raw, 'after_hash');
+  const keys = ['schema_version', 'session_id', 'path', 'scope', 'start_line', 'line_count',
+    ...(byHash ? ['after_hash', 'hash_kind'] : ['fingerprint'])];
+  const stamp = byHash
+    ? typeof raw.after_hash === 'string' && AFTER_HASH_PATTERN.test(raw.after_hash) && AFTER_HASH_KINDS.includes(raw.hash_kind)
+    : typeof raw?.fingerprint === 'string' && FINGERPRINT_PATTERN.test(raw.fingerprint);
+  if (!isPlainObject(raw) || !hasExactKeys(raw, keys)
+    || raw.schema_version !== SCHEMA_VERSION || !validSessionId(raw.session_id)
+    || !validChangePath(raw.path) || !CHANGE_SCOPES.includes(raw.scope)
+    || !Number.isSafeInteger(raw.start_line) || raw.start_line < 1 || raw.start_line > MAX_RANGE_START_LINE
+    || !Number.isSafeInteger(raw.line_count) || raw.line_count < 1 || raw.line_count > MAX_RANGE_LINES
+    || !stamp) {
+    return { ok: false, reason: 'invalid_request' };
+  }
+  return {
+    ok: true,
+    value: {
+      session_id: raw.session_id, path: raw.path, scope: raw.scope,
+      start_line: raw.start_line, line_count: raw.line_count,
+      fingerprint: byHash ? null : raw.fingerprint,
+      after_hash: byHash ? raw.after_hash : null,
+      hash_kind: byHash ? raw.hash_kind : null,
+    },
+  };
+}
+
 // Section wrapper: `{state, sampled_at, reason, data}`. Checking/unavailable/
 // not_applicable carry null data; a nonnull `reason` explains a non-available
 // state or a degraded available one.
@@ -146,17 +195,24 @@ function countOrNull(value) {
 }
 
 module.exports = {
+  AFTER_HASH_KINDS,
+  AFTER_HASH_PATTERN,
   CHANGE_SCOPES,
+  FINGERPRINT_PATTERN,
   MAX_CHANGE_PATH_CHARS,
+  MAX_RANGE_FILE_BYTES,
+  MAX_RANGE_LINES,
   SCHEMA_VERSION,
   SECTION_STATES,
   countOrNull,
   fail,
+  hasExactKeys,
   isPlainObject,
   section,
   stableReason,
   succeed,
   validateChangeDiffRequest,
+  validateFileRangeRequest,
   validateListChangesRequest,
   validateSessionRequest,
   validateSetViewRequest,

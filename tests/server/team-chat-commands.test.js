@@ -69,6 +69,8 @@ test('happy path: post, history, sync, thread, edit, delete, mark_read, set_noti
     last_read_seq: 1, notify: 'none', unread: 0, unread_capped: false, mention: false, threads: [], reads: [], pin_count: 0,
     // Row 173: the team channel's profile.
     name: 'team', topic: '', created_by: null, archived_by: null, changes: [],
+    // Row 226: its Jenny settings and their log.
+    jenny: { model: null, reasoning_effort: null, read_files: true }, jenny_log: [],
   }]);
 });
 
@@ -174,11 +176,12 @@ test('canAdmit() false refuses post and edit, not reads or read state', async (t
 test('mention tokens: in order, unique, audience members only, at most 16', async (t) => {
   const f = await createTeamChatCommandsFixture(t);
   const { owner, alice, bob, rae, pat } = f.seats;
-  const text = `hi <@${bob.member_id}> and <@jenny> <@${bob.member_id}> <@member_nobody> <@${pat.member_id}> `
+  // Row 223 Phase 3: a post holding <@jenny> asks Jenny (team-chat-jenny-post.test.js); this one does not.
+  const text = `hi <@${bob.member_id}> and <@${bob.member_id}> <@member_nobody> <@${pat.member_id}> `
     + `<@channel> <@${rae.member_id}> <@${alice.member_id}>`;
   const posted = await f.post(owner, text);
   const record = f.chat.store.getMessage('chan_team', posted.message_id).message;
-  assert.deepEqual(record.mentions, [bob.member_id, 'jenny', 'channel', rae.member_id, alice.member_id],
+  assert.deepEqual(record.mentions, [bob.member_id, 'channel', rae.member_id, alice.member_id],
     'a non-member and a pending member are dropped');
   assert.equal(record.text, text, 'the text is stored as sent');
 
@@ -188,6 +191,9 @@ test('mention tokens: in order, unique, audience members only, at most 16', asyn
   const tokens = [...audience].slice(0, 15).map((id) => `<@${id}>`).join(' ');
   assert.deepEqual(extractMentions(`${tokens} <@jenny> <@channel> <@member_m19>`, audience),
     [...[...audience].slice(0, 15), 'jenny'], 'the 17th and later are dropped');
+  const sixteen = [...audience].slice(0, 16);
+  assert.deepEqual(extractMentions(`${sixteen.map((id) => `<@${id}>`).join(' ')} <@jenny>`, audience),
+    [...sixteen.slice(0, 15), 'jenny'], 'a late <@jenny> keeps its slot: it is what asks Jenny');
   assert.deepEqual(extractMentions('<@member_out> <@member_m1> <@member_m1> <@Jenny> <@ channel>', audience),
     ['member_m1']);
 
@@ -428,7 +434,8 @@ test('a Jenny reply: its member may delete it but not edit it; the owner may del
   const { owner, alice, bob } = f.seats;
   const jenny = async (requestId) => {
     const posted = await f.chat.store.post({ channelId: 'chan_team', actorId: alice.member_id,
-      deviceId: alice.device_id, requestId, text: 'a Jenny answer', authorKind: 'jenny' });
+      deviceId: alice.device_id, requestId, text: 'a Jenny answer', authorKind: 'jenny',
+      scopeNote: { source: 'window', messages: 1, project_files: false } });
     assert.equal(posted.ok, true);
     return posted;
   };

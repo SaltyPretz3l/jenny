@@ -633,7 +633,7 @@ class OllamaProcessManager {
     const isOwned = this._ownedProcess || Boolean(ownedState);
 
     if (scope === 'any_local') {
-      await this._stopAnyLocal(ownedPid, isOwned, ownedState);
+      await this._stopAnyLocal(ownedPid, isOwned, ownedState, options.quietSkip === true);
       return;
     }
 
@@ -912,12 +912,10 @@ class OllamaProcessManager {
     }
   }
 
-  async _stopAnyLocal(ownedPid, isOwned, ownedState = null) {
+  async _stopAnyLocal(ownedPid, isOwned, ownedState = null, quietSkip = false) {
     if (!isOwned || !ownedPid) {
       this._resetLiveOwnership();
-      this._log('INFO', 'ollama.any_local_sweep_skipped', {
-        scope: 'any_local', reason: 'no_verified_owned_pid',
-      });
+      if (!quietSkip) this._log('INFO', 'ollama.any_local_sweep_skipped', { scope: 'any_local', reason: 'no_verified_owned_pid' });
       return;
     }
     if (!this._isProcessAlive(ownedPid)) {

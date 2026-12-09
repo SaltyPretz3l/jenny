@@ -4,7 +4,8 @@
 // emits (buildManagedSidecarConfig) must be consumed by the sidecar's config
 // parser. There is no shared schema between the two runtimes, so this test
 // reads sidecar/ai/config.py and its section modules as TEXT and collects the
-// names they read through raw_config.get("...") / raw_config["..."]. Scanning
+// names they read through raw_config.get("...") / raw_config["..."] or name as a
+// field-table row (`"key": partial(_as_..., ...)`, read by parse_field_table). Scanning
 // production source is the deliberate exception here: it is the only way to
 // check a Python reader from the Node lane. Keys consumed outside the parser
 // are allowlisted below with the file that reads them, and each allowlist
@@ -81,7 +82,8 @@ function emittedKeysWithLocalSubagentEngine() {
 
 function configParserReadKeys() {
   const source = CONFIG_PARSER_FILES.map(readRepoFile).join('\n');
-  return new Set([...source.matchAll(/raw_config(?:\.get\(|\[)\s*"([^"]+)"/g)].map((match) => match[1]));
+  const pattern = /raw_config(?:\.get\(|\[)\s*"([^"]+)"|^\s*"([a-z0-9_]+)":\s*(?:partial\(\s*)?_as_\w+/gm;
+  return new Set([...source.matchAll(pattern)].map((match) => match[1] || match[2]));
 }
 
 test('every managed sidecar config key is consumed by the sidecar', () => {

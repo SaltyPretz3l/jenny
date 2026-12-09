@@ -388,8 +388,8 @@
         "join a team",
         "invite",
         "roles",
-        "owner",
-        "member",
+        "team project",
+        "upload files",
         "read-only",
         "channel",
         "direct message",
@@ -401,7 +401,7 @@
         "export team"
       ],
       "path": "team.md",
-      "summary": "Hosting or joining a team, roles, channels and direct messages, how Jenny answers in a team project, shared GPUs, project files, approvals, and who can read what."
+      "summary": "Hosting or joining a team, roles, setting up a team project and uploading files or a folder to it, channels and direct messages, how Jenny answers in a team project, shared GPUs, approvals, and who can read what."
     }
   ]
 }

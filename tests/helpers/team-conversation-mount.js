@@ -16,7 +16,7 @@ const MINUTE = 60_000;
 // The conversation module alone over a fake project store whose every call must pass main's own check, with names
 // cleaned as the tab's own context does. `restore` is registered with t.after so a failed assertion still puts the
 // globals back.
-function mount(t, { role = 'writer', teamRole = 'member', answers = {}, open = { ok: true, snapshot: snapshot() }, projectName = 'jenny-site', hold = false, teamState = 'online', gpus, clipboard, board } = {}) {
+function mount(t, { role = 'writer', teamRole = 'member', answers = {}, open = { ok: true, snapshot: snapshot() }, projectName = 'jenny-site', hold = false, teamState = 'online', gpus, clipboard, board, keepSide = false } = {}) {
   const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', { pretendToBeVisual: true });
   const saved = ['window', 'document', 'inventory', 'inventoryTextField', 'markdownUtils'].map((k) => [k, globalThis[k]]);
   globalThis.window = dom.window;
@@ -26,7 +26,8 @@ function mount(t, { role = 'writer', teamRole = 'member', answers = {}, open = {
   globalThis.inventoryTextField = require('../../renderer/inventory/text-field');
   dom.window.markdownUtils = require('../../renderer/shared/markdown-utils');
   globalThis.markdownUtils = dom.window.markdownUtils;
-  for (const name of ['project-box', 'project-conversation', 'project-conversation-parts', 'project-column', 'project-timeline']) delete require.cache[require.resolve(`../../renderer/team/renderer-team-${name}`)];
+  // `keepSide`: the column module stays loaded, so the tab it remembers per conversation carries over (row 223 Phase 2).
+  for (const name of ['project-box', 'project-conversation', 'project-conversation-parts', 'project-approvals', 'project-column', 'project-timeline', ...(keepSide ? [] : ['project-side', 'project-thread'])]) delete require.cache[require.resolve(`../../renderer/team/renderer-team-${name}`)];
   const { createConversation } = require('../../renderer/team/renderer-team-project-conversation');
   const { clean } = require('../../renderer/team/renderer-team-project-column');
   // The team's GPU list as the store reads it: absent (not read yet) unless the case gives one.
@@ -70,9 +71,11 @@ function mount(t, { role = 'writer', teamRole = 'member', answers = {}, open = {
   const advance = (ms) => { const end = now + ms; for (;;) { const due = [...timers].filter(([, x]) => x.at <= end).sort((a, b) => a[1].at - b[1].at)[0]; if (!due) break; now = Math.max(now, due[1].at); timers.delete(due[0]); due[1].fn(); } now = end; };
   const frame = () => { for (const [id, fn] of [...frames]) { frames.delete(id); fn(); } };
   const q = (s) => root.querySelector(s);
+  // Row 221: an answer that lands right after a card took its place in the dock is passed over. A test's click comes later.
+  const settle = () => { for (const card of root.querySelectorAll('[data-approval-shown-at]')) card.setAttribute('data-approval-shown-at', String(now - 1000)); };
   const text = (s = '[data-conv-region]') => [...root.querySelectorAll(s)].map((el) => el.textContent).join(' ').replace(/\s+/g, ' ');
   const event = (event_type, event) => conv.push({ kind: 'conversation_event', session_id: S1, event_type, event: { session_id: S1, ...event } });
-  return { conv, root, q, text, calls, renders, timers, frames, advance, frame, restore, event, held, now: () => now, sent: (m) => calls.filter((c) => c.method === m).map((c) => c.payload), window: dom.window };
+  return { conv, root, q, settle, text, calls, renders, timers, frames, advance, frame, restore, event, held, now: () => now, sent: (m) => calls.filter((c) => c.method === m).map((c) => c.payload), window: dom.window };
 }
 
 // What the message box says now: its shown parts, without the readers' standing line under it or the row 172

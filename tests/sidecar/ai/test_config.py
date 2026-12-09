@@ -66,8 +66,13 @@ def test_parse_runtime_config_bounds_context_length_override() -> None:
         == 131_072
     )
     assert parse_runtime_config({"context_length_override": 0}).context_length_override is None
+    # Row 205 D3: the ceiling is the largest trained window (1,048,576), not 262,144.
     assert (
-        parse_runtime_config({"context_length_override": 262_145}).context_length_override is None
+        parse_runtime_config({"context_length_override": 1_048_576}).context_length_override
+        == 1_048_576
+    )
+    assert (
+        parse_runtime_config({"context_length_override": 1_048_577}).context_length_override is None
     )
     assert (
         parse_runtime_config({"context_length_override": "not-a-number"}).context_length_override
@@ -158,7 +163,7 @@ def test_parse_runtime_config_reads_compaction_tunability_fields() -> None:
 def test_parse_runtime_config_compaction_tunability_defaults_none() -> None:
     config = parse_runtime_config({})
 
-    assert config.token_budget_auto_compact_ratio_by_model is None
+    assert config.token_budget_auto_compact_ratio_by_model == {}  # always a map: the live one (row 206 C26)
     assert config.compaction_custom_prompt is None
 
 
@@ -182,13 +187,45 @@ def test_parse_runtime_config_compaction_tunability_tolerates_malformed() -> Non
     assert config.compaction_custom_prompt is None
 
     listy = parse_runtime_config({"token_budget_auto_compact_ratio_by_model": [0.5]})
-    assert listy.token_budget_auto_compact_ratio_by_model is None
+    assert listy.token_budget_auto_compact_ratio_by_model == {}
 
     all_invalid = parse_runtime_config({"token_budget_auto_compact_ratio_by_model": {"m": "bad"}})
-    assert all_invalid.token_budget_auto_compact_ratio_by_model is None
+    assert all_invalid.token_budget_auto_compact_ratio_by_model == {}
 
     blank_prompt = parse_runtime_config({"compaction_custom_prompt": "   "})
     assert blank_prompt.compaction_custom_prompt is None
+
+
+def test_parse_runtime_config_reads_compaction_token_points() -> None:
+    assert parse_runtime_config({}).token_budget_auto_compact_tokens_by_model == {}
+
+    config = parse_runtime_config(
+        {
+            "token_budget_auto_compact_tokens_by_model": {
+                " claude-x ": 400_000,
+                "low-edge": 65_536,
+                "high-edge": 10_000_000,
+                "too-low": 65_535,
+                "too-high": 10_000_001,
+                "float": 250_000.5,
+                "bool": True,
+                "text": "300000",
+                "inf": float("inf"),
+                "none": None,
+                42: 300_000,
+                "  ": 300_000,
+            }
+        }
+    )
+
+    assert config.token_budget_auto_compact_tokens_by_model == {
+        "claude-x": 400_000,
+        "low-edge": 65_536,
+        "high-edge": 10_000_000,
+    }
+    assert parse_runtime_config(
+        {"token_budget_auto_compact_tokens_by_model": [300_000]}
+    ).token_budget_auto_compact_tokens_by_model == {}
 
 
 def test_parse_runtime_config_compaction_custom_prompt_truncates_oversize() -> None:
@@ -273,10 +310,10 @@ def test_parse_runtime_config_reads_max_tools_per_turn() -> None:
 
 
 def test_parse_runtime_config_clamps_max_tools_per_turn_to_bounds() -> None:
-    assert parse_runtime_config({"max_tools_per_turn": 0}).max_tools_per_turn == 200
+    assert parse_runtime_config({"max_tools_per_turn": 0}).max_tools_per_turn == 500
     assert parse_runtime_config({"max_tools_per_turn": 200}).max_tools_per_turn == 200
-    assert parse_runtime_config({"max_tools_per_turn": 500}).max_tools_per_turn == 500
-    assert parse_runtime_config({"max_tools_per_turn": 501}).max_tools_per_turn == 200
+    assert parse_runtime_config({"max_tools_per_turn": 1000}).max_tools_per_turn == 1000
+    assert parse_runtime_config({"max_tools_per_turn": 1001}).max_tools_per_turn == 500
 
 
 @pytest.mark.parametrize(
@@ -291,14 +328,14 @@ def test_parse_runtime_config_rejects_nonfinite_or_non_integral_integer_fields(
         {"tool_policy_snapshot": {"version": invalid_value, "rules": []}}
     )
 
-    assert config.max_tools_per_turn == 200
+    assert config.max_tools_per_turn == 500
     assert snapshot_config.tool_policy_snapshot is not None
     assert snapshot_config.tool_policy_snapshot.version == 1
 
 
 def test_parse_runtime_config_defaults_max_tools_per_turn() -> None:
     config = parse_runtime_config({})
-    assert config.max_tools_per_turn == 200
+    assert config.max_tools_per_turn == 500
 
 
 def test_parse_runtime_config_reads_loop_caps() -> None:
@@ -323,9 +360,9 @@ def test_parse_runtime_config_defaults_loop_caps() -> None:
     config = parse_runtime_config({})
 
     assert config.max_loop_iterations == 8
-    assert config.max_chat_loop_iterations == 40
+    assert config.max_chat_loop_iterations == 300
     assert config.max_task_loop_iterations == 300
-    assert config.max_sub_agent_loop_iterations == 10
+    assert config.max_sub_agent_loop_iterations == 60
     assert config.max_sub_agent_concurrency == 1
     assert config.max_cloud_sub_agent_concurrency == 3
 
@@ -333,19 +370,24 @@ def test_parse_runtime_config_defaults_loop_caps() -> None:
 def test_parse_runtime_config_clamps_loop_caps() -> None:
     assert parse_runtime_config({"max_loop_iterations": 0}).max_loop_iterations == 8
     assert parse_runtime_config({"max_loop_iterations": 99}).max_loop_iterations == 8
-    assert parse_runtime_config({"max_chat_loop_iterations": 0}).max_chat_loop_iterations == 40
-    assert parse_runtime_config({"max_chat_loop_iterations": 251}).max_chat_loop_iterations == 40
+    assert parse_runtime_config({"max_chat_loop_iterations": 0}).max_chat_loop_iterations == 300
+    assert parse_runtime_config({"max_chat_loop_iterations": 1000}).max_chat_loop_iterations == 1000
+    assert parse_runtime_config({"max_chat_loop_iterations": 1001}).max_chat_loop_iterations == 300
     assert parse_runtime_config({"max_task_loop_iterations": 0}).max_task_loop_iterations == 300
     assert parse_runtime_config({"max_task_loop_iterations": 99}).max_task_loop_iterations == 99
     assert parse_runtime_config({"max_task_loop_iterations": 1000}).max_task_loop_iterations == 1000
     assert parse_runtime_config({"max_task_loop_iterations": 1001}).max_task_loop_iterations == 300
     assert (
         parse_runtime_config({"max_sub_agent_loop_iterations": 0}).max_sub_agent_loop_iterations
-        == 10
+        == 60
     )
     assert (
-        parse_runtime_config({"max_sub_agent_loop_iterations": 99}).max_sub_agent_loop_iterations
-        == 10
+        parse_runtime_config({"max_sub_agent_loop_iterations": 200}).max_sub_agent_loop_iterations
+        == 200
+    )
+    assert (
+        parse_runtime_config({"max_sub_agent_loop_iterations": 201}).max_sub_agent_loop_iterations
+        == 60
     )
     assert parse_runtime_config({"max_sub_agent_concurrency": 0}).max_sub_agent_concurrency == 1
     assert parse_runtime_config({"max_sub_agent_concurrency": 99}).max_sub_agent_concurrency == 1
@@ -374,19 +416,20 @@ def test_parse_runtime_config_reads_phase10_tool_budget_caps() -> None:
 def test_parse_runtime_config_defaults_phase10_tool_budget_caps() -> None:
     config = parse_runtime_config({})
 
-    assert config.max_web_tool_calls_per_turn == 30
-    assert config.max_tool_calls_per_session == 2_000
+    assert config.max_web_tool_calls_per_turn == 100
+    assert config.max_code_intelligence_tool_calls_per_turn == 50
+    assert config.max_tool_calls_per_session == 10_000
 
 
 def test_parse_runtime_config_defaults_cloud_loop_profile_caps() -> None:
     config = parse_runtime_config({})
 
-    assert config.cloud_max_chat_loop_iterations == 40
+    assert config.cloud_max_chat_loop_iterations == 300
     assert config.cloud_max_task_loop_iterations == 300
     assert config.cloud_max_loop_wall_seconds == 28_800.0
-    assert config.cloud_max_tools_per_turn == 200
-    assert config.cloud_max_tool_calls_per_session == 2_000
-    assert config.cloud_max_web_tool_calls_per_turn == 30
+    assert config.cloud_max_tools_per_turn == 500
+    assert config.cloud_max_tool_calls_per_session == 10_000
+    assert config.cloud_max_web_tool_calls_per_turn == 100
     assert config.cloud_tools_execution_timeout_seconds == 1_800.0
 
 
@@ -417,7 +460,7 @@ def test_parse_runtime_config_clamps_cloud_loop_profile_caps() -> None:
     # deliberately wider than the local keys' bounds.
     assert (
         parse_runtime_config({"cloud_max_chat_loop_iterations": 0}).cloud_max_chat_loop_iterations
-        == 40
+        == 300
     )
     assert (
         parse_runtime_config(
@@ -433,18 +476,31 @@ def test_parse_runtime_config_clamps_cloud_loop_profile_caps() -> None:
         parse_runtime_config({"cloud_max_loop_wall_seconds": 100_000.0}).cloud_max_loop_wall_seconds
         == 28_800.0
     )
-    assert parse_runtime_config({"cloud_max_tools_per_turn": 900}).cloud_max_tools_per_turn == 200
+    assert parse_runtime_config({"cloud_max_tools_per_turn": 1000}).cloud_max_tools_per_turn == 1000
+    assert parse_runtime_config({"cloud_max_tools_per_turn": 1001}).cloud_max_tools_per_turn == 500
     assert (
         parse_runtime_config(
-            {"cloud_max_tool_calls_per_session": 5_000}
+            {"cloud_max_tool_calls_per_session": 100_000}
         ).cloud_max_tool_calls_per_session
-        == 2_000
+        == 100_000
+    )
+    assert (
+        parse_runtime_config(
+            {"cloud_max_tool_calls_per_session": 100_001}
+        ).cloud_max_tool_calls_per_session
+        == 10_000
     )
     assert (
         parse_runtime_config(
             {"cloud_max_web_tool_calls_per_turn": 500}
         ).cloud_max_web_tool_calls_per_turn
-        == 30
+        == 500
+    )
+    assert (
+        parse_runtime_config(
+            {"cloud_max_web_tool_calls_per_turn": 501}
+        ).cloud_max_web_tool_calls_per_turn
+        == 100
     )
     assert (
         parse_runtime_config(
@@ -460,35 +516,36 @@ def test_parse_runtime_config_local_working_time_default_and_ceiling() -> None:
     assert parse_runtime_config({}).max_loop_wall_seconds == 7_200.0
     assert parse_runtime_config({"max_loop_wall_seconds": 28_800.0}).max_loop_wall_seconds == 28_800.0
     assert parse_runtime_config({"max_loop_wall_seconds": 3_600.0}).max_loop_wall_seconds == 3_600.0
-    assert parse_runtime_config({"max_loop_wall_seconds": 28_830.0}).max_loop_wall_seconds == 7_200.0
+    assert parse_runtime_config({"max_loop_wall_seconds": 86_400.0}).max_loop_wall_seconds == 86_400.0
+    assert parse_runtime_config({"max_loop_wall_seconds": 86_430.0}).max_loop_wall_seconds == 7_200.0
     assert parse_runtime_config({"max_loop_wall_seconds": 29.0}).max_loop_wall_seconds == 7_200.0
 
 
 def test_parse_runtime_config_cloud_bounds_admit_values_the_local_bounds_reject() -> None:
-    # The local keys cap wall clock at 28800s / tool timeout at 600s / tools per
-    # turn at 500; cloud wall keys accept more. Session calls share 2000 (TR-008).
+    # The local keys cap wall clock at 86400s / tool timeout at 600s; the cloud tool
+    # timeout accepts more. Tools per turn (1000) and per-chat calls (100000) share
+    # one ceiling on both profiles.
     config = parse_runtime_config(
         {
-            "max_loop_wall_seconds": 43_200.0,
+            "max_loop_wall_seconds": 90_000.0,
             "tools_execution_timeout_seconds": 1_800.0,
-            "max_tools_per_turn": 200,
-            "max_tool_calls_per_session": 2_000,
+            "max_tools_per_turn": 1000,
+            "max_tool_calls_per_session": 100_000,
             "cloud_max_loop_wall_seconds": 43_200.0,
             "cloud_tools_execution_timeout_seconds": 1_800.0,
-            "cloud_max_tools_per_turn": 200,
-            "cloud_max_tool_calls_per_session": 2_000,
+            "cloud_max_tools_per_turn": 1000,
+            "cloud_max_tool_calls_per_session": 100_000,
         }
     )
 
     assert config.max_loop_wall_seconds == 7_200.0
     assert config.tools_execution_timeout_seconds == 120.0
-    assert config.max_tools_per_turn == 200
-    # TR-008: the local per-chat budget now shares the cloud ceiling.
-    assert config.max_tool_calls_per_session == 2_000
+    assert config.max_tools_per_turn == 1000
+    assert config.max_tool_calls_per_session == 100_000
     assert config.cloud_max_loop_wall_seconds == 43_200.0
     assert config.cloud_tools_execution_timeout_seconds == 1_800.0
-    assert config.cloud_max_tools_per_turn == 200
-    assert config.cloud_max_tool_calls_per_session == 2_000
+    assert config.cloud_max_tools_per_turn == 1000
+    assert config.cloud_max_tool_calls_per_session == 100_000
 
 
 def test_parse_runtime_config_reads_max_inline_payload_bytes() -> None:
@@ -552,9 +609,8 @@ def test_parse_runtime_config_reads_search_tool_fields() -> None:
             "tools_glob_enabled": False,
             "tools_grep_enabled": False,
             "tools_edit_file_enabled": False,
-            "tools_lsp_enabled": True,
+            "tools_lsp_enabled": False,
             "tools_lsp_command_typescript": "typescript-language-server",
-            "tools_lsp_command_python": "pyright-langserver",
             "tools_mermaid_enabled": True,
             "electron_tool_bridge_enabled": True,
             "tools_subagents_enabled": True,
@@ -575,9 +631,9 @@ def test_parse_runtime_config_reads_search_tool_fields() -> None:
     assert config.tools_glob_enabled is False
     assert config.tools_grep_enabled is False
     assert config.tools_edit_file_enabled is False
-    assert config.tools_lsp_enabled is True
-    assert config.tools_lsp_command_typescript == "typescript-language-server"
-    assert config.tools_lsp_command_python == "pyright-langserver"
+    assert config.tools_lsp_enabled is False
+    # Row 224 C8c: the removed per-language command keys are ignored, not parsed.
+    assert not hasattr(config, "tools_lsp_command_typescript")
     # The retired mermaid flag in the payload above is ignored, not parsed.
     assert not hasattr(config, "tools_mermaid_enabled")
     assert config.electron_tool_bridge_enabled is True
@@ -601,9 +657,7 @@ def test_parse_runtime_config_defaults_search_tool_fields() -> None:
     assert config.tools_glob_enabled is True
     assert config.tools_grep_enabled is True
     assert config.tools_edit_file_enabled is True
-    assert config.tools_lsp_enabled is False
-    assert config.tools_lsp_command_typescript is None
-    assert config.tools_lsp_command_python is None
+    assert config.tools_lsp_enabled is True
     assert config.electron_tool_bridge_enabled is False
     assert config.tools_subagents_enabled is True
     assert config.tools_automations_enabled is False

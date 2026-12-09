@@ -34,7 +34,7 @@
       // focus; keep them out of the fallback pool (lockstep with the batch
       // selector in renderer-approval-batch-utils.js).
       const pendingRows = Array.from(
-        chatTimeline.querySelectorAll('.approval-gap-row:not([data-approval-variant="plan"]):not([data-approval-status="resolved"]), .tool-approval-block:not([data-approval-status="resolved"]), .user-questions-block')
+        chatTimeline.querySelectorAll('.approval-gap-row:not([data-approval-variant="plan"]):not([data-approval-status="resolved"]):not([data-approval-status="docked"]), .tool-approval-block:not([data-approval-status="resolved"]), .user-questions-block')
       );
       const nextRow = pendingRows.find((candidate) => candidate !== currentRow
         && !currentRow.contains(candidate)

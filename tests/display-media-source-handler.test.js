@@ -538,6 +538,7 @@ test('capture gate: an armed slot answers one request with its window and no pic
   h.state.now += ARM_TTL_MS + 1;
   await fireRequest(h.session);
   assert.equal(h.renderer.pushed.length, 2, 'an expired slot answers nothing');
+  h.handler.dispose(); // the open picker's real 25 s timeout would otherwise hold the process open
 });
 
 test('capture gate: arming is refused while the picker is open, for a bad id, or when not installed', async () => {

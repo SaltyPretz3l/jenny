@@ -5,9 +5,9 @@ from pathlib import Path
 from typing import Any
 
 from sidecar.ai.tools.workspace_mutation_checkpoint import checkpoint_transition
-from sidecar.ai.tools.workspace_mutation_journal_contract import workspace_identity
 from sidecar.ai.tools.workspace_mutation_journal_store import WorkspaceMutationJournalStore
 from sidecar.runtime.continuation_codec import encode_continuation_checkpoint
+from sidecar.runtime.mutation_preparation_recovery import bound_workspace_identity
 
 
 def release_mutation_checkpoint(
@@ -24,7 +24,7 @@ def release_mutation_checkpoint(
     root = params["workspace_root"]
     if not isinstance(root, str) or not Path(root).is_absolute():
         raise ValueError("mutation_release_workspace_invalid")
-    identity = workspace_identity(root)
+    identity = bound_workspace_identity(root)
     if identity.device_id != params["device_id"] or identity.file_id != params["inode"]:
         raise ValueError("mutation_release_workspace_changed")
     state_root = getattr(config, "electron_state_root", "")

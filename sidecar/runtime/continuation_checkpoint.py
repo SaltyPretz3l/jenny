@@ -28,8 +28,9 @@ MAX_CHECKPOINT_SNAPSHOT_BYTES = 1024 * 1024
 MIN_CHECKPOINT_SNAPSHOT_BYTES = 2
 _MAX_REASON_CHARS = 200
 _MAX_TOOL_CALLS = 256  # calls in one batch
-# A turn's budget: the largest tools-per-turn setting (500) plus the browser's 30 steps.
-_MAX_TOOL_CALL_LIMIT = 530
+# A turn's budget: the largest tools-per-turn setting (1000) plus the browser's 30 and
+# computer's 60 steps.
+_MAX_TOOL_CALL_LIMIT = 1090
 _MAX_ITERATIONS = 10_000
 _MAX_ACTIVE_BUDGET_MS = 7 * 24 * 60 * 60 * 1000
 _RPC_IDS = itertools.count(70_000_000)

@@ -451,6 +451,9 @@
         setComposerStatusNotice(jt('composer.send.audioNeedsText', 'Audio clips need a typed message — add some text before sending.'), {
           owner: 'send:audio_only',
           tone: 'warning',
+          // Keyed to the session so the notice host repaints at once: the
+          // composer render only repaints notices the media gate raised.
+          sessionId: requestedSessionId,
         });
         renderComposerState();
         appendClientLog('INFO', 'chat.audio_only_send_blocked', {

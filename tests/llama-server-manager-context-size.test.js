@@ -35,7 +35,7 @@ function makeSettings(profile = PROFILE) {
   };
 }
 
-function makeHarness({ profile = PROFILE, shellState = {}, getState = null, reused = false, memoryPlan = null } = {}) {
+function makeHarness({ profile = PROFILE, shellState = {}, getState = null, reused = false, memoryPlan = null, firstLoad } = {}) {
   const memoryCalls = [];
   const launches = [];
   const logs = [];
@@ -91,6 +91,7 @@ function makeHarness({ profile = PROFILE, shellState = {}, getState = null, reus
       return memoryPlan ? memoryPlan(options) : { contextSize: options.requestedContext, extraArgs: [], reason: 'fit_tool_missing' };
     },
     log: (level, event, payload) => logs.push({ level, event, payload }),
+    ...(firstLoad ? { firstLoad } : {}),
   });
   return { manager, launches, stops, lifecycle, memoryCalls, logs };
 }
@@ -254,4 +255,55 @@ test('a stop signal reaches the dry run', async () => {
   const h = makeHarness();
   await h.manager.start();
   assert.ok(h.memoryCalls[0].signal instanceof AbortSignal);
+});
+
+// Row 205 D3: a model with no saved, spec or profile context first loads with the injected choice.
+const MODEL_PATH = 'G:/models/qwen4/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf';
+function firstLoadStub(value = 131_072) {
+  const asked = [];
+  return {
+    asked,
+    prepared: 0,
+    async prepare() { this.prepared += 1; },
+    contextFor(model) { asked.push(model.modelPath); return value; },
+  };
+}
+
+test('a model with no saved context loads with the injected first-load context', async () => {
+  const firstLoad = firstLoadStub();
+  const h = makeHarness({ profile: null, firstLoad });
+  await h.manager.start({ modelTag: 'qwen4:35b', modelPath: MODEL_PATH });
+  assert.equal(h.launches[0].contextSize, 131_072);
+  assert.deepEqual(firstLoad.asked, [MODEL_PATH]);
+  assert.equal(firstLoad.prepared, 1, 'the hardware is read before the plan');
+
+  const byTag = makeHarness({ profile: null, firstLoad: firstLoadStub() });
+  await byTag.manager.start({ modelTag: 'qwen4:35b' });
+  assert.equal(byTag.launches[0].contextSize, DEFAULT_MANAGED_SHELL_CONTEXT_LENGTH, 'a launch by tag alone keeps the default');
+  assert.equal(byTag.manager.firstLoad.contextFor({ modelPath: MODEL_PATH }), 131_072, 'the scan asks the same choice');
+});
+
+test('the spec, a saved per-model context and an owner-set profile context each win over the first-load choice', async () => {
+  const explicit = makeHarness({ profile: null, firstLoad: firstLoadStub() });
+  await explicit.manager.start({ modelTag: 'qwen4:35b', modelPath: MODEL_PATH, contextSize: 49_152 });
+  assert.equal(explicit.launches[0].contextSize, 49_152);
+
+  const saved = makeHarness({
+    profile: null,
+    firstLoad: firstLoadStub(),
+    shellState: { compactionTuning: { contextLengthByModel: { 'qwen4:35b': 262_144 } } },
+  });
+  await saved.manager.start({ modelTag: 'qwen4:35b', modelPath: MODEL_PATH });
+  assert.equal(saved.launches[0].contextSize, 262_144);
+
+  const profiled = makeHarness({ firstLoad: firstLoadStub() });
+  await profiled.manager.start({ modelTag: PROFILE.modelTag, modelPath: MODEL_PATH });
+  assert.equal(profiled.launches[0].contextSize, PROFILE.contextSize);
+});
+
+test('without an injected first-load source the default stays', async () => {
+  const h = makeHarness({ profile: null });
+  await h.manager.start({ modelTag: 'qwen4:35b', modelPath: MODEL_PATH });
+  assert.equal(h.launches[0].contextSize, DEFAULT_MANAGED_SHELL_CONTEXT_LENGTH);
+  assert.equal(h.manager.firstLoad.contextFor({ modelPath: MODEL_PATH }), DEFAULT_MANAGED_SHELL_CONTEXT_LENGTH);
 });

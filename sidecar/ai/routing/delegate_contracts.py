@@ -48,7 +48,6 @@ CANONICAL_DELEGATE_EXAMPLE_JSON = json.dumps(
 _TOP_LEVEL_ALIASES = frozenset({"tasks", "task", "prompt"})
 _FAILED_STATUSES = frozenset({"failed", "cancelled"})
 _SUPPORTED_EVIDENCE_TOOLS = frozenset({"read_file", "grep_search", "git_status"})
-_GREP_LINE_RE = re.compile(r"^(?P<path>.+?):(?P<line>[1-9][0-9]*):(?P<quote>.*)$")
 _WHITESPACE_RE = re.compile(r"\s+")
 _SENTENCE_END_RE = re.compile(r"[.?!] ")
 # A head shorter than this ("1.", "Dr.", "Check e.g.") is a list marker or an
@@ -351,12 +350,12 @@ def _read_file_evidence(outcome: Any) -> dict[str, Any] | None:
 
 
 def _grep_evidence(outcome: Any) -> list[dict[str, Any]]:
+    # Lazy: read only after a helper ran grep_search, so it stays out of the startup graph.
+    from sidecar.ai.routing.delegate_grep_evidence import grep_matches
+
     records: list[dict[str, Any]] = []
-    for raw_line in str(getattr(outcome, "output", "") or "").splitlines():
-        match = _GREP_LINE_RE.match(raw_line.strip())
-        if match is None:
-            continue
-        relative_path = _safe_relative_path(match.group("path"))
+    for path, match in grep_matches(outcome):
+        relative_path = _safe_relative_path(path)
         if not relative_path:
             continue
         line_number = int(match.group("line"))

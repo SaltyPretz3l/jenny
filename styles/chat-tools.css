@@ -101,6 +101,14 @@
   margin-top: var(--space-2);
 }
 
+/* Row 215: a scheduled-check row's plain body. Two columns (no type or length tag) in the body font:
+   these are words, not data. */
+.tool-kv-grid.tool-schedule-grid {
+  grid-template-columns: minmax(64px, max-content) minmax(0, 1fr);
+  font-family: inherit;
+  font-size: var(--tl-font-detail); /* the timeline's machinery-panel size (footnote) */
+}
+
 .tool-kv-pre {
   margin: 0;
   font: inherit;
@@ -208,32 +216,8 @@
   overflow-wrap: anywhere;
 }
 
-/* App-derived facts, deliberately uniform: these are the check on the
-   headline, so none of them is styled as more alarming than another. */
-.tool-approval-facts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.tool-approval-fact {
-  padding: calc(var(--space-1) / 2) var(--space-2);
-  /* --tool-call-accent is set on tool-call rows, not on the approval gap
-     row this list lives in; without the fallback the chip border vanishes. */
-  border: 1px solid color-mix(in srgb, var(--tool-call-accent, var(--tl-status-muted)) 20%, transparent);
-  border-radius: var(--tl-radius-control);
-  color: var(--text-secondary);
-  font-size: var(--tl-font-detail);
-  overflow-wrap: anywhere;
-}
-
-.tool-approval-fact[data-approval-fact="tool"] {
-  color: var(--widget-tool-color);
-  font-weight: var(--tl-weight-emphasis);
-}
+/* The one layout every ask shares (title, Jenny's line, the box, the facts line) is in
+   styles/chat-approval-card.css. */
 
 /* A multi-line payload folds; the reader opens it in one click. */
 .tool-approval-disclosure > summary {

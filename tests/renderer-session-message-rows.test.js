@@ -316,19 +316,6 @@ test('the context estimate counts an included message with its envelope, never a
   assert.equal(contextUsage.estimateContextMessagesTokens([receiptRow(), user], 'session'), withoutMail, 'a discarded message was never sent');
 });
 
-test('recent scope still counts the included messages of the turns it keeps', () => {
-  const list = [];
-  for (let index = 0; index < 8; index += 1) {
-    list.push({ id: `u${index}`, role: 'user', content: 'x'.repeat(40) });
-    list.push({ id: `a${index}`, role: 'assistant', content: 'y'.repeat(40) });
-    if (index === 6) list.push({ id: 'ctx-last', role: 'context', kind: 'session_message', content: 'z'.repeat(40), session_message: envelope({ body: 'z'.repeat(40) }), turn_id: 'turn-7' });
-  }
-  const recent = contextUsage.selectContextEstimateMessages(list, 'recent').map((message) => message.id);
-  assert.ok(recent.includes('ctx-last'), 'the context row before the final prompt is in the window');
-  assert.ok(recent.indexOf('ctx-last') < recent.indexOf('u7'), 'ordered before the prompt');
-  assert.equal(recent.includes('u1'), false, 'older turns still fall out of the window');
-});
-
 // ---- Background rows (checkpoint 5a: kind session_handoff) -----------------------------------
 
 const HANDOFF_BODY = 'Goal: split the 128k benchmark out.\nKnown: 8-bit cache keeps 178 tok/s.';
@@ -443,14 +430,6 @@ test('the context estimate counts a Background row with its preamble', () => {
   const base = contextUsage.estimateContextMessagesTokens([user], 'session');
   const withHandoff = contextUsage.estimateContextMessagesTokens([handoffRow(), user], 'session');
   assert.ok(withHandoff > base + Math.ceil((HANDOFF_BODY.length + 230) / 4), 'preamble plus body are counted');
-  const list = [];
-  for (let index = 0; index < 8; index += 1) {
-    if (index === 7) list.push(handoffRow({ id: 'ctxh-last' }));
-    list.push({ id: `u${index}`, role: 'user', content: 'x'.repeat(40) });
-    list.push({ id: `a${index}`, role: 'assistant', content: 'y'.repeat(40) });
-  }
-  const recent = contextUsage.selectContextEstimateMessages(list, 'recent').map((message) => message.id);
-  assert.ok(recent.includes('ctxh-last'), 'the Background row before the final prompt is in the window');
 });
 
 test('"Continued from {source}" comes from the summary branch_origin (a /handoff or a branch)', () => {

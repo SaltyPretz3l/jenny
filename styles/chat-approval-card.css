@@ -1,0 +1,250 @@
+/* The permission card's one layout (row 206 C12 to C14), split from chat-tools.css to keep that file
+   under its size limit. Imported directly after it, so the cascade is the one a single file had. */
+
+/* ── One layout for every ask (row 206 C12): the app's question, Jenny's reason marked as hers,
+   one box with exactly what will run, the facts on one quiet line. ── */
+.tool-approval-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.tool-approval-head .tool-approval-dot {
+  flex: none;
+}
+
+.tool-approval-head .tool-approval-prompt {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-primary);
+  font-weight: var(--tl-weight-emphasis);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+/* Whose words these are: Jenny's claim about the call, never the app's. */
+.tool-approval-jenny {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--tl-font-detail);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.tool-approval-jenny .tool-approval-intent-source {
+  color: var(--text-muted);
+  font-size: inherit;
+  font-weight: inherit;
+}
+
+/* App-derived facts on one muted line, none styled as more alarming than another. */
+.tool-approval-facts {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-muted);
+  font-size: var(--tl-font-detail);
+  line-height: 1.5;
+}
+
+.tool-approval-fact {
+  overflow-wrap: anywhere;
+}
+
+.tool-approval-fact + .tool-approval-fact::before {
+  content: "\00b7";
+  margin-inline: var(--space-2);
+}
+
+.tool-approval-why-btn {
+  appearance: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.tool-approval-why-btn:hover {
+  color: var(--text-primary);
+}
+
+.tool-approval-why-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+
+.tool-approval-why {
+  margin: calc(-1 * var(--space-2)) 0 0;
+  color: var(--text-secondary);
+  font-size: var(--tl-font-detail);
+  line-height: 1.5;
+}
+
+.tool-approval-why[hidden] {
+  display: none;
+}
+
+/* The one box on the card: exactly what will run or change, whole (C13). Three to eight lines where the
+   thread's height is known, six elsewhere; more scrolls inside the box (C14). */
+.tool-approval-payload {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--tl-panel-border);
+  border-radius: var(--tl-radius-control);
+  background: var(--tl-code-bg);
+}
+
+.tool-approval-payload .tool-approval-code,
+.tool-approval-payload > .tool-approval-diff,
+.tool-approval-edits {
+  max-height: calc(1.5em * 6);
+  overflow: auto;
+  font-family: var(--font-family-mono);
+  font-size: var(--tl-font-code);
+  line-height: 1.5;
+}
+
+/* The thread's height is written on #chatView for the first pane only. */
+#chatView > .chat-pane[data-pane-id="0"] > .approval-dock .tool-approval-code,
+#chatView > .chat-pane[data-pane-id="0"] > .approval-dock .tool-approval-payload > .tool-approval-diff,
+#chatView > .chat-pane[data-pane-id="0"] > .approval-dock .tool-approval-edits {
+  max-height: clamp(calc(1.5em * 3), calc(var(--chat-thread-viewport-h, 100vh) * 0.5 - 300px), calc(1.5em * 8));
+}
+
+.tool-approval-payload .tool-approval-code {
+  margin: 0;
+  padding: var(--space-3) var(--space-5);
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--text-primary);
+}
+
+.tool-approval-payload .tool-approval-exact-name {
+  padding: var(--space-2) var(--space-5) 0;
+}
+
+.tool-approval-file {
+  padding: var(--space-2) var(--space-5);
+  border-block-end: 1px solid var(--tl-panel-border);
+  color: var(--text-secondary);
+  font-family: var(--font-family-mono);
+  font-size: var(--tl-font-detail);
+  overflow-wrap: anywhere;
+}
+
+.tool-approval-diff {
+  padding-block: var(--space-2);
+}
+
+.tool-approval-diff-line {
+  display: flex;
+  min-width: 0;
+  padding-inline: var(--space-2) var(--space-5);
+}
+
+.tool-approval-diff-sign {
+  flex: 0 0 1.5em;
+  text-align: center;
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.tool-approval-diff-text {
+  min-width: 0;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tool-approval-diff-line[data-diff-kind="add"] {
+  background: color-mix(in srgb, var(--widget-tool-success-color) 11%, transparent);
+}
+
+.tool-approval-diff-line[data-diff-kind="del"] {
+  background: color-mix(in srgb, var(--widget-tool-error-color) 11%, transparent);
+}
+
+.tool-approval-diff-line[data-diff-kind="add"] .tool-approval-diff-sign {
+  color: var(--widget-tool-success-color);
+}
+
+.tool-approval-diff-line[data-diff-kind="del"] .tool-approval-diff-sign {
+  color: var(--widget-tool-error-color);
+}
+
+.tool-approval-diff-line[data-diff-kind="add"] .tool-approval-diff-text,
+.tool-approval-diff-line[data-diff-kind="del"] .tool-approval-diff-text {
+  color: var(--text-primary);
+}
+
+/* An edits list scrolls as one; each edit's own before and after is not cut. */
+.tool-approval-edits .tool-approval-diff {
+  max-height: none;
+  overflow: visible;
+}
+
+.tool-approval-edit + .tool-approval-edit {
+  border-block-start: 1px solid var(--tl-panel-border);
+}
+
+.tool-approval-edit-heading {
+  padding: var(--space-2) var(--space-5) 0;
+  color: var(--text-muted);
+  font-family: var(--font-family-body);
+  font-size: var(--tl-font-detail);
+}
+
+/* A field the layout does not place: its name and its whole value, under the box's main part. */
+.tool-approval-extras {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: var(--space-2) var(--space-5);
+  border-block-start: 1px solid var(--tl-panel-border);
+  font-size: var(--tl-font-detail);
+}
+
+.tool-approval-extra {
+  display: flex;
+  gap: var(--space-3);
+  min-width: 0;
+  padding-inline: var(--space-5);
+}
+
+.tool-approval-extras .tool-approval-extra {
+  padding-inline: 0;
+}
+
+.tool-approval-extra-name {
+  flex: none;
+  color: var(--text-muted);
+  font-family: var(--font-family-mono);
+}
+
+.tool-approval-extra-value {
+  min-width: 0;
+  max-height: calc(1.5em * 6);
+  margin: 0;
+  overflow: auto;
+  color: var(--text-secondary);
+  font-family: var(--font-family-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Row 206 check 2: Deny keeps one place on every docked card, at the end of the row, whatever buttons come before it. */
+.approval-dock .tool-approval-actions > .tool-deny-btn {
+  margin-inline-start: auto;
+}

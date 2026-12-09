@@ -10,10 +10,17 @@
  *   holds the Archived fold per team, the open options menu, the rename or topic edit in the header and the delete
  *   dialog. Its `read` is part of the tab's view model, `click` takes the tab's channel actions, `onKey` and `onInput`
  *   take the keys of an open edit.
+ * - Row 223 Phase 3: a project sub-channel (`kind: 'project_sub'`) has the same menu on the host's rules: its maker or a project admin
+ *   (`project.role`, from the project the id names) renames, sets the topic and archives; a project admin unarchives and deletes.
+ *   Its name is unique within its project (`nameProblem`'s `scope`). `create` makes one in the project the New channel view is for.
  * - An unavailable action is greyed out with its reason as the item's description, never hidden. A failed save keeps the
  *   edit open with the reason beside it; a failed archive says why in the header's note; a failed delete says why in
  *   its dialog. Names and topics are other members' text: escaped, `dir="auto"`.
- * - The change lines (`changeHtml`, `placeChanges`): one quiet line after the message a change followed. */
+ * - The change lines (`changeHtml`, `placeChanges`): one quiet line after the message a change followed.
+ * - Row 226 (C12): `Daily brief…` in the menu of #team, a custom channel, a project's channel and its sub-channels (greyed with its reason for
+ *   anyone who may not set it and in an archived channel). It opens the setup form (renderer-team-channel-brief.js) in the channel's pane
+ *   in place of the timeline and box, as New channel does; `Brief settings` and `Run now` on a brief's lines reach it through the tab's
+ *   `brief-open` and `brief-run` actions. A project's own channel (`kind: 'project'`) has the one item and nothing else. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('../shell/renderer-settings-team-strings'));
@@ -33,7 +40,7 @@
   const DELETE_ID = 'team-channel-delete';
   const DOTS = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r=".9"/><circle cx="8" cy="8" r=".9"/><circle cx="12.5" cy="8" r=".9"/></svg>';
 
-  const isChannelRow = (row) => Boolean(row) && (row.kind === 'team' || row.kind === 'channel');
+  const isChannelRow = (row) => Boolean(row) && (row.kind === 'team' || row.kind === 'channel' || row.kind === 'project_sub' || row.kind === 'project');
   const length = (text) => Array.from(text).length;
   // What the host stores: NFC, trimmed, inner runs of white space as one space.
   const normalizeName = (raw) => String(raw == null ? '' : raw).normalize('NFC').replace(/\s+/gu, ' ').trim();
@@ -45,8 +52,28 @@
   // Whether this member may make a channel: null, or why not.
   function createWhy(team) { return team && team.role === 'read_only' ? readOnlyWhy() : null; }
 
-  // `nameOf(member_id)`: a display name or '' (the creator, named in the reason shown to someone else).
-  function channelActions(row, team, nameOf = () => '') {
+  // A project sub-channel's actions (the host's rule): the maker or a project admin renames, sets the topic and archives; a project
+  // admin unarchives and deletes an archived one. `project`: { name, role } of the project the id names, or null when it is not held.
+  function subActions(row, team, nameOf, project) {
+    // The host's rule (team-chat-channel-ops.js): a project admin, or its creator while still a writer or admin.
+    const role = project ? project.role : null;
+    const admin = role === 'admin';
+    const mayEdit = admin || (role === 'writer' && Boolean(team.member_id) && row.created_by === team.member_id);
+    const projectName = (project && project.name) || jt('team.psub.thisProject', 'this project');
+    const maker = nameOf(row.created_by) || jt('team.psub.maker', 'the person who made it');
+    const onlyAdmin = jt('team.psub.onlyAdmin', 'Only {project}’s admins can do that.', { project: projectName });
+    const editWhy = row.archived ? jt('team.channels.why.archivedEdit', 'It is archived. Unarchive it to change it.')
+      : (mayEdit ? null : jt('team.psub.onlyCreator', 'Only {who} or a project admin can change #{channel}.', { who: maker, channel: String(row.name || '') }));
+    return {
+      create: null, rename: editWhy, topic: editWhy,
+      archive: row.archived ? jt('team.channels.why.alreadyArchived', 'It is already archived.') : editWhy,
+      unarchive: !row.archived ? jt('team.channels.why.notArchived', 'It is not archived.') : (admin ? null : onlyAdmin),
+      delete: !admin ? onlyAdmin : (row.archived ? null : jt('team.channels.why.deleteLive', 'Archive it first. A live channel cannot be deleted in one step.')),
+    };
+  }
+
+  // `nameOf(member_id)`: a display name or '' (the creator, named in the reason shown to someone else); `project`: see `subActions`.
+  function channelActions(row, team, nameOf = () => '', project = null) {
     const actions = ['create', 'rename', 'topic', 'archive', 'unarchive', 'delete'];
     const all = (why) => Object.fromEntries(actions.map((name) => [name, why]));
     const create = createWhy(team);
@@ -58,6 +85,7 @@
       const fixed = jt('team.channels.why.fixed', '#team is the team’s own channel: everyone is in it and its name stays.');
       return { ...all(fixed), create: null, topic: owner ? null : jt('team.channels.why.teamTopic', 'Only the owner sets #team’s topic.') };
     }
+    if (row.kind === 'project_sub') return subActions(row, team, nameOf, project);
     if (row.kind !== 'channel') return { ...all(jt('team.channels.why.none', 'This channel cannot be changed here.')), create: null };
     const mayEdit = owner || (Boolean(team.member_id) && row.created_by === team.member_id);
     const maker = nameOf(row.created_by);
@@ -75,14 +103,16 @@
   }
 
   // The problem with a name as typed, in words, or ''. `rows`: the team's channel rows (a name is unique across #team, the live
-  // and the archived channels, case ignored); `selfId`: the channel being renamed, which may keep its own name.
-  function nameProblem(raw, rows, selfId = '') {
+  // and the archived channels, case ignored); `selfId`: the channel being renamed, which may keep its own name. `scope`
+  // ({ projectId }): a sub-channel's name, unique among that project's sub-channels alone.
+  function nameProblem(raw, rows, selfId = '', scope = null) {
     const name = normalizeName(raw);
     if (!name) return '';
     if (length(name) > NAME_MAX) return jt('team.channels.nameLong', 'Up to {count} characters.', { count: NAME_MAX });
     if (name.startsWith('#')) return jt('team.channels.nameHash', 'Do not start the name with #.');
     const same = name.toLowerCase();
-    const hit = (rows || []).find((row) => row && row.channel_id !== selfId && (row.kind === 'team' || row.kind === 'channel') && String(row.name || '').toLowerCase() === same);
+    const inScope = (row) => (scope ? row.kind === 'project_sub' && row.project_id === scope.projectId : (row.kind === 'team' || row.kind === 'channel'));
+    const hit = (rows || []).find((row) => row && row.channel_id !== selfId && inScope(row) && String(row.name || '').toLowerCase() === same);
     if (!hit) return '';
     return hit.archived ? jt('team.channels.nameArchived', 'An archived channel is named #{name}. Unarchive it, or pick another name.', { name: hit.name })
       : jt('team.channels.nameTaken', 'There is already a #{name}.', { name: hit.name });
@@ -171,6 +201,7 @@
     let menuOn = false;
     let menuKey = '';
     let dialog = null;
+    let brief = null; // the open daily brief form: { teamId, channelId, view }
     const doc = () => deps.container().ownerDocument;
     const menuApi = () => (globalThis.inventory && globalThis.inventory.contextMenu) || globalThis.inventoryContextMenu || null;
     const stepModal = () => (globalThis.inventory && globalThis.inventory.stepModal) || globalThis.inventoryStepModal || null;
@@ -180,9 +211,12 @@
     const manage = (method, payload) => deps.chat().manageChannel(method, payload);
     const rowOf = (teamId, channelId) => deps.chat().channel(teamId, channelId);
     const rowsOf = (teamId) => (deps.chat().team(teamId) || {}).channels || [];
+    // A sub-channel's project ({ name, role }) as this member holds it; null for any other row.
+    const projectOfRow = (teamId, row) => (row && (row.kind === 'project_sub' || row.kind === 'project') ? deps.channels.projectInfo(teamId, row.channel_id) : null);
+    const actionsOf = (row, team, names) => channelActions(row, team, names, projectOfRow(team.team_id, row));
     // The column rows' own menu (renderer-team-channel-row-menu.js): Rename shows that channel first, then the same edit.
     const rowMenus = globalThis.rendererTeamChannelRowMenu || (typeof require === 'function' ? require('./renderer-team-channel-row-menu') : null);
-    const rowMenu = rowMenus ? rowMenus.createRowMenu({ container: deps.container, team: deps.team, chat: deps.chat, channels: deps.channels, channelActions, nameOf,
+    const rowMenu = rowMenus ? rowMenus.createRowMenu({ container: deps.container, team: deps.team, chat: deps.chat, channels: deps.channels, channelActions: actionsOf, nameOf,
       show: (teamId, channelId) => deps.show(teamId, channelId), rename: (team, row) => { deps.show(team.team_id, row.channel_id); startEdit(team, row, 'name'); },
       archive: (team, row, on) => archive(team, row, on), note: (text) => { deps.live().errors.head = text; deps.render(); } }) : null;
 
@@ -194,7 +228,7 @@
     }
 
     // What the open menu was built from: another channel or a change of what the viewer may do closes it.
-    const keyOf = (team, channelId, row) => (row && team ? [channelId, row.archived, row.name, row.created_by, team.role].join('|') : '');
+    const keyOf = (team, channelId, row) => (row && team ? [channelId, row.archived, row.name, row.created_by, team.role, (projectOfRow(team.team_id, row) || {}).role].join('|') : '');
 
     // Part of the tab's view model: the open edit, whether the menu is open and whether the Archived group is. Also drops
     // what no longer fits the shown channel (an edit or menu for another one, or for a row that is gone or archived).
@@ -203,6 +237,7 @@
       const key = keyOf(team, channelId, row);
       if (edit && (!team || edit.teamId !== team.team_id || edit.channelId !== channelId || !row || row.archived)) edit = null;
       if (menuOn && menuKey !== key) closeMenu();
+      if (brief && (!team || brief.teamId !== team.team_id || brief.channelId !== channelId || !row || row.archived || !brief.view.alive())) closeBrief(false);
       return { edit, menuOpen: menuOn, foldOpen: Boolean(team && folds.get(team.team_id)) };
     }
 
@@ -214,21 +249,23 @@
       const row = rowOf(teamId, channelId);
       const api = menuApi();
       if (!row || !isChannelRow(row) || !api || typeof api.show !== 'function') return;
-      const can = channelActions(row, team, nameOf(teamId));
+      const can = actionsOf(row, team, nameOf(teamId));
       const title = '#' + deps.channels.channelName(channelId);
+      const projectName = ((projectOfRow(teamId, row) || {}).name) || jt('team.psub.thisProject', 'this project');
       menuOn = true;
       menuKey = keyOf(team, channelId, row);
       deps.render();
       const anchor = buttonEl();
       const item = (value, label, extra = {}) => ({ value, label, ...(can[value] ? { disabled: true, description: can[value] } : {}), ...extra });
-      const items = row.archived
-        ? [item('unarchive', jt('team.channels.menu.unarchive', 'Unarchive'), { description: can.unarchive || jt('team.channels.menu.unarchiveDesc', 'Back in Channels; everyone can post again.'), action: () => archive(team, row, false) }),
-          { separator: true },
+      const briefItem = item('brief', jt('team.brief.menu', 'Daily brief…'), { description: briefWhy(row, team) || jt('team.brief.menuDesc', 'Jenny posts one summary here on a schedule.'), action: () => openBrief(team, row), ...(briefWhy(row, team) ? { disabled: true } : {}) });
+      const items = row.kind === 'project' ? [briefItem] : row.archived
+        ? [item('unarchive', jt('team.channels.menu.unarchive', 'Unarchive'), { description: can.unarchive || (row.kind === 'project_sub' ? jt('team.psub.menu.unarchiveDesc', 'Back among {project}’s channels.', { project: projectName }) : jt('team.channels.menu.unarchiveDesc', 'Back in Channels; everyone can post again.')), action: () => archive(team, row, false) }),
+          briefItem, { separator: true },
           item('delete', jt('team.channels.menu.delete', 'Delete channel…'), { danger: true, description: can.delete || jt('team.channels.menu.deleteDesc', 'Removes every message and file for everyone.'), action: () => askDelete(team, row) })]
         : [item('rename', jt('team.channels.menu.rename', 'Rename channel'), { action: () => startEdit(team, row, 'name') }),
           item('topic', jt('team.channels.menu.topic', 'Edit topic'), { action: () => startEdit(team, row, 'topic') }),
-          { separator: true },
-          item('archive', jt('team.channels.menu.archive', 'Archive channel'), { description: can.archive || jt('team.channels.menu.archiveDesc', 'Moves it under Archived. Nobody can post; messages stay readable.'), action: () => archive(team, row, true) }),
+          briefItem, { separator: true },
+          item('archive', jt('team.channels.menu.archive', 'Archive channel'), { description: can.archive || (row.kind === 'project_sub' ? jt('team.psub.menu.archiveDesc', 'Moves it to the end of {project}’s channels. Nobody can post; messages stay readable.', { project: projectName }) : jt('team.channels.menu.archiveDesc', 'Moves it under Archived. Nobody can post; messages stay readable.')), action: () => archive(team, row, true) }),
           item('delete', jt('team.channels.menu.delete', 'Delete channel…'), { danger: true, action: () => askDelete(team, row) })];
       api.show({ anchorEl: anchor, rootEl: anchor, restoreFocusTo: anchor, className: 'team-channel-menu', ariaLabel: jt('team.channels.menu.label', 'Channel options'),
         heading: title, items, onHide: () => { if (menuOn) { menuOn = false; deps.render(); } } });
@@ -262,7 +299,7 @@
       const value = e.field === 'name' ? normalizeName(e.value) : normalizeTopic(e.value);
       if (!row || value === (e.field === 'name' ? normalizeName(e.initial) : normalizeTopic(e.initial))) { cancelEdit(); return; }
       if (e.field === 'name') {
-        const problem = value ? nameProblem(value, rowsOf(e.teamId), e.channelId) : jt('team.channels.nameEmpty', 'Give the channel a name.');
+        const problem = value ? nameProblem(value, rowsOf(e.teamId), e.channelId, row.kind === 'project_sub' ? { projectId: row.project_id } : null) : jt('team.channels.nameEmpty', 'Give the channel a name.');
         if (problem) { editError(problem); return; }
       } else if (length(value) > TOPIC_MAX) { editError(jt('team.channels.topicLong', 'Up to {count} characters.', { count: TOPIC_MAX })); return; }
       e.busy = true;
@@ -330,11 +367,59 @@
       dialog = { dispose() { mount.removeEventListener('click', onClick); lifecycle.dispose(); if (mount.parentNode) mount.parentNode.removeChild(mount); } };
     }
 
+    // ------------------------------------------------------------ the daily brief (row 226, C12)
+
+    const briefs = () => globalThis.rendererTeamChannelBrief || (typeof require === 'function' ? require('./renderer-team-channel-brief') : null);
+    // Why this member may not set this channel's brief (an archived channel says so), or ''.
+    const briefWhy = (row, team) => (row.archived ? jt('team.channels.why.archivedEdit', 'It is archived. Unarchive it to change it.')
+      : (briefs().manageWhy({ kind: row.kind, teamRole: team.role, project: projectOfRow(team.team_id, row) }) || ''));
+    const briefCall = (teamId) => (method, payload) => { const s = globalThis.rendererTeamStore || (typeof require === 'function' ? require('./renderer-team-store') : null); return s.getTeamStore().call(method, { team_id: teamId, ...payload }); };
+
+    function closeBrief(refocus = true) {
+      if (!brief) return;
+      const done = brief;
+      brief = null;
+      done.view.dispose();
+      if (refocus) focusButton();
+    }
+
+    function openBrief(team, row) {
+      const teamId = team.team_id;
+      const main = deps.container().querySelector('.team-main');
+      if (!main || briefWhy(row, team)) return;
+      closeBrief(false);
+      const project = projectOfRow(teamId, row);
+      const rows = rowsOf(teamId);
+      const channelName = deps.channels.channelName(row.channel_id, teamId);
+      const chats = () => { const h = globalThis.rendererTeamProjectStore || (typeof require === 'function' ? require('./renderer-team-project-store') : null); return h && project ? h.getProjectStore().conversationsOf(teamId, project.id) : []; };
+      const view = briefs().mount({ main, teamId, channelId: row.channel_id, channelName, kind: row.kind, project, call: briefCall(teamId), nameOf: nameOf(teamId), chatsOf: chats,
+        pool: () => { const c = globalThis.rendererTeamChannelControls || (typeof require === 'function' ? require('./renderer-team-channel-controls') : null); return c ? c.poolRead(teamId) : null; },
+        channelNames: () => (project ? rows.filter((r) => r.kind === 'project_sub' && r.project_id === project.id && !r.archived) : rows.filter((r) => r.kind === 'channel' && !r.archived && r.channel_id !== row.channel_id)).map((r) => String(r.name || '')).filter(Boolean),
+        onClose: () => closeBrief(), say: (text) => briefs().say(main, text) });
+      if (!view) return;
+      brief = { teamId, channelId: row.channel_id, view };
+      view.form.focus();
+    }
+
+    // Run now on a missed line: the host starts it in the background; its outcome is a message or a quiet line in the channel.
+    async function runBrief(team, channelId) {
+      const s = deps.live();
+      s.errors.head = '';
+      const answer = await briefCall(team.team_id)('chatBriefRun', { channel_id: channelId });
+      if (deps.live() !== s) return;
+      if (answer && answer.ok) { const main = deps.container().querySelector('.team-main'); if (main) briefs().say(main, jt('team.brief.running', 'Writing today’s brief…')); return; }
+      s.errors.head = briefs().failText({ ...answer, channelName: deps.channels.channelName(channelId, team.team_id) });
+      deps.render();
+    }
+
     // ------------------------------------------------------------ create
 
-    // The New channel view's Create: the host's answer; on success the channel is shown by its name until its row is listed.
+    // The New channel view's Create: the host's answer; on success the channel is shown by its name until its row is listed. In a
+    // project's view (`channels.newIn`) it makes that project's sub-channel.
     async function create(teamId, name, topic) {
-      const answer = await manage('chatChannelCreate', { team_id: teamId, name, ...(topic ? { topic } : {}) });
+      const project = deps.channels.parentOf(teamId);
+      const rest = { team_id: teamId, ...(project ? { project_id: project } : {}), name, ...(topic ? { topic } : {}) };
+      const answer = await manage(project ? 'chatPsubCreate' : 'chatChannelCreate', rest);
       const here = deps.team();
       if (answer.ok && typeof answer.channel_id === 'string' && here && here.team_id === teamId && deps.channels.shownOf(teamId) === deps.channels.NEW_CHANNEL) {
         deps.channels.expect(teamId, answer.channel_id, name);
@@ -350,8 +435,14 @@
     // The tab's channel actions (`data-team-tab-action`); true when one was handled here.
     function click(action, target, team) {
       switch (action) {
-        case 'channel-new': {
-          deps.show(team.team_id, deps.channels.NEW_CHANNEL);
+        case 'channel-new':
+        case 'psub-new': {
+          const teamId = team.team_id;
+          const project = action === 'psub-new' ? target.dataset.projectId : null;
+          // The view is made for one mode: asking for the other while it is open closes it first, so the form is built again.
+          if (deps.channels.shownOf(teamId) === deps.channels.NEW_CHANNEL && deps.channels.parentOf(teamId) !== (project || null)) { deps.channels.closeNew(teamId); deps.render(); }
+          deps.channels.newIn(teamId, project);
+          deps.show(teamId, deps.channels.NEW_CHANNEL);
           const frame = deps.frame();
           if (frame && frame.picker) frame.picker.focus();
           return true;
@@ -359,6 +450,12 @@
         case 'archived-fold': folds.set(team.team_id, !folds.get(team.team_id)); deps.render(); return true;
         case 'channel-menu': if (menuOn) { closeMenu(); deps.render(); } else openMenu(team); return true;
         case 'channel-edit': return true;
+        case 'brief-open': case 'brief-run': {
+          const channelId = deps.channels.shownOf(team.team_id);
+          const row = rowOf(team.team_id, channelId);
+          if (row && isChannelRow(row) && !briefWhy(row, team)) { if (action === 'brief-open') openBrief(team, row); else void runBrief(team, channelId); }
+          return true;
+        }
         default: return false;
       }
     }
@@ -383,6 +480,7 @@
       if (rowMenu) rowMenu.dispose();
       closeMenu();
       closeDialog();
+      closeBrief(false);
     }
 
     return { read, click, onKey, onInput, create, dispose };

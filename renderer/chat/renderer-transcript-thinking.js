@@ -165,67 +165,6 @@
       return '';
     }
 
-    function describeCompaction(compaction) {
-      const summaryStatus = String(compaction?.summaryStatus || '');
-      const phase = String(compaction?.phase || '');
-      const strategy = String(compaction?.strategy || '');
-      const reasonCode = String(compaction?.reasonCode || '');
-      const scope = String(compaction?.historyScopeFallback || '');
-      // A manual compaction (/compact, Compact now) is saved for the turns after it.
-      if (phase === 'manual') {
-        return [
-          strategy === 'micro'
-            ? jt('chat.thinking.olderContextCondensedManual', 'Older context was condensed for future turns')
-            : jt('chat.thinking.olderTurnsSummarizedManual', 'Older turns were summarized for future turns'),
-          jt('chat.thinking.compactedOnRequest', 'Compacted on request'),
-        ];
-      }
-      let variant = jt('chat.thinking.olderContextReduced', 'Older context was reduced to fit this request');
-      if (summaryStatus === 'created') {
-        variant = phase === 'tool_loop'
-          ? jt('chat.thinking.workingMemorySummarized', 'Working memory was summarized mid-task to keep going')
-          : compaction.summaryPersisted
-            ? jt('chat.thinking.olderTurnsSummarizedFuture', 'Older turns were summarized for this request and future turns')
-            : jt('chat.thinking.olderTurnsSummarized', 'Older turns were summarized for this request');
-      } else if (summaryStatus === 'not_applicable') {
-        variant = jt('chat.thinking.olderContextTrimmed', 'Older context was trimmed to fit this request');
-      } else if (summaryStatus === 'failed') {
-        variant = jt('chat.thinking.automaticSummarizationFailedFallback', 'Automatic summarization failed; a bounded fallback was used');
-      } else if (strategy === 'narrowed' && scope) {
-        variant = scope === 'recent' ? jt('chat.thinking.historyNarrowedRecent', 'Request history was narrowed to the last 6 turns') : jt('chat.thinking.historyNarrowedPrompt', 'Request history was narrowed to the new prompt only');
-      } else if (strategy === 'narrowed' || reasonCode === 'semantic_history_limit') {
-        variant = jt('chat.thinking.olderTurnsOmitted', 'Older complete turns were omitted to fit the context limit');
-      }
-      // A failed summary always falls back to trimming, so no summary exists (HB-028).
-      const tier = summaryStatus === 'created'
-        ? jt('chat.thinking.summarizedWithModel', 'Summarized older context with the model')
-        : summaryStatus === 'not_applicable' || summaryStatus === 'failed'
-          ? jt('chat.thinking.trimmedWithoutSummarizing', 'Trimmed without summarizing')
-          : jt('chat.thinking.reducedToFit', 'Reduced to fit');
-      const details = [variant, tier];
-      if (phase === 'preflight') {
-        details.push(jt('chat.thinking.beforeRequest', 'Before sending the request'));
-      } else if (phase === 'tool_loop') {
-        details.push(jt('chat.thinking.insideToolLoop', 'Mid-task, inside the tool loop'));
-      }
-      const droppedMessages = Math.max(0, Number(compaction?.droppedMessages || 0) || 0);
-      const droppedBytes = Math.max(0, Number(compaction?.droppedBytes || 0) || 0);
-      const folded = [
-        droppedMessages > 0 ? jtn('chat.thinking.compactedMessages', droppedMessages, { count: droppedMessages.toLocaleString(globalThis.jennyI18n?.tag?.()) }, '{count} message', '{count} messages') : '',
-        droppedBytes > 0 ? jtn('chat.thinking.compactedBytes', droppedBytes, { count: droppedBytes.toLocaleString(globalThis.jennyI18n?.tag?.()) }, '{count} byte', '{count} bytes') : '',
-      ].filter(Boolean);
-      if (folded.length) {
-        details.push(jt('chat.thinking.foldedSummary', 'Folded {summary}', { summary: folded.join(' / ') }));
-      }
-      details.push(compaction?.summaryPersisted === true
-        ? jt('chat.thinking.summarySaved', 'Summary saved for future turns')
-        : jt('chat.thinking.requestOnly', 'Applied to this request only'));
-      if (compaction?.inputComplete === false || Number(compaction?.summarySourceDroppedMessages) > 0) {
-        details.push(jt('chat.thinking.summarizerInputOmitted', 'Some older messages were omitted from the summarizer input'));
-      }
-      return details;
-    }
-
     /* Local time for a compaction entry, or '' when it carries no usable
        occurredAt. Doubles as the row key in the multi-compaction breakdown. */
     function compactionStamp(entry) {
@@ -241,25 +180,151 @@
       });
     }
 
-    function compactionTokenPair(entry) {
+    /* 950 -> "950", 34110 -> "34.1k", 188420 -> "188k", 1200000 -> "1.2M": one
+       decimal below 100 of a unit, none from 100 up, a trailing .0 dropped. */
+    function compactionShortNumber(value) {
+      const tag = globalThis.jennyI18n?.tag?.();
+      if (value < 1000) {
+        return value.toLocaleString(tag);
+      }
+      const scale = (unit) => {
+        const scaled = value / unit;
+        return scaled >= 100 ? Math.round(scaled) : Math.round(scaled * 10) / 10;
+      };
+      const thousands = scale(1000);
+      const [scaled, suffix] = thousands < 1000 ? [thousands, 'k'] : [scale(1000000), 'M'];
+      return `${scaled.toLocaleString(tag, { maximumFractionDigits: 1 })}${suffix}`;
+    }
+
+    /* Before/after/percent saved when the entry carries a real reduction, else null. */
+    function compactionFigures(entry) {
       const before = Number(entry?.tokensBefore || 0) || 0;
       const after = Number(entry?.tokensAfter || 0) || 0;
       if (!(before > 0 && after > 0 && after < before)) {
+        return null;
+      }
+      return { before, after, pct: Math.round((1 - after / before) * 100) };
+    }
+
+    /* "188k → 34.1k (−82%)" for the divider line and the multi-compaction rows. */
+    function compactionTokenPair(entry) {
+      const figures = compactionFigures(entry);
+      if (!figures) {
         return '';
       }
-      return jt('chat.thinking.tokensBeforeAfter', '{before} → {after} tokens', {
-        before: before.toLocaleString(globalThis.jennyI18n?.tag?.()),
-        after: after.toLocaleString(globalThis.jennyI18n?.tag?.()),
+      return jt('chat.thinking.tokensShortSaved', '{before} → {after} (−{pct}%)', {
+        before: compactionShortNumber(figures.before),
+        after: compactionShortNumber(figures.after),
+        pct: figures.pct.toLocaleString(globalThis.jennyI18n?.tag?.()),
       });
     }
 
-    function compactionBodyRow(key, value, valueClass = 'context-compacted-notice-value') {
-      return `
-            <div class="context-compacted-notice-row"><span class="context-compacted-notice-key">${escapeHtml(key)}</span><span class="${valueClass}">${escapeHtml(value)}</span></div>`;
+    /* "188,420 → 34,110 · saved 82%" for the Tokens row. */
+    function compactionTokensDetail(entry) {
+      const figures = compactionFigures(entry);
+      if (!figures) {
+        return '';
+      }
+      const tag = globalThis.jennyI18n?.tag?.();
+      return jt('chat.thinking.tokensFullSaved', '{before} → {after} · saved {pct}%', {
+        before: figures.before.toLocaleString(tag),
+        after: figures.after.toLocaleString(tag),
+        pct: figures.pct.toLocaleString(tag),
+      });
     }
 
-    /* The on-demand body: one key/value row per compaction when the turn
-       compacted more than once, otherwise the describeCompaction lines. */
+    /* When the compaction ran relative to the turn; '' for an unknown phase. */
+    function compactionPhasePhrase(entry) {
+      const phase = String(entry?.phase || '');
+      if (phase === 'preflight') {
+        return jt('chat.thinking.compactionBeforeTurn', 'Before this turn');
+      }
+      if (phase === 'tool_loop') {
+        return jt('chat.thinking.compactionMidTask', 'Mid-task');
+      }
+      if (phase === 'manual') {
+        return jt('chat.thinking.compactionYouAsked', 'You asked');
+      }
+      return '';
+    }
+
+    /* One sentence on what the compaction left behind. Never infers omitted
+       messages from inputComplete: a mid-task summary reports it false by design. */
+    function compactionResult(entry) {
+      const status = String(entry?.summaryStatus || '');
+      const strategy = String(entry?.strategy || '');
+      const scope = String(entry?.historyScopeFallback || '');
+      const summarized = status === 'created' || (String(entry?.phase || '') === 'manual' && strategy === 'full');
+      let sentence;
+      if (String(entry?.reasonCode || '') === 'compaction_stalled') {
+        sentence = jt('chat.thinking.compactionStalled', "Compaction freed no room this time. Nothing changed; the task carried on.");
+      } else if (status === 'created' && entry?.targetMet === false) {
+        sentence = jt('chat.thinking.windowTooSmall', "Summarized, but this model's window is too small to free more room.");
+      } else if (summarized) {
+        sentence = entry?.summaryPersisted === true || status !== 'created'
+          ? jt('chat.thinking.summarizedSaved', 'Summarized and saved for future turns')
+          : jt('chat.thinking.summarizedThisRequest', 'Summarized for this request');
+      } else if (status !== 'failed' && status !== 'not_applicable' && (strategy === 'narrowed' || String(entry?.reasonCode || '') === 'semantic_history_limit')) {
+        sentence = strategy === 'narrowed' && scope
+          ? scope === 'recent'
+            ? jt('chat.thinking.historyNarrowedRecent', 'Request history was narrowed to the last 6 turns')
+            : jt('chat.thinking.historyNarrowedPrompt', 'Request history was narrowed to the new prompt only')
+          : jt('chat.thinking.olderTurnsOmitted', 'Older complete turns were omitted to fit the context limit');
+      } else if (status) {
+        sentence = jt('chat.thinking.summaryFailedTrimmed', 'The summary failed, so old tool output was trimmed for this turn only. Nothing was saved; Jenny tries again on the next turn.');
+      } else {
+        sentence = jt('chat.thinking.olderContextReduced', 'Older context was reduced to fit this request');
+      }
+      if (summarized && Number(entry?.summarySourceDroppedMessages) > 0) {
+        sentence += ` ${jt('chat.thinking.summaryLeftOutMessages', 'Some older messages were left out of the summary.')}`;
+      }
+      return sentence;
+    }
+
+    /* The saved summary as safe HTML: escaped first, then only headings and
+       **bold** become <b>. The two header lines the engine writes are dropped. */
+    function compactionSummaryHtml(entry) {
+      if (String(entry?.summaryStatus || '') !== 'created') {
+        return '';
+      }
+      const lines = String(entry?.summaryExcerpt || '').replace(/\r\n?/g, '\n').split('\n');
+      if (/^#{1,6}\s*Compacted Conversation Summary\s*$/i.test(lines[0] || '')) {
+        lines.shift();
+        if (/^Derived conversation data/i.test(lines[0] || '')) {
+          lines.shift();
+        }
+      }
+      const text = lines.join('\n').trim();
+      if (!text) {
+        return '';
+      }
+      return escapeHtml(text)
+        .split('\n')
+        .map((line) => line
+          .replace(/^#{1,6}[ \t]+(.+)$/, '<b>$1</b>')
+          .replace(/\*\*([^*\n]+?)\*\*/g, '<b>$1</b>'))
+        .join('\n');
+    }
+
+    /* `value` is escaped here unless the caller passes `rawValueHtml`, which is
+       reserved for markup this file built from escaped text. */
+    function compactionBodyRow(key, value, rawValueHtml = false) {
+      return `
+            <div class="context-compacted-notice-row"><span class="context-compacted-notice-key">${escapeHtml(key)}</span><span class="context-compacted-notice-value">${rawValueHtml ? value : escapeHtml(value)}</span></div>`;
+    }
+
+    function compactionSummaryRow(summaryHtml) {
+      const key = jt('chat.thinking.compactionSummaryKey', 'Summary');
+      return compactionBodyRow(
+        key,
+        `<div class="context-compacted-notice-summary-block" tabindex="0" role="region" aria-label="${escapeHtml(key)}">${summaryHtml}</div>`,
+        true
+      );
+    }
+
+    /* The on-demand body: When / Tokens / Result (plus the saved summary) for
+       one compaction, or one row per compaction when the turn compacted more
+       than once. */
     function renderCompactionBody(list, bodyId, expanded) {
       let rows;
       if (list.length > 1) {
@@ -268,8 +333,7 @@
           const position = index === latestIndex
             ? jt('chat.thinking.compactionLatest', 'Compaction {index} (latest)', { index: index + 1 })
             : jt('chat.thinking.compaction', 'Compaction {index}', { index: index + 1 });
-          const details = describeCompaction(entry);
-          const description = [details[0], compactionTokenPair(entry), ...details.slice(1)]
+          const description = [compactionPhasePhrase(entry), compactionTokenPair(entry), compactionResult(entry)]
             .filter(Boolean)
             .join(' · ');
           const stamp = compactionStamp(entry);
@@ -279,20 +343,27 @@
             ? compactionBodyRow(stamp, jt('chat.thinking.compactionEntry', '{position}: {description}', { position, description }))
             : compactionBodyRow(position, description);
         }).join('');
-        const latestSummary = String(list[latestIndex]?.summaryExcerpt || '');
-        if (latestSummary) {
-          rows += compactionBodyRow(jt('chat.thinking.compactionSummaryKey', 'Summary'), latestSummary, 'context-compacted-notice-summary');
+        for (let index = list.length - 1; index >= 0; index -= 1) {
+          const summaryHtml = compactionSummaryHtml(list[index]);
+          if (summaryHtml) {
+            rows += compactionSummaryRow(summaryHtml);
+            break;
+          }
         }
       } else {
         const entry = list[0];
         const stamp = compactionStamp(entry);
-        const pair = compactionTokenPair(entry);
-        const summary = String(entry?.summaryExcerpt || '');
+        const phrase = compactionPhasePhrase(entry);
+        const when = stamp && phrase
+          ? jt('chat.thinking.compactionWhen', '{time} · {phrase}', { time: stamp, phrase })
+          : stamp || phrase;
+        const tokens = compactionTokensDetail(entry);
+        const summaryHtml = compactionSummaryHtml(entry);
         rows = [
-          stamp ? compactionBodyRow(jt('chat.thinking.compactionTimeKey', 'Time'), stamp) : '',
-          pair ? compactionBodyRow(jt('chat.thinking.compactionTokensKey', 'Tokens'), pair) : '',
-          compactionBodyRow(jt('chat.thinking.compactionHowKey', 'How'), describeCompaction(entry).join(' · ')),
-          summary ? compactionBodyRow(jt('chat.thinking.compactionSummaryKey', 'Summary'), summary, 'context-compacted-notice-summary') : '',
+          when ? compactionBodyRow(jt('chat.thinking.compactionWhenKey', 'When'), when) : '',
+          tokens ? compactionBodyRow(jt('chat.thinking.compactionTokensKey', 'Tokens'), tokens) : '',
+          compactionBodyRow(jt('chat.thinking.compactionResultKey', 'Result'), compactionResult(entry)),
+          summaryHtml ? compactionSummaryRow(summaryHtml) : '',
         ].filter(Boolean).join('');
       }
       return `
@@ -340,7 +411,7 @@
         plain: true,
         className: 'context-compacted-notice-toggle',
         id: 'context-compaction-details',
-        label: jt('chat.thinking.howThisWorked', 'How this worked'),
+        label: jt('chat.thinking.compactionDetails', 'Details'),
         ariaExpanded: expanded ? 'true' : 'false',
         ariaControls: bodyId,
         dataset: { 'message-id': messageId },

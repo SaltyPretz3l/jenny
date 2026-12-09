@@ -27,11 +27,13 @@ const crypto = require('node:crypto');
 
 const { ERROR_CODES } = require('../api-contract');
 const { automaticModel } = require('./automatic-model');
+const { createGpuWaitView } = require('./gpu-wait');
 const { TEAM_POOL_CONTEXT_MAX, TEAM_POOL_CONTEXT_MIN } = require('../config');
 const { isId } = require('./ids');
 const { POOL_MODEL_ALIAS, createPoolGateway } = require('./pool-gateway');
 const { safeLogger } = require('./safe-logger');
 const { createPoolScheduler } = require('./scheduler');
+const { isEligible } = require('./scheduler/selection');
 const { normalizeAllowedNodes } = require('./scheduler/state');
 
 const BOOT_KEY_BYTES = 32;
@@ -64,9 +66,24 @@ const noReaderNode = () => poolError('limit', 'file_tools_no_reader_node', {
   message: 'Project files are on, so only a PC whose member can read this conversation may answer it, and none is connected. Send again when one is.',
 });
 
+// Row 223 Phase 3 (channel-jenny.js): no connected PC belongs to a member of the channel's audience.
+const noAudienceNode = () => poolError('limit', 'channel_no_audience_node', {
+  message: 'Only a PC whose member can read this channel may answer here, and none is connected. Ask again when one is.',
+});
+
 // Row 172: the conversation's own model, offered by no online PC now: said, never swapped for another model.
 const conversationModelOffline = () => poolError('limit', 'conversation_model_offline', {
   message: "This conversation's model is not offered by any connected PC now. Pick another model or the team default, or send again when it is back.",
+});
+
+// Row 226 C3: a channel's own model, offered by no online PC now: said, never swapped for another model.
+const channelModelOffline = () => poolError('limit', 'channel_model_offline', {
+  message: 'The model picked for this channel is not offered by any connected PC now. Pick another model, or ask again when it is back.',
+});
+
+// Row 223 Phase 5: the project's default model, offered by no online PC now: said, never swapped for another model.
+const projectModelOffline = () => poolError('limit', 'team_project_model_offline', {
+  message: "This project's model is not offered by any connected PC now. Pick another model for this chat, or send again when it is back.",
 });
 
 // The owner's stored team model, offered by no online node now: said, never swapped for another model.
@@ -118,22 +135,29 @@ function createPoolComposition({
   // The scheduler and gateway log lower-case levels; the host's logger takes upper case.
   const childLog = (level, event, fields) => say(String(level || 'info').toUpperCase(), event, fields);
   let bootKey = Buffer.from(randomBytes(BOOT_KEY_BYTES)).toString('base64url');
-  // Live lease id -> { sessionId (null for the team engine), allowedNodes (null for any node) }.
+  // Live lease id -> { sessionId (null for the team engine and a channel), allowedNodes (null for any node), audience
+  // (a channel's lease only: a function answering the Set of member ids who may read the channel, read now) }.
   // Bounded by the scheduler's own lease limits; an entry goes when its lease ends.
   const leaseSessions = new Map();
+  const inAudience = (audience, memberId) => {
+    try { const members = audience(); return members instanceof Set && members.has(memberId); } catch (_error) { return false; }
+  };
   const mayRead = (memberId, sessionId) => {
     try { return mayReadConversation(memberId, sessionId) === true; } catch (_error) { return false; }
   };
   // Review H2: whether a node's owner may read the conversation a lease serves, asked of every free node at each
   // dispatch. A lease this composition has not recorded yet (it is being created) is covered by its allowed list.
+  // Row 223 Phase 3: a channel's lease is served only by a node whose owner is in the channel's audience now, for
+  // every channel kind and whether or not project files are on (the universal audience-bound GPU rule).
   function mayServe(lease, node) {
     const entry = leaseSessions.get(lease.lease_id);
-    return !entry || entry.sessionId === null || mayRead(node.member_id, entry.sessionId);
+    if (entry?.audience) return inAudience(entry.audience, node.member_id);
+    return !entry || entry.sessionId === null || nodesMustRead !== true || mayRead(node.member_id, entry.sessionId);
   }
-  const scheduler = createScheduler({ clock, randomBytes, logger: childLog, limits: limits.scheduler,
-    mayServe: nodesMustRead === true ? mayServe : null });
+  const scheduler = createScheduler({ clock, randomBytes, logger: childLog, limits: limits.scheduler, mayServe });
   const gateway = createGateway({ scheduler, bootKey, clock, logger: childLog,
     limits: { ...limits.gateway, contextCap: contextLength } });
+  const gpuWaitView = createGpuWaitView(scheduler, { now: clock }); // a conversation's wait, kept between scheduler changes
 
   const waiters = new Map(); // lease id -> settle(error | null)
   const recheckHooks = new Set(); // called after each recheckLeases (the team engine routes drop revoked requests)
@@ -245,14 +269,21 @@ function createPoolComposition({
   // nobody offers is refused; else Automatic, by the GPU list's own chooser and views; else the
   // pool's only model. Both routes (turn and team engine) resolve here. Row 172: a conversation's own model (the turn
   // route) must be offered now; the team engine route leaves an unoffered model to the scheduler.
-  function leaseModel(model, { conversation = false } = {}) {
+  // Row 223 Phase 5: a conversation with no model of its own takes its project's default model (`projectModel`, bound by
+  // the collab host) before the team's. Row 226: a channel's own model (`channel`) must be offered now, like a conversation's.
+  function leaseModel(model, { conversation = false, sessionId = null, channel = false } = {}) {
     // The models any online PC advertises, a paused one too: a model whose PC is only paused is refused by the
     // scheduler as no_eligible_node, not said to be missing. (The pool summary leaves paused PCs out.)
     const models = [...new Set(scheduler.listNodes().filter((node) => node.online)
       .flatMap((node) => node.models.map((entry) => entry.id)))].sort();
     if (typeof model === 'string' && model.trim() && model !== POOL_MODEL_ALIAS) {
-      if (conversation && !models.includes(model)) throw conversationModelOffline();
+      if ((conversation || channel) && !models.includes(model)) throw channel ? channelModelOffline() : conversationModelOffline();
       return model;
+    }
+    const project = conversation ? projectModelOf(sessionId) : null;
+    if (project) {
+      if (models.includes(project)) return project;
+      throw projectModelOffline();
     }
     const stored = teamModel();
     if (typeof stored === 'string' && stored) {
@@ -307,6 +338,23 @@ function createPoolComposition({
     return list;
   }
 
+  // Row 223 Phase 3: the registered nodes whose owner is in a channel's audience now; none refuses at once.
+  function audienceNodes(audience) {
+    const list = scheduler.listNodes().filter((node) => inAudience(audience, node.member_id)).map((node) => node.node_id);
+    if (list.length === 0) throw noAudienceNode();
+    return list;
+  }
+
+  // Row 226 C4: a channel lease's audience nodes; `node`: that one only; `idleOnly`: online, unpaused, running nothing.
+  function channelNodes(audience, node, idleOnly) {
+    const [nodes, named] = [audienceNodes(audience), node !== null && node !== undefined];
+    if (named && !nodes.includes(node)) throw noAudienceNode();
+    const idle = idleOnly === true ? new Set(scheduler.listNodes().filter((view) => view.online && !view.paused && view.busy_slots === 0).map((view) => view.node_id)) : null;
+    const list = (named ? [node] : nodes).filter((nodeId) => !idle || idle.has(nodeId));
+    if (list.length === 0) throw poolError('unavailable', 'pool_busy', { retryable: true });
+    return list;
+  }
+
   // True when this call ended the lease.
   function cancelQuietly(leaseId) {
     const lease = scheduler.getLease(leaseId);
@@ -342,19 +390,20 @@ function createPoolComposition({
   // queued lease that turns active is checked again before anything uses it.
   async function leaseFor({
     memberId, sessionId, model, wantsVision, allowedNodes: savedList, signal, conversationKey, timeoutMs, onQueued,
-    wait = true,
+    wait = true, audience = null, channel = false, node = null, idleOnly = false,
   }) {
     if (!isId('member', memberId)) throw poolError('forbidden', 'member_author_required');
     if (state !== 'started') throw poolError('unavailable', 'team_pool_unavailable');
     if (!allowed(memberId, sessionId)) throw forbidden();
-    const leaseModelId = leaseModel(model, { conversation: sessionId !== null });
-    const allowedNodes = allowedNodesFor(sessionId === null ? savedList : readersOnly(savedList, sessionId));
+    const leaseModelId = leaseModel(model, { conversation: sessionId !== null, sessionId, channel });
+    const allowedNodes = allowedNodesFor(audience ? channelNodes(audience, node, idleOnly)
+      : sessionId === null ? savedList : readersOnly(savedList, sessionId));
     if (signal?.aborted) throw poolError('conflict', 'cancelled');
     const requested = scheduler.requestLease({ conversationKey: conversationKey(), memberId, model: leaseModelId,
       wantsVision: wantsVision === true, allowedNodes });
     if (!requested.ok) throw fromRefusal(requested);
     const leaseId = requested.lease.lease_id;
-    leaseSessions.set(leaseId, { sessionId, allowedNodes });
+    leaseSessions.set(leaseId, { sessionId, allowedNodes, ...(audience ? { audience } : {}) });
     if (requested.lease.state !== 'active') {
       await waitQueued(requested.lease, { memberId, sessionId, signal, timeoutMs, onQueued, wait });
     }
@@ -384,7 +433,8 @@ function createPoolComposition({
     const leaseId = await leaseFor({ memberId, model, wantsVision, allowedNodes, signal, timeoutMs: queueWaitMs, wait,
       sessionId: typeof sessionId === 'string' ? sessionId : '',
       conversationKey: () => `conv:${typeof projectId === 'string' && projectId ? projectId : '-'}:${sessionId}` });
-    const info = scheduler.getLease(leaseId)?.model_info || null;
+    const lease = scheduler.getLease(leaseId);
+    const info = lease?.model_info || null;
     const taken = scheduler.takeRouteToken(leaseId);
     if (!taken.ok) {
       cancelQuietly(leaseId);
@@ -392,7 +442,9 @@ function createPoolComposition({
     }
     // The leased model, so the turn is sized for it (slice 4f): not a secret, unlike the token.
     const leased = info ? { id: info.id, context_length: info.context_length ?? null } : null;
-    return { token: taken.token, release: releaser(leaseId), model: leased };
+    // Row 174: the member whose computer serves the lease, for the team block's readers (not a secret either).
+    const servedBy = scheduler.listNodes().find((node) => node.node_id === lease?.node_id)?.member_id ?? null;
+    return { token: taken.token, release: releaser(leaseId), model: leased, servedBy };
   }
 
   // The team engine's lease (slice 4b): no conversation, with the scheduler's own
@@ -404,6 +456,21 @@ function createPoolComposition({
     const leaseId = await leaseFor({ memberId, sessionId: null, model, wantsVision, signal, timeoutMs: null, onQueued,
       conversationKey: () => `engine:${memberId}:${engineBucket(engineKey)}` });
     return { lease: scheduler.getLease(leaseId), release: releaser(leaseId) };
+  }
+
+  // Row 223 Phase 3: an @Jenny reply in a channel (channel-jenny.js). `audience()` answers the Set of member ids who
+  // may read the channel, asked at the lease request, at every dispatch (mayServe) and at every recheck: only their
+  // PCs serve it. The asker must be allowed the pool (the team-level check, `mayUsePool(member, null)`); the
+  // coordinator checks their channel rows itself. Queued like a conversation's turn (QUEUE_WAIT_MS). Resolves the
+  // active lease's view, its once-only releaser and the member whose PC serves it. Row 226: `model` is the channel's own
+  // ('' for the team default), `node` the one PC that may serve; `idleOnly` takes only an idle PC and never queues.
+  async function acquireChannel({ memberId, channelId, rootId, audience, signal, onQueued, model = '', node = null, idleOnly = false } = {}) {
+    if (typeof audience !== 'function') throw poolError('invalid', 'channel_audience_required');
+    const leaseId = await leaseFor({ memberId, sessionId: null, model, wantsVision: false, signal, channel: true, node, idleOnly,
+      wait: idleOnly !== true, timeoutMs: queueWaitMs, onQueued, audience, conversationKey: () => `chan:${channelId}:${rootId}` });
+    const lease = scheduler.getLease(leaseId);
+    const servedBy = scheduler.listNodes().find((node) => node.node_id === lease?.node_id)?.member_id ?? null;
+    return { lease, release: releaser(leaseId), servedBy };
   }
 
   // Asks the access function again for every queued and active lease, with the
@@ -419,8 +486,12 @@ function createPoolComposition({
     if (state !== 'started') return 0;
     const sessionOf = (leaseId) => (leaseSessions.has(leaseId) ? leaseSessions.get(leaseId).sessionId : null);
     const nodeOwner = new Map(scheduler.listNodes().map((node) => [node.node_id, node.member_id]));
-    const nodeLostAccess = (lease) => nodesMustRead === true && lease.state === 'active' && sessionOf(lease.lease_id) !== null
-      && nodeOwner.has(lease.node_id) && !mayRead(nodeOwner.get(lease.node_id), sessionOf(lease.lease_id));
+    const audienceOf = (leaseId) => leaseSessions.get(leaseId)?.audience ?? null;
+    const channelLost = (lease) => lease.state === 'active' && audienceOf(lease.lease_id) !== null
+      && nodeOwner.has(lease.node_id) && !inAudience(audienceOf(lease.lease_id), nodeOwner.get(lease.node_id));
+    const nodeLostAccess = (lease) => channelLost(lease) || (nodesMustRead === true && lease.state === 'active'
+      && sessionOf(lease.lease_id) !== null && nodeOwner.has(lease.node_id)
+      && !mayRead(nodeOwner.get(lease.node_id), sessionOf(lease.lease_id)));
     const refused = scheduler.listLeases().filter((lease) => (lease.state === 'queued' || lease.state === 'active')
       && (!allowed(lease.member_id, sessionOf(lease.lease_id)) || nodeLostAccess(lease)));
     let ended = 0;
@@ -435,7 +506,7 @@ function createPoolComposition({
         }
       }
     }
-    if (nodesMustRead === true) ended += dispatchAgain();
+    if (nodesMustRead === true || [...leaseSessions.values()].some((entry) => entry.audience)) ended += dispatchAgain();
     if (failed > 0) say('WARN', 'team.pool.recheck_failed', { failed });
     if (ended > 0) say('INFO', 'team.pool.leases_rechecked', { ended });
     for (const hook of [...recheckHooks]) {
@@ -474,12 +545,36 @@ function createPoolComposition({
     }
     try { unsubscribe?.(); } catch (_error) { /* stop goes on */ }
     unsubscribe = null;
+    gpuWaitView.dispose();
     recheckHooks.clear();
     lanes = null;
     try { await gateway.stop(); } catch (_error) { say('WARN', 'team.pool.gateway_stop_failed'); }
     leaseSessions.clear();
     bootKey = null;
     state = 'stopped';
+  }
+
+  // Row 223 Phase 5: the project default model reader (server/team/team-parked.js binds it); any failure reads as none.
+  let projectModel = () => null;
+  function projectModelOf(sessionId) {
+    try { const value = projectModel(sessionId); return typeof value === 'string' && value ? value : null; } catch { return null; }
+  }
+  function bindProjectModel(reader) { projectModel = typeof reader === 'function' ? reader : () => null; }
+
+  // Row 223 Phase 5: whether a conversation's turn could get a GPU now, by `acquire`'s own checks (the member, pool access,
+  // the lease's model, the reader rule and the saved node list, and a node that may serve it, busy slots aside). Reads
+  // only: nothing is queued. A waiting approval's Allow is kept as ready_waiting_gpu while this answers false.
+  function eligible({ sessionId, memberId, model, allowedNodes } = {}) {
+    try {
+      if (!isId('member', memberId) || state !== 'started' || !allowed(memberId, sessionId)) return false;
+      const leaseModelId = leaseModel(model, { conversation: true, sessionId });
+      const nodes = allowedNodesFor(readersOnly(allowedNodes ?? null, sessionId));
+      // The reader rule is already in `nodes` (the scheduler's own permit for a conversation lease).
+      return scheduler.listNodes().some((node) => isEligible(node, { model: leaseModelId, wantsVision: false, allowedNodes: nodes },
+        { ignoreSlots: true }));
+    } catch (_error) {
+      return false;
+    }
   }
 
   // `leases`: the live leases whose session this composition remembers.
@@ -490,12 +585,15 @@ function createPoolComposition({
   }
 
   return Object.freeze({
-    start, stop, bindRuntime, resources, scheduler, recheckLeases, onRecheck,
+    start, stop, bindRuntime, bindProjectModel, resources, scheduler, recheckLeases, onRecheck,
     // The per-boot key, for the sidecar's initialize secrets only; null after stop.
     modelCredential: () => bootKey,
     // Row 172: the model ids offered now, which a conversation may pick (server/team-conversation-preferences.js).
-    turnRoute: Object.freeze({ acquire, offeredModels: () => scheduler.poolSummary().models.map((entry) => entry.id) }),
+    // Row 223: where a conversation's turn waits for a GPU now (gpu-wait.js), for its snapshot.
+    turnRoute: Object.freeze({ acquire, offeredModels: () => scheduler.poolSummary().models.map((entry) => entry.id),
+      waitOf: gpuWaitView.waitOf, eligible }),
     engineRoute: Object.freeze({ acquire: acquireEngine }),
+    channelRoute: Object.freeze({ acquire: acquireChannel }),
   });
 }
 

@@ -11,7 +11,6 @@
 // Electron's `parentPort` has no close event, so the desktop sends `ping` every
 // few seconds and a silence of `parentSilenceMs` is the stop message, once
 // (slice 1f-2). A late watchdog tick restarts the window instead of counting. `ping` is this file's own: it reaches no listener.
-// `team_deleting` (slice 5-6): the owner is deleting the team; it carries nothing.
 // `model_relay` (slice 6-7): inbound, the owner's relay setting `flowing` (0 off, 1 to 4 at once), applied without a
 // restart; outbound, the setting the relay holds and how many transfers flow through it now (`passing`), on change.
 
@@ -41,7 +40,14 @@ const OUTBOUND_FIELDS = Object.freeze({
   mapped: ['type', 'external'],
   model_relay: ['type', 'flowing', 'passing'],
   file_tools: ['type', 'on', 'available', 'reason', 'turns'], // row 123: file-tools-link.js
+  // Row 218 (server/team/pairing/pair-host.js): a pairing's state, and the answer to `pair_reveal`. The code goes
+  // only here, to the host's own desktop, and only when that desktop asks for it.
+  pair_state: ['type', 'pair_id', 'state', 'expires_at', 'refused', 'network', 'reason'],
+  pair_code: ['type', 'pair_id', 'code', 'pattern'],
 });
+
+const PAIR_ID = /^pair_[0-9a-f]{16}$/u;
+const PAIR_ROLES = Object.freeze(['member', 'read_only']);
 
 const PING = Object.freeze({ type: 'ping' });
 // The relay's highest flowing setting (model-manifest.js MODEL_TRANSFER_LIMITS.maxFlowingPerHost, pinned by a test;
@@ -60,8 +66,14 @@ function parseInbound(value) {
   const keys = Object.keys(value);
   if (value.type === 'stop') return keys.length === 1 ? Object.freeze({ type: 'stop' }) : null;
   if (value.type === 'ping') return keys.length === 1 ? PING : null;
-  // Slice 5-6: the desktop is deleting this team; the host tells connected members before it is stopped.
-  if (value.type === 'team_deleting') return keys.length === 1 ? Object.freeze({ type: 'team_deleting' }) : null;
+  // Row 218: the pairing commands are local commands of the host's own desktop; no member reaches them.
+  if (value.type === 'pair_open') {
+    return keys.length === 2 && PAIR_ROLES.includes(value.role) ? Object.freeze({ type: 'pair_open', role: value.role }) : null;
+  }
+  if (value.type === 'pair_reveal' || value.type === 'pair_cancel') {
+    const ok = keys.length === 2 && typeof value.pair_id === 'string' && PAIR_ID.test(value.pair_id);
+    return ok ? Object.freeze({ type: value.type, pair_id: value.pair_id }) : null;
+  }
   if (value.type === 'model_relay') {
     const n = value.flowing;
     const ok = keys.length === 2 && Number.isSafeInteger(n) && n >= 0 && n <= MAX_RELAY_FLOWING;

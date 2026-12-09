@@ -209,7 +209,7 @@ test('shell config service rejects invalid reminder upserts', () => {
 test('shell config v20 exposes setup, assistant identity, and Codex CLI defaults', () => {
   const normalized = normalizeState({});
 
-  assert.equal(CONFIG_VERSION, 60);
+  assert.equal(CONFIG_VERSION, 61);
   assert.equal(normalized.workspaceIde.preferences.showGenerated, false);
   assert.deepEqual(normalized.codexCli, DEFAULT_CODEX_CLI);
   assert.deepEqual(normalized.setup, {
@@ -337,7 +337,8 @@ test('shell config service preserves in-memory state when disk write fails', () 
 
   assert.throws(
     () => service.setToolsWorkspaceRoot('C:/should/not/persist'),
-    /simulated disk failure/
+    // The caller sees the coded save error; the raw one rides along as `cause` (2026-12-06).
+    (error) => error.code === 'CMP-CONFIG-0002' && /simulated disk failure/.test(error.cause?.message)
   );
 
   assert.equal(service.getState().toolsWorkspaceRoot, 'C:/valid/workspace');
@@ -538,7 +539,7 @@ test('shell config service migrates chat UI settings into v12 defaults', () => {
   assert.deepEqual(service.getChatUiState(), {
     zoomPercent: 100, defaultRunMode: 'ask', uiLanguage: 'en', use24HourTime: false,
     safetyMode: 'normal', autoApproveStreakCap: 250, unattendedGuardMinutes: 0, transcriptViewDefault: 'thinking',
-    digestQuietStart: '22:00', digestQuietEnd: '07:00', browserOnInNewChats: false, drawingInstructions: 'short',
+    digestQuietStart: '22:00', digestQuietEnd: '07:00', browserOnInNewChats: false, browserUseActionCues: true, drawingInstructions: 'short',
   });
 });
 
@@ -554,7 +555,7 @@ test('shell config service clamps and persists chat UI zoom updates', () => {
   assert.deepEqual(service.getChatUiState(), {
     zoomPercent: 135, defaultRunMode: 'ask', uiLanguage: 'en', use24HourTime: false,
     safetyMode: 'normal', autoApproveStreakCap: 250, unattendedGuardMinutes: 0, transcriptViewDefault: 'thinking',
-    digestQuietStart: '22:00', digestQuietEnd: '07:00', browserOnInNewChats: false, drawingInstructions: 'short',
+    digestQuietStart: '22:00', digestQuietEnd: '07:00', browserOnInNewChats: false, browserUseActionCues: true, drawingInstructions: 'short',
   });
 
   service.updateChatUiSettings({
@@ -564,14 +565,14 @@ test('shell config service clamps and persists chat UI zoom updates', () => {
   assert.deepEqual(service.getChatUiState(), {
     zoomPercent: 85, defaultRunMode: 'ask', uiLanguage: 'en', use24HourTime: false,
     safetyMode: 'normal', autoApproveStreakCap: 250, unattendedGuardMinutes: 0, transcriptViewDefault: 'thinking',
-    digestQuietStart: '22:00', digestQuietEnd: '07:00', browserOnInNewChats: false, drawingInstructions: 'short',
+    digestQuietStart: '22:00', digestQuietEnd: '07:00', browserOnInNewChats: false, browserUseActionCues: true, drawingInstructions: 'short',
   });
 
   const reloaded = new ShellConfigService({ userDataPath });
   assert.deepEqual(reloaded.getChatUiState(), {
     zoomPercent: 85, defaultRunMode: 'ask', uiLanguage: 'en', use24HourTime: false,
     safetyMode: 'normal', autoApproveStreakCap: 250, unattendedGuardMinutes: 0, transcriptViewDefault: 'thinking',
-    digestQuietStart: '22:00', digestQuietEnd: '07:00', browserOnInNewChats: false, drawingInstructions: 'short',
+    digestQuietStart: '22:00', digestQuietEnd: '07:00', browserOnInNewChats: false, browserUseActionCues: true, drawingInstructions: 'short',
   });
 });
 
@@ -796,7 +797,7 @@ test('shell config service getCompactionTuning/setCompactionTuning persist, sani
 
   const service = new ShellConfigService({ userDataPath });
   assert.deepEqual(service.getCompactionTuning(), {
-    ratioByModel: {}, contextLengthByModel: {}, customPrompt: '',
+    ratioByModel: {}, compactTokensByModel: {}, contextLengthByModel: {}, customPrompt: '',
   });
 
   const reasons = [];
@@ -804,7 +805,7 @@ test('shell config service getCompactionTuning/setCompactionTuning persist, sani
 
   const applied = service.setCompactionTuning({ modelId: 'qwen3:35b', ratio: 0.75 });
   assert.deepEqual(applied, {
-    ratioByModel: { 'qwen3:35b': 0.75 }, contextLengthByModel: {}, customPrompt: '',
+    ratioByModel: { 'qwen3:35b': 0.75 }, compactTokensByModel: {}, contextLengthByModel: {}, customPrompt: '',
   });
   assert.ok(reasons.includes('compaction_tuning_updated'));
 
@@ -815,10 +816,10 @@ test('shell config service getCompactionTuning/setCompactionTuning persist, sani
   service.setCompactionTuning({ modelId: 'qwen3:35b', contextLength: 131072 });
   assert.deepEqual(service.getCompactionTuning().contextLengthByModel, { 'qwen3:35b': 131072 });
   assert.equal(reasons.at(-1), 'context_length_tuning_updated');
-  // Any whole number in [2048, 262144] is a custom window; anything else is dropped.
+  // Any whole number in [2048, 1048576] is a custom window; anything else is dropped.
   service.setCompactionTuning({ modelId: 'custom-model', contextLength: 200000 });
   assert.deepEqual(service.getCompactionTuning().contextLengthByModel, { 'qwen3:35b': 131072, 'custom-model': 200000 });
-  for (const contextLength of [2047, 262145, 4096.5, '12k']) {
+  for (const contextLength of [2047, 1048577, 4096.5, '12k']) {
     service.setCompactionTuning({ modelId: 'bad-model', contextLength });
   }
   assert.deepEqual(service.getCompactionTuning().contextLengthByModel, { 'qwen3:35b': 131072, 'custom-model': 200000 });
@@ -869,7 +870,7 @@ test('shell config service migrates v6 tool toggles and feature overrides into t
     worktree: false,
     richFiles: true,
     subagents: true,
-    lsp: false,
+    lsp: true, // never saved in v6: the default, on since row 224 C8c
     computer: true,
   });
   assert.equal(state.tools.todo, undefined);

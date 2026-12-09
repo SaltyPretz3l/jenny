@@ -44,6 +44,8 @@
 //
 // 6-7, row 123: hostModelRelay, hostFileTools (host-model-relay.js, host-file-tools.js); state model_relay, file_tools.
 // Row 201 (OD-5): hostPoolContext (host-pool-context.js): the owner's cap on the pool's context length; state pool_context_cap.
+// Row 218: hostPairOpen, hostPairReveal, hostPairCancel (host-pairing.js; the code answers only those two, never the state);
+// state pairing and firewall (host-firewall.js, read once per host start; Jenny runs no firewall command).
 const { deriveTeamId, keyPairFromSeed } = require('../../../server/team/ids');
 const { HOST_METHODS, validatePayload } = require('../ipc-methods');
 const { failureOf, invalidRequest, teamFailure } = require('../team-errors');
@@ -62,7 +64,10 @@ const { createHostLifecycle } = require('./host-lifecycle');
 const { readAutostart } = require('./host-autostart');
 const { createHostModelRelay } = require('./host-model-relay');
 const { createHostFileTools } = require('./host-file-tools');
+const { carryStorage, createHostStorage } = require('./host-storage');
 const { createHostPoolContext } = require('./host-pool-context');
+const { createHostPairing } = require('./host-pairing');
+const { createHostFirewall } = require('./host-firewall');
 const { readInternetDraft, removeInternetDraft } = require('./host-restore');
 const { forceLocalFailure } = require('../force-local-hold');
 const { createHostForceLocal } = require('./host-force-local');
@@ -101,7 +106,7 @@ function createHostController({
   userDataPath, getSecureStore, getTeamService = () => null, platform = process.platform, isPackaged = () => true,
   fork, entryPath, environment = {}, lockPython = () => null, pickDirectPort = defaultPickDirectPort, probeDirectPort = defaultProbeDirectPort, bounds = {}, sendState = () => {},
   log = () => {}, hostKeys = null, relayTokens = null, writeConfig = writeHostConfig, internet = null, pick = {}, now = Date.now,
-  gate = null,
+  gate = null, firewallProbe = {},
 }) {
   const say = (level, event, fields) => { try { log(level, event, fields); } catch { /* best effort */ } };
   const keys = hostKeys || createHostKeyStore({ getSecureStore });
@@ -154,7 +159,8 @@ function createHostController({
       key: deployed ? storedKey.state() : null, old_teams: lifecycle.oldTeams(), operation: lifecycleOperation,
       owner: deployed && snapshot.state !== 'running' ? lifecycle.ownerHere(snapshot.since) : null,
       pool_context_cap: deployed ? poolContext.view() : null, // row 201 (OD-5): the owner's cap on the pool's context length, null is Auto
-      ...(deployed ? { model_relay: modelRelay.view(saved, snapshot), file_tools: fileTools.view(saved, snapshot) } : {}), ...(gate?.held() === true ? { force_local: true } : {}) };
+      pairing: pairing.view(), firewall: firewall.view(savedDirectPort(saved)), // row 218: never the code
+      ...(deployed ? { model_relay: modelRelay.view(saved, snapshot), file_tools: fileTools.view(saved, snapshot), storage: storage.view(saved, snapshot) } : {}), ...(gate?.held() === true ? { force_local: true } : {}) };
   }
 
   // Slice 5-6: whether a relay token is stored (the page knows only this, never the token). Learned from the
@@ -171,10 +177,16 @@ function createHostController({
   let lastPush = null;
   const pushState = () => { lastPush = null; try { sendState(publicHostState(supervisor.snapshot())); } catch { /* best effort */ } };
   const modelRelay = createHostModelRelay({ userDataPath, supervisor, writeConfig, hostState: () => publicHostState(supervisor.snapshot()), pushState, say });
-  writeConfig = carryFileTools(modelRelay.carry(writeConfig), userDataPath); // a launch's fresh config keeps both settings
+  writeConfig = carryStorage(carryFileTools(modelRelay.carry(writeConfig), userDataPath), userDataPath); // a launch's fresh config keeps the three settings
+  const storage = createHostStorage({ userDataPath, supervisor, writeConfig, hostState: () => publicHostState(supervisor.snapshot()), pushState, say }); // row 225: the project storage preset
   const fileTools = createHostFileTools({ userDataPath, supervisor, platform, writeConfig, restart, generation: () => generation, hostState: () => publicHostState(supervisor.snapshot()), say });
   const poolContext = createHostPoolContext({ userDataPath, hostState: () => publicHostState(supervisor.snapshot()), pushState, say,
     running: () => supervisor.snapshot().state === 'running' });
+  // Row 218: registered before the push listener below, so a stop clears the pairing before the state it pushes.
+  const pairing = createHostPairing({ send: (message) => supervisor.sendPair(message), say });
+  supervisor.onPair((message) => { pairing.onMessage(message); if (message.type === 'pair_state') pushState(); });
+  supervisor.onState((snapshot) => { if (snapshot.state !== 'running') pairing.reset(); });
+  const firewall = createHostFirewall({ platform, supervisor, probe: firewallProbe, onChange: pushState, say });
   const forceLocal = createHostForceLocal({ held: () => gate?.held() === true, hostState: () => supervisor.snapshot().state,
     stop: () => stopHost(), push: pushState, say,
     restart: (owner) => {
@@ -526,7 +538,11 @@ function createHostController({
       else if (method === 'hostReconnectCode') answer = reconnectCode();
       else if (method === 'hostModelRelay') answer = await exclusive(() => modelRelay.set(checked.value));
       else if (method === 'hostFileTools') answer = await exclusive(() => fileTools.set(checked.value));
+      else if (method === 'hostStorage') answer = await exclusive(() => storage.set(checked.value)); // row 225: applies at the next start
       else if (method === 'hostPoolContext') answer = await exclusive(() => poolContext.set(checked.value)); // row 201 (OD-5): applies at the next start
+      else if (method === 'hostPairOpen') answer = supervisor.snapshot().state === 'running' ? await pairing.open(checked.value.role) : hostFailure('team_host_not_running');
+      else if (method === 'hostPairReveal') answer = await pairing.reveal(checked.value.pair_id);
+      else if (method === 'hostPairCancel') answer = pairing.cancel(checked.value.pair_id);
       else if (method === 'hostInternet') {
         answer = await exclusive(() => setInternet(checked.value));
         if (answer.ok && (checked.value.public_address || checked.value.relay_url)) removeInternetDraft(userDataPath);

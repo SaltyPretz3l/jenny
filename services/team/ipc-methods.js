@@ -47,6 +47,9 @@
 // chatChannelCreate { name, topic? }, chatChannelUpdate { channel_id, name?, topic?, expected_rev } (at least one of
 // name and topic), chatChannelArchive { channel_id, on } and chatChannelDelete { channel_id }. Only the shape and the
 // wire bounds are checked here; the host applies the name and topic rules and decides who may.
+// Row 223 Phase 3: chatPsubCreate { project_id, name, topic? } and chatPromote { channel_id, root_id, project_id, title,
+// note } (services/team/chat-collab.js), and the project methods projectSettingsGet { project_id } and
+// projectSettingsSet { project_id, expected_rev, pulse } (the milestone pulse's setting).
 //
 // Slice 4e: the GPU sharing methods. Four are local to this Jenny (services/team/node/team-sharing.js): shareStatus,
 // shareSet { team_id, on, confirmed? }, sharePause { team_id, on, stop_running? } and shareStop { team_id } (stop now). Three mirror one host
@@ -89,14 +92,17 @@ const { MODEL_METHODS, MODEL_OPERATIONS, isModelMethod } = require('./model-ipc'
 // Row 151 T3: the `board…` methods of team boards (services/team/board-ipc.js; team-board-clients.js answers them).
 const { BOARD_METHODS, BOARD_OPERATIONS, isBoardMethod } = require('./board-ipc');
 const boardIds = require('../boards/board-ids');
-const { LIMITS } = require('../host/team-chat-schema');
+const { LIMITS, channelKind } = require('../host/team-chat-schema');
+const { PULSE_KINDS } = require('../host/team-chat-extras');
 const { isCursor } = require('./chat-answers');
+const { brainTables } = require('./ipc-methods-brain'); // row 223 Phase 4: the project brain and Catch me up
+const { changesTables } = require('./ipc-methods-changes'); // row 223 Phase 6: the Changes list, Revert and an inline file write
+const { approvalTables } = require('./ipc-methods-approvals'); // row 223 Phase 5: guidance, ask note, Resume now, review settings
 const { cleanShareSet } = require('./node/sharing-file');
 const { ATTACHMENT_METHODS, UPLOAD_ID, isAttachmentIds, isByteContainer } = require('./chat-attachments');
 const { PRESENCE_REPORTS } = require('./chat-live');
 const { isId, isSessionId } = require('../../server/team/ids');
 const { isCleanText, isInputText, isProjectId, isTeamModel } = require('../../server/team/member-schema');
-const { sensitiveSegment, validateRelativePath } = require('../../server/team/path-segments');
 const { RULE_TOOL_NAMES, validateFolder } = require('../../server/team/project-rules-match');
 const {
   ENTRY_ID, isChannelId, isDraftText, isMessageId, isMessageText, isNotify, isRefList,
@@ -129,7 +135,6 @@ const searchQuery = (value) => typeof value === 'string' && value.length >= 1 &&
 const presenceReport = (value) => PRESENCE_REPORTS.includes(value);
 // An internet setting field before the controller's own check: null, or a string within a loose bound.
 const settingText = (value) => value === null || (typeof value === 'string' && value.length <= 512);
-// A direct conversation's other participants: 1 to 7 distinct member ids.
 // A team model id (member-schema.js isTeamModel), or null for Automatic.
 const modelOrNull = (value) => value === null || isTeamModel(value);
 // Row 201 (OD-4): this PC's Ollama share set, or null for the default: the share set's own rule (sharing-file.js: 1 to 64 distinct printable names).
@@ -145,12 +150,10 @@ const passwordText = (value) => typeof value === 'string' && value.length >= 1 &
 // A channel name or topic on the wire: well-formed, within the host's schema bounds in UTF-16 units.
 const wireText = (min, max) => (value) => typeof value === 'string' && value.length >= min && value.length <= max
   && (typeof value.isWellFormed !== 'function' || value.isWellFormed());
-const memberIds = (value) => Array.isArray(value) && value.length >= 1 && value.length <= 7
+const memberIds = (value) => Array.isArray(value) && value.length >= 1 && value.length <= 7 // a direct conversation's other participants
   && value.every(id('member')) && new Set(value).size === value.length;
 // Slice 3-9: the host's own bounds (server/api-contract.js) for project and conversation fields.
 const PROJECT = { ...TEAM, project_id: isProjectId };
-// Row 175 wave 5: a relative path or folder in a team project, by the host's own upload path rules.
-const projectPath = (value) => validateRelativePath(value).ok && sensitiveSegment(value) === null;
 const CONVERSATION = { ...TEAM, session_id: isSessionId };
 // A conversation box's text on its way to this PC's draft file: the box's own bound (100,000), well-formed; the file keeps 32,000.
 const draftBody = (value) => typeof value === 'string' && value.length <= 100_000 && (typeof value.isWellFormed !== 'function' || value.isWellFormed());
@@ -163,7 +166,34 @@ const longRef = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]{1,512}$/
 const approvalId = (value) => typeof value === 'string' && /^[!-~]{1,512}$/u.test(value);
 const messageRef = (value) => typeof value === 'string' && /^[!-~]{1,256}$/u.test(value); // row 175 item 6: the host's rule
 const prompt =(value) => typeof value === 'string' && value.length >= 1 && value.length <= 100_000;
-const controlAction = (value) => value === 'take' || value === 'takeover' || value === 'release';
+// Row 223 Phase 1: a teammate's message, a reaction key and a mention list, in the host's bounds
+// (server/api-contract.js `team.project.message.*`); a queued ask's id and place; a staged attachment's ids and type.
+const messageText = (value) => typeof value === 'string' && value.length >= 1 && value.length <= 16_000;
+const reactionKey = (value) => typeof value === 'string' && value.length >= 1 && value.length <= 32;
+const mentionList = (value) => Array.isArray(value) && value.length <= 16 && value.every(id('member'))
+  && new Set(value).size === value.length;
+const clientMessageId = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]{8,64}$/u.test(value);
+// Row 223 Phase 2: a side-thread's root row and kind and a reply id, in the host's patterns (server/api-contract.js
+// `team.project.thread.*`); the text bound is a message's in UTF-16 units (the host trims and counts code points).
+const threadRoot = approvalId; // a root is a message, turn or plan id, or an approval id (the widest)
+const threadRootKind = (value) => value === 'message' || value === 'turn' || value === 'plan' || value === 'approval';
+const threadReplyId = (value) => typeof value === 'string' && /^thr_[0-9A-HJKMNP-TV-Z]{26}$/u.test(value);
+const threadText = (value) => typeof value === 'string' && value.length >= 1 && value.length <= 32_000;
+const queueId = (value) => typeof value === 'string' && /^q_[0-9A-HJKMNP-TV-Z]{26}$/u.test(value);
+const attachmentIds = (value) => Array.isArray(value) && value.length >= 1 && value.length <= 8 && value.every(hostId)
+  && new Set(value).size === value.length;
+const stagedType = (value) => ['image/png', 'image/jpeg', 'image/webp', 'text/plain'].includes(value);
+const ROOM = { ...TEAM, project_id: isProjectId, session_id: isSessionId };
+// Row 223 Phase 3: a thread is promoted from a project's channel or sub-channel only; its title is plain text and its
+// note a message in the member's own words (the host posts it as a thread reply). The pulse setting is exactly
+// { enabled, events }, the events a repeat-free subset of the host's four.
+const projectChannelId = (value) => ['project', 'project_sub'].includes(channelKind(value));
+const promoteTitle = (value) => bounded(1, 200)(value) && (typeof value.isWellFormed !== 'function' || value.isWellFormed());
+const promoteNote = (value) => wireText(1, 500)(value) && isMessageText(value);
+const pulseSetting = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+  && Object.getPrototypeOf(value) === Object.prototype && Object.keys(value).length === 2 && boolean(value.enabled)
+  && Array.isArray(value.events) && value.events.length <= PULSE_KINDS.length && new Set(value.events).size === value.events.length
+  && value.events.every((event) => PULSE_KINDS.includes(event));
 const planDecision = (value) => value === 'approved' || value === 'accepted' || value === 'rejected'; // row 175 (D14)
 // Row 172: a conversation's model (null: the team default), thinking effort and tool switches, in the host's bounds
 // (server/api-contract.js `sessions.preferences`); the host checks the model against what the pool offers.
@@ -204,9 +234,22 @@ const fileName = (value) => typeof value === 'string' && value.length >= 1 && va
 const fileType = (value) => typeof value === 'string' && value.length <= 127;
 const ATTACHMENT = { ...CHANNEL, attachment_id: attachmentId };
 
+// Row 218: a typed pairing code (digits, spaces and dashes; pair-code.js checks the digits) and a pairing's id.
+const pairCode = (value) => typeof value === 'string' && value.length >= 1 && value.length <= 40 && /^[0-9 -]+$/u.test(value);
+const pairId = (value) => typeof value === 'string' && /^pair_[0-9a-f]{16}$/u.test(value);
+const pairRole = (value) => value === 'member' || value === 'read_only';
+
+const BRAIN = brainTables({ PROJECT, CHANNEL, COUNT });
+const { projectPath, ...IMPORT } = require('./ipc-methods-import').importTables({ PROJECT }); // row 225; `projectPath`: the host's own upload path rules
+const CHANGES = changesTables({ PROJECT, COUNT, projectPath, isByteContainer });
+const HUB = require('./ipc-methods-hub').hubTables({ ROOM, TEAM, PROJECT, boolean, integer, searchQuery, fileName }); // row 223 Phase 7: chat status, unified search, attachment reads
+const APPROVALS = approvalTables({ PROJECT, ROOM, CONVERSATION, COUNT, hostId, approvalId, boolean, planDecision, pulseSetting, memberId: id('member') });
 // method -> { fields: { name: check }, optional: [names], exclusive: [[names never sent together]], refine(value) }
 const METHODS = Object.freeze({
-  join: { fields: { invite: inviteText, display_name: name, label: name } },
+  // Row 218: an invite, or a pairing code that fetches one on this network; exactly one of the two.
+  join: { fields: { invite: inviteText, code: pairCode, display_name: name, label: name }, optional: ['invite', 'code'],
+    exclusive: [['invite', 'code']], refine: (value) => value.invite !== undefined || value.code !== undefined },
+  pairPreview: { fields: { code: pairCode } },
   status: { fields: {} },
   leave: { fields: { ...TEAM } },
   removeTeam: { fields: { ...TEAM } },
@@ -232,6 +275,9 @@ const METHODS = Object.freeze({
   hostStop: { fields: {} },
   hostStatus: { fields: {} },
   hostRecover: { fields: { display_name: name, label: name } },
+  hostPairOpen: { fields: { role: pairRole } },
+  hostPairReveal: { fields: { pair_id: pairId } },
+  hostPairCancel: { fields: { pair_id: pairId } },
   chatOverview: { fields: { ...TEAM } },
   chatHistory: { fields: { ...CHANNEL, before_seq: POSITIVE, limit: integer(1, LIMITS.HISTORY_LIMIT_MAX) },
     optional: ['before_seq', 'limit'] },
@@ -262,6 +308,9 @@ const METHODS = Object.freeze({
     optional: ['name', 'topic'], refine: (value) => value.name !== undefined || value.topic !== undefined },
   chatChannelArchive: { fields: { ...CHANNEL, on: boolean } },
   chatChannelDelete: { fields: { ...CHANNEL } },
+  // Row 223 Phase 3: a project's sub-channel, and "Continue in Project Chat" (services/team/chat-collab.js).
+  chatPsubCreate: { fields: { ...PROJECT, name: wireText(1, 160), topic: wireText(0, 1000) }, optional: ['topic'] },
+  chatPromote: { fields: { ...PROJECT, channel_id: projectChannelId, root_id: isMessageId, title: promoteTitle, note: promoteNote } },
   // Slice 2c renderer: chat attachments (services/team/chat-attachments.js).
   chatUpload: { fields: { ...CHANNEL, upload_id: uploadId, name: fileName, type: fileType, bytes: isByteContainer }, optional: ['type'] },
   chatUploadCancel: { fields: { ...TEAM, upload_id: uploadId } },
@@ -277,6 +326,7 @@ const METHODS = Object.freeze({
     optional: ['public_address', 'relay_url', 'token'] },
   hostModelRelay: { fields: { flowing: integer(0, 4) } },
   hostFileTools: { fields: { on: boolean } },
+  ...IMPORT.hostMethods, // row 225: hostStorage, the owner's project storage preset
   hostPoolContext: { fields: { context_cap: poolCapOrNull } },
   shareStatus: { fields: {} },
   shareSet: { fields: { ...TEAM, on: boolean, confirmed: boolean }, optional: ['confirmed'] },
@@ -315,46 +365,65 @@ const METHODS = Object.freeze({
   projectAudit: { fields: { ...PROJECT, after_seq: COUNT, before_seq: POSITIVE, limit: integer(1, 100) },
     optional: ['after_seq', 'before_seq', 'limit'] },
   projectConversations: { fields: { ...PROJECT } },
+  // Row 223 Phase 3: the project settings the milestone pulse needs (the host's `pulse` and nothing else).
+  projectSettingsGet: { fields: { ...PROJECT } },
   conversationCreate: { fields: { ...PROJECT, title: bounded(0, 80) }, optional: ['title'] },
   // Row 169: `before_message_id` reads the page before that message for a conversation already open.
   conversationOpen: { fields: { ...CONVERSATION, before_message_id: bounded(1, 256) }, optional: ['before_message_id'] },
   conversationClose: { fields: { ...CONVERSATION } },
   conversationCloseAll: { fields: { ...TEAM } },
   // Row 151 T5: `board_id` names the team board the turn is about; the host checks it and builds the board section.
-  conversationSend: { fields: { ...CONVERSATION, prompt, board_id: boardIds.isBoardId }, optional: ['board_id'] },
+  // Row 223 Phase 1: `attachment_ids` names files `conversationAttach` staged on this device.
+  conversationSend: { fields: { ...CONVERSATION, prompt, board_id: boardIds.isBoardId, attachment_ids: attachmentIds },
+    optional: ['board_id', 'attachment_ids'] },
   conversationCancel: { fields: { ...CONVERSATION, stream_id: hostId } },
   conversationRename: { fields: { ...CONVERSATION, title: bounded(1, 80) } },
   conversationDelete: { fields: { ...CONVERSATION } },
   conversationPreferences: { fields: { ...CONVERSATION, preferred_model: conversationModel, reasoning_effort: conversationEffort,
     team_tools: teamTools, plan_mode: boolean }, optional: ['preferred_model', 'reasoning_effort', 'team_tools', 'plan_mode'],
   refine: (value) => ['preferred_model', 'reasoning_effort', 'team_tools', 'plan_mode'].some((key) => Object.hasOwn(value, key)) },
-  conversationControl: { fields: { ...CONVERSATION, action: controlAction } },
-  conversationDecide: { fields: { ...CONVERSATION, stream_id: hostId, approval_id: approvalId, decision_revision: hostId,
-    approved: boolean, always: (value) => value === 'rule' || value === 'ask', plan_decision: planDecision,
-    feedback: (value) => typeof value === 'string' && value.length <= 800 }, optional: ['always', 'plan_decision', 'feedback'],
-  refine: (value) => (value.always === undefined || value.approved === true) && (value.feedback === undefined
-    || value.plan_decision !== undefined) && (value.plan_decision === undefined || (value.approved === true && !value.always)) },
+  // Row 223 Phase 1 (services/team/project-conversations.js): a teammate's message, typing, the shared queue, a staged file.
+  conversationMessagePost: { fields: { ...ROOM, text: messageText, mentions: mentionList, client_message_id: clientMessageId, refs: isRefList },
+    optional: ['mentions', 'client_message_id', 'refs'] },
+  conversationMessageEdit: { fields: { ...ROOM, message_id: messageRef, text: messageText } },
+  conversationMessageDelete: { fields: { ...ROOM, message_id: messageRef } },
+  conversationMessageReact: { fields: { ...ROOM, message_id: messageRef, key: reactionKey, on: boolean } },
+  conversationTyping: { fields: { ...ROOM } },
+  conversationQueueEdit: { fields: { ...ROOM, queue_id: queueId, prompt: messageText } },
+  conversationQueueRemove: { fields: { ...ROOM, queue_id: queueId } },
+  conversationQueueReorder: { fields: { ...ROOM, queue_id: queueId, position: integer(1, 8) } },
+  // Row 223 Phase 2: side-threads on a conversation's rows (server/team/conversation-threads.js).
+  conversationThreadRead: { fields: { ...ROOM, root_id: threadRoot }, optional: ['root_id'] },
+  conversationThreadPost: { fields: { ...ROOM, root_id: threadRoot, root_kind: threadRootKind, text: threadText, mentions: mentionList, attachment_ids: attachmentIds }, optional: ['mentions', 'attachment_ids'] },
+  conversationThreadEdit: { fields: { ...ROOM, root_id: threadRoot, reply_id: threadReplyId, text: threadText } },
+  conversationThreadDelete: { fields: { ...ROOM, root_id: threadRoot, reply_id: threadReplyId } },
+  conversationThreadReact: { fields: { ...ROOM, root_id: threadRoot, reply_id: threadReplyId, key: reactionKey, on: boolean } },
+  conversationAttach: { fields: { ...CONVERSATION, upload_id: uploadId, name: fileName, type: stagedType, bytes: isByteContainer } },
+  conversationAttachCancel: { fields: { ...TEAM, upload_id: uploadId } },
   conversationAnswer: { fields: { ...CONVERSATION, stream_id: hostId, question_ref: longRef, answers: questionAnswers } },
   conversationDecline: { fields: { ...CONVERSATION, stream_id: hostId, question_ref: longRef } },
   uploadFolder: { fields: { ...PROJECT } },
+  ...IMPORT.methods, // row 225: import, the linked folder and its update (ipc-methods-import.js)
   uploadCancel: { fields: { ...TEAM } },
   downloadProject: { fields: { ...PROJECT } },
   downloadCancel: { fields: { ...TEAM } },
   // Row 175 wave 5: the reader view (a page of a project's files, one file as text).
   projectFiles: { fields: { ...PROJECT, cursor: COUNT, dir: projectPath }, optional: ['cursor', 'dir'] },
   projectFileRead: { fields: { ...PROJECT, path: projectPath } },
-  // Row 175 item 6, F13, F18 (server/command-router-redo.js): the latest turn redone, a branch, a teammate asked, the seat handed.
+  // Row 175 item 6, F13, F18 (server/command-router-redo.js): the latest turn redone, a branch, a teammate asked.
   projectRegenerate: { fields: { ...PROJECT, session_id: isSessionId, message_id: messageRef } },
   projectEditResend: { fields: { ...PROJECT, session_id: isSessionId, message_id: messageRef, prompt } },
   projectBranch: { fields: { ...PROJECT, session_id: isSessionId, message_id: messageRef } },
-  projectAskTeammate: { fields: { ...PROJECT, session_id: isSessionId, member_id: id('member'), approval_id: approvalId }, optional: ['approval_id'] },
-  projectHandDriver: { fields: { ...PROJECT, session_id: isSessionId, member_id: id('member') } },
   // Row 175 F6: the member's unsent conversation box text, kept on this PC only (services/team/project-drafts.js); '' clears it.
   projectDraftGet: { fields: { ...CONVERSATION } },
   projectDraftSet: { fields: { ...CONVERSATION, text: draftBody } },
   // Slice 6-5: model sharing (services/team/model-ipc.js, team-models.js).
   ...MODEL_METHODS,
   ...BOARD_METHODS,
+  ...BRAIN.methods,
+  ...CHANGES.methods,
+  ...HUB.methods,
+  ...APPROVALS.methods,
   // Slice 3-10: "Always allowed" (team.project.rules.*).
   projectRules: { fields: { ...PROJECT } },
   projectRuleAdd: { fields: { ...PROJECT, tool_name: ruleTool, folder: ruleFolder } },
@@ -410,17 +479,21 @@ const CHAT_OPERATIONS = Object.freeze({
   chatChannelUpdate: 'team.chat.channel_update',
   chatChannelArchive: 'team.chat.channel_archive',
   chatChannelDelete: 'team.chat.channel_delete',
+  chatPsubCreate: 'team.chat.psub_create',
+  chatPromote: 'team.chat.promote_to_conversation',
+  ...BRAIN.chatOperations,
 });
 const CHAT_LOCAL_METHODS = Object.freeze(['chatDraftGet', 'chatDraftSet', 'chatOutboxDiscard']);
 const isChatMethod = (method) => Object.hasOwn(CHAT_OPERATIONS, method) || CHAT_LOCAL_METHODS.includes(method)
   || ATTACHMENT_METHODS.includes(method);
 
-const LOCAL_METHODS = Object.freeze(['join', 'status', 'removeTeam', 'teamReconnectCode']);
+const LOCAL_METHODS = Object.freeze(['join', 'status', 'removeTeam', 'teamReconnectCode', 'pairPreview']);
 // Slice 5-6: the owner's whole-team operations (services/team/host/host-lifecycle.js).
 const LIFECYCLE_METHODS = Object.freeze(['hostInventory', 'hostDelete', 'hostStartNew', 'hostOldDelete', 'hostOldShow',
   'hostExport', 'hostExportCancel', 'hostRestorePick', 'hostRestore', 'hostAutostart', 'hostSummary', 'hostOpenFolder']);
 const HOST_METHODS = Object.freeze(['hostDeploy', 'hostStop', 'hostStatus', 'hostRecover', 'hostReconnectCode',
-  'hostInternet', 'hostModelRelay', 'hostFileTools', 'hostPoolContext', ...LIFECYCLE_METHODS]);
+  'hostInternet', 'hostModelRelay', 'hostFileTools', 'hostStorage', 'hostPoolContext', 'hostPairOpen', 'hostPairReveal', 'hostPairCancel',
+  ...LIFECYCLE_METHODS]);
 const RECONNECT_METHODS = Object.freeze(['teamReconnectCode', 'hostReconnectCode']);
 // Slice 4e: sharing this PC's GPU (local) and the team's GPUs (one host operation each, pool-view.js).
 const SHARE_METHODS = Object.freeze(['shareStatus', 'shareSet', 'sharePause', 'shareStop', 'shareOllamaModels']);
@@ -443,19 +516,34 @@ const PROJECT_OPERATIONS = Object.freeze({
   projectJoin: 'team.project.join',
   projectAudit: 'team.project.audit.read',
   projectConversations: 'sessions.list',
+  projectSettingsGet: 'team.project.settings.get', // row 223 Phase 3: plain host calls (team-projects.js)
   conversationCreate: 'sessions.create',
   conversationOpen: 'sessions.snapshot',
-  conversationClose: 'control.release', // local: only when this client holds the lease
-  conversationCloseAll: null, // local: every open conversation of the team (a renderer reload), held leases released
+  conversationClose: null, // local: the conversation is forgotten (row 223 C4: no lease to release)
+  conversationCloseAll: null, // local: every open conversation of the team (a renderer reload)
   conversationSend: 'chat.send',
   conversationCancel: 'chat.cancel',
   conversationRename: 'sessions.rename',
   conversationDelete: 'sessions.delete',
-  conversationControl: 'control.acquire', // `release` sends control.release
-  conversationDecide: 'approval.resolve',
+  // Row 223 Phase 1: plain host calls on a conversation (project-conversations.js), and a staged file (the asset upload).
+  conversationMessagePost: 'team.project.message.post',
+  conversationMessageEdit: 'team.project.message.edit',
+  conversationMessageDelete: 'team.project.message.delete',
+  conversationMessageReact: 'team.project.message.react',
+  conversationTyping: 'team.project.typing',
+  conversationQueueEdit: 'team.project.queue.edit',
+  conversationQueueRemove: 'team.project.queue.remove',
+  conversationQueueReorder: 'team.project.queue.reorder',
+  conversationThreadRead: 'team.project.thread.read',
+  conversationThreadPost: 'team.project.thread.post',
+  conversationThreadEdit: 'team.project.thread.edit',
+  conversationThreadDelete: 'team.project.thread.delete',
+  conversationThreadReact: 'team.project.thread.react',
+  conversationAttach: null, // local: POST /api/v1/attachments
+  conversationAttachCancel: null, // local: ends an upload in flight
   conversationAnswer: 'questions.answer',
   conversationDecline: 'questions.decline',
-  uploadFolder: 'team.project.upload.begin', // local: walk, hash, parts, commit
+  uploadFolder: 'team.project.upload.begin', ...IMPORT.operations, // local: walk, hash, parts, commit; row 225: the import and update methods
   uploadCancel: 'team.project.upload.discard', // local: stops the upload, then discards it
   downloadProject: 'team.project.download.manifest', // local: manifest pages, parts, writes
   downloadCancel: null, // local: stops the download, removes its partial file
@@ -463,14 +551,16 @@ const PROJECT_OPERATIONS = Object.freeze({
   projectRuleAdd: 'team.project.rules.add',
   projectRuleRemove: 'team.project.rules.remove',
   projectRuleAnswer: 'team.project.rules.answer',
-  conversationPreferences: 'sessions.preferences', // row 172: leased, as conversationSend
+  conversationPreferences: 'sessions.preferences', // row 172
   projectFiles: 'team.project.files.list', // row 175 wave 5
   projectFileRead: 'team.project.files.read',
   projectRegenerate: 'team.project.regenerate', // row 175 item 6, F13, F18: plain host calls (team-projects.js)
   projectEditResend: 'team.project.edit_resend',
   projectBranch: 'team.project.branch',
-  projectAskTeammate: 'team.project.ask',
-  projectHandDriver: 'team.project.hand_driver',
+  ...BRAIN.operations,
+  ...CHANGES.operations,
+  ...HUB.operations,
+  ...APPROVALS.operations,
 });
 
 /** { ok: true, value } with exactly the allowed fields, or { ok: false }. */

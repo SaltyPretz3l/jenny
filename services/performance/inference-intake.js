@@ -14,7 +14,7 @@
  * liveness, watchdogs or row rendering.
  */
 
-const { createAttemptMetrics } = require('./inference-metrics');
+const { aggregateTerminalSummaries, createAttemptMetrics, hasMeasuredMetrics } = require('./inference-metrics');
 const {
   LIVE_PROVIDER_KINDS, MAX_SUMMARIES, TERMINAL_PHASES, boundInferencePerformance, normalizeObservation,
 } = require('./performance-contract');
@@ -36,13 +36,35 @@ function bounded(set, value, limit) {
   if (set.size > limit) set.delete(set.values().next().value);
 }
 
-function createInferenceIntake({ now = Date.now } = {}) {
-  // sessionId -> { requestId, mark, attempt: {id, lastSequence, metrics, providerKind} | null,
+function createInferenceIntake({ now = Date.now, loadPersistedSummaries = null } = {}) {
+  // sessionId -> { requestId, mark, attempt: {id, metrics, providerKind} | null,
+  //                turnSummaries: [], settledSnapshot: object | null,
   //                retiredAttempts, retiredRequests }
   const sessions = new Map();
   // requestId -> { sessionId, summaries, omitted }
   const terminals = new Map();
   const listeners = new Set();
+
+  function cloneSnapshot(snapshot) {
+    if (!snapshot) return null;
+    return {
+      observation: snapshot.observation ? { ...snapshot.observation } : null,
+      live_decode: snapshot.live_decode ? { ...snapshot.live_decode } : unavailable(),
+      live_prefill: snapshot.live_prefill ? { ...snapshot.live_prefill } : unavailable(),
+      cache_fraction: snapshot.cache_fraction ? { ...snapshot.cache_fraction } : unavailable(),
+    };
+  }
+
+  function loadSettledFallback(sessionId) {
+    if (typeof loadPersistedSummaries !== 'function') return null;
+    try {
+      const persisted = loadPersistedSummaries(sessionId);
+      const summaries = Array.isArray(persisted) ? persisted : persisted?.summaries;
+      return aggregateTerminalSummaries(summaries);
+    } catch (_error) {
+      return null;
+    }
+  }
 
   function touch(sessionId, entry) {
     sessions.delete(sessionId);
@@ -57,10 +79,19 @@ function createInferenceIntake({ now = Date.now } = {}) {
     }
   }
 
-  function newEntry(previous, requestId, mark) {
+  function newEntry(sessionId, previous, requestId, mark) {
     const retiredRequests = previous?.retiredRequests || new Set();
     if (previous?.requestId && previous.requestId !== requestId) bounded(retiredRequests, previous.requestId, MAX_RETIRED);
-    return { requestId, mark, attempt: null, retiredAttempts: new Set(), retiredRequests };
+    const settledSnapshot = previous?.settledSnapshot || loadSettledFallback(sessionId);
+    return {
+      requestId,
+      mark,
+      attempt: null,
+      turnSummaries: [],
+      settledSnapshot,
+      retiredAttempts: new Set(),
+      retiredRequests,
+    };
   }
 
   function recordTerminal(sessionId, requestId, observation) {
@@ -70,11 +101,13 @@ function createInferenceIntake({ now = Date.now } = {}) {
       terminals.set(requestId, record);
       while (terminals.size > MAX_TERMINAL_REQUESTS) terminals.delete(terminals.keys().next().value);
     }
-    record.summaries.push(Object.fromEntries(SUMMARY_FIELDS.map((field) => [field, observation[field] ?? null])));
+    const summary = Object.fromEntries(SUMMARY_FIELDS.map((field) => [field, observation[field] ?? null]));
+    record.summaries.push(summary);
     if (record.summaries.length > MAX_SUMMARIES) {
       record.summaries.shift();
       record.omitted += 1;
     }
+    return summary;
   }
 
   function accept(ctx, params) {
@@ -90,7 +123,7 @@ function createInferenceIntake({ now = Date.now } = {}) {
       let entry = sessions.get(sessionId);
       if (entry?.retiredRequests.has(requestId)) return false;
       if (!entry || (entry.requestId && entry.requestId !== requestId)) {
-        entry = newEntry(entry, requestId, null);
+        entry = newEntry(sessionId, entry, requestId, null);
       }
       entry.requestId = requestId;
       let attempt = entry.attempt;
@@ -107,8 +140,20 @@ function createInferenceIntake({ now = Date.now } = {}) {
       if (!attempt.metrics.observe(params, now())) return false;
       touch(sessionId, entry);
       const terminal = TERMINAL_PHASES.includes(observation.phase);
-      if (terminal) recordTerminal(sessionId, requestId, attempt.metrics.project(now()).observation || observation);
-      emit(sessionId, { terminal });
+      if (terminal) {
+        const projected = attempt.metrics.project(now());
+        const summary = recordTerminal(sessionId, requestId, projected.observation || observation);
+        if (hasMeasuredMetrics(summary)) {
+          entry.turnSummaries.push(summary);
+          if (entry.turnSummaries.length > MAX_SUMMARIES) entry.turnSummaries.shift();
+          entry.settledSnapshot = aggregateTerminalSummaries(entry.turnSummaries);
+        }
+        emit(sessionId, { terminal: true });
+      } else if (!entry.settledSnapshot) {
+        // Hold the settled snapshot steady across tool calls and new turns; only
+        // stream live progress when the session has no settled result yet.
+        emit(sessionId, { terminal: false });
+      }
       return true;
     } catch (_error) {
       return false;
@@ -129,7 +174,11 @@ function createInferenceIntake({ now = Date.now } = {}) {
   function snapshotForSession(sessionId, nowMs = now()) {
     try {
       const entry = sessions.get(sessionId);
-      if (!entry) return null;
+      if (!entry) return loadSettledFallback(sessionId);
+      if (entry.settledSnapshot) {
+        const providerKind = entry.settledSnapshot.observation?.provider_kind ?? entry.attempt?.providerKind ?? null;
+        return applyMark(cloneSnapshot(entry.settledSnapshot), entry.mark, providerKind);
+      }
       if (!entry.attempt) {
         // Marked but no frame yet: the request exists, nothing has been measured.
         if (!entry.mark) return null;
@@ -152,8 +201,9 @@ function createInferenceIntake({ now = Date.now } = {}) {
     if (typeof sessionId !== 'string' || !sessionId) return false;
     const mark = { live_requested: liveRequested === true, live_capable: liveCapable !== false };
     const previous = sessions.get(sessionId);
-    touch(sessionId, newEntry(previous, typeof requestId === 'string' && requestId ? requestId : null, mark));
-    emit(sessionId, { terminal: false });
+    const entry = newEntry(sessionId, previous, typeof requestId === 'string' && requestId ? requestId : null, mark);
+    touch(sessionId, entry);
+    if (!entry.settledSnapshot) emit(sessionId, { terminal: false });
     return true;
   }
 
@@ -175,7 +225,12 @@ function createInferenceIntake({ now = Date.now } = {}) {
     for (const [requestId, record] of terminals) if (record.sessionId === sessionId) terminals.delete(requestId);
   }
 
-  return { accept, snapshotForSession, markRequest, onChange, forgetSession, takeTerminalSummaries };
+  function clearAll() {
+    sessions.clear();
+    terminals.clear();
+  }
+
+  return { accept, snapshotForSession, markRequest, onChange, forgetSession, clearAll, takeTerminalSummaries };
 }
 
 module.exports = { createInferenceIntake };

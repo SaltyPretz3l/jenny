@@ -1,0 +1,54 @@
+/* styles/ide-lsp.css - row 224 C2: the Workspace IDE's language-server item and its menu.
+ * The menu reuses the chip popover (ide-statusbar-quickpick.css) and the environment card's
+ * heading; the question is the confirm dialog. Loaded via @import in styles.css. */
+
+/* The status item: a status dot, then the text. */
+.ide-statusbar-lsp {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* The feature is switched off: kept visible, greyed, with its reason as the title. */
+.ide-statusbar-lsp--off {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* The server menu: one row per language. */
+.ide-lsp-menu {
+  inline-size: 380px;
+  padding: 10px 12px;
+  gap: 6px;
+}
+
+.ide-lsp-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-block-size: 26px;
+  font-size: var(--font-size-footnote);
+}
+
+.ide-lsp-row-lang {
+  color: var(--text-primary);
+}
+
+.ide-lsp-row-state {
+  color: var(--text-muted);
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+/* No server found: greyed, with the way to get one on a second line. */
+.ide-lsp-row--off .ide-lsp-row-lang {
+  color: var(--text-muted);
+}
+
+.ide-lsp-row-why {
+  flex: 0 0 100%;
+  padding-inline-start: 16px;
+  color: var(--text-muted);
+  white-space: normal;
+}

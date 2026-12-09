@@ -1,6 +1,6 @@
 'use strict';
 
-// Row 140: llamaServer.companionStatus / installCompanion / cancelCompanion.
+// Row 140: llamaServer.companionStatus / installCompanion / lookupCompanion / cancelCompanion.
 // Polled, like Move and add's ggufImportStatus. The renderer names a model by
 // tag and the path it shows; services/gguf-companion-download.js re-resolves
 // both against a fresh scan and owns every filesystem decision. Results carry
@@ -18,6 +18,7 @@ function cleanPayload(payload) {
     tag: typeof source.tag === 'string' ? source.tag.slice(0, 512) : '',
     modelPath: typeof source.modelPath === 'string' ? source.modelPath.slice(0, 4096) : '',
     kind: typeof source.kind === 'string' ? source.kind.slice(0, 32) : '',
+    repo: typeof source.repo === 'string' ? source.repo.slice(0, 512) : '',
   };
 }
 
@@ -36,6 +37,7 @@ function registerGgufCompanionIpcHandlers(ipcMainLike, { service, authorization,
   return registerIpcInvokeHandlers(ipcMainLike, {
     'llamaServer.companionStatus': (_event, payload) => guarded('status', () => service.status(cleanPayload(payload))),
     'llamaServer.installCompanion': (_event, payload) => guarded('install', () => service.install(cleanPayload(payload))),
+    'llamaServer.lookupCompanion': (_event, payload) => guarded('lookup', () => service.lookup(cleanPayload(payload))),
     'llamaServer.cancelCompanion': () => guarded('cancel', () => service.cancel()),
   }, authorization || {});
 }

@@ -13,6 +13,7 @@ const { extractArchive, readManifest } = require('../data-lifecycle/archive-serv
 const { importSession, validateSessionImportPayload } = require('../backend/session-export-import');
 const { readJson, writeJson } = require('./durable-json');
 const { isSessionId } = require('../../server/team/ids');
+const { isRecord } = require('../value-utils');
 
 const RECEIPT_SCHEMA_VERSION = 1;
 const RECEIPT_FILE = 'host-import.json';
@@ -76,10 +77,6 @@ function isStrictSessionId(value) {
 
 function manifestDigest(manifest) {
   return crypto.createHash('sha256').update(JSON.stringify(manifest), 'utf8').digest('hex');
-}
-
-function isRecord(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 function normalizeSkipped(value) {

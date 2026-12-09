@@ -4,7 +4,8 @@
 // reverted batch, rebuilt field by field before the renderer sees them.
 //
 // A proposal has the desktop's own shape (services/boards/board-proposals.js `publicProposal`) and one more field,
-// `prompterMemberId`: the member whose turn produced it. `auto` is always null: a team board has no Full auto.
+// `prompterMemberId`: the member whose turn produced it. Row 223 Phase 7: a proposal made from a channel reply has
+// `sessionId: null` (its id is `<channelId>:<messageId>:1`); the host's row carries no channel field, so none is kept. `auto` is always null: a team board has no Full auto.
 // One value that fails its check refuses the whole answer as `team_response_invalid`; a field the host adds is
 // dropped. This module is checks only: it sends nothing and keeps nothing.
 
@@ -67,7 +68,7 @@ function previewOf(value) {
 }
 
 function proposalOf(value) {
-  if (!isObject(value) || !isText(value.id, ID_MAX) || value.id.length === 0 || !isSessionId(value.sessionId)) return null;
+  if (!isObject(value) || !isText(value.id, ID_MAX) || value.id.length === 0 || (value.sessionId !== null && !isSessionId(value.sessionId))) return null;
   if (!isText(value.messageId, ID_MAX) || !isWord(value.state) || typeof value.open !== 'boolean') return null;
   if (!isText(value.createdAt, 40) || !isCount(value.madeAgainstRev) || !isCount(value.overflow)) return null;
   if (value.prompterMemberId !== null && !isId('member', value.prompterMemberId)) return null;

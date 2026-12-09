@@ -49,6 +49,7 @@ const { hostFailure } = require('../api-contract');
 const { GENERAL_PROJECT_ID } = require('./member-schema');
 const { isSensitiveSegment, sensitiveSegment, validateRelativePath } = require('./path-segments');
 const { PATH_INVALID, ROOT_UNAVAILABLE, TARGET_EXISTS } = require('./project-folders');
+const { storagePreset } = require('./storage-presets');
 const { createProjectManifests } = require('./project-manifests');
 const { createProjectQuota } = require('./project-quota');
 const { safeLogger } = require('./safe-logger');
@@ -80,7 +81,7 @@ const LIST_CACHE_MS = 30_000;
 // A first page (a new read, a Refresh, the reload after a turn wrote) takes a walk no older than this; later pages
 // keep the walk they started on. A file tool's write does not move the store's revision.
 const LIST_FRESH_MS = 2_000;
-const LIST_CACHE_PROJECTS = 4;
+const LIST_CACHE_PROJECTS = 12;
 const LIST_CACHE_VIEWS = 16;
 // The picture types the reader view answers as an image: the type an extension names, and its signature.
 const PICTURE_EXTENSIONS = Object.freeze({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' });
@@ -152,12 +153,14 @@ function viewEntries(files, dir) {
 function createProjectFiles({
   core = null, folders, store, authorize, serialized, audit = () => null, turnRunning = () => true,
   publish = () => {}, roots = [], statfs, clock = Date.now,
-  randomBytes = crypto.randomBytes, logger = null, limits, viewLimits,
+  randomBytes = crypto.randomBytes, logger = null, limits, viewLimits, storage,
 } = {}) {
   if (typeof authorize !== 'function' || typeof serialized !== 'function' || !store || !folders) {
     throw new TypeError('createProjectFiles requires folders, store, authorize and serialized.');
   }
-  const config = resolveLimits(limits);
+  // Row 225: the owner's storage preset sets what a project and all projects may hold; `limits` may only lower it.
+  const { projectFiles, projectBytes, allBytes } = storagePreset(storage);
+  const config = resolveLimits(limits, { ...FILE_LIMITS, projectFiles, projectBytes, allBytes });
   const view = resolveLimits(viewLimits, VIEW_LIMITS);
   const log = safeLogger(logger);
   const uploads = new Map();
@@ -254,12 +257,14 @@ function createProjectFiles({
 
   async function begin({ params, actor }) {
     const { project_id: projectId, folder_name: folderName, files } = params;
+    const merge = params.merge === true;
     const refused = refusalFor(actor.device_id, UPLOAD, projectId);
     if (refused) return refused;
     if (!Array.isArray(files) || files.length === 0) return hostFailure('invalid', 'team_upload_manifest_invalid');
     if (files.length > config.beginFiles) return hostFailure('limit', 'team_upload_file_limit');
     // E69: a folder name or a path segment on the sensitive list is refused before any measure or staging.
-    if (isSensitiveSegment(folderName) || files.some((entry) => sensitiveSegment(entry?.path) !== null)) {
+    const carried = folders.carried?.(projectId); // row 225 wave 4: the two names this project's admin switched on are let through
+    if (isSensitiveSegment(folderName) || files.some((entry) => sensitiveSegment(entry?.path, carried) !== null)) {
       return hostFailure('invalid', PATH_INVALID);
     }
     if ([...uploads.values()].filter((record) => record.memberId === actor.member_id).length >= config.uploadsPerMember) {
@@ -268,17 +273,25 @@ function createProjectFiles({
     const child = folders.childState(projectId, folderName);
     if (!child.ok) return hostFailure(child.reason === PATH_INVALID ? 'invalid' : 'unavailable', child.reason);
     const key = foldKey(folderName);
-    if (child.state !== 'absent' || [...uploads.values()].some((record) => record.projectId === projectId
-      && record.folderKey === key)) return hostFailure('conflict', TARGET_EXISTS);
+    // Row 225: a merge upload may name a folder that is there; one open upload per folder either way.
+    if ((child.state !== 'absent' && !(merge && child.state === 'present'))
+      || [...uploads.values()].some((record) => record.projectId === projectId && record.folderKey === key)) {
+      return hostFailure('conflict', TARGET_EXISTS);
+    }
     // The manifest is checked (closed entries, non-negative whole sizes, names, hashes) before the quota walk, which
     // the core would otherwise only reach after: a manifest that cannot be valid costs no walk.
-    const checked = validateManifest(files);
+    const checked = validateManifest(files, undefined, carried);
     if (!checked.ok) return checked;
     const declared = checked.totalBytes;
+    if (merge) {
+      // Every path free under the folder as it is now; the install checks again before it places anything.
+      const free = folders.mergeCheck(projectId, folderName, files.map((entry) => entry.path));
+      if (!free.ok) return installRefusal(free.reason);
+    }
     const over = await quota.refusal(projectId, files.length, declared) || quota.diskRefusal(declared);
     if (over) return over;
     const ownerId = ownerKey(actor.member_id, actor.device_id, projectId);
-    const begun = await core.begin({ ownerId, files });
+    const begun = await core.begin({ ownerId, files, carried });
     if (!begun.ok) return begun;
     // The measure and the staging mkdir awaited: the caller is checked again before the upload exists.
     const again = refusalFor(actor.device_id, UPLOAD, projectId);
@@ -287,7 +300,7 @@ function createProjectFiles({
       return again;
     }
     const record = { id: begun.uploadId, ownerId, memberId: actor.member_id, deviceId: actor.device_id, projectId,
-      folderName, folderKey: key, fileCount: files.length, totalBytes: declared, partSize: begun.partSize,
+      folderName, folderKey: key, merge, fileCount: files.length, totalBytes: declared, partSize: begun.partSize,
       filesDone: files.filter((entry) => entry.size === 0).length, bytesDone: 0, progressAt: -Infinity };
     uploads.set(record.id, record);
     log('INFO', 'team.project_files.upload_begun', { project_id: projectId, upload_id: record.id, files: files.length,
@@ -331,25 +344,31 @@ function createProjectFiles({
     if (turnRunning(record.projectId) !== false) return { answer: busy() };
     const taken = core.take(record.id, record.ownerId);
     if (!taken.ok) return { answer: taken, cleanup: forgetUpload(record, { done: true }) };
-    const installed = await folders.install(record.projectId, record.folderName, record.id,
-      taken.files.map((entry) => ({ path: entry.path, size: entry.size, stagedPath: entry.stagedPath })),
+    const kept = folders.carried?.(record.projectId); // wave 4: a name un-carried since begin is not installed
+    if (taken.files.some((entry) => sensitiveSegment(entry.path, kept) !== null)) { forgetUpload(record, { done: true }); return { answer: hostFailure('invalid', PATH_INVALID), cleanup: true }; }
+    const installed = await (record.merge ? folders.mergeInstall : folders.install)(record.projectId, record.folderName,
+      record.id, taken.files.map((entry) => ({ path: entry.path, size: entry.size, stagedPath: entry.stagedPath })),
       { ready: () => (turnRunning(record.projectId) !== false ? BUSY : null) });
     forgetUpload(record, { done: true });
+    // Row 225: a merge that stopped part-way keeps the files it placed. They are counted, audited and answered as
+    // placed, with the reason it stopped (`stopped`); the member's import sends the rest later.
+    const part = !installed.ok && installed.placed?.files > 0 ? installed.placed : null;
     // Deliberate (row 201): a failed install, a late busy one included (a turn that started during the build), ends the
     // upload and removes its staging. The build links the staged files into the install folder and unlinks the staged
     // names, so the verified bytes are no longer in the staging to keep; the member's upload ends with the same
     // reason word, and the client discards and starts again (it never sends a second commit).
-    if (!installed.ok) return { answer: installRefusal(installed.reason), cleanup: true };
-    quota.installed(record.projectId, installed.bytes, installed.files);
+    if (!installed.ok && part === null) return { answer: installRefusal(installed.reason), cleanup: true };
+    const { files: placedFiles, bytes: placedBytes } = part ?? installed;
+    quota.installed(record.projectId, placedBytes, placedFiles);
     listings.delete(record.projectId);
     walking.delete(record.projectId);
     if (!appended({ kind: 'files_uploaded', project_id: record.projectId, actor_member_id: record.memberId,
-      detail: { files: installed.files, bytes: installed.bytes, skipped: 0 } })) {
+      detail: { files: placedFiles, bytes: placedBytes, skipped: part ? record.fileCount - placedFiles : 0 } })) {
       log('WARN', 'team.project_files.upload_unrecorded', { project_id: record.projectId, upload_id: record.id });
     }
-    log('INFO', 'team.project_files.installed', { project_id: record.projectId, upload_id: record.id,
-      files: installed.files, bytes: installed.bytes, linked: installed.linked });
-    return { answer: { ok: true, upload_id: record.id, files: installed.files, bytes: installed.bytes }, cleanup: true };
+    if (!part) log('INFO', 'team.project_files.installed', { project_id: record.projectId, upload_id: record.id, files: placedFiles, bytes: placedBytes, linked: installed.linked });
+    return { answer: { ok: true, upload_id: record.id, files: placedFiles, bytes: placedBytes,
+      ...(part ? { stopped: installRefusal(installed.reason).error.reason } : {}) }, cleanup: true };
   }
 
   async function commit({ params, actor }) {
@@ -400,7 +419,8 @@ function createProjectFiles({
   // The project's walked listing: the kept one while it is younger than LIST_CACHE_MS and the store has not moved,
   // else a new walk (kept when it succeeded).
   async function listing(projectId, firstPage = false) {
-    const key = storeRevision();
+    const revision = storeRevision(); // row 225 wave 4: the carried names are part of the key, so a kept walk never outlives a change to them
+    const key = revision === null ? null : `${revision}:${[...(folders.carried?.(projectId) ?? [])].sort().join(',')}`;
     const held = listings.get(projectId);
     if (held && key !== null && held.key === key && clock() - held.at < (firstPage ? LIST_FRESH_MS : LIST_CACHE_MS)) return held;
     // Members reloading at once (a turn wrote a file) share one walk.
@@ -436,7 +456,7 @@ function createProjectFiles({
     const refused = projectGate(params.project_id);
     if (refused) return refused;
     const { dir, cursor = 0 } = params;
-    if (dir !== undefined && (!validateRelativePath(dir).ok || sensitiveSegment(dir) !== null)) {
+    if (dir !== undefined && (!validateRelativePath(dir).ok || sensitiveSegment(dir, folders.carried?.(params.project_id)) !== null)) {
       return hostFailure('invalid', PATH_INVALID);
     }
     const held = await listing(params.project_id, cursor === 0);
@@ -564,8 +584,15 @@ function createProjectFiles({
     isRead: (operation) => RECEIPTED[operation] === false,
     dispatch,
     // The route half (project-file-routes.js).
+    caps: () => ({ files: config.projectFiles, bytes: config.projectBytes }),
     filesUnavailable, projectGate, uploadFor, manifestFor: manifests.manifestFor, writePart, readPart: manifests.readPart,
     recheck, sweep,
+    // Row 223 Phase 6: one file written in place (project-changes.js): the gate, room in the quota, the measure and listing.
+    single: Object.freeze({ gate: (projectId) => filesUnavailable() || projectGate(projectId),
+      room: async (projectId, files, bytes) => (await quota.refusal(projectId, files, bytes)) || quota.diskRefusal(bytes),
+      wrote: (projectId, bytes, files) => { quota.installed(projectId, bytes, files); listings.delete(projectId); walking.delete(projectId); },
+      // Row 223 Phase 7 (unified-search.js): the kept listing's files, or null; the caller authorizes before and after.
+      names: async (projectId) => (filesUnavailable() || projectGate(projectId) ? null : (await listing(projectId)).listed.files ?? null) }),
     resources: () => ({ uploads: uploads.size, manifests: manifests.size(), measured: quota.size() }),
   });
 }

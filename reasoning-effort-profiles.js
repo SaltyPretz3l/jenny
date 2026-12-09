@@ -108,9 +108,16 @@
   // every other Ollama model (qwen3.5/3.6 included) takes Automatic or None.
   const OLLAMA_GRADED_THINKING_MODEL_PREFIXES = Object.freeze(['qwen3.8', 'qwen38', 'qwen-3.8']);
 
+  // Like is_qwen38_model there: the family starts the name or follows a
+  // separator, so a finetune ("Swift-1.5-Qwen3.8-27B") matches.
   function supportsOllamaGradedThinking(modelId) {
     const token = String(modelId || '').trim().toLowerCase().split('/').pop();
-    return OLLAMA_GRADED_THINKING_MODEL_PREFIXES.some((prefix) => token.startsWith(prefix));
+    return OLLAMA_GRADED_THINKING_MODEL_PREFIXES.some((prefix) => {
+      for (let at = token.indexOf(prefix); at >= 0; at = token.indexOf(prefix, at + 1)) {
+        if (at === 0 || '-_. '.includes(token[at - 1])) return true;
+      }
+      return false;
+    });
   }
 
   function normalizeManagedReasoningEffortForModel(value, engineType, options = {}) {

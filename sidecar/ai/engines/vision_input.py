@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import base64
 import io
-import os
-import stat
 import warnings
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -165,112 +163,28 @@ def vision_image_from_bytes(data: bytes, *, declared_mime_type: str = "") -> Vis
     )
 
 
-def _path_identity(value: os.stat_result) -> tuple[int, int, int, int]:
-    return (
-        int(value.st_dev),
-        int(value.st_ino),
-        int(value.st_size),
-        int(value.st_mtime_ns),
+def _image_file() -> Any:
+    # The shared reader loads on the first image read, not at server startup (startup budget).
+    from sidecar.ai.engines.managed_media_read import ManagedFileKind
+
+    return ManagedFileKind(
+        kind="image",
+        max_bytes=MAX_VISION_IMAGE_BYTES,
+        size_reason="image_bytes",
+        error=VisionInputError,
     )
 
 
-def _is_reparse_point(value: os.stat_result) -> bool:
-    reparse_flag = int(getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0) or 0)
-    attributes = int(getattr(value, "st_file_attributes", 0) or 0)
-    return bool(reparse_flag and attributes & reparse_flag)
-
-
-def _is_within_root(candidate: Path, root: Path) -> bool:
-    try:
-        candidate.relative_to(root)
-        return True
-    except ValueError:
-        return False
-
-
 def _resolve_image_path(path: str, managed_root: str | Path | None) -> Path:
-    if not isinstance(path, str) or not path.strip() or not os.path.isabs(path):
-        raise VisionInputError(
-            "path", "chat.send image attachments require an absolute assetPath"
-        )
-    candidate = Path(path).expanduser()
-    try:
-        resolved = candidate.resolve(strict=True)
-    except OSError as error:
-        raise VisionInputError(
-            "path", "Image attachment must reference an existing file."
-        ) from error
-    if managed_root is not None:
-        try:
-            resolved_root = Path(managed_root).expanduser().resolve(strict=True)
-        except OSError as error:
-            raise VisionInputError(
-                "managed_root",
-                "Image attachments require a valid managed attachment root.",
-            ) from error
-        if not resolved_root.is_dir() or not _is_within_root(resolved, resolved_root):
-            raise VisionInputError(
-                "path_escape",
-                "Image attachments must come from the app-managed image asset store.",
-            )
-    return resolved
+    from sidecar.ai.engines.managed_media_read import resolve_managed_path
+
+    return resolve_managed_path(path, managed_root, _image_file())
 
 
 def _read_image_path(path: Path) -> bytes:
-    try:
-        before = path.stat()
-    except OSError as error:
-        raise VisionInputError(
-            "path", "Image attachment must reference an existing file."
-        ) from error
-    if not stat.S_ISREG(before.st_mode) or _is_reparse_point(before):
-        raise VisionInputError(
-            "path_type", "Image attachment must reference an existing file."
-        )
-    if before.st_size > MAX_VISION_IMAGE_BYTES:
-        raise VisionInputError(
-            "image_bytes",
-            f"Image attachment exceeds the {MAX_VISION_IMAGE_BYTES}-byte limit.",
-        )
-    flags = os.O_RDONLY | int(getattr(os, "O_BINARY", 0))
-    flags |= int(getattr(os, "O_NOFOLLOW", 0))
-    try:
-        fd = os.open(path, flags)
-    except OSError as error:
-        raise VisionInputError(
-            "path_open", "Image attachment could not be opened safely."
-        ) from error
-    try:
-        opened = os.fstat(fd)
-        if not stat.S_ISREG(opened.st_mode) or _path_identity(opened) != _path_identity(before):
-            raise VisionInputError("path_changed", "Image attachment changed before it was read.")
-        chunks: list[bytes] = []
-        remaining = MAX_VISION_IMAGE_BYTES + 1
-        while remaining > 0:
-            chunk = os.read(fd, min(64 * 1024, remaining))
-            if not chunk:
-                break
-            chunks.append(chunk)
-            remaining -= len(chunk)
-        data = b"".join(chunks)
-        after = os.fstat(fd)
-    finally:
-        os.close(fd)
-    if len(data) > MAX_VISION_IMAGE_BYTES:
-        raise VisionInputError(
-            "image_bytes",
-            f"Image attachment exceeds the {MAX_VISION_IMAGE_BYTES}-byte limit.",
-        )
-    try:
-        current_path = path.resolve(strict=True)
-        current = path.stat()
-    except OSError as error:
-        raise VisionInputError(
-            "path_changed", "Image attachment changed while it was read."
-        ) from error
-    if current_path != path or _path_identity(after) != _path_identity(current):
-        raise VisionInputError("path_changed", "Image attachment changed while it was read.")
-    return data
+    from sidecar.ai.engines.managed_media_read import read_managed_file
+
+    return read_managed_file(path, _image_file())
 
 
 def load_vision_image_path(

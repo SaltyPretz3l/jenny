@@ -1,7 +1,6 @@
 const { registerIpcInvokeHandlers } = require('../../ipc-contract');
 const { CONTEXT_LENGTH_STEPS } = require('../../shell-config-compaction-tuning');
-const { buildNextTurnContextSummary } = require('../../backend/next-turn-context-summary');
-const { previewContext } = require('../../backend/context-preview');
+const { nextTurnContextSummary } = require('../../backend/context-preview');
 
 // Tuning and context domain IPC: model tuning, engine tuning, compaction tuning
 // and the next-turn context summary. Every tuning channel answers through one
@@ -97,10 +96,7 @@ function registerTuningIpcHandlers(ipcMainLike, {
     'compaction.setTuning': (_, payload = {}) => (
       modelTuningBridge.call('update', payload, getFallbackCompactionTuningState)
     ),
-    'chat.getNextTurnContextSummary': async (_, sessionId, draftMetadata = {}) => ({
-      ...buildNextTurnContextSummary(backendService?.sessionStore, sessionId, draftMetadata),
-      preview: await previewContext(backendService, sessionId),
-    }),
+    'chat.getNextTurnContextSummary': (_, sessionId) => nextTurnContextSummary(backendService, sessionId),
   }, ipcAuthorization);
 }
 

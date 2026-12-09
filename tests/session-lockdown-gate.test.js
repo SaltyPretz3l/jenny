@@ -25,7 +25,9 @@ test('lockdown classification covers every manifest tool exactly once', () => {
   const manifestNames = manifest.tools.map((tool) => tool.name).sort();
   const classifiedNames = Object.keys(TOOL_NETWORK_CLASSIFICATION).sort();
 
-  assert.equal(manifestNames.length, 90);
+  assert.equal(manifestNames.length, 91);
+  // Row 224 B6: the target list reads project files only.
+  assert.equal(TOOL_NETWORK_CLASSIFICATION.list_build_targets, 'none');
   // Row 196: a driven program can reach the network.
   assert.equal(TOOL_NETWORK_CLASSIFICATION.computer, 'possible');
   // Row 94 P4: the export and the terminal read touch no network; terminal_run types into a real shell.

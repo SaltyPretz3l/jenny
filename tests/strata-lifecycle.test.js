@@ -56,10 +56,14 @@ function fixture(prefix = 'strata-life-') {
 }
 
 // A fake child that writes Strata's ready file the way the server does.
-function readySpawn({ pid = 4100, readyPid = pid, boundPort = null, spawned = [], lines = [] } = {}) {
+function readySpawn({ pid = 4100, readyPid = pid, boundPort = null, spawned = [], lines = [], exitOnKill = true } = {}) {
   return async (command, args, options) => {
     const child = new FakeChildProcess(pid);
-    child.kill = () => { child.killed = true; };
+    // A real child ends on kill() and then emits 'exit'; stop() waits for that event.
+    child.kill = () => {
+      child.killed = true;
+      if (exitOnKill) setImmediate(() => child.emit('exit', 0, null));
+    };
     spawned.push({ command, args, options, child });
     const readyPath = args[args.indexOf('--ready-file') + 1];
     const port = Number(args[args.indexOf('--port') + 1]);
@@ -193,11 +197,16 @@ test('the key never appears outside argv, even when the server echoes it', async
 test('a ready file naming another pid is refused and the child is killed', async () => {
   const f = fixture();
   const killed = [];
+  const spawned = [];
   await assert.rejects(startStrataServer({
     ...(await options(f)),
-    spawnImpl: readySpawn({ pid: 4100, readyPid: 9999 }),
+    spawnImpl: readySpawn({ pid: 4100, readyPid: 9999, spawned, exitOnKill: false }),
     fetchImpl: strataFetch().fetchImpl,
-    spawnSyncImpl: (cmd, args) => { killed.push(args); return { status: 0 }; },
+    spawnSyncImpl: (cmd, args) => {
+      killed.push(args);
+      setImmediate(() => spawned[0].child.emit('exit', 1, null));
+      return { status: 0 };
+    },
   }), { reason: 'strata_ready_pid_mismatch' });
   assert.ok(killed.some((args) => args.includes('4100') && args.includes('/T')), 'the owned pid is tree-killed');
   assert.deepEqual(fs.readdirSync(path.join(f.userDataPath, 'strata', 'run')).filter((n) => n.startsWith('ready-')), []);
@@ -254,12 +263,18 @@ test('stop unloads with the key, kills the server, and confirms the engine is go
   const { fetchImpl, calls } = strataFetch();
   const alive = new Set([4100, 4200]);
   const killed = [];
+  const spawned = [];
   const handle = await startStrataServer({
-    ...(await options(f)), spawnImpl: readySpawn(), fetchImpl,
+    ...(await options(f)), spawnImpl: readySpawn({ spawned, exitOnKill: false }), fetchImpl,
     isProcessAliveImpl: (pid) => alive.has(pid),
     spawnSyncImpl: (cmd, args) => {
       // `/T` on the server reaches its direct child, the engine (plan F22).
-      if (cmd === 'taskkill') { killed.push(Number(args[1])); alive.clear(); return { status: 0 }; }
+      if (cmd === 'taskkill') {
+        killed.push(Number(args[1]));
+        alive.clear();
+        setImmediate(() => spawned[0].child.emit('exit', 1, null));
+        return { status: 0 };
+      }
       return { status: 0, stdout: `"${ENGINE_EXE}" --serve` };
     },
   });
@@ -305,7 +320,7 @@ test('an engine that outlives its server is killed by pid only while its command
 test('an unconfirmed stop keeps the record and stays retryable', async () => {
   const f = fixture();
   const handle = await startStrataServer({
-    ...(await options(f)), spawnImpl: readySpawn(), fetchImpl: strataFetch().fetchImpl,
+    ...(await options(f)), spawnImpl: readySpawn({ exitOnKill: false }), fetchImpl: strataFetch().fetchImpl,
     isProcessAliveImpl: () => true,
   });
   const first = await handle.stop({ timeoutMs: 500 });
@@ -313,6 +328,29 @@ test('an unconfirmed stop keeps the record and stays retryable', async () => {
   assert.equal(readPidFile(path.join(f.userDataPath, STRATA_PID_FILENAME)).pid, 4100);
   const second = await handle.stop({ timeoutMs: 500 });
   assert.equal(second.confirmed, false, 'still unconfirmed, still not settled');
+});
+
+test('stop waits for the exit event even when the liveness probe flips false right after kill', async () => {
+  const f = fixture();
+  const spawned = [];
+  let killed = false;
+  const handle = await startStrataServer({
+    ...(await options(f)), spawnImpl: readySpawn({ spawned, exitOnKill: false }), fetchImpl: strataFetch().fetchImpl,
+    // The Windows shape: the pid reads as gone right after TerminateProcess.
+    isProcessAliveImpl: () => !killed,
+  });
+  const { child } = spawned[0];
+  child.kill = () => {
+    killed = true;
+    setTimeout(() => child.emit('exit', 0, null), 50);
+  };
+  let resolved = false;
+  const stopped = handle.stop({ timeoutMs: 2000 }).then((result) => { resolved = true; return result; });
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(killed, true);
+  assert.equal(resolved, false, 'stop() must not resolve before the child emits exit');
+  assert.deepEqual(await stopped, { confirmed: true });
+  assert.equal(readPidFile(path.join(f.userDataPath, STRATA_PID_FILENAME)).pid, 0);
 });
 
 test('a server Windows blocks reports strata_blocked_by_windows', async () => {

@@ -156,7 +156,7 @@ test('failed acknowledged Home write preserves an unrelated pending workspace re
   const originalWrite = service.store.write.bind(service.store);
   service.store.write = () => { throw Object.assign(new Error('locked'), { code: 'EBUSY' }); };
 
-  assert.throws(() => service.updateHomeConfig({ showContextualTips: false }), /locked/);
+  assert.throws(() => service.updateHomeConfig({ showContextualTips: false }), (error) => error.code === 'CMP-CONFIG-0002' && error.transient === true);
   assert.equal(service.getHomeConfig().showContextualTips, true);
   assert.equal(service._workspaceWriteDirty, true);
   assert.equal(pending.length, 1);

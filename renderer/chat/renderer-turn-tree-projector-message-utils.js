@@ -117,9 +117,11 @@
     }
   }
 
-  // Header meta the formatter reads (formatToolResultMeta): task mutations and verify verdicts.
+  // Header meta the formatter reads (formatToolResultMeta): task mutations, scheduled checks and verify verdicts.
   const RESULT_KIND_SCALAR_KEYS = Object.freeze({
     task_board: ['result_kind', 'action', 'status'],
+    schedule_change: ['result_kind', 'status', 'label'],
+    schedule_list: ['result_kind', 'status', 'check_count'],
     verify: ['result_kind', 'action', 'status', 'reason', 'passed_count', 'failed_count', 'duration_ms', 'attempt'],
   });
   // A Docker sandbox receipt's header facts, and the per-chat budget block's recovery link.

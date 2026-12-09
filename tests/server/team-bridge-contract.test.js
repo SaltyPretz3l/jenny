@@ -567,3 +567,34 @@ test('redaction: nothing logged contains a key, a secret, an address or traffic'
     }
   }
 });
+
+// Row 218: `bind_ip`; bindLine's silent child answers `ready` with the extra fields given. bindArgs: a minimal host.
+const bindArgs = { secretKey: hostSecret, bootSecret, loopbackPort: 4321, admit: () => 'device' };
+async function bindLine(t, extra, ready = { bind_ip: 1 }) {
+  const spawner = createFakeBridgeSpawner(createFakeTransport(), { silent: true });
+  const bridge = createHostBridge({ ...bindArgs, spawnChild: spawner, ...extra });
+  t.after(() => bridge.stop());
+  const starting = bridge.start();
+  await waitFor(() => spawner.last().received.length === 1);
+  spawner.last().write({ t: 'ready', public_key: b64(new Uint8Array(32).fill(5)), addresses: ['127.0.0.1:41701'], bulk: 1, ...ready });
+  return starting.then(() => spawner.last().received[0]);
+}
+
+test('bind_ip is on the start line only with bindIp, which must be a private IPv4 with a direct port and no mapping or relay', async (t) => {
+  assert.equal((await bindLine(t, { directPort: 41701, bindIp: '192.168.1.20' })).bind_ip, '192.168.1.20');
+  for (const extra of [{}, { directPort: 41701 }, { directPort: 41701, bindIp: undefined }]) assert.equal('bind_ip' in (await bindLine(t, extra, {})), false);
+  const bad = [['8.8.8.8', 1], ['127.0.0.1', 1], ['169.254.1.1', 1], ['0.0.0.0', 1], ['::1', 1], ['192.168.1.20:5', 1], ['192.168.01.20', 1], [7, 1], [null, 1], ['10.0.0.5'], ['10.0.0.5', null]];
+  for (const [bindIp, directPort] of bad) assert.throws(() => createHostBridge({ ...bindArgs, directPort, bindIp }), /bindIp/, `${bindIp} ${directPort}`);
+  for (const extra of [{ internet: { mapPort: true } }, { relay: { url: 'https://relay.example.com', token: null } }]) {
+    assert.throws(() => createHostBridge({ ...bindArgs, directPort: 1, bindIp: '10.1.2.3', ...extra }), /bindIp/);
+  }
+});
+
+test('a child whose ready lacks bind_ip: 1 (one from before bind_ip) fails the start and says so', async (t) => {
+  for (const ready of [{}, { bind_ip: 0 }, { bind_ip: true }, { bind_ip: '1' }]) {
+    const logs = [];
+    const extra = { directPort: 41701, bindIp: '192.168.1.20', log: (event) => logs.push(event) };
+    await assert.rejects(bindLine(t, extra, ready), { code: 'transport_down' }, JSON.stringify(ready));
+    assert.deepEqual(logs, ['team.bridge.bind_ip_unsupported']);
+  }
+});

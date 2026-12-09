@@ -28,8 +28,8 @@ const {
 // Constants
 // ---------------------------------------------------------------------------
 
-test('STORE_SCHEMA_VERSION === 29', () => {
-  assert.equal(STORE_SCHEMA_VERSION, 29);
+test('STORE_SCHEMA_VERSION === 30', () => {
+  assert.equal(STORE_SCHEMA_VERSION, 30);
 });
 
 // v28 adds the optional team `allowed_nodes`; the step adds nothing to a record.
@@ -41,7 +41,7 @@ test('v28: a schema 27 payload opens as the current schema with every record unc
   const before = JSON.stringify(payload);
   const migrated = migrateStorePayload(payload);
   assert.equal(JSON.stringify(payload), before, 'the input is not mutated');
-  assert.equal(migrated.schema_version, STORE_SCHEMA_VERSION); // the v29 step (tests/board-turn-stamp.test.js) adds nothing either
+  assert.equal(migrated.schema_version, STORE_SCHEMA_VERSION); // the v29 and v30 steps (tests/board-turn-stamp.test.js, tests/team-message-fields.test.js) add nothing either
   assert.deepEqual(migrated.sessions, sessions);
   assert.equal(Object.hasOwn(migrated.sessions.s1, 'allowed_nodes'), false);
   const damaged = migrateStorePayload({ schema_version: 27, sessions: { s3: { id: 's3', linked_session_ids: [], allowed_nodes: 'node_a' } } });
@@ -437,7 +437,6 @@ test('repairSessionForV19 retires research context and upgrades v1 snapshots', (
   });
 
   assert.deepEqual(result.context_preferences, {
-    history_scope: 'recent',
     include_personality: true,
     include_memory: false,
     include_git_context: true,

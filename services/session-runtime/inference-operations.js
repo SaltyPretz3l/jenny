@@ -4,6 +4,10 @@ const { isRuntimeRoute } = require('./lanes');
 const { isInferenceBudget } = require('./inference-budget');
 
 const API_VERSION = '2026-10-15';
+// Settled records stay until the request ends, so this bounds one request's
+// lifetime model calls. A task turn may run 1000 loop iterations (the settings
+// maximum), each with at least one model call; 256 refused the 257th.
+const MAX_REQUEST_OPERATIONS = 4096;
 const TOKEN = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,255}$/u;
 const BASE_KEYS = ['api_version', 'authority_revision', 'kind', 'operation_id', 'phase',
   'request_id', 'schema_version', 'session_id'];
@@ -28,7 +32,7 @@ function refusalReason(error) {
 // application capabilities; reverse RPC can name an operation but cannot route it.
 class InferenceOperations {
   constructor({ lanes, route, requestId, sessionId, authorityRevision, assertCurrent,
-    maxOperations = 256, budget = null, initialLease = null,
+    maxOperations = MAX_REQUEST_OPERATIONS, budget = null, initialLease = null,
     fallbackRoutes = [], helperRoutes = [], assertRouteCurrent = () => {} } = {}) {
     // Row 179: a cloud turn's delegate children may run on one local helper
     // route. It never widens a local turn, and it never shadows the primary.
@@ -47,7 +51,7 @@ class InferenceOperations {
         || item.resource_class !== route.resource_class)
       || !helpersValid
       || typeof assertRouteCurrent !== 'function'
-      || !Number.isSafeInteger(maxOperations) || maxOperations < 1 || maxOperations > 4096) {
+      || !Number.isSafeInteger(maxOperations) || maxOperations < 1 || maxOperations > MAX_REQUEST_OPERATIONS) {
       throw new TypeError('runtime_inference_binding_invalid');
     }
     Object.assign(this, { lanes, route, requestId, sessionId, authorityRevision, assertCurrent, maxOperations, budget });
@@ -228,4 +232,4 @@ class InferenceOperations {
   }
 }
 
-module.exports = { InferenceOperations };
+module.exports = { InferenceOperations, MAX_REQUEST_OPERATIONS };

@@ -75,8 +75,9 @@
     const P = settings ? 'teamSetSrv' : 'teamTabSrv';
     const getStore = () => options.store || teamStore.getTeamStore();
     let s = fresh();
+    let copyTimer = 0;
 
-    function fresh() { return { summary: null, readKey: '', ticket: 0, stale: false, startFailed: false, busy: new Set(), errors: {}, drafts: {} }; }
+    function fresh() { return { summary: null, readKey: '', ticket: 0, stale: false, startFailed: false, busy: new Set(), errors: {}, drafts: {}, copiedFw: -1 }; }
 
     // ----------------------------------------------------------- markup
 
@@ -152,12 +153,27 @@
         + '<div class="team-srv__more">' + link(jt('team.server.joinAnother', 'Join another team')) + link(jt('team.server.startNew', 'Start a new team')) + link(jt('team.server.allSettings', 'All team settings')) + '</div></div>';
     }
 
+    // Row 218: the firewall command, only while the server runs here, the people list is read and nobody has connected from
+    // another PC (no member but the owner, on one device at most). Jenny never runs it.
+    function firewallRow(vm) {
+      const fw = vm.host.firewall;
+      const roster = vm.hosted && vm.hosted.roster;
+      if (!fw || !roster || vm.host.state !== 'running' || !Array.isArray(fw.commands) || !fw.commands.length) return '';
+      if (roster.some((member) => member.role !== 'owner' || (member.devices || []).length > 1)) return '';
+      const help = fw.platform === 'win32'
+        ? jt('settings.team.fw.helpWindows', 'Nobody has connected from another PC yet. Windows asked once whether to allow Jenny on your network. If that was dismissed, run this once in PowerShell as administrator.')
+        : jt('settings.team.fw.helpLinux', 'Nobody has connected from another PC yet. If people cannot join, this PC’s firewall may be blocking them. Run this once in a terminal; it asks for your password. Jenny cannot run it for you.');
+      const blocks = fw.commands.map((command, index) => '<div class="team-set-code team-fw__code"><code>' + escapeHtml(command.text) + '</code>'
+        + button('server-fw-copy', s.copiedFw === index ? jt('common.copied', 'Copied') : jt('settings.team.code.copy', 'Copy'), { data: { index } }) + '</div>').join('');
+      return inv().settingsField({ id: P + 'FwRow', variant: 'row', className: 'settings-field--block team-fw', label: jt('settings.team.fw.title', 'Firewall on this PC'), help, controlHtml: blocks });
+    }
+
     // Settings > Team's group "This server", for a server deployed on this PC (running or not).
     function groupHtml(vm) {
       const host = vm.host;
       if (!host || host.deployed !== true) return '';
       const size = sizeOf();
-      const body = inv().settingsField({ id: P + 'AutoRow', variant: 'row', titleId: P + 'AutoLabel', label: autostartLabel(), help: autostartHelp(), controlHtml: autostartSwitch(host) }) + note('autostart')
+      const body = firewallRow(vm) + inv().settingsField({ id: P + 'AutoRow', variant: 'row', titleId: P + 'AutoLabel', label: autostartLabel(), help: autostartHelp(), controlHtml: autostartSwitch(host) }) + note('autostart')
         + inv().settingsField({ id: P + 'DataRow', variant: 'row', label: jt('team.server.data', 'Team data'),
           help: size ? jt('settings.team.server.dataSize', '{size} on this PC', { size }) : jt('settings.team.server.dataHelp', 'The team’s files on this PC.'), controlHtml: openFolder() }) + note('folder');
       return view.group('server', jt('settings.team.server.heading', 'This server'), { body });
@@ -284,6 +300,22 @@
           if (SET_ASIDE_ID.test(String(id))) void run('old:' + id, () => store.call('hostOldShow', { set_aside_id: id }), ctx);
           return true;
         }
+        case 'server-fw-copy': {
+          const fw = store.snapshot().host && store.snapshot().host.firewall;
+          const command = fw && Array.isArray(fw.commands) ? fw.commands[Number(ctx.target && ctx.target.dataset ? ctx.target.dataset.index : -1)] : null;
+          const clipboard = globalThis.window && globalThis.window.jennyShell && globalThis.window.jennyShell.clipboard;
+          if (!command || typeof command.text !== 'string' || !clipboard || typeof clipboard.writeText !== 'function') return true;
+          const state = s;
+          const index = Number(ctx.target.dataset.index);
+          void Promise.resolve(clipboard.writeText(command.text)).then(() => {
+            if (state !== s) return;
+            state.copiedFw = index;
+            ctx.render();
+            clearTimeout(copyTimer);
+            copyTimer = setTimeout(() => { if (state === s) { state.copiedFw = -1; ctx.render(); } }, 1500);
+          }, () => {});
+          return true;
+        }
         case 'profile-save': saveProfile(ctx.target && ctx.target.dataset ? ctx.target.dataset.teamId : '', ctx); return true;
         default: return false;
       }
@@ -305,7 +337,7 @@
       return true;
     }
 
-    function reset() { s = fresh(); }
+    function reset() { clearTimeout(copyTimer); s = fresh(); }
 
     return { pageHtml, groupHtml, profileHtml, fill, ensure, action, onInput, reset };
   }

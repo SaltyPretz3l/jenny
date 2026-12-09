@@ -5,7 +5,8 @@ reuses the vLLM SSE, tool-call and reasoning pipeline but none of the local
 server behaviour. The descriptor and the model limits arrive already resolved
 by Electron and are re-admitted here (``provider_descriptor_v6``); this engine
 never probes ``/models`` or ``/props``, never counts tokens through the
-provider, and never fits output to a window it did not measure. The key lives
+provider, and fits the reply limit only to the window Electron resolved (``OutputFit``,
+row 230): the provider's own whole-prompt count teaches the estimate. The key lives
 only in the pooled client's headers and is never part of a message or repr.
 """
 
@@ -14,7 +15,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from sidecar.ai.engines.api_provider_http import raise_for_provider_status
+from sidecar.ai.engines.api_provider_http import (
+    OutputFit,
+    is_openai_endpoint,
+    raise_for_provider_status,
+)
 from sidecar.ai.engines.base import EngineMessage
 from sidecar.ai.engines.provider_descriptor_v6 import (
     TRANSPORT_CHAT_COMPLETIONS,
@@ -27,6 +32,7 @@ from sidecar.ai.engines.provider_descriptor_v6 import (
 )
 from sidecar.ai.engines.provider_http import ProviderHttpService
 from sidecar.ai.engines.vllm_engine import _REQUEST_TIMEOUT_SECONDS, VLLMEngine
+from sidecar.runtime.local_engine.request_context import conversation_cache_key
 from sidecar.runtime.vllm_engine_support import _build_messages
 
 _MODEL_PREFIX = "api-provider"
@@ -47,6 +53,9 @@ class ApiProviderChatEngine(VLLMEngine):
     _PROVIDER_LABEL = "api-provider"
     _ENGINE_TYPE = "api-provider"
     MODEL_RESIDENCY = "remote"
+    # The wire limit is fitted to the room the prompt leaves (OutputFit), so the budget holds
+    # back only the answer floor, not the whole max output (row 230).
+    fits_output_to_window = True
 
     def __init__(
         self,
@@ -75,9 +84,11 @@ class ApiProviderChatEngine(VLLMEngine):
         )
         self._DISPLAY_NAME = str(admitted["label"])
         self._provider_id = str(admitted["provider_id"])
+        self._openai_endpoint = is_openai_endpoint(endpoint)
         self._token_limit_field = str(admitted["token_limit_field"])
         self._limits = admitted_limits
         self._wire_model: str | None = None
+        self._output_fit = OutputFit()
 
     # -- capabilities -----------------------------------------------------
 
@@ -152,6 +163,10 @@ class ApiProviderChatEngine(VLLMEngine):
         effort = _EFFORT_LEVELS.get(str(reasoning_effort or "").strip().lower())
         if effort is not None and self._limits["reasoning"]:
             payload["reasoning_effort"] = effort
+        # Row 230: OpenAI routes a conversation's requests to the same prompt cache.
+        cache_key = conversation_cache_key(self) if self._openai_endpoint else None
+        if cache_key:
+            payload["prompt_cache_key"] = cache_key
         if (
             response_format is not None
             and getattr(response_format, "is_json", False)
@@ -161,7 +176,18 @@ class ApiProviderChatEngine(VLLMEngine):
         return payload
 
     def _fit_output_to_window(self, payload: dict[str, Any]) -> int:
-        return int(payload.get(self._token_limit_field) or 0)
+        """Clamp the descriptor's limit field to the room the prompt leaves; return it."""
+        return self._output_fit.fit(
+            payload, self.get_model_context_length(), field=self._token_limit_field
+        )
+
+    def _record_provider_usage(self, body: dict[str, Any] | None) -> None:
+        """Every usage-bearing reply (stream, tool stream, completion) passes here once."""
+        super()._record_provider_usage(body)
+        usage = body.get("usage") if isinstance(body, dict) else None
+        if isinstance(usage, dict):
+            # ``prompt_tokens`` is the whole prompt, cached or not.
+            self._output_fit.learn(usage.get("prompt_tokens"))
 
     # -- status mapping ---------------------------------------------------
 

@@ -1,14 +1,17 @@
 const fs = require('fs');
 const crypto = require('crypto');
 const path = require('path');
-const { spawn, spawnSync } = require('child_process');
+const { spawnSync } = require('child_process');
 
 const { pipeChildLogs } = require('./backend/child-process-logging');
 const { resolveLlamaServerOutputLevel } = require('./backend/llama-server-stderr-level');
 const { createEngineActivityForwarder } = require('./backend/engine-activity-lines');
 const { sanitizeSpawnEnv } = require('./backend/sanitize-spawn-env');
 const { forceKillProcessTreeSync, verifyProcessExitedSync } = require('./backend/sidecar-shutdown');
-const { isPortOpen, isProcessAlive, wait } = require('./backend/process-utils');
+const { isPortOpen, isProcessAlive } = require('./backend/process-utils');
+const { awaitForcedExit, createExitSignal, stopChildConfirmed } = require('./managed-server-process');
+const { spawnOffMainThread } = require('./ninfer-spawn-worker'); // CreateProcess can stall on the main thread (Defender)
+const { isOutOfMemoryLine } = require('./backend/llama-server-memory-fit');
 const { requestWithTimeout } = require('./http-fetch-util');
 const {
   DEFAULT_EXISTING_PROBE_TIMEOUT_MS,
@@ -60,8 +63,10 @@ function apiKeyFilePattern(prefix) {
     : new RegExp(`^${prefix}-[0-9a-f]{8}\\.key$`);
 }
 // A build that cannot read the model file exits during load and says why only
-// on stderr: a quant type newer than the build ("invalid ggml type 142") or an
-// architecture it predates. Load errors come first, so a bounded prefix of
+// on stderr: a quant type newer than the build ("invalid ggml type 142"), an
+// architecture it predates, or a tokenizer it predates (Qwen4 on b12098, whose
+// library already carried the architecture's name). Load errors come first,
+// so a bounded prefix of
 // stderr is enough to classify the exit. Each pattern starts at the loader
 // function that prints it, after llama.cpp's optional log prefix (a
 // --log-timestamps stamp, the level letter), so a path or a metadata value
@@ -69,6 +74,7 @@ function apiKeyFilePattern(prefix) {
 const UNSUPPORTED_MODEL_PATTERNS = [
   /^(?:\d+(?:\.\d+){3} )?(?:[IWED] )?gguf_\w+: tensor '[^']*' has invalid ggml type \d+/,
   /^(?:\d+(?:\.\d+){3} )?(?:[IWED] )?llama_model_load: error loading model: (?:error loading model architecture: )?unknown model architecture: '/,
+  /^(?:\d+(?:\.\d+){3} )?(?:[IWED] )?llama_model_load: error loading model: error loading model vocabulary: unknown pre-tokenizer type: '/,
 ];
 // eslint-disable-next-line no-control-regex -- llama.cpp's --log-colors codes.
 const LOG_COLOR_CODES = /\u001b\[[\d;]*m/g;
@@ -118,16 +124,7 @@ function stderrSettled(child, timeoutMs) {
   });
 }
 
-function forceKillAndClearConfirmedPid({
-  pid,
-  pidPath,
-  reason,
-  log,
-  platform,
-  spawnSyncImpl,
-  isProcessAliveImpl,
-  childExitedRef,
-}) {
+function forceKillAndClearConfirmedPid({ pid, pidPath, reason, log, platform, spawnSyncImpl, isProcessAliveImpl, childExitedRef }) {
   // An exited child was reaped (its pid may be another process's by now).
   if (childExitedRef && childExitedRef.exited) return true;
   forceKillProcessTreeSync(pid, { platform, spawnSyncImpl });
@@ -241,6 +238,8 @@ async function startLlamaServer({
   modelPath = '',
   projectorPath: preResolvedProjectorPath,
   userDataPath = '',
+  // Row 216: where the models folder lives (the profile folder when empty); pid and key files stay in userDataPath.
+  storageRoot = '',
   repoRoot = process.cwd(),
   resourcesPath = '',
   host = '127.0.0.1',
@@ -248,7 +247,7 @@ async function startLlamaServer({
   contextSize = 32768,
   extraArgs = [],
   readinessTimeoutMs = DEFAULT_READINESS_TIMEOUT_MS,
-  readinessPollIntervalMs = DEFAULT_READINESS_POLL_INTERVAL_MS,
+  readinessPollIntervalMs, // unset: waitForReadiness polls adaptively
   abortSignal = null,
   // Fired once when a spawned child exits (never for a reused server); the
   // manager uses it to surface a crash. Never awaited, must not throw.
@@ -260,7 +259,7 @@ async function startLlamaServer({
   onEngineActivity = null,
   logger,
   platform = process.platform,
-  spawnImpl = spawn,
+  spawnImpl = spawnOffMainThread,
   spawnSyncImpl = spawnSync,
   isProcessAliveImpl = isProcessAlive,
   fsImpl = fs,
@@ -299,7 +298,7 @@ async function startLlamaServer({
     ? preResolvedProjectorPath
     : resolveProjectorPath({ modelPath: resolvedModel, fsImpl });
   if (!resolvedModel) {
-    const resolved = resolveGgufPath({ modelTag, userDataPath, repoRoot, fsImpl });
+    const resolved = resolveGgufPath({ modelTag, userDataPath: storageRoot || userDataPath, repoRoot, fsImpl });
     resolvedModel = resolved.path;
     projectorPath = typeof preResolvedProjectorPath === 'string'
       ? preResolvedProjectorPath
@@ -419,7 +418,7 @@ async function startLlamaServer({
       fsImpl.mkdirSync(path.dirname(apiKeyPath), { recursive: true });
       fsImpl.writeFileSync(apiKeyPath, `${apiKey}\n`, { mode: 0o600 });
     }
-    child = spawnImpl(resolvedBinary, args, {
+    child = await spawnImpl(resolvedBinary, args, {
       cwd: path.dirname(resolvedBinary),
       detached: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
       env: sanitizeSpawnEnv(process.env),
@@ -460,18 +459,23 @@ async function startLlamaServer({
       }
       inspectedLines += 1;
       const plain = line.replace(LOG_COLOR_CODES, '');
-      if (UNSUPPORTED_MODEL_PATTERNS.some((pattern) => pattern.test(plain))) {
-        loadFailure = 'model_unsupported';
-      }
+      if (UNSUPPORTED_MODEL_PATTERNS.some((pattern) => pattern.test(plain))) loadFailure = 'model_unsupported';
+      else if (isOutOfMemoryLine(plain)) loadFailure = 'out_of_memory';
     },
   });
 
-  const childExitedRef = { exited: false };
-  // Set by stop()/stopSync(): an exit we asked for is not an anomaly.
-  const stopHandleState = { stopped: false };
+  const exitSignal = createExitSignal();
+  const childExitedRef = exitSignal.ref;
+  // `stopped`: a stop was requested (an exit we asked for is not an anomaly).
+  // `settled`: the exit is confirmed; an unconfirmed stop stays retryable.
+  const stopHandleState = { stopped: false, settled: false };
+  const childGone = () => !isProcessAliveImpl(child.pid);
+  const forcedExitConfirmed = () => awaitForcedExit({
+    exitSignal, isGone: childGone, log, kind: 'llama', pid: child.pid,
+  });
   let exitInfo = null;
   child.on('exit', (code, signal) => {
-    childExitedRef.exited = true;
+    exitSignal.mark();
     exitInfo = { code, signal };
     clearOwnedPidFile(pidPath, child.pid);
     log(code === 0 || stopHandleState.stopped ? 'INFO' : 'WARN', 'llama.server.exited', {
@@ -487,7 +491,7 @@ async function startLlamaServer({
     }
   });
   child.on('error', (error) => {
-    childExitedRef.exited = true;
+    exitSignal.mark();
     // The code only: a spawn error's message carries the executable's path.
     log('ERROR', 'llama.server.spawn_error', {
       code: String(error && error.code || 'spawn_failed'),
@@ -520,17 +524,20 @@ async function startLlamaServer({
     });
     // The child may still be alive with its PID record retained: the owner must
     // not treat the failed launch as a clean stop.
-    if (!killConfirmed) error.cleanupUnconfirmed = true;
+    const cleanupConfirmed = killConfirmed && await forcedExitConfirmed();
+    if (!cleanupConfirmed) error.cleanupUnconfirmed = true;
     if (message === 'child_exited_before_ready') {
       if (!loadFailure) {
         await stderrSettled(child, STDERR_SETTLE_TIMEOUT_MS);
       }
-      if (loadFailure) {
+      // An out-of-memory exit keeps its message; the flag lets a launch on a remembered plan retry live.
+      if (loadFailure === 'out_of_memory') error.loadFailure = loadFailure;
+      if (loadFailure === 'model_unsupported') {
         // Names whose build could not read the file; never the path.
         const blamed = runtimeSource === 'bundled' || (!runtimeSource && !binaryPath) ? 'bundled' : 'custom';
         log('WARN', 'llama.server.model_unsupported', { runtime: runtimeLabel || blamed });
         const loadError = new Error(`llama_server_${loadFailure}:${blamed}`, { cause: error });
-        if (!killConfirmed) loadError.cleanupUnconfirmed = true;
+        if (!cleanupConfirmed) loadError.cleanupUnconfirmed = true;
         throw loadError;
       }
     }
@@ -555,7 +562,7 @@ async function startLlamaServer({
     });
     removeApiKeyFile();
     const timeoutError = new Error('llama_server_readiness_timeout');
-    if (!killConfirmed) timeoutError.cleanupUnconfirmed = true;
+    if (!(killConfirmed && await forcedExitConfirmed())) timeoutError.cleanupUnconfirmed = true;
     throw timeoutError;
   }
 
@@ -566,50 +573,42 @@ async function startLlamaServer({
   // verified, so the owner (the manager) never records a clean stop for a
   // child that may still be alive.
   async function stop({ timeoutMs = DEFAULT_GRACEFUL_STOP_TIMEOUT_MS } = {}) {
-    if (stopHandleState.stopped) {
-      return { confirmed: true };
-    }
+    if (stopHandleState.settled) return { confirmed: true };
     stopHandleState.stopped = true;
-    if (childExitedRef.exited || !child.pid) {
-      clearOwnedPidFile(pidPath, child.pid);
-      return { confirmed: true };
-    }
     const pid = child.pid;
-    try {
-      child.kill();
-    } catch (_error) { /* already exited */ }
-    const deadline = Date.now() + Math.max(Number(timeoutMs) || DEFAULT_GRACEFUL_STOP_TIMEOUT_MS, 500);
-    while (Date.now() < deadline) {
-      if (childExitedRef.exited || !isProcessAliveImpl(pid)) {
-        clearOwnedPidFile(pidPath, pid);
-        return { confirmed: true };
-      }
-      await wait(100);
-    }
-    const confirmed = forceKillAndClearConfirmedPid({
-      pid,
-      pidPath,
-      reason: 'stop_timeout',
+    const { confirmed } = await stopChildConfirmed({
+      child,
+      exitSignal,
+      timeoutMs: Number(timeoutMs) || DEFAULT_GRACEFUL_STOP_TIMEOUT_MS,
+      isGone: childGone,
       log,
-      platform,
-      spawnSyncImpl,
-      isProcessAliveImpl,
-      childExitedRef,
+      kind: 'llama',
+      forceKill: () => forceKillAndClearConfirmedPid({
+        pid,
+        pidPath,
+        reason: 'stop_timeout',
+        log,
+        platform,
+        spawnSyncImpl,
+        isProcessAliveImpl,
+        childExitedRef,
+      }),
     });
+    if (confirmed) clearOwnedPidFile(pidPath, pid);
+    stopHandleState.settled = confirmed;
     return { confirmed };
   }
 
   function stopSync() {
-    if (stopHandleState.stopped) {
-      return;
-    }
+    if (stopHandleState.settled) return;
     stopHandleState.stopped = true;
     const pid = child.pid;
     if (!pid || childExitedRef.exited) {
       clearOwnedPidFile(pidPath, pid);
+      stopHandleState.settled = true;
       return;
     }
-    forceKillAndClearConfirmedPid({
+    stopHandleState.settled = forceKillAndClearConfirmedPid({
       pid,
       pidPath,
       reason: 'stop_sync',

@@ -40,6 +40,7 @@ const {
   loadSlowLane, selectFastLane, formatFastLaneNote, formatFastLaneDrift,
 } = require('./run-node-tests-safe-slow-lane');
 const { applyPythonGate, describePythonGate } = require('./run-node-tests-safe-python-gate');
+const { openRunTempRoot, withRunTempRoot } = require('./run-node-tests-safe-temp-root');
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 const DEFAULT_PER_FILE_TIMEOUT_MS = 120_000;
@@ -194,6 +195,7 @@ function parseArgs(argv, options = {}) {
   let laneOverlap = process.env.JENNY_TEST_LANE_OVERLAP !== '0';
   let verbose = false;
   let noLock = false;
+  let keepTemp = false;
   let lockWaitMs = DEFAULT_LOCK_WAIT_MS;
   let parallelWorkers = DEFAULT_PARALLEL_WORKERS;
   let junitPath = null;
@@ -228,6 +230,10 @@ function parseArgs(argv, options = {}) {
     }
     if (arg === '--fail-fast') {
       failFast = true;
+      continue;
+    }
+    if (arg === '--keep-temp') {
+      keepTemp = true;
       continue;
     }
     if (arg === '--no-lane-overlap') {
@@ -330,6 +336,7 @@ function parseArgs(argv, options = {}) {
     laneOverlap,
     verbose,
     noLock,
+    keepTemp,
     lockWaitMs,
     timeoutMs,
     perFileTimeoutMs: explicitPerFileTimeoutMs,
@@ -369,10 +376,13 @@ function capturedText(captured) {
 // itself invoked from inside a node:test worker (pre-commit hooks, nested
 // tooling), the worker's NODE_TEST_CONTEXT leaks into process.env and makes
 // `node --test` children silently run zero tests and exit 0.
+// The owner's moved real profile (row 216) never reaches a test.
+// Temp folders go to the run's own folder (row 222, the temp-root module).
 function buildChildEnv() {
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
-  return env;
+  delete env.JENNY_PROFILE_DIR;
+  return withRunTempRoot(env);
 }
 
 // Extra node arguments for every test-file process (the jsdom bundle preload);
@@ -840,6 +850,7 @@ async function main() {
     return;
   }
 
+  const tempRoot = openRunTempRoot();
   let settled = false;
   let timeoutTriggered = false;
   let terminationSnapshot = null;
@@ -899,6 +910,8 @@ async function main() {
     settled = true;
     clearTimeout(timeoutHandle);
     monitor.dispose();
+    // After the children are gone and before the lock goes: a failed run keeps its folder.
+    tempRoot.close({ keep: parsed.keepTemp || code !== 0 });
     if (lock) lock.release();
     process.exitCode = code;
   };
@@ -983,6 +996,7 @@ module.exports = {
   LOCK_ENV_VAR,
   SKIPPED_DIRECTORIES,
   acquireRunLock,
+  buildChildEnv,
   expandDirectoryArg,
   formatRunSummary,
   isSequentialTestPath,

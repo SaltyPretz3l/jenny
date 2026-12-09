@@ -13,7 +13,8 @@
 //
 // Fail closed exactly as the device key store: a missing store, one that is not
 // ready, unavailable or on basic_text, a write that throws or a stored value
-// that does not decode is CMP-TEAM-0004 with nothing written. Nothing here logs.
+// that does not decode is CMP-TEAM-0004 with nothing written. Nothing here logs. A store that is not ready for a
+// keyring reason (its status `cause`) is refused with `team_keyring_missing` or `team_keyring_locked` instead.
 //
 // The owner's relay token for the host this profile runs is kept under
 // `team_host_relay_token` (one host per profile, so no team id; the member's own
@@ -27,7 +28,7 @@
 const crypto = require('node:crypto');
 
 const { PUBLIC_KEY_BYTES, decodeBase64url, encodeBase64url } = require('../../../server/team/ids');
-const { createTokenStore } = require('../relay-token-store');
+const { createTokenStore, keyringReason } = require('../relay-token-store');
 const { TeamError } = require('../team-errors');
 
 const HOST_KEY_NAME = 'team_host_key';
@@ -47,7 +48,7 @@ function createHostKeyStore({ getSecureStore }) {
       || typeof store.getStatus !== 'function') throw unavailable();
     let status;
     try { status = store.getStatus(); } catch { status = null; }
-    if (!status || status.ready !== true) throw unavailable();
+    if (!status || status.ready !== true) throw unavailable(keyringReason(status));
     return store;
   }
 

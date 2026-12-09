@@ -3,6 +3,8 @@
 mod common;
 
 use common::*;
+use std::net::Ipv4Addr;
+
 use jenny_team_bridge::control::{LineRead, LineReader, Reason, MAX_LINE_BYTES};
 use jenny_team_bridge::messages::{
     parse_host_command, parse_host_start, parse_member_command, parse_member_start, AdmitKind,
@@ -95,6 +97,64 @@ fn internet_is_required_and_null_or_map_port_with_a_direct_port() {
         let shown = format!("{internet:?} with direct_port {direct_port}");
         assert_eq!(with(internet, direct_port).err(), invalid, "{shown}");
     }
+}
+
+#[test]
+fn bind_ip_is_an_optional_ipv4_literal_with_a_direct_port_and_no_internet_or_relay() {
+    let parse = |change: &dyn Fn(&mut Value)| {
+        let mut start = valid_host_start();
+        start["direct_port"] = json!(41701);
+        change(&mut start);
+        parse_host_start(&line(&start)).map(|start| start.bind_ip)
+    };
+    assert_eq!(parse(&|_| ()), Ok(None), "absent");
+    assert_eq!(parse(&|s| s["bind_ip"] = Value::Null), Ok(None), "null");
+    assert_eq!(
+        parse(&|s| s["bind_ip"] = json!("192.168.1.20")),
+        Ok(Some(Ipv4Addr::new(192, 168, 1, 20)))
+    );
+    assert_eq!(
+        parse(&|s| s["bind_ip"] = json!("127.0.0.1")),
+        Ok(Some(Ipv4Addr::LOCALHOST))
+    );
+    let invalid = Err(Reason::StartInvalid);
+    for bad in [
+        json!(7),
+        json!(true),
+        json!(["10.0.0.5"]),
+        json!(""),
+        json!("::1"),
+        json!("fd00::5"),
+        json!("::ffff:10.0.0.5"),
+        json!("10.0.0.5:41701"),
+        json!("10.0.0"),
+        json!("10.0.0.256"),
+        json!("010.0.0.5"),
+        json!(" 10.0.0.5"),
+        json!("example.com"),
+        json!("0.0.0.0"),
+        json!("255.255.255.255"),
+        json!("224.0.0.1"),
+        json!("239.255.255.250"),
+    ] {
+        assert_eq!(parse(&|s| s["bind_ip"] = bad.clone()), invalid, "{bad}");
+    }
+    let ok = json!("10.1.2.3");
+    let no_direct = parse(&|s| {
+        s["bind_ip"] = ok.clone();
+        s["direct_port"] = Value::Null;
+    });
+    assert_eq!(no_direct, invalid, "no direct_port");
+    let mapped = parse(&|s| {
+        s["bind_ip"] = ok.clone();
+        s["internet"] = json!({ "map_port": true });
+    });
+    assert_eq!(mapped, invalid, "internet asks for port mapping");
+    let relayed = parse(&|s| {
+        s["bind_ip"] = ok.clone();
+        s["relay"] = json!({ "url": "https://relay.example.com", "token": null });
+    });
+    assert_eq!(relayed, invalid, "a relay");
 }
 
 #[test]

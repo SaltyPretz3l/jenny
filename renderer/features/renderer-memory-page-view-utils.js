@@ -285,6 +285,8 @@
     buildScopeTabs,
     alwaysOnUsage,
     isDeletedProjectScope,
+    formatDay,
+    originLabel,
     createMemoryPageView,
   };
 });

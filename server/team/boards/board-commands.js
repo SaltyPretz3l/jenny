@@ -49,6 +49,7 @@
 const { hostFailure } = require('../../api-contract');
 const { createRateLimiter } = require('../rate-limit');
 const { safeLogger } = require('../safe-logger');
+const { createBoardCardAdd } = require('./board-card-add');
 const { isHostBatchId } = require('./board-host-journal');
 
 const BATCH_MAX_BYTES = 256 * 1024;
@@ -128,7 +129,7 @@ const entryFor = (kind, params, actor, detail = null) => ({ kind, project_id: pa
 // check(call): a rule of the operation's own, run inside the queue after the role checks }.
 // `call` is { boards, params, actor (the live member id), deviceId, recheck, record(entry): writes one audit entry,
 // answering null or the refusal }.
-function operationsFor({ batchRefusal, presence, proposals, presenceOperations }) {
+function operationsFor({ batchRefusal, presence, proposals, presenceOperations, cardAdd }) {
   const viewing = ({ params, deviceId }) => (presence && presence.projectOf(params.board_id) === params.project_id
     && presence.isViewing(params.board_id, deviceId) ? null : notViewing());
   const decide = (verb) => ({ limit: 'decide', check: viewing, run: ({ params, actor, recheck }) => proposals.decide({
@@ -168,6 +169,8 @@ function operationsFor({ batchRefusal, presence, proposals, presenceOperations }
         return applied?.ok === true
           ? { ok: true, rev: applied.rev, applied: applied.applied, duplicate: applied.duplicate === true } : applied;
       } },
+    // Pin to board (board-card-add.js): the host reads the message and adds one card; an exact retry answers as the first did.
+    'team.board.card_add': { limit: 'apply', receipt: true, check: cardAdd.check, run: cardAdd.run },
     'team.board.delete': { limit: 'change', receipt: true, run: async ({ boards, params, actor, recheck, record }) => {
       const removed = await boards.remove({ ...boardOf(params), actor, recheck,
         audit: () => record(entryFor('board_deleted', params, actor)) });
@@ -218,11 +221,12 @@ function unavailableFor(requestId) {
  * the project a conversation is in, or null (the authorizer's own resolver). audit(entry): appends one project audit
  * entry, answering { ok }. presence: the presence store (board-presence.js), presenceOperations: its five operations
  * (board-presence-ops.js), proposals: board-proposals-host.js; without them their operations are not offered.
+ * authorize and sources are the ports of `team.board.card_add` (board-card-add.js); without them it answers unavailable.
  * `limits` may replace a limiter's numbers (tests). Answers { handles(operation), dispatch(command, context,
  * { recheck, runReceipt }) }.
  */
 function createTeamBoardCommands({ boards, directory, sessionProject, audit, presence = null, presenceOperations = null,
-  proposals = null, clock = Date.now, logger = null, limits = {} } = {}) {
+  proposals = null, authorize = null, sources = null, clock = Date.now, logger = null, limits = {} } = {}) {
   if (!boards || typeof boards.apply !== 'function' || typeof boards.list !== 'function') {
     throw new TypeError('createTeamBoardCommands requires the board store.');
   }
@@ -232,7 +236,8 @@ function createTeamBoardCommands({ boards, directory, sessionProject, audit, pre
   const log = safeLogger(logger);
   const limiters = Object.fromEntries(Object.entries(BOARD_COMMAND_LIMITS)
     .map(([name, numbers]) => [name, createRateLimiter({ ...numbers, ...(limits[name] ?? {}), clock })]));
-  const operations = operationsFor({ batchRefusal: batchRules({ sessionProject, presence }), presence, proposals, presenceOperations });
+  const operations = operationsFor({ batchRefusal: batchRules({ sessionProject, presence }), presence, proposals, presenceOperations,
+    cardAdd: createBoardCardAdd({ authorize, sources, sessionProject }) });
 
   const handles = (operation) => typeof operation === 'string' && Object.hasOwn(operations, operation);
 

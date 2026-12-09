@@ -67,12 +67,16 @@ test('the constant owner is allowed every operation in the closed vocabulary but
     }
   }
   const boardOnly = Object.keys(PARAM_SCHEMAS).filter(teamProjectOnly);
-  // Row 175 wave 5: the reader view of a team project's files too; item 6, F13, F18: the five conversation operations.
+  // Row 175 wave 5: the reader view of a team project's files too; item 6, F13, F18: the four conversation operations
+  // (row 223 C4 retired the fifth, the handed driver seat).
+  // Row 223 Phase 3: a project's sub-channel create and its settings. Phase 4: the project brain's eight. Phase 6: Changes' two.
   const CONVERSATION_OPS = ['team.project.regenerate', 'team.project.edit_resend', 'team.project.branch', 'team.project.ask',
-    'team.project.hand_driver'];
+    'team.chat.psub_create', 'team.project.settings.get', 'team.project.settings.set', 'team.project.brief.get', 'team.project.brief.set',
+    'team.project.decisions.list', 'team.project.decisions.add', 'team.project.decisions.update', 'team.project.decisions.archive',
+    'team.project.decisions.delete', 'team.project.decisions.restore', 'team.project.changes.list', 'team.project.changes.revert'];
   assert.deepEqual([boardOnly.length, boardOnly.every((operation) => operation.startsWith('team.board.')
-    || operation.startsWith('team.project.files.') || CONVERSATION_OPS.includes(operation))], [25, true],
-  'the team-project rows are the board, reader view and project conversation operations');
+    || operation.startsWith('team.project.files.') || CONVERSATION_OPS.includes(operation))], [38, true], // row 223 Phase 7: team.board.card_add
+  'the team-project rows are the board, reader view, project conversation, sub-channel, settings and brain operations');
   // An explicit authorizer makes the check a team check: the same directory
   // allows the same operations once the context carries its actor, and a
   // context without one is refused instead of becoming the owner.

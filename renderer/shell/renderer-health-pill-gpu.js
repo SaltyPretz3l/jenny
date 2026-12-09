@@ -121,7 +121,7 @@
     if (!view) return '';
     const makeButton = (options && options.actionButton) || defaultActionButton;
     const hide = view.warningId && makeButton
-      ? makeButton({ label: view.hideLabel, plain: true, className: 'workbench-health-popover-action', dataset: { 'health-pill-action': ACTION_HIDE } })
+      ? makeButton({ label: view.hideLabel, size: 'sm', dataset: { 'health-pill-action': ACTION_HIDE } })
       : '';
     return `<div class="workbench-health-popover-gpu" data-health-gpu data-gpu-state="${escapeHtml(view.state)}" data-gpu-tone="${escapeHtml(view.tone)}">`
       + `<div class="workbench-health-popover-gpu-title">${escapeHtml(view.title)}</div>`
@@ -249,8 +249,9 @@
   const text = (value) => (typeof value === 'string' ? value.trim() : '');
   const canon = (id) => text(id).toLowerCase().replace(/:latest$/, '');
   const gbNumber = (mb) => Math.round((Number(mb) / 1024) * 10) / 10;
-  const PROVIDERS = Object.freeze({ chatgpt: () => 'ChatGPT', 'codex-cli': (jt) => jt('composer.modelPicker.codexCliGroup', 'Codex CLI') });
   const runtimeOf = (snapshot) => (isObject(snapshot) && isObject(snapshot.runtime) ? snapshot.runtime : {});
+  // The pill's words for a cloud model keep the wire name (spec "Do not change"); the popover uses friendlyEngineName.
+  const PROVIDERS = Object.freeze({ chatgpt: () => 'ChatGPT', 'codex-cli': (jt) => jt('composer.modelPicker.codexCliGroup', 'Codex CLI') });
   const providerOf = (runtime) => (PROVIDERS[text(runtime.engine)] ? PROVIDERS[text(runtime.engine)](resolveJt()) : text(runtime.engine));
   const meterBuilder = () => (globalThis.modelLibrarySectionRender || require('./model-library/model-library-section-render')).buildMemoryMeter;
   // Row 201 C1 / OD-1: the composer picker's helpers own the one team-model predicate and the formatted name.
@@ -258,10 +259,8 @@
   const isTeamModel = (id) => pickerUtils().isTeamModel(id);
   const shownName = (id) => (isTeamModel(id) ? pickerUtils().displayModelId(id) : id);
 
-  function isCloud(runtime) {
-    const residency = text(runtime.local_runtime && runtime.local_runtime.model && runtime.local_runtime.model.residency);
-    return residency === 'remote' || residency === 'cli' || Boolean(PROVIDERS[text(runtime.engine)]);
-  }
+  // A provider model (cloud or CLI): the facts module's one residency rule.
+  const isCloud = (runtime) => markup.readModelResidency(runtime).isProvider;
 
   // The state the control and popover name, or '' while a warning, an error or another lifecycle state owns the words.
   function engineKind(signal, runtime) {
@@ -297,101 +296,137 @@
     return { ...signal, kind, modelName, words, tone: kind === 'idle' ? 'muted' : signal.tone };
   }
 
-  // input: { signal (named), snapshot, reading (system stats), facts { defaultModel, card, fits } }; null when the control is not named.
+  // "NVIDIA GeForce RTX 5090" -> "RTX 5090": the vendor words and the (R) / (TM) marks add nothing beside the memory size.
+  function shortCardName(name) {
+    const whole = text(name).replace(/\((?:r|tm)\)/gi, ' ').replace(/\s+/g, ' ').trim();
+    let short = whole;
+    for (let next = short.replace(/^(?:NVIDIA|GeForce|AMD|Radeon|Intel)\s+/i, ''); next !== short; next = short.replace(/^(?:NVIDIA|GeForce|AMD|Radeon|Intel)\s+/i, '')) short = next;
+    return short || whole || text(name);
+  }
+
+  // The graphics-memory block: the bar and legend come from the builder Running now uses; a failed load is drawn past the end.
+  function readMemory(reading) {
+    const gpu = reading && isObject(reading.gpuMemory) ? reading.gpuMemory : {};
+    const usage = markup.adapterUsageMb(gpu); // the shared adapter reading wins, as in the Technical details line
+    const vramMb = gpu.available === true && usage.totalMb > 0 ? usage.totalMb : 0;
+    const usedMb = vramMb ? Math.min(Math.max(usage.usedMb || 0, 0), vramMb) : 0;
+    return { vramMb, usedMb, freeMb: vramMb - usedMb };
+  }
+
+  function describeMemory({ kind, name, facts, memory, needMb, overFree, jt }) {
+    const { vramMb, usedMb, freeMb } = memory;
+    if (!vramMb) return { card: '', cardTitle: '', size: '', barHtml: '', legendHtml: '', unknown: stateLine('unknown', jt) };
+    const loading = kind === 'loading' && needMb > 0;
+    const failedOver = kind === 'failed' && overFree;
+    const shown = loading ? { vramRequiredMb: needMb } : usedMb > 0 ? { vramRequiredMb: usedMb, fitSource: 'observed' } : null;
+    const meter = meterBuilder()({
+      bar: true, loading, idle: !shown, shown, need: loading ? needMb : usedMb, vramMb,
+      preview: failedOver ? { vramRequiredMb: usedMb + needMb } : null,
+    });
+    const legendHtml = failedOver
+      ? '<span class="mm-preview mm-preview--over"><b>' + escapeHtml(name) + '</b> '
+        + escapeHtml(jt('healthPill.engine.wouldUse', 'would use about {n} GB · {m} GB more than is free', { n: gbNumber(needMb), m: gbNumber(needMb - freeMb) }))
+        + '</span><span class="mm-free">' + escapeHtml(jt('settings.models.running.free', '{n} free', { n: gbNumber(freeMb) + ' GB' })) + '</span>'
+      : meter.legend;
+    const size = gbNumber(vramMb) + ' GB';
+    const cardTitle = text(facts && facts.card);
+    return {
+      card: cardTitle ? jt('healthPill.engine.cardShort', '{card} · {size}', { card: shortCardName(cardTitle), size }) : size,
+      cardTitle,
+      size,
+      barHtml: '<div class="mm' + (kind === 'loading' ? ' mm--loading' : '') + '">' + meter.barHtml + '</div>',
+      legendHtml,
+      unknown: '',
+    };
+  }
+
+  /* input: { signal (named), snapshot, reading (system stats), facts { defaultModel, card, fits, teams } }.
+     Null when the control is not named; else the popover's view model (spec section 3, "States and exact copy"):
+     { kind, name, idle, badge { tone, text }, meta, hint, clock, actions [{ label, action, primary, title }], memory }. */
   function describeEngine(input) {
     const { signal, snapshot, reading, facts } = input;
     if (!signal || !signal.kind) return null;
     const jt = resolveJt();
-    const makeButton = input.actionButton || defaultActionButton;
     const runtime = runtimeOf(snapshot);
     const acquisition = (isObject(runtime.lifecycle) && runtime.lifecycle.model_acquisition) || {};
-    const { kind, modelName: name } = signal;
-    const engine = markup.engineLabelForRuntime(runtime) || text(runtime.engine);
+    const { kind } = signal;
+    const engine = markup.friendlyEngineName(runtime);
     const def = text(facts && facts.defaultModel);
-    const gpu = reading && isObject(reading.gpuMemory) ? reading.gpuMemory : {};
-    const vramMb = gpu.available === true && Number(gpu.totalMb) > 0 ? Number(gpu.totalMb) : 0;
-    const usedMb = vramMb ? Math.min(Math.max(Number(gpu.usedMb) || 0, 0), vramMb) : 0;
-    const freeMb = vramMb - usedMb;
-    const fit = ((facts && facts.fits) || []).find((entry) => canon(entry.modelId) === canon(name));
+    const memory = readMemory(reading);
+    const { vramMb, freeMb } = memory;
+    const fit = ((facts && facts.fits) || []).find((entry) => canon(entry.modelId) === canon(signal.modelName));
     const needMb = Number(fit && fit.vramRequiredMb) || 0;
-    const onPc = jt('healthPill.engine.onPc', 'On this PC, on {engine}.', { engine });
-    const teamId = kind === 'team' ? pickerUtils().parseTeamModel(text(runtime.model)).teamId : '';
-    const teamName = (teamId && facts && facts.teams && text(facts.teams[teamId])) || jt('settings.team.joined.unnamed', 'Unnamed team');
-    const last = Number(acquisition.last_load_ms) > 0 ? markup.formatLoadClock(acquisition.last_load_ms) : '';
     const overFree = needMb > 0 && vramMb > 0 && needMb > freeMb;
-    const reason = text(acquisition.status).split(/(?<=[.!?])\s/)[0].replace(/[.!?]+$/, '');
-    let heading = jt('healthPill.engine.loaded', '{model} is loaded', { model: name });
-    let summary;
-    const actions = [];
-    const loadDefault = (label) => { if (def) actions.push([label, 'load-default']); };
-    if (kind === 'loaded') {
-      const isDefault = canon(name) === canon(def);
-      summary = onPc + (def ? ' ' + (isDefault ? jt('healthPill.engine.isDefault', 'This is your default for new chats.') : jt('healthPill.engine.stillUses', 'New chats still use {model}.', { model: def })) : '');
-      actions.push([jt('healthPill.engine.unload', 'Unload'), 'unload-model']);
-      if (!isDefault) loadDefault(jt('healthPill.engine.loadDefault', 'Load {model}', { model: def }));
-    } else if (kind === 'team') {
-      summary = jt('healthPill.engine.team', 'On {team} (shared GPU).', { team: teamName }) + ' '
-        + jt('team.engine.notice', 'The team’s host and the person whose hardware responds can read your prompts and replies.')
-        + (def ? ' ' + jt('healthPill.engine.cloudDefault', 'New chats use {model}.', { model: def }) : '');
-      loadDefault(jt('healthPill.engine.loadDefault', 'Load {model}', { model: def }));
-    } else if (kind === 'cloud') {
-      summary = jt('healthPill.engine.cloud', 'A cloud model on {provider}. Messages in chats that picked it leave this PC.', { provider: providerOf(runtime) })
-        + (def ? ' ' + jt('healthPill.engine.cloudDefault', 'New chats use {model}.', { model: def }) : '');
-      loadDefault(jt('healthPill.engine.loadDefault', 'Load {model}', { model: def }));
-    } else if (kind === 'loading') {
-      heading = signal.label;
-      summary = onPc + (last ? ' ' + jt('healthPill.engine.lastTime', 'Last time it took {clock}.', { clock: last }) : '');
+    const clock = kind === 'loading' ? (/(\d+:\d\d)$/.exec(text(signal.label)) || [])[1] || '' : '';
+    const last = Number(acquisition.last_load_ms) > 0 ? markup.formatLoadClock(acquisition.last_load_ms) : '';
+    const unload = { label: jt('healthPill.engine.unload', 'Unload'), action: 'unload-model' };
+    const loadDefaultShort = jt('healthPill.engine.loadDefaultShort', 'Load default');
+    const loadDefault = (label, primary) => (def ? [{
+      label, action: 'load-default', primary: primary === true, title: jt('healthPill.engine.loadDefault', 'Load {model}', { model: def }),
+    }] : []);
+    const view = { kind, name: signal.modelName, idle: false, badge: { tone: 'default', text: '' }, meta: '', hint: '', clock, actions: [] };
+    if (kind === 'loading') {
+      view.badge = { tone: 'pending', text: jt('healthPill.engine.badgeLoading', 'Loading {clock}', { clock }).trim() };
+      view.meta = last ? jt('healthPill.engine.metaUsually', '{engine} · usually about {clock}', { engine, clock: last }) : engine;
+    } else if (kind === 'loaded') {
+      const isDefault = Boolean(def) && canon(signal.modelName) === canon(def);
+      view.badge = { tone: 'success', text: jt('healthPill.engine.badgeLoaded', 'Loaded') };
+      view.meta = !def ? engine : isDefault ? jt('healthPill.engine.metaYourDefault', '{engine} · your default', { engine })
+        : jt('healthPill.engine.metaDefaultIs', '{engine} · default is {model}', { engine, model: def });
+      if (def && !isDefault) view.hint = jt('healthPill.engine.hintUsesLoaded', 'New chats use it while it stays loaded.');
+      view.actions = [unload, ...(isDefault ? [] : loadDefault(loadDefaultShort))];
     } else if (kind === 'idle') {
-      heading = jt('healthPill.engine.nothing', 'Nothing is loaded');
-      summary = def ? jt('healthPill.engine.willLoad', 'Jenny loads {model}, your default, with your next message.', { model: def })
-        : jt('healthPill.engine.willLoadPlain', 'Jenny loads your default model with your next message.');
-      loadDefault(jt('healthPill.engine.loadDefault', 'Load {model}', { model: def }));
+      view.name = jt('healthPill.named.none', 'No model loaded');
+      view.idle = true;
+      view.badge = { tone: 'muted', text: jt('healthPill.engine.badgeIdle', 'Idle') };
+      view.meta = def ? jt('healthPill.engine.metaNextLoads', 'Your next message loads {model}', { model: def })
+        : jt('healthPill.engine.metaNextLoadsPlain', 'Your next message loads your default model');
+      view.actions = loadDefault(loadDefaultShort, true);
+    } else if (kind === 'failed') {
+      const reason = text(acquisition.status).split(/(?<=[.!?])\s/)[0].replace(/[.!?]+$/, '');
+      view.badge = { tone: 'danger', text: jt('healthPill.engine.badgeFailed', 'Failed') };
+      view.meta = overFree ? jt('healthPill.engine.metaNeeds', 'Needs about {need} GB · {free} GB is free', { need: gbNumber(needMb), free: gbNumber(freeMb) })
+        : reason || jt('healthPill.engine.nothingNow', 'Nothing is loaded now.');
+      view.actions = [...loadDefault(jt('healthPill.engine.loadDefaultInsteadShort', 'Load default instead'), true),
+        { label: jt('healthPill.popover.retry', 'Retry'), action: 'retry-model' }];
+    } else if (kind === 'cloud') {
+      const provider = markup.friendlyEngineName(runtime);
+      view.badge = { tone: 'default', text: jt('healthPill.engine.badgeCloud', 'Cloud') };
+      view.meta = def ? jt('healthPill.engine.metaDefaultIs', '{engine} · default is {model}', { engine: provider, model: def }) : provider;
+      view.hint = jt('healthPill.engine.hintCloud', 'Messages in chats that picked it leave this PC.');
+      view.actions = loadDefault(loadDefaultShort);
     } else {
-      heading = jt('healthPill.engine.failed', '{model} did not load', { model: name });
-      const none = jt('healthPill.engine.nothingNow', 'Nothing is loaded now.');
-      summary = overFree
-        ? jt('healthPill.engine.needs', 'It needs about {need} GB of graphics memory and {free} GB is free.', { need: gbNumber(needMb), free: gbNumber(freeMb) }) + ' ' + none
-        : (reason ? reason + '. ' : '') + none;
-      actions.push([jt('healthPill.popover.retry', 'Retry'), 'retry-model']);
-      loadDefault(jt('healthPill.engine.loadDefaultInstead', 'Load {model} instead', { model: def }));
+      const teamId = pickerUtils().parseTeamModel(text(runtime.model)).teamId;
+      const teamName = (teamId && facts && facts.teams && text(facts.teams[teamId])) || jt('settings.team.joined.unnamed', 'Unnamed team');
+      view.badge = { tone: 'default', text: jt('healthPill.engine.badgeTeam', 'Team') };
+      view.meta = jt('healthPill.engine.metaTeam', 'On {team} · shared GPU', { team: teamName });
+      view.hint = jt('team.engine.notice', 'The team’s host and the person whose hardware responds can read your prompts and replies.');
+      view.actions = loadDefault(loadDefaultShort);
     }
-    // The bar and legend come from the builder Running now uses; a failed load is drawn past the end.
-    const loading = kind === 'loading' && needMb > 0;
-    const failedOver = kind === 'failed' && overFree;
-    const shown = loading ? { vramRequiredMb: needMb } : usedMb > 0 ? { vramRequiredMb: usedMb, fitSource: 'observed' } : null;
-    const meter = vramMb ? meterBuilder()({
-      bar: true, loading, idle: !shown, shown, need: loading ? needMb : usedMb, vramMb,
-      preview: failedOver ? { vramRequiredMb: usedMb + needMb } : null,
-    }) : null;
-    const legend = failedOver
-      ? '<span class="mm-preview mm-preview--over"><b>' + escapeHtml(name) + '</b> '
-        + escapeHtml(jt('healthPill.engine.wouldUse', 'would use about {n} GB · {m} GB more than is free', { n: gbNumber(needMb), m: gbNumber(needMb - freeMb) }))
-        + '</span><span class="mm-free">' + escapeHtml(jt('settings.models.running.free', '{n} free', { n: gbNumber(freeMb) + ' GB' })) + '</span>'
-      : meter && meter.legend;
-    const size = gbNumber(vramMb) + ' GB';
-    const title = !vramMb ? jt('healthPill.engine.cardTitleNone', 'Graphics memory')
-      : text(facts && facts.card) ? jt('healthPill.engine.cardTitle', 'Graphics memory · {card}, {size}', { card: text(facts.card), size })
-        : jt('healthPill.engine.cardTitleSize', 'Graphics memory · {size}', { size });
-    const button = (label, action) => (makeButton ? makeButton({ label, plain: true, className: 'workbench-health-popover-action', dataset: { 'health-pill-action': action } }) : '');
-    const gpuHtml = '<div class="workbench-health-popover-gpu" data-engine-gpu>'
-      + '<div class="workbench-health-popover-gpu-title">' + escapeHtml(title) + '</div>'
-      + (meter ? meter.barHtml + '<div class="mm-legend">' + legend + '</div>' : '<div class="workbench-health-popover-gpu-state">' + escapeHtml(stateLine('unknown', jt)) + '</div>')
-      + '<div class="workbench-health-popover-gpu-caveat">' + escapeHtml(jt('healthPill.engine.readWhen', 'Read when you opened this.')) + ' ' + button(jt('healthPill.engine.recheck', 'Recheck'), 'recheck-gpu') + '</div></div>';
-    return { kind, heading, summary, gpuHtml, actionsHtml: actions.map(([label, action]) => button(label, action)).join('') };
+    view.memory = describeMemory({ kind, name: signal.modelName, facts, memory, needMb, overFree, jt });
+    return view;
   }
 
-  /* What the popover reads when it opens (the default model, the card's name, each model's fit), the card reading it
-     shows (kept until Recheck or close), and the actions it runs. Nothing is read until load(). */
+  /* What the popover reads when it opens (the default model, the card's name, each model's fit) and the actions it
+     runs. The facts outlive a close and are read again when stale, or once when the sidecar becomes ready with no card
+     name. The memory reading is the controller's one stats reading, not kept here. Nothing is read until load(). */
+  const FACTS_MAX_AGE_MS = 5 * 60 * 1000;
+  const PENDING_MAX_MS = 60 * 1000; // a bridge call that never answers still gives the buttons back
   function createEngineFacts(o) {
+    const now = typeof o.now === 'function' ? o.now : Date.now;
     const shell = () => (o.window && o.window.jennyShell) || {};
     const jt = resolveJt();
     let facts = { defaultModel: '', card: '', fits: [], teams: {} };
-    let reading = null;
+    let readAt = 0;
+    let open = false;
+    let lifecycleState = '';
     let signature = '';
-    let retrying = false;
-    let restarting = false;
+    // D4 A: the one engine action in flight. It ends when the runtime moves, when its call fails, or at the first status
+    // read after the call settled (a call that changed nothing still gives the buttons back).
+    let pending = null; // { action, key, at, settledSeq }: settledSeq is the last status read begun when the call settled
+    let runtimeKey = '';
     const changed = () => {
-      const next = JSON.stringify([facts, reading && reading.gpuMemory]);
+      const next = JSON.stringify(facts);
       if (next !== signature) { signature = next; o.onChange(); }
     };
     // team id -> team name, for a team model's "On <team> (shared GPU)"; empty when Team is off or cannot answer.
@@ -403,50 +438,81 @@
       }
       return names;
     }
-    async function load() {
-      void recheck(); // the card is not read while idle, so the first pushed reading can be old: read it now
-      const read = await Promise.resolve().then(() => shell().offline.getDiagnostics()).catch(() => null);
-      if (!isObject(read)) return;
+    async function read() {
+      const answer = await Promise.resolve().then(() => shell().offline.getDiagnostics()).catch(() => null);
+      if (!isObject(answer)) return;
       const teams = isTeamModel(lastRuntimeModel) ? await teamNames() : {};
-      const card = isObject(read.hardwareProfile) && isObject(read.hardwareProfile.gpu) ? read.hardwareProfile.gpu : {};
-      facts = { defaultModel: text(read.preferredLocalModel), card: text(card.name), fits: Array.isArray(read.modelFitEstimates) ? read.modelFitEstimates : [], teams };
+      const card = isObject(answer.hardwareProfile) && isObject(answer.hardwareProfile.gpu) ? answer.hardwareProfile.gpu : {};
+      facts = { defaultModel: text(answer.preferredLocalModel), card: text(card.name), fits: Array.isArray(answer.modelFitEstimates) ? answer.modelFitEstimates : [], teams };
+      readAt = now();
       changed();
     }
-    function noteReading(payload) { if (!reading && isObject(payload)) { reading = payload; changed(); } }
-    async function recheck() {
-      const fresh = await Promise.resolve().then(() => shell().system.refreshStats()).catch(() => null);
-      if (isObject(fresh)) { reading = fresh; changed(); }
+    // Opening reads only what is missing or old.
+    async function load() {
+      open = true;
+      const teamless = isTeamModel(lastRuntimeModel) && !Object.keys(facts.teams).length;
+      if (facts.card && !teamless && now() - readAt <= FACTS_MAX_AGE_MS) return;
+      await read();
     }
-    function modelCall(method, args, failure) {
-      const models = shell().models;
-      if (!models || typeof models[method] !== 'function') return;
-      Promise.resolve().then(() => models[method](...args)).catch(() => o.toast(failure)).finally(() => o.refresh());
+    // After every status read: the sidecar turning ready while the popover is open fills in a card name it lacked.
+    function noteSnapshot(snapshot, seq) {
+      const previous = lifecycleState;
+      const lifecycle = runtimeOf(snapshot).lifecycle;
+      lifecycleState = text(isObject(lifecycle) ? lifecycle.state : '');
+      if (open && previous && previous !== 'ready' && lifecycleState === 'ready' && !facts.card) void read();
+      const key = keyOf(snapshot);
+      const readAfterSettle = pending && pending.settledSeq !== null && !(seq <= pending.settledSeq);
+      if (pending && (key !== pending.key || readAfterSettle || now() - pending.at > PENDING_MAX_MS)) { pending = null; o.onChange(); }
+      runtimeKey = key;
+    }
+    function keyOf(snapshot) {
+      const runtime = runtimeOf(snapshot);
+      const lifecycle = isObject(runtime.lifecycle) ? runtime.lifecycle : {};
+      const acquisition = isObject(lifecycle.model_acquisition) ? lifecycle.model_acquisition : {};
+      const server = isObject(runtime.managed_server) ? runtime.managed_server : isObject(runtime.llama_server) ? runtime.llama_server : {};
+      return [lifecycle.state, lifecycle.model_state, runtime.model, runtime.model_loaded, acquisition.stage, acquisition.started_at, server.state].join('|');
+    }
+    // A bridge answer of false (the shell's retry latch) or a throw is a failure: the buttons come back at once.
+    function begin(action, call, failure) {
+      const mine = pending = { action, key: runtimeKey, at: now(), settledSeq: null };
+      o.onChange();
+      Promise.resolve().then(call).then((ok) => {
+        if (ok === false) throw new Error('rejected');
+        mine.settledSeq = o.fetchSeq ? o.fetchSeq() : 0;
+      }).catch(() => {
+        if (failure) o.toast(failure);
+        if (pending === mine) { pending = null; o.onChange(); }
+      }).finally(() => o.refresh());
       o.refresh();
     }
-    // null: not an engine action; true: handled, close the popover; false: handled, keep it open.
+    // true: an engine action, handled here (the popover stays open and shows it running); false: not one.
     function run(action) {
       const bridge = shell();
-      if (action === 'recheck-gpu') { void recheck(); return false; }
-      if (action === 'unload-model') modelCall('unload', [], jt('healthPill.engine.unloadFailed', 'Could not unload the model.'));
-      else if (action === 'load-default') modelCall('load', [facts.defaultModel], jt('healthPill.engine.loadFailed', 'Could not load {model}.', { model: facts.defaultModel }));
-      else if (action === 'retry-model') {
-        // One retry is latched in the shell status controller; standalone, the bridge is called once at a time.
-        if (o.retryBackendStart) o.retryBackendStart();
-        else if (!retrying && bridge.backend && typeof bridge.backend.retryStart === 'function') {
-          retrying = true;
-          Promise.resolve(bridge.backend.retryStart()).catch(() => {}).finally(() => { retrying = false; });
-        }
+      const models = bridge.models || {};
+      const callable = (owner, method) => (owner && typeof owner[method] === 'function' ? () => owner[method]() : null);
+      let call;
+      let failure = '';
+      if (action === 'unload-model') {
+        call = callable(models, 'unload');
+        failure = jt('healthPill.engine.unloadFailed', 'Could not unload the model.');
+      } else if (action === 'load-default') {
+        const model = facts.defaultModel;
+        call = typeof models.load === 'function' ? () => models.load(model) : null;
+        failure = jt('healthPill.engine.loadFailed', 'Could not load {model}.', { model });
+      } else if (action === 'retry-model') {
+        // One retry is latched in the shell status controller (it answers false when the start was rejected).
+        call = o.retryBackendStart || callable(bridge.backend, 'retryStart');
       } else if (/^restart-(llama-server|ninfer|strata)$/.test(action)) {
-        // Crash policy: a managed server is never respawned on its own; this row and the next chat are the two recovery paths.
-        const target = { 'restart-ninfer': bridge.ninfer, 'restart-strata': bridge.strata }[action] || bridge.llamaServer;
-        if (!restarting && target && typeof target.restart === 'function') {
-          restarting = true;
-          Promise.resolve(target.restart()).catch(() => {}).finally(() => { restarting = false; o.refresh(); });
-        }
-      } else return null;
+        // Crash policy: a managed server is never respawned on its own; this button and the next chat are the two recovery paths.
+        call = callable({ 'restart-ninfer': bridge.ninfer, 'restart-strata': bridge.strata }[action] || bridge.llamaServer, 'restart');
+      } else return false;
+      if (call && !pending) begin(action, call, failure);
       return true;
     }
-    return { load, run, noteReading, drop: () => { reading = null; }, reading: () => reading, facts: () => facts, signature: () => signature };
+    return {
+      load, run, noteSnapshot, drop: () => { open = false; }, facts: () => facts,
+      pending: () => (pending ? pending.action : null), signature: () => signature + '|' + (pending ? pending.action : ''),
+    };
   }
 
   return {

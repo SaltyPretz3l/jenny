@@ -215,6 +215,7 @@ def probe_dependency_wait(
         or outcomes_before_batch != len(loop.outcomes)
         or runtime.preview_images
         or getattr(context, "vision_images", ())
+        or getattr(context, "audio_clips", ())
         or getattr(runtime, "mutation_started", False)
         or getattr(runtime, "change_set_id", "")
         or should_create_checkpoint(

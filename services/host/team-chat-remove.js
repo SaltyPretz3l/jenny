@@ -4,7 +4,10 @@
 // installed on TeamChatStore.prototype. Deleting a team project removes its channel: the channel document, every
 // segment, its read state, its attachments and its index row, so the 1,024 channel cap counts live channels only.
 // Row 173: deleting an archived custom channel removes it the same way (a live one is refused
-// `team_chat_channel_live`), after its audit entry. The team channel and direct conversations are never removed here.
+// `team_chat_channel_live`), after its audit entry. Row 223: a project's sub-channel (`project_sub`) goes the same way:
+// a member's delete (an `audit` given) only when archived, the host's `force` any, and `removeProjectSubChannels`
+// takes every sub-channel of a deleted project in one index write; the start pass takes those of a dead project. The
+// team channel and direct conversations are never removed here.
 //
 // Order: index.json without the channel (the commit point), then the channel folder and the attachment folder.
 // Removing files never fails the store: a file that will not go is logged and left, and the folder stays with it.
@@ -30,48 +33,72 @@ const PROJECT_PREFIX = 'chan_';
 const LEFTOVER_SCAN_MAX = 2 * LIMITS.CHANNELS_MAX;
 
 const isProjectChannel = (channelId) => schema.channelKind(channelId) === 'project';
-// The kinds a removal takes: a project's channel and a custom channel.
-const isRemovable = (channelId) => ['project', 'channel'].includes(schema.channelKind(channelId));
+// The kinds a removal takes: a project's channel, a custom channel and a project's sub-channel.
+const isRemovable = (channelId) => ['project', 'channel', 'project_sub'].includes(schema.channelKind(channelId));
+// The project a project channel or a sub-channel belongs to (`project_...`), else null.
+const projectOf = (channelId) => (isProjectChannel(channelId) ? channelId.slice(PROJECT_PREFIX.length)
+  : schema.subChannelProject(channelId));
 
 function lstatOrNull(target) {
   try { return fs.lstatSync(target); } catch (error) { if (error?.code === 'ENOENT') return null; throw error; }
 }
 
 const removeMethods = {
-  // Removes one project channel, or one archived custom channel (`audit(name)` runs before anything is written; a
-  // custom channel's answer also carries `channel_rev`, its revision plus one for the removal). A channel the index
-  // does not list (never made, or a removal cut after its commit) answers ok with `removed: false`, after any folder
-  // it left is removed.
+  // Removes one project channel, one archived custom channel or one archived sub-channel (`audit(name)` runs before
+  // anything is written; their answer also carries `channel_rev`, the revision plus one for the removal). With
+  // `force` the host takes a sub-channel live and with no audit. A channel the index does not list (never made, or a
+  // removal cut after its commit) answers ok with `removed: false`, after any folder it left is removed.
   removeChannel(input = {}) {
     return this._mutate(() => {
       const channelId = input.channelId;
       if (!isRemovable(channelId)) refuse('forbidden', 'team_chat_not_found');
       const state = this._channels.get(channelId);
-      const custom = schema.channelKind(channelId) === 'channel' && state !== undefined;
-      if (custom) {
+      const kind = schema.channelKind(channelId);
+      const forced = kind === 'project_sub' && input.force === true;
+      const checked = state !== undefined && (kind === 'channel' || kind === 'project_sub');
+      if (checked && !forced) {
         if (state.doc.archived === null) refuse('forbidden', 'team_chat_channel_live');
         audited(input.audit, state.doc.name);
       }
-      const channelRev = custom ? state.doc.rev + 1 : null;
+      const channelRev = checked ? state.doc.rev + 1 : null;
       const removed = this._removeIndexed([channelId]);
       const left = this._removeFolders(channelId);
       if (removed > 0) this._log('INFO', 'team_chat.channel_removed', { channel_id: logChannel(channelId), left });
-      return { ok: true, removed: removed > 0, ...(custom ? { channel_rev: channelRev } : {}) };
+      return { ok: true, removed: removed > 0, ...(checked ? { channel_rev: channelRev } : {}) };
     });
   },
 
-  // The host start's pass: every listed project channel whose project `isLive(projectId)` does not hold is removed
-  // in one index write (a lookup that throws keeps the channel), then the project and custom channel folders no index
+  // A deleted project's sub-channels, live or archived: every one in one index write, then their folders. Answers
+  // { ok, removed }; a project with none answers removed 0. The start pass finishes a removal cut after its commit.
+  removeProjectSubChannels(input = {}) {
+    const projectId = input.projectId;
+    if (typeof projectId !== 'string' || !schema.PATTERNS.project.test(projectId)) {
+      return Promise.resolve(hostFailure('invalid', 'team_chat_request_invalid'));
+    }
+    return this._mutate(() => {
+      const doomed = this._index.channels.filter((entry) => schema.subChannelProject(entry.channel_id) === projectId)
+        .map((entry) => entry.channel_id);
+      const removed = this._removeIndexed(doomed);
+      for (const channelId of doomed) {
+        const left = this._removeFolders(channelId);
+        this._log('INFO', 'team_chat.channel_removed', { channel_id: logChannel(channelId), left });
+      }
+      return { ok: true, removed };
+    });
+  },
+
+  // The host start's pass: every listed project channel and sub-channel whose project `isLive(projectId)` does not
+  // hold is removed in one index write (a lookup that throws keeps the channel), then the project and custom channel folders no index
   // row names. Bounded by the channel cap and LEFTOVER_SCAN_MAX entries. Answers { ok, removed, leftovers }.
   removeDeadProjectChannels(input = {}) {
     const isLive = input.isLive;
     if (typeof isLive !== 'function') return Promise.resolve(hostFailure('invalid', 'team_chat_request_invalid'));
     return this._mutate(() => {
       const live = (channelId) => {
-        try { return isLive(channelId.slice(PROJECT_PREFIX.length)) !== false; } catch { return true; }
+        try { return isLive(projectOf(channelId)) !== false; } catch { return true; }
       };
       const unlisted = this._unlistedFolders();
-      const dead = this._index.channels.filter((entry) => isProjectChannel(entry.channel_id) && !live(entry.channel_id))
+      const dead = this._index.channels.filter((entry) => projectOf(entry.channel_id) !== null && !live(entry.channel_id))
         .map((entry) => entry.channel_id);
       const removed = this._removeIndexed(dead);
       for (const channelId of dead) this._removeFolders(channelId, null);
@@ -135,7 +162,7 @@ const removeMethods = {
     }
   },
 
-  // Project and custom channel folders, in the chat folder or the attachment folder, that the index does not list.
+  // Project, custom and sub-channel folders, in the chat folder or the attachment folder, that the index does not list.
   _unlistedFolders() {
     const found = new Set();
     for (const directory of [this.dir, path.join(this.dir, 'blobs')]) {

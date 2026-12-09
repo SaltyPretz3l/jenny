@@ -352,3 +352,65 @@ test('bindComposerContextMenu degrades safely without a chatInput or a context-m
   }));
   assert.equal(prevented.length, 1, 'the bridge-less path still suppresses the default even when no menu can be shown');
 });
+
+// 2026-12-05: the menu's Paste read only text, so a copied picture pasted nothing. A picture now goes
+// to the composer as a paste event on its field (the listeners Ctrl+V reaches); text is the fallback.
+function makePasteView({ items, readFails = false, text = 'pasted' } = {}) {
+  class FakeTransfer {
+    constructor() { this.files = []; this.items = { add: (file) => { this.files.push(file); } }; }
+  }
+  class FakeClipboardEvent {
+    constructor(type, init) { this.type = type; this.clipboardData = init.clipboardData; this.defaultPrevented = false; }
+    preventDefault() { this.defaultPrevented = true; }
+  }
+  class FakeFile {
+    constructor(parts, name, options) { this.parts = parts; this.name = name; this.type = options.type; }
+  }
+  const readTextCalls = [];
+  return {
+    readTextCalls,
+    DataTransfer: FakeTransfer,
+    ClipboardEvent: FakeClipboardEvent,
+    File: FakeFile,
+    navigator: {
+      clipboard: {
+        read: () => (readFails ? Promise.reject(new Error('NotAllowedError')) : Promise.resolve(items || [])),
+        readText: () => { readTextCalls.push(true); return Promise.resolve(text); },
+      },
+    },
+  };
+}
+
+function pasteItem(doc, view, onPaste) {
+  const input = makeInput(doc);
+  input.dispatchEvent = (event) => { onPaste(event); return !event.defaultPrevented; };
+  const items = buildComposerClipboardItems({ chatInput: input, doc, view, handleComposerPaste: () => null });
+  return items.find((item) => item.label === 'Paste');
+}
+
+test('Paste with a picture on the clipboard hands it to the composer\'s paste listeners and inserts no text', async () => {
+  const doc = makeDoc();
+  const view = makePasteView({ items: [{ types: ['text/html', 'image/png'], getType: (type) => Promise.resolve({ blobOf: type }) }] });
+  const seen = [];
+  await pasteItem(doc, view, (event) => { seen.push(event); event.preventDefault(); }).action();
+  assert.equal(seen.length, 1, 'one paste event on the composer field');
+  assert.equal(seen[0].type, 'paste');
+  assert.deepEqual(seen[0].clipboardData.files.map((file) => [file.name, file.type]), [['image.png', 'image/png']]);
+  assert.equal(view.readTextCalls.length, 0, 'the text path does not run once a listener took the picture');
+  assert.deepEqual(doc.execCalls, [], 'no text is inserted');
+});
+
+test('Paste falls back to text when the clipboard has no picture, when reading it fails, or when no listener takes it', async () => {
+  for (const view of [makePasteView({ items: [{ types: ['text/plain'], getType: () => Promise.resolve({}) }] }), makePasteView({ readFails: true })]) {
+    const doc = makeDoc();
+    const seen = [];
+    await pasteItem(doc, view, (event) => seen.push(event)).action();
+    assert.equal(seen.length, 0, 'no paste event without a picture');
+    assert.deepEqual(doc.execCalls, [['insertText', 'pasted']]);
+  }
+  const doc = makeDoc();
+  const view = makePasteView({ items: [{ types: ['image/png'], getType: () => Promise.resolve({}) }] });
+  await pasteItem(doc, view, () => {}).action();
+  assert.equal(view.readTextCalls.length, 1, 'a picture no listener took leaves the text path to run');
+  assert.deepEqual(doc.execCalls, [['insertText', 'pasted']]);
+});

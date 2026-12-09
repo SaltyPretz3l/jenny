@@ -4,6 +4,8 @@ const {
   loadRendererApp,
   waitForUi,
 } = require('./helpers/renderer-shell-harness');
+// Row 204 (D5): a side panel left open is saved with Chat's drawer open on it; the panel prefs alone open nothing.
+const seedDrawerOnArtifacts = (win) => win.localStorage.setItem('jenny.chat.layout.v2', JSON.stringify({ v: 2, profile: 'chat', rightDrawer: { open: true, activeView: 'artifacts' } }));
 
 // W1-5: the Artifacts studio view (catalog, filters, artifacts* DOM) is gone.
 // These tests assert the same artifact-derivation contracts against the split
@@ -39,6 +41,7 @@ test('queued images are not artifacts until send, then persisted image artifacts
   const app = await loadRendererApp({
     shell: { chat: { persistAcceptedUserTurn: true } },
     artifactReviewPreferences: { enabled: true, collapsed: false, width: 420 },
+    beforeRendererBoot: seedDrawerOnArtifacts,
   });
   const { window } = app;
   const doc = window.document;
@@ -89,6 +92,7 @@ test('queued images are not artifacts until send, then persisted image artifacts
 test('first panel open renders the selected artifact detail after chat creates an artifact', async () => {
   const app = await loadRendererApp({
     artifactReviewPreferences: { enabled: true, collapsed: false, width: 420 },
+    beforeRendererBoot: seedDrawerOnArtifacts,
   });
   const { window } = app;
   const doc = window.document;
@@ -122,6 +126,7 @@ test('artifacts tab renders redacted generated images through artifact read data
   const app = await loadRendererApp({
     appearance: { artifactAutoOpen: true },
     artifactReviewPreferences: { enabled: true, collapsed: false, width: 420 },
+    beforeRendererBoot: seedDrawerOnArtifacts,
     shell: {
       chat: {
         async startStream(payload, { state }) {
@@ -215,6 +220,7 @@ test('artifacts tab renders redacted generated images through artifact read data
 test('leaving chat for the IDE view hides split review chrome even when split review is enabled', async () => {
   const app = await loadRendererApp({
     artifactReviewPreferences: { enabled: true, collapsed: false, width: 420 },
+    beforeRendererBoot: seedDrawerOnArtifacts,
   });
   const { window } = app;
   const doc = window.document;

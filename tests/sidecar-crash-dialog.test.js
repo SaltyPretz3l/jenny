@@ -90,3 +90,24 @@ test('showSidecarCrashDialog includes normalized detail and tail output', async 
   assert.match(dialogPayload.payload.detail, /The sidecar exited without a detailed reason\./);
   assert.match(dialogPayload.payload.detail, /recent log line/);
 });
+
+test('the crash dialog reads the profile log when the managed sidecar wrote one, else the home log (row 216)', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { resolveSidecarLogPath } = require('../services/sidecar-crash-dialog');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-crash-log-'));
+  try {
+    const logDir = path.join(base, 'profile', 'logs');
+    const homeDir = path.join(base, 'home');
+    const homeLog = path.join(homeDir, '.companion', 'logs', 'sidecar.log');
+    assert.equal(resolveSidecarLogPath({ logDir, homeDir }), homeLog, 'no profile log yet');
+    fs.mkdirSync(logDir, { recursive: true });
+    fs.writeFileSync(path.join(logDir, 'sidecar.log'), 'first\nsecond\n');
+    assert.equal(resolveSidecarLogPath({ logDir, homeDir }), path.join(logDir, 'sidecar.log'));
+    assert.equal(readSidecarLogTail({ logDir, homeDir, maxLines: 1 }), 'second');
+    assert.equal(resolveSidecarLogPath({ homeDir }), homeLog, 'no profile folder given');
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});

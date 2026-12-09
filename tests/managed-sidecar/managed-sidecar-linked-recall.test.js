@@ -137,7 +137,7 @@ function createService({ sessionSummary, sessionMessages, linkedMessages }) {
   return { service, persistedMessages, getCapturedParams: () => capturedParams };
 }
 
-async function runManagedSend(overrides = {}) {
+async function runManagedSend(overrides = {}, debugOptions = undefined) {
   const { service, getCapturedParams } = createService({
     sessionSummary: {
       id: 'active',
@@ -157,6 +157,7 @@ async function runManagedSend(overrides = {}) {
 
   const stream = await startManagedSidecarChatStream(service, {
     sessionId: 'active',
+    ...(debugOptions ? { debugOptions } : {}),
     prompt: 'Plan the migration work',
     visiblePrompt: 'Plan the migration work',
     attachments: [],
@@ -201,11 +202,12 @@ test('managed sidecar chat injects linked session recall for managed sends with 
   assert.equal(params.messages.some((message) => message.role === 'system'), false);
 });
 
-test('managed sidecar chat skips linked session recall for fresh history and no links', async () => {
-  const freshParams = await runManagedSend({
+test('managed sidecar chat skips linked session recall with no links, and a stale fresh history_scope no longer hides it', async () => {
+  const staleFreshParams = await runManagedSend({
     sessionSummary: {
       id: 'active',
       linked_session_ids: ['linked_1'],
+      // The retired History scope setting: a saved 'fresh' is dropped, so linked recall still runs.
       context_preferences: { history_scope: 'fresh', include_personality: true, include_memory: true },
     },
   });
@@ -214,14 +216,19 @@ test('managed sidecar chat skips linked session recall for fresh history and no 
   // assembly stopped emitting blocks altogether (which is exactly how the
   // pre-`context_blocks` version of this test kept passing after the overlays
   // moved off `params.messages`).
-  assert.deepEqual(contextBlockKinds(freshParams), ['personality']);
+  assert.deepEqual(contextBlockKinds(staleFreshParams), ['personality', 'linked_session']);
 
   const noLinkParams = await runManagedSend({
     sessionSummary: {
       id: 'active',
       linked_session_ids: [],
-      context_preferences: { history_scope: 'session', include_personality: true, include_memory: true },
+      context_preferences: { include_personality: true, include_memory: true },
     },
   });
   assert.deepEqual(contextBlockKinds(noLinkParams), ['personality']);
+});
+
+test('the lean debug option sends the current turn only: no linked session recall', async () => {
+  const params = await runManagedSend({}, { lean_context: true });
+  assert.equal(contextBlockKinds(params).includes('linked_session'), false);
 });

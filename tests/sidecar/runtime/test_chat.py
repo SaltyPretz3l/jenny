@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 import logging
+import wave
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,6 +18,7 @@ from sidecar.ai.context.builder import (
     WorkspaceStatus,
 )
 from sidecar.ai.engines.base import ModelModality
+from sidecar.ai.engines.media_input import AudioClip
 from sidecar.ai.engines.vision_input import VisionImage
 from sidecar.ai.error_codes import (
     CMP_CTX_BUDGET_EXHAUSTED,
@@ -4090,9 +4093,11 @@ def test_build_chat_send_response_derives_compact_threshold_from_engine() -> Non
     )
 
     usage = _done_notification(response)["params"]["usage"]
-    # TokenBudget(131072, 16384): effective = 131072 - max(16384 output,
-    # 8192 summary) reservation = 114688; x 0.90 = 103219.
-    assert usage["compact_threshold_tokens"] == 103219
+    # TokenBudget(131072, 16384), the one trigger formula (row 230): floor = max(16384 output,
+    # 8192 + 1200 summary request) = 16384, error line 114688; trigger = min(int(0.9 * 131072) =
+    # 117964, 114688, 114687) = 114687. The meter publishes the new-turn tick (no tools, so
+    # int(114687 * 0.9) = 103218).
+    assert usage["compact_threshold_tokens"] == 103218
 
 
 def _vision_attachment(asset_path: str) -> dict[str, str]:
@@ -4373,3 +4378,187 @@ def test_chat_send_carries_a_valid_context_calibration_on_the_request_context() 
 )
 def test_chat_send_fails_a_malformed_context_calibration_closed(raw: object) -> None:
     assert _send_with_calibration(raw).context_calibration is None
+
+
+class _AudioCapableEngine:
+    supported_modalities = {ModelModality.TEXT, ModelModality.AUDIO}
+    capabilities = {"text": True, "audio": True}
+
+    def get_model_max_output_tokens(self) -> int | None:
+        return None
+
+
+def _write_temp_audio(tmp_path: Path, seconds: float = 1.5) -> str:
+    audio_path = tmp_path / "attachments" / "audio" / "clip.wav"
+    audio_path.parent.mkdir(parents=True, exist_ok=True)
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as writer:
+        writer.setnchannels(1)
+        writer.setsampwidth(2)
+        writer.setframerate(16_000)
+        writer.writeframes(b"\x00" * (int(16_000 * seconds) * 2))
+    audio_path.write_bytes(buffer.getvalue())
+    return str(audio_path.resolve())
+
+
+def _audio_attachment(asset_path: str) -> dict[str, object]:
+    return {"id": "audio-1", "kind": "audio", "mimeType": "audio/wav", "assetPath": asset_path}
+
+
+def _send_audio(
+    tmp_path: Path,
+    engine: object,
+    *,
+    content: str = "Transcribe this",
+    extra_attachments: list[dict[str, object]] | None = None,
+) -> object:
+    brain_container = _build_brain_container(
+        ChatDecision(None, "unused", None, ()),
+        engine=engine,
+        electron_state_root=str(tmp_path),
+    )
+    build_chat_send_response(
+        "msg-audio",
+        {
+            "request_id": "req-audio",
+            "mode": "chat",
+            "messages": [{"role": "user", "content": content}],
+            "attachments": [
+                _audio_attachment(_write_temp_audio(tmp_path)),
+                *(extra_attachments or []),
+            ],
+        },
+        approvals_pre_granted=True,
+        brain_container=brain_container,
+        invalid_params_code=-32602,
+    )
+    return brain_container
+
+
+def test_audio_request_for_an_engine_without_audio_is_refused_before_any_engine_call(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ChatRequestError) as error_info:
+        _send_audio(tmp_path, _VisionCapableEngine())
+
+    error = error_info.value
+    assert error.code == "CMP-CHAT-0001"
+    assert error.rpc_code == -32602
+    assert str(error) == _vision_turn.AUDIO_REFUSAL_MESSAGE
+    assert str(error) == "The active model does not support audio attachments."
+
+
+def test_audio_refusal_leaves_the_router_untouched(tmp_path: Path) -> None:
+    brain_container = _build_brain_container(
+        ChatDecision(None, "unused", None, ()),
+        engine=_TextOnlyEngine(),
+        electron_state_root=str(tmp_path),
+    )
+
+    with pytest.raises(ChatRequestError):
+        build_chat_send_response(
+            "msg-audio-refused",
+            {
+                "request_id": "req-audio-refused",
+                "mode": "chat",
+                "messages": [{"role": "user", "content": "Transcribe this"}],
+                "attachments": [_audio_attachment(_write_temp_audio(tmp_path))],
+            },
+            approvals_pre_granted=True,
+            brain_container=brain_container,
+            invalid_params_code=-32602,
+        )
+
+    assert brain_container.stack.router.last_kwargs == {}
+
+
+def test_audio_request_carries_clips_and_their_token_surcharge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recorded_contexts: list[ChatRequestContext] = []
+
+    def _record_context(**kwargs: object) -> ChatRequestContext:
+        context = ChatRequestContext(**kwargs)  # type: ignore[arg-type]
+        recorded_contexts.append(context)
+        return context
+
+    monkeypatch.setattr("sidecar.runtime.chat.ChatRequestContext", _record_context)
+
+    brain_container = _send_audio(tmp_path, _AudioCapableEngine())
+
+    assert brain_container.stack.router.last_kwargs
+    context = recorded_contexts[0]
+    assert len(context.audio_clips) == 1
+    assert context.audio_clips[0].duration_ms == 1500
+    assert context.vision_images == ()
+    assert context.vision_anchor_text == "Transcribe this"
+    assert context.vision_token_surcharge == _vision_turn.audio_token_surcharge(
+        context.audio_clips
+    )
+    assert context.vision_token_surcharge > 0
+
+
+def test_image_and_audio_surcharges_add_into_the_one_field(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recorded_contexts: list[ChatRequestContext] = []
+
+    def _record_context(**kwargs: object) -> ChatRequestContext:
+        context = ChatRequestContext(**kwargs)  # type: ignore[arg-type]
+        recorded_contexts.append(context)
+        return context
+
+    monkeypatch.setattr("sidecar.runtime.chat.ChatRequestContext", _record_context)
+
+    class _Both(_VisionCapableEngine):
+        supported_modalities = {ModelModality.TEXT, ModelModality.VISION, ModelModality.AUDIO}
+        capabilities = {"text": True, "vision": True, "audio": True}
+
+    _send_audio(
+        tmp_path,
+        _Both(),
+        extra_attachments=[_vision_attachment(_write_temp_image(tmp_path))],
+    )
+
+    context = recorded_contexts[0]
+    assert len(context.vision_images) == 1 and len(context.audio_clips) == 1
+    assert context.vision_token_surcharge == (
+        _vision_turn.vision_token_surcharge(context.vision_images)
+        + _vision_turn.audio_token_surcharge(context.audio_clips)
+    )
+
+
+def test_audio_request_rejects_an_empty_sanitized_anchor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "sidecar.runtime.chat.sanitize_semantic_message",
+        lambda _message: {"role": "user"},
+    )
+
+    with pytest.raises(ChatRequestError) as error_info:
+        _send_audio(tmp_path, _AudioCapableEngine(), content="data:audio/wav;base64,AAAA")
+
+    assert error_info.value.code == "CMP-CHAT-0001"
+    assert str(error_info.value) == _vision_turn.AUDIO_ANCHOR_MESSAGE
+
+
+def test_sub_agent_context_does_not_inherit_parent_audio() -> None:
+    parent = ChatRequestContext(
+        request_id="parent-request",
+        trace_id="trace",
+        session_id="session",
+        mode="assist",
+        approvals_pre_granted=True,
+        audio_clips=(AudioClip(duration_ms=1000, data=b"RIFF-clip"),),
+    )
+
+    child = _child_request_context(
+        parent_context=parent,
+        identity=SubAgentIdentity("invocation", "task", "child", "parent"),
+        tool_preferences_override=None,
+        iteration_budget_override=None,
+        report_mode="structured",
+    )
+
+    assert child.audio_clips == ()

@@ -6,7 +6,9 @@ const path = require('node:path');
 const test = require('node:test');
 
 const { createFixture } = require('./helpers/team-store-fixture');
-const { AUDIT_KINDS, AUDIT_LIMITS, AuditLog, CHAT_AUDIT_KINDS } = require('../../server/team/audit-log');
+const {
+  AUDIT_KINDS, AUDIT_LIMITS, AUDIT_SCHEMA_VERSION, AuditLog, CHAT_AUDIT_KINDS, PAIR_AUDIT_KINDS,
+} = require('../../server/team/audit-log');
 const { LOCAL_COMMAND } = require('../../server/team/member-schema');
 
 function entry(overrides = {}) {
@@ -68,7 +70,7 @@ test('entries have exactly the documented fields and persist across a reopen', (
   assert.equal(saved.applied, true);
   assert.equal(saved.store_rev, 4);
   assert.equal(saved.subject_member_id, null);
-  assert.deepEqual(JSON.parse(fs.readFileSync(fx.auditFile, 'utf8')).schema_version, 5);
+  assert.deepEqual(JSON.parse(fs.readFileSync(fx.auditFile, 'utf8')).schema_version, AUDIT_SCHEMA_VERSION);
 });
 
 test('entries never hold a key, an address or an invite string; bad entries are refused', (t) => {
@@ -148,7 +150,7 @@ test('an unreadable or invalid audit log is never rewritten and refuses appends'
   const cases = [
     Buffer.from([0x00, 0xff, 0x80]),
     '[]',
-    JSON.stringify({ schema_version: 6, floor_seq: 1, next_seq: 1, entries: [] }),
+    JSON.stringify({ schema_version: 8, floor_seq: 1, next_seq: 1, entries: [] }),
     JSON.stringify({ schema_version: 1, floor_seq: 1, next_seq: 1, entries: [], extra: true }),
     JSON.stringify({ schema_version: 1, floor_seq: 1, next_seq: 2, entries: [{ seq: 1 }] }),
     JSON.stringify({ schema_version: 1, floor_seq: 3, next_seq: 2, entries: [] }),
@@ -403,7 +405,7 @@ test('a schema 1 audit file loads, reads and is written as schema 3 by its first
   assert.equal(log.reconcile(3).marked, 0);
   assert.equal(log.append([project({ store_rev: 4 })]).ok, true);
   const doc = JSON.parse(fs.readFileSync(fx.auditFile, 'utf8'));
-  assert.equal(doc.schema_version, 5);
+  assert.equal(doc.schema_version, AUDIT_SCHEMA_VERSION);
   assert.deepEqual(doc.entries.map((item) => [item.seq, item.kind, item.project_id, item.name]),
     [[1, 'member_admitted', null, 'Mina'], [2, 'project_created', 'project_p1', null]]);
 });
@@ -498,7 +500,7 @@ test('a reconcile that upgrades a schema 1 file at the byte cap stays inside it 
   assert.equal(tail.ok, true, 'the log is still readable');
   assert.deepEqual(tail.entries.map((item) => item.applied), [false, false, false]);
   assert.ok(tail.floor_seq > 10000, 'the oldest entries were dropped to fit');
-  assert.equal(JSON.parse(fs.readFileSync(fx.auditFile, 'utf8')).schema_version, 5);
+  assert.equal(JSON.parse(fs.readFileSync(fx.auditFile, 'utf8')).schema_version, AUDIT_SCHEMA_VERSION);
 });
 
 test('a schema 2 audit file loads and is written as schema 3; one holding the schema 3 kind is refused', (t) => {
@@ -511,7 +513,7 @@ test('a schema 2 audit file loads and is written as schema 3; one holding the sc
   const log = openLog(fx);
   assert.deepEqual(log.read({ cursor: 0 }).entries, [stored('team_renamed')]);
   assert.equal(log.append([entry()]).ok, true);
-  assert.equal(JSON.parse(fs.readFileSync(fx.auditFile, 'utf8')).schema_version, 5);
+  assert.equal(JSON.parse(fs.readFileSync(fx.auditFile, 'utf8')).schema_version, AUDIT_SCHEMA_VERSION);
 
   const bad = createFixture(t);
   const bytes = JSON.stringify({ schema_version: 2, floor_seq: 1, next_seq: 2, entries: [stored('audit_log_reset')] });
@@ -532,7 +534,7 @@ test('a schema 3 audit file loads and is written as schema 4; an older one holdi
   const log = openLog(fx);
   assert.deepEqual(log.read({ cursor: 0 }).entries, [stored('audit_log_reset')]);
   assert.equal(log.append([entry({ kind: 'member_profile_changed', detail: 'name,label' })]).ok, true);
-  assert.equal(JSON.parse(fs.readFileSync(fx.auditFile, 'utf8')).schema_version, 5);
+  assert.equal(JSON.parse(fs.readFileSync(fx.auditFile, 'utf8')).schema_version, AUDIT_SCHEMA_VERSION);
   for (const version of [2, 3]) {
     const bad = createFixture(t);
     const bytes = JSON.stringify({ schema_version: version, floor_seq: 1, next_seq: 2, entries: [stored('member_profile_changed')] });
@@ -558,10 +560,39 @@ test('a schema 4 audit file loads and is written as schema 5; an older one holdi
   for (const kind of CHAT_AUDIT_KINDS) {
     assert.equal(log.append([entry({ kind, name: 'Design', detail: 'channel_id=chan_c_abcdefghijklmnop' })]).ok, true, kind);
   }
-  assert.equal(JSON.parse(fs.readFileSync(fx.auditFile, 'utf8')).schema_version, 5);
+  assert.equal(JSON.parse(fs.readFileSync(fx.auditFile, 'utf8')).schema_version, AUDIT_SCHEMA_VERSION);
   for (const version of [2, 3, 4]) {
     const bad = createFixture(t);
     const bytes = JSON.stringify({ schema_version: version, floor_seq: 1, next_seq: 2, entries: [stored('chat_channel_deleted')] });
+    fs.writeFileSync(bad.auditFile, bytes);
+    assert.equal(openLog(bad).read({ cursor: 0 }).error.reason, 'team_unavailable', String(version));
+    assert.equal(fs.readFileSync(bad.auditFile, 'utf8'), bytes);
+  }
+});
+
+// Row 218: schema 6 brought the pairing kinds; a schema 5 file loads and is written as schema 6, and an older
+// file holding one of them is refused and never rewritten. The detail never holds the code or a key.
+test('a schema 5 audit file loads and is written as schema 6; an older one holding a pairing kind is refused', (t) => {
+  const stored = (kind) => ({
+    seq: 1, at: 1, kind, actor_member_id: null, subject_member_id: null, subject_device_id: null,
+    name: null, detail: null, store_rev: 3, applied: true, project_id: null,
+  });
+  assert.equal(AUDIT_SCHEMA_VERSION, 7); // schema 7 (row 226): tests/server/team-channel-briefs.test.js
+  assert.deepEqual(PAIR_AUDIT_KINDS, ['pair_opened', 'pair_used', 'pair_refused']);
+  const fx = createFixture(t);
+  fs.writeFileSync(fx.auditFile, JSON.stringify({ schema_version: 5, floor_seq: 1, next_seq: 2,
+    entries: [stored('chat_channel_deleted')] }));
+  const log = openLog(fx);
+  assert.deepEqual(log.read({ cursor: 0 }).entries, [stored('chat_channel_deleted')]);
+  assert.equal(log.append([entry({ kind: 'pair_opened', detail: 'pair_id=pair_0123456789abcdef' })]).ok, true);
+  assert.equal(log.append([entry({ kind: 'pair_used', detail: 'pair_id=pair_0123456789abcdef,invite_id=invite_abc' })]).ok, true);
+  assert.equal(log.append([entry({ kind: 'pair_refused', detail: 'pair_id=pair_0123456789abcdef,count=3' })]).ok, true);
+  assert.equal(JSON.parse(fs.readFileSync(fx.auditFile, 'utf8')).schema_version, AUDIT_SCHEMA_VERSION);
+  // A detail shaped like a key is refused, so a code-derived key could never land in the log.
+  assert.throws(() => log.append([entry({ kind: 'pair_opened', detail: 'ae7SXtHlIlPNdYk8MOAIrZctkO-Zsf4yykKAU82df1Y' })]));
+  for (const version of [2, 3, 4, 5]) {
+    const bad = createFixture(t);
+    const bytes = JSON.stringify({ schema_version: version, floor_seq: 1, next_seq: 2, entries: [stored('pair_used')] });
     fs.writeFileSync(bad.auditFile, bytes);
     assert.equal(openLog(bad).read({ cursor: 0 }).error.reason, 'team_unavailable', String(version));
     assert.equal(fs.readFileSync(bad.auditFile, 'utf8'), bytes);

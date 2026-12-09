@@ -35,6 +35,7 @@ const { createHash } = require('node:crypto');
 const { createBoardFiles } = require('../../../services/boards/board-files');
 const { createBoardProposals } = require('../../../services/boards/board-proposals');
 const model = require('../../../services/boards/board-model');
+const { channelProject } = require('../../../services/host/team-chat-schema');
 const { hostFailure } = require('../../api-contract');
 const { isId, isSessionId } = require('../ids');
 const { safeLogger } = require('../safe-logger');
@@ -198,23 +199,39 @@ function createHostProposals({ boards, audit, batchRefusal, announce = () => {},
     return { ...proposal, prompterMemberId: isId('member', prompter) ? prompter : null };
   };
 
+  // Where a reply came from: a conversation of the project (`sessionId`) or, for an @Jenny reply, a channel of that same
+  // project (`channelId` with `sessionId` null). The desktop module keys a proposal by a token, so a channel reply
+  // is recorded under its channel id and stored with `session_id: null` and the channel in `channel_id`.
+  function originOf(projectId, sessionId, channelId) {
+    if (isSessionId(sessionId) && (channelId === undefined || channelId === null)) return { token: sessionId, channelId: null };
+    if (sessionId !== undefined && sessionId !== null) return null;
+    return typeof projectId === 'string' && channelProject(channelId) === projectId ? { token: channelId, channelId } : null;
+  }
+
   /**
    * The reply of a completed turn, read once. `prompter` is the member who sent the turn; a turn with no member
-   * author stores nothing. Answers as the desktop's `record`: { ok, proposal (or null), duplicate? }.
+   * author stores nothing. The reply is a conversation's (`sessionId`) or a channel reply's (`channelId`, `sessionId`
+   * null). Answers as the desktop's `record`: { ok, proposal (or null), duplicate? }.
    */
-  function record({ projectId, boardId, sessionId, messageId, text, sentWhole, prompter } = {}) {
-    if (!isId('member', prompter) || !isSessionId(sessionId)) return Promise.resolve({ ok: false, reason: 'invalid' });
+  function record({ projectId, boardId, sessionId = null, channelId = null, messageId, text, sentWhole, prompter } = {}) {
+    const origin = originOf(projectId, sessionId, channelId);
+    if (!isId('member', prompter) || !origin) return Promise.resolve({ ok: false, reason: 'invalid' });
     return inLine(projectId, boardId, async () => {
       const ran = await runLocal({ projectId, boardId, actor: prompter }, async (local, written) => {
-        const out = await local.record({ boardId, sessionId, messageId, text, sentWhole });
+        const out = await local.record({ boardId, sessionId: origin.token, messageId, text, sentWhole });
         if (out?.ok === true && out.proposal && out.duplicate !== true) {
           const fresh = (written() ?? []).find((entry) => entry.id === out.proposal.id);
-          if (fresh) fresh.prompter_member_id = prompter;
+          if (fresh) {
+            fresh.prompter_member_id = prompter;
+            if (origin.channelId) Object.assign(fresh, { session_id: null, channel_id: origin.channelId });
+          }
         }
         return out;
       });
       if (ran.refusal) return { ok: false, reason: ran.refusal.error?.reason ?? 'io' };
-      return ran.result.proposal ? { ...ran.result, proposal: withPrompter(ran.result.proposal, ran.stored) } : ran.result;
+      if (!ran.result.proposal) return ran.result;
+      const proposal = withPrompter(ran.result.proposal, ran.stored);
+      return { ...ran.result, proposal: origin.channelId ? { ...proposal, sessionId: null } : proposal };
     });
   }
 
@@ -251,7 +268,9 @@ function createHostProposals({ boards, audit, batchRefusal, announce = () => {},
       if (!stored) return hostFailure('forbidden', 'team_board_proposal_not_found');
       const count = covered(stored, action, n);
       if (count === 0 || stored.state === 'superseded') return closed();
-      if (!isId('member', stored.prompter_member_id) || !isSessionId(stored.session_id)) {
+      // A proposal comes from a conversation or, with no conversation, from a channel reply.
+      const sourced = isSessionId(stored.session_id) || (stored.session_id === null && typeof stored.channel_id === 'string');
+      if (!isId('member', stored.prompter_member_id) || !sourced) {
         return hostFailure('conflict', 'team_board_prompter_unknown');
       }
       // What the entry counts: the pending changes the decision covers, or fewer when the batch carries fewer

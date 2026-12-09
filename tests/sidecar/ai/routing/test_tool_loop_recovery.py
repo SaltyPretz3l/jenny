@@ -550,3 +550,31 @@ def test_all_malformed_tool_arguments_still_end_the_turn_gracefully() -> None:
     assert decision.response_text == (
         "Sorry, I sent invalid arguments. Here is a plain answer."
     )
+
+
+def test_ids_from_earlier_turns_count_as_used_so_a_new_turn_never_repeats_one() -> None:
+    """Row 230 audit: an id-less engine minted call_1 every turn; the namespace is now seeded
+    once from the conversation, so the next turn's first call gets call_1_2."""
+    from types import SimpleNamespace
+
+    from sidecar.ai.routing.tool_loop_recovery import _seed_conversation_call_ids
+
+    history = [
+        {"role": "user", "content": "one"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "call_1", "type": "function"}]},
+        {"role": "tool", "tool_call_id": "call_1", "content": "a"},
+        {"role": "user", "content": "two"},
+    ]
+    runtime = LoopRuntime(emit=lambda _event: None, request_id="req", max_iterations=3)
+    loop = SimpleNamespace(runtime=runtime, working_messages=history)
+
+    used = _seed_conversation_call_ids(loop)
+    assert used is runtime.turn_call_ids and used == {"call_1"}
+    canonical, _aliases, _coalesced = canonicalize_tool_calls(
+        (ToolCallRequest(tool_id="read_file", arguments={"path": "b.txt"}, call_id=""),),
+        used_call_ids=used,
+    )
+    assert canonical[0].call_id == "call_1_2"
+    # Seeded once per turn: later iterations add only what the turn itself mints.
+    history.append({"role": "tool", "tool_call_id": "call_9", "content": "x"})
+    assert "call_9" not in _seed_conversation_call_ids(loop)

@@ -30,6 +30,11 @@
 //   the turn's prompter (null when the turn has no member author) and the question's call id. A declined batch
 //   writes nothing. A failed write logs ids only and never undoes the answer.
 //
+// - Milestones (row 223 Phase 3, the opt-in pulse): `onMilestone(listener)` hears, once each, an approved plan
+//   (`approval_decided` of `exit_plan_mode`), a file upload (`files_uploaded`, which project files append straight to
+//   the audit store) and an approval that opens or is left with nobody watching (`approval_unattended`). The
+//   listener decides whether anything is posted (milestone-pulse.js); a throw in it changes nothing here.
+//
 // Logs carry event names, ids and reasons only: never a prompt, a tool argument, a path or a name.
 
 const path = require('node:path');
@@ -52,6 +57,8 @@ const DECISION_LIMIT = Object.freeze({ limit: 60, windowMs: 60_000, maxKeys: 64 
 // its ceiling; twice that leaves room for the immediate views after a reconnect. Over it answers
 // `team_view_rate_limit`, which starts no client hold, and never touches the decision counter.
 const VIEW_LIMIT = Object.freeze({ limit: 144, windowMs: 60_000, maxKeys: 64 });
+// Listeners of `onMilestone`: the one pulse emitter, with room for a second consumer.
+const MILESTONE_LISTENERS_MAX = 8;
 const PROJECT_CHANGE_REASONS = new Set(['members', 'deleting', 'deleted']);
 const DELETE_REASONS = new Set(['deleting', 'deleted']);
 const VIEWER_DROP_KINDS = new Set(['role_changed']);
@@ -107,10 +114,30 @@ function createTeamApprovals({
     if (!memberStore || memberStore.open().ok !== true) return true;
     return memberStore.getProject(projectId)?.state === 'active';
   };
+  const milestoneListeners = new Set();
+  function milestone(input) {
+    for (const listener of [...milestoneListeners]) {
+      try {
+        const result = listener(input);
+        if (typeof result?.catch === 'function') result.catch(() => {});
+      } catch { /* a listener never changes what it hears about */ }
+    }
+  }
+  // The audit's append hook: an approved plan and an upload are milestones (ids and a file count only).
+  function appended(entry) {
+    if (milestoneListeners.size === 0) return;
+    if (entry.kind === 'approval_decided' && entry.tool_name === 'exit_plan_mode' && entry.decision === 'approved'
+      && entry.plan_decision !== 'rejected') {
+      milestone({ event: 'plan', projectId: entry.project_id, actorMemberId: entry.actor_member_id, sessionId: entry.session_id, count: null });
+    } else if (entry.kind === 'files_uploaded') {
+      milestone({ event: 'upload', projectId: entry.project_id, actorMemberId: entry.actor_member_id, sessionId: null,
+        count: entry.detail?.files ?? null });
+    }
+  }
   let audit = null;
   try {
     audit = createAudit({ filePath: path.join(userDataPath, PROJECT_AUDIT_FILE), clock, logger, assertSafePath,
-      liveProject });
+      liveProject, onAppended: appended });
   } catch {
     audit = null;
   }
@@ -179,6 +206,12 @@ function createTeamApprovals({
   }
 
   function unattended(approvalId, entry) {
+    // Row 223 Phase 5: nobody who may answer is watching, so a card that may wait is parked now and its GPU lease goes.
+    try { backend?.pendingToolApprovals?.get?.(approvalId)?.parkNow?.('away'); } catch { /* the grace timer still parks it */ }
+    if (milestoneListeners.size > 0 && entry.prompter) {
+      const projectId = projectOf(entry.sessionId);
+      if (projectId) milestone({ event: 'approval', projectId, actorMemberId: entry.prompter, sessionId: entry.sessionId, count: null });
+    }
     try {
       publish?.('approval_unattended', { session_id: entry.sessionId, stream_id: entry.streamId, approval_id: approvalId,
         prompter_member_id: entry.prompter });
@@ -375,9 +408,17 @@ function createTeamApprovals({
     return [() => backend?.off?.('chat-stream', onStream), unsubscribeMembership, () => { memberStore = null; stopChecking(); }];
   }
 
+  // The listener hears each milestone (see the header); answers a remover. A ninth listener is refused (a no-op remover).
+  function onMilestone(listener) {
+    if (typeof listener !== 'function') throw new TypeError('onMilestone requires a listener.');
+    if (milestoneListeners.size >= MILESTONE_LISTENERS_MAX) { say('WARN', 'team_approval.milestone_listener_limit'); return () => {}; }
+    milestoneListeners.add(listener);
+    return () => { milestoneListeners.delete(listener); };
+  }
+
   return Object.freeze({
     viewers, prompterOf, prompterFor, projectOf, append, answered, open, attach, onMemberStream, dropForProject,
-    recheckUnattended, receiptsFor,
+    recheckUnattended, receiptsFor, onMilestone,
     // One token per decision of this member; false when the member used this minute's.
     take: (memberId) => limiter.take(memberId),
     // One token per viewing heartbeat, on the separate view counter.

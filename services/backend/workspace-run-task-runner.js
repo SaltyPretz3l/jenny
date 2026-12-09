@@ -42,6 +42,8 @@ function startRunTask({
   command,
   cwd,
   env = process.env,
+  envResolved = false,
+  wrapSpawn = null,
   spawnImpl = defaultSpawn,
   onData = () => {},
   platform = process.platform,
@@ -79,15 +81,20 @@ function startRunTask({
       });
     };
 
-  const { shell, args: shellArgs } = shellFor(platform);
+  // `wrapSpawn` (an open dev container): the command runs under the container's `sh`, and what
+  // starts on this PC, in `cwd` with `env`, is the wrapper the caller's function returns.
+  const { shell, args: shellArgs } = wrapSpawn ? { shell: 'sh', args: ['-c'] } : shellFor(platform);
+  const script = wrapSpawn ? String(command || '') : shellScriptFor(platform, String(command || ''));
   let child;
   try {
-    child = spawnImpl(shell, [...shellArgs, shellScriptFor(platform, String(command || ''))], {
+    const target = wrapSpawn ? wrapSpawn(shell, [...shellArgs, script]) : { file: shell, args: [...shellArgs, script] };
+    child = spawnImpl(target.file, target.args, {
       cwd,
       detached: platform !== 'win32',
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: sanitizeSpawnEnv(env, { extraDeny: JENNY_ENV_DENY }),
+      // A resolved env already carries the project's own variables (owner decision D10): no scrub.
+      env: envResolved === true ? { ...env } : sanitizeSpawnEnv(env, { extraDeny: JENNY_ENV_DENY }),
     });
   } catch (_error) {
     finish({ status: 'error', exitCode: null, signal: null, errorCode: RUN_TASK_ERROR_CODES.SPAWN_FAILED });

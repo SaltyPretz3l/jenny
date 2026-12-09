@@ -14,6 +14,10 @@ const METHODS = Object.freeze({
   'chatWorkspace.setView': 'setView',
   'chatWorkspace.listChanges': 'listChanges',
   'chatWorkspace.getChangeDiff': 'getChangeDiff',
+  'chatWorkspace.getFileRange': 'getFileRange',
+  'chatWorkspace.getLinkedChatDetail': 'getLinkedChatDetail',
+  'chatWorkspace.getInstructionFile': 'getInstructionFile',
+  'chatWorkspace.writeInstructionFile': 'writeInstructionFile',
 });
 
 function registerChatWorkspaceIpc(ipcMain, { backendService, authorization }) {

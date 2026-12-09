@@ -8,6 +8,7 @@ const path = require('node:path');
 const { ElectronSessionStore } = require('../../services/backend/electron-session-store');
 const { CanonicalTurnEventCollector } = require('../../services/backend/canonical-turn-event-collector');
 const { persistRuntimeContinuationPrefix } = require('../../services/backend/runtime-continuation-prefix');
+const { MAX_CONTINUATION_TURN_EVENTS } = require('../../services/session-runtime/continuation-events');
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-continuation-prefix-'));
@@ -81,4 +82,30 @@ test('journal failure or lost authority retains captured recovery material and p
   assert.equal(f.store.getSession('session_1').turn_events.length, 0);
   f.state.current = false;
   assert.throws(() => persistRuntimeContinuationPrefix(f.args), /prefix_fence_conflict/);
+});
+
+function noteReasoning(collector, count) {
+  for (let seq = 1; seq <= count; seq += 1) {
+    collector.noteEvent({ event_id: `stream_1:canonical:${seq}`, turn_id: 'turn_1', kind: 'reasoning_phase',
+      status: 'completed', payload: { canonical_seq: seq, canonical_event_type: 'reasoning_delta', text: 'r' } });
+  }
+}
+
+test('a ceiling-sized turn prefix is saved whole and survives the session store trimming', t => {
+  // 1,090 calls at 3-5 events plus up to 2 per round fits; the session store's
+  // own trimming (5,000 events) must not drop the newest turn it belongs to.
+  const f = fixture(t);
+  noteReasoning(f.collector, MAX_CONTINUATION_TURN_EVENTS);
+  const result = persistRuntimeContinuationPrefix(f.args);
+  assert.equal(result.through_seq, MAX_CONTINUATION_TURN_EVENTS);
+  const saved = new ElectronSessionStore(f.file).getSession('session_1').turn_events
+    .filter(event => event.turn_id === 'turn_1');
+  assert.equal(saved.length, MAX_CONTINUATION_TURN_EVENTS);
+});
+
+test('a prefix one event past the saved-turn ceiling is refused before publication', t => {
+  const f = fixture(t);
+  noteReasoning(f.collector, MAX_CONTINUATION_TURN_EVENTS + 1);
+  assert.throws(() => persistRuntimeContinuationPrefix(f.args), /prefix_capacity/);
+  assert.equal(f.store.getSession('session_1').turn_events.length, 0);
 });

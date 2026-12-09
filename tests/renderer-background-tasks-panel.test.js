@@ -38,9 +38,11 @@ test('render: running first, the fold, finished newest first, each fact and dot'
     ['chat:kid2', 'Finished'], ['job:eeeeeeeeeeee', 'Exit 1 · 0:09'], ['job:dddddddddddd', 'Exit 0 · 0:04'], ['job:ffffffffffff', 'Stopped'],
   ]);
   assert.equal(doc.querySelector('[data-bgt-open="job:aaaaaaaaaaaa"] [data-bgt-started-at]').getAttribute('data-bgt-started-at'), String(NOW - 72_000), 'elapsed is a span the tick fills');
-  assert.equal(doc.querySelector('.session-rail-divider-text').textContent, '4 finished');
+  assert.equal(doc.querySelector('.session-rail-divider-text').textContent, 'Running', 'the Running heading leads the list');
+  assert.equal(doc.querySelector('.background-tasks-fold .session-rail-divider-text').textContent, 'Finished');
+  assert.equal(doc.querySelector('.background-tasks-group-count').textContent, '4');
   const list = doc.querySelector('.background-tasks-list');
-  assert.ok([...list.children].indexOf(doc.querySelector('.background-tasks-fold')) === 4, 'the fold sits between running and finished');
+  assert.ok([...list.children].indexOf(doc.querySelector('.background-tasks-fold')) === 5, 'the fold sits between running and finished');
   const dot = (id) => doc.querySelector(`[data-bgt-open="${id}"] .status-dot`)?.className || '';
   assert.match(dot('job:aaaaaaaaaaaa'), /status-dot--active session-rail-dot-pulse/);
   assert.match(dot('job:bbbbbbbbbbbb'), /status-dot--active session-rail-dot-pulse/, 'stopping still breathes');
@@ -71,21 +73,22 @@ test('render: the filters, their empty states, Clear only with a finished comman
   for (const [filter, words] of [['all', 'Nothing has run in this chat yet. Servers, commands and helpers Jenny starts show up here.'], ['commands', 'No background commands yet. A command Jenny runs in the background shows up here.'], ['helpers', 'No helpers yet. Jenny starts one when a job is big enough to split.']]) {
     const doc = parse(`<div id="r">${rr.listHtml({ tasks: [], filter, foldOpen: true, clearable: true })}</div>`);
     const root = doc.getElementById('r');
-    assert.equal(root.children.length, 2, `${filter}: the toolbar and one sentence`);
+    assert.equal(root.children.length, 3, `${filter}: the toolbar, one sentence and the quiet status region`);
     assert.equal(root.querySelector('.background-tasks-empty').textContent, words);
   }
 });
 
-test('render: untrusted command and chat text stays text, in the list and the open task', () => {
+test('render: untrusted command and chat text stays text, in the list and the open row (the chat page is in renderer-linked-chat-page.test.js)', () => {
   const tasks = rr.buildTasks({ sessionId: 's1', jobs: [job('aaaaaaaaaaaa', 'running', { command: '<img src=x onerror=alert(1)>' })], items: [chat('kid', 'running', { title: '<b>bold</b>' })] });
   const list = parse(rr.listHtml({ tasks, filter: 'all', foldOpen: true, clearable: true }));
   assert.equal(list.querySelector('img'), null);
   assert.equal(list.querySelector('b'), null);
   assert.ok(list.body.textContent.includes('<img src=x onerror=alert(1)>'));
   const byKind = (kind) => tasks.find((task) => task.kind === kind);
-  const detail = parse(rr.detailHtml(byKind('command'), { text: '<script>x</script>', loaded: true }, true) + rr.detailHtml(byKind('chat'), null, true));
-  assert.equal(detail.querySelector('img, b, script'), null);
-  assert.equal(detail.querySelector('[data-bgt-output]').textContent, '<script>x</script>');
+  const open = parse(rr.listHtml({ tasks, filter: 'all', foldOpen: true, openId: byKind('command').id }));
+  assert.equal(open.querySelector('img, b, script'), null);
+  assert.equal(open.querySelector('.background-tasks-command').textContent, '$ <img src=x onerror=alert(1)>');
+  assert.equal(open.querySelector('[data-bgt-output]').textContent, '', 'the list markup never holds output');
 });
 
 function harness(options = {}) {
@@ -155,31 +158,23 @@ function harness(options = {}) {
   };
 }
 
-test('owner: opens on a task id; an unknown id lands on the list; Back and Escape return focus to the row', async () => {
+test('owner: opens on a task id; an unknown id lands on the list; Escape closes the row and returns focus to it', async () => {
   const h = harness();
   assert.equal(await h.panel.open({ sessionId: 's1', taskId: 'job:dddddddddddd', opener: h.doc.getElementById('opener') }), true);
   assert.deepEqual(h.calls.claim, ['s1']);
   assert.equal(h.state.ui.artifactReview.mode, 'background_tasks');
-  assert.equal(h.$('[data-bgt-detail]').getAttribute('data-bgt-detail'), 'job:dddddddddddd');
-  assert.equal(h.$('.background-tasks-command').textContent, 'cmd dddddddddddd');
-  assert.equal(h.$('[data-bgt-back]').getAttribute('aria-label'), 'Back to Runs');
-  assert.equal(h.doc.activeElement, h.$('[data-bgt-back]'));
-  h.$('[data-bgt-back]').click();
-  assert.equal(h.$('[data-bgt-detail]'), null);
-  assert.equal(h.$('[data-artifact-panel-title-slot]').textContent, 'Background tasks');
-  assert.equal(h.doc.activeElement, h.$('[data-bgt-open="job:dddddddddddd"]'), 'Back focuses the row that was opened');
-
-  h.$('[data-bgt-open="job:eeeeeeeeeeee"]').click();
-  assert.ok(h.$('[data-bgt-detail="job:eeeeeeeeeeee"]'));
-  h.$('[data-bgt-output]').focus();
+  assert.equal(h.$('[data-bgt-open="job:dddddddddddd"]').getAttribute('aria-expanded'), 'true');
+  assert.equal(h.$('[data-bgt-open-area="job:dddddddddddd"] .background-tasks-command').textContent, '$ cmd dddddddddddd');
+  assert.equal(h.$('[data-bgt-back]'), null, 'a command has no page to go back from');
+  assert.equal(h.doc.activeElement, h.$('[data-bgt-open="job:dddddddddddd"]'));
   const escape = new h.win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
   h.$('[data-bgt-output]').dispatchEvent(escape);
   assert.equal(escape.defaultPrevented, true);
-  assert.equal(h.$('[data-bgt-detail]'), null);
-  assert.equal(h.doc.activeElement, h.$('[data-bgt-open="job:eeeeeeeeeeee"]'));
+  assert.equal(h.$('[data-bgt-open-area]'), null);
+  assert.equal(h.doc.activeElement, h.$('[data-bgt-open="job:dddddddddddd"]'));
 
   assert.equal(await h.panel.open({ sessionId: 's1', taskId: 'job:nope' }), true);
-  assert.equal(h.$('[data-bgt-detail]'), null, 'an unknown task lands on the list');
+  assert.equal(h.$('[data-bgt-open-area]'), null, 'an unknown task lands on the list');
   assert.ok(h.$('.background-tasks-list'));
   h.close();
 });
@@ -206,7 +201,7 @@ test('owner: Stop kills and a refusal re-enables it with the title; Clear calls 
   old.close();
 });
 
-test('owner: a push re-renders the list and keeps focus on the same row; a vanished open task falls back to the list', async () => {
+test('owner: a push re-renders the list and keeps focus on the same row; a vanished open row closes', async () => {
   const h = harness();
   await h.panel.open({ sessionId: 's1' });
   h.$('[data-bgt-open="job:dddddddddddd"]').focus();
@@ -219,147 +214,11 @@ test('owner: a push re-renders the list and keeps focus on the same row; a vanis
   assert.equal(h.$('[data-bgt-fold]').getAttribute('aria-expanded'), 'false', 'the fold survives a re-render');
   h.$('[data-bgt-fold]').click();
   h.$('[data-bgt-open="job:dddddddddddd"]').click();
-  assert.ok(h.$('[data-bgt-detail]'));
+  assert.ok(h.$('[data-bgt-open-area]'));
   h.push(JOBS.filter((entry) => entry.jobId !== 'dddddddddddd'));
-  assert.equal(h.$('[data-bgt-detail]'), null, 'cleared under the reader: back to the list');
-  assert.equal(h.$('[data-artifact-panel-title-slot]').textContent, 'Background tasks');
+  assert.equal(h.$('[data-bgt-open-area]'), null, 'cleared under the reader: the row and its box are gone');
+  assert.ok(h.$('.background-tasks-list'));
   h.close();
-});
-
-test('live output: polls only while the open command runs and shows, one read at a time, stops on back, close, switch and dispose', async () => {
-  let release = null;
-  const h = harness({ reads: (jobId, n) => (n === 2 ? new Promise((resolve) => { release = () => resolve({ ok: true, text: 'two', live: true }); }) : { ok: true, text: `read ${n}`, live: true }) });
-  await h.panel.open({ sessionId: 's1', taskId: 'job:aaaaaaaaaaaa', opener: h.doc.getElementById('opener') });
-  await flush();
-  assert.equal(h.calls.read.length, 1, 'one read on open');
-  assert.equal(h.$('[data-bgt-output]').textContent, 'read 1');
-  assert.equal(h.pendingPolls(), 1);
-  h.runPolls();
-  assert.equal(h.calls.read.length, 2);
-  assert.equal(h.pendingPolls(), 0, 'no timer while a read is in flight');
-  h.panel.refresh();
-  assert.equal(h.pendingPolls(), 0, 'and no second read');
-  release();
-  await flush();
-  assert.equal(h.pendingPolls(), 1);
-  Object.defineProperty(h.doc, 'visibilityState', { value: 'hidden', configurable: true });
-  h.doc.dispatchEvent(new h.win.Event('visibilitychange'));
-  assert.equal(h.pendingPolls(), 0, 'a hidden document stops polling');
-  Object.defineProperty(h.doc, 'visibilityState', { value: 'visible', configurable: true });
-  h.doc.dispatchEvent(new h.win.Event('visibilitychange'));
-  assert.equal(h.pendingPolls(), 1);
-  h.$('[data-bgt-back]').click();
-  assert.equal(h.pendingPolls(), 0, 'Back stops it');
-  h.$('[data-bgt-open="job:aaaaaaaaaaaa"]').click();
-  await flush();
-  assert.equal(h.pendingPolls(), 1);
-  h.panel.close();
-  assert.equal(h.pendingPolls(), 0, 'close stops it');
-  assert.equal(h.doc.activeElement, h.doc.getElementById('opener'), 'close returns focus to the opener');
-  await h.panel.open({ sessionId: 's1', taskId: 'job:aaaaaaaaaaaa' });
-  await flush();
-  h.state.currentSessionId = 's2';
-  h.panel.renderRailContent({ previewContent: h.host });
-  assert.equal(h.pendingPolls(), 0, 'a session switch stops it');
-  assert.equal(h.$('[data-bgt-detail]'), null, 'and goes back to the list');
-  h.state.currentSessionId = 's1';
-  h.panel.renderRailContent({ previewContent: h.host });
-  h.$('[data-bgt-open="job:aaaaaaaaaaaa"]').click();
-  await flush();
-  const before = h.calls.read.length;
-  h.panel.dispose();
-  h.runPolls();
-  await flush();
-  assert.equal(h.calls.read.length, before, 'no read after dispose()');
-  h.win.close();
-});
-
-test('live output: a finished command is read once; settling reads the final tail; text, follow, Jump to latest, truncated', async () => {
-  let text = 'a';
-  const h = harness({ reads: () => ({ ok: true, live: true, text, truncated: text.length > 2, fullOutputPath: 'G:/w/.jenny/tool-results/aaaaaaaaaaaa/output.txt' }) });
-  await h.panel.open({ sessionId: 's1', taskId: 'job:dddddddddddd' });
-  await flush();
-  assert.equal(h.calls.read.length, 1);
-  assert.equal(h.pendingPolls(), 0, 'a finished command is not polled');
-  h.$('[data-bgt-back]').click();
-  h.$('[data-bgt-open="job:aaaaaaaaaaaa"]').click();
-  await flush();
-  const pre = h.$('[data-bgt-output]');
-  assert.equal(pre.textContent, 'a');
-  assert.equal(h.$('.background-tasks-live').textContent, 'Following output');
-  assert.ok(h.$('[data-bgt-open-full]'), 'Open full output once the read names the file');
-  const node = pre.firstChild;
-  h.runPolls();
-  await flush();
-  assert.equal(pre.firstChild, node, 'unchanged text keeps its text node');
-  Object.defineProperties(pre, { scrollHeight: { value: 900, configurable: true }, clientHeight: { value: 100, configurable: true } });
-  pre.scrollTop = 200;
-  pre.dispatchEvent(new h.win.Event('scroll'));
-  assert.equal(h.$('[data-bgt-jump]').textContent, 'Jump to latest', 'scrolled up: the reader keeps their place');
-  text = 'abc';
-  h.runPolls();
-  await flush();
-  assert.equal(pre.textContent, 'abc');
-  assert.equal(pre.scrollTop, 200, 'not pulled to the bottom');
-  assert.equal(h.$('[data-bgt-truncated]').hidden, false);
-  assert.equal(h.$('[data-bgt-truncated]').textContent, 'Showing the last part of the output.');
-  h.$('[data-bgt-jump]').click();
-  assert.equal(pre.scrollTop, 900);
-  assert.equal(h.$('.background-tasks-live').textContent, 'Following output');
-  const reads = h.calls.read.length;
-  h.push(JOBS.map((entry) => (entry.jobId === 'aaaaaaaaaaaa' ? { ...entry, state: 'completed', exitCode: 0, endedAtMs: NOW } : entry)));
-  await flush();
-  assert.equal(h.calls.read.length, reads + 1, 'the final read on settle');
-  assert.equal(h.pendingPolls(), 0);
-  assert.match(h.$('[data-bgt-status]').textContent, /^Exit 0 · took 1:12/);
-  assert.equal(h.$('[data-bgt-announce]').textContent, h.$('[data-bgt-status] > span').textContent, 'the finish is announced once');
-  assert.equal(h.$('.background-tasks-live'), null);
-  assert.equal(pre.isConnected, true, 'the output node survives the status change');
-  h.close();
-});
-
-test('live output: the empty and failed words', async () => {
-  const empty = harness({ reads: () => ({ ok: true, live: true, text: '' }) });
-  await empty.panel.open({ sessionId: 's1', taskId: 'job:aaaaaaaaaaaa' });
-  await flush();
-  assert.equal(empty.$('[data-bgt-output]').textContent, 'No output yet.');
-  empty.$('[data-bgt-back]').click();
-  empty.$('[data-bgt-open="job:dddddddddddd"]').click();
-  await flush();
-  assert.equal(empty.$('[data-bgt-output]').textContent, 'No output.');
-  empty.close();
-  const failed = harness({ reads: () => ({ ok: false, reason: 'gone' }) });
-  await failed.panel.open({ sessionId: 's1', taskId: 'job:dddddddddddd' });
-  await flush();
-  assert.equal(failed.$('[data-bgt-output]').textContent, "That job's output isn't available any more.");
-  failed.close();
-});
-
-test('live output: a stale or failed read keeps the tail on screen; a late answer for another task does not strand the open one', async () => {
-  const answers = [{ ok: true, live: true, text: 'tail' }, { ok: true, live: true, text: '', stale: true }, { ok: false }];
-  const h = harness({ reads: (jobId, n) => answers[n - 1] });
-  await h.panel.open({ sessionId: 's1', taskId: 'job:aaaaaaaaaaaa' });
-  await flush();
-  h.runPolls();
-  await flush();
-  assert.equal(h.$('[data-bgt-output]').textContent, 'tail', 'no usable live file this time: the tail stays');
-  h.runPolls();
-  await flush();
-  assert.equal(h.calls.read.length, 3);
-  assert.equal(h.$('[data-bgt-output]').textContent, 'tail', 'a failed read does not replace a tail already shown');
-  h.close();
-
-  let release = null;
-  const late = harness({ reads: (jobId, n) => (n === 1 ? new Promise((resolve) => { release = () => resolve({ ok: true, live: true, text: 'A' }); }) : { ok: true, live: true, text: `for ${jobId}` }) });
-  await late.panel.open({ sessionId: 's1', taskId: 'job:aaaaaaaaaaaa' });
-  late.$('[data-bgt-back]').click();
-  late.$('[data-bgt-open="job:cccccccccccc"]').click();
-  release();
-  await flush();
-  assert.deepEqual(late.calls.read, ['aaaaaaaaaaaa', 'cccccccccccc'], 'the task opened meanwhile gets its own read');
-  assert.equal(late.$('[data-bgt-output]').textContent, 'for cccccccccccc');
-  assert.equal(late.pendingPolls(), 1, 'and its polling');
-  late.close();
 });
 
 test('linked chats: a live chat row is not a hover-Stop row; a chat switch during a summary read asks again for the new chat', async () => {
@@ -403,7 +262,7 @@ test('linked chat: Stop only while running, a failed stop re-enables with the ti
   const items = [chat('kid1', 'running'), chat('kid2', 'completed', { finished_at: new Date(NOW).toISOString() })];
   const h = harness({ items, stopSession: async (id) => { stops.push(id); return ok; } });
   await h.panel.open({ sessionId: 's1', taskId: 'chat:kid1' });
-  assert.equal(h.$('.background-tasks-command').textContent, 'Chat kid1');
+  assert.equal(h.$('.subagent-detail-title').textContent, 'Chat kid1');
   assert.match(h.$('[data-bgt-status]').textContent, /^Running · 0:30/);
   const stop = h.$('[data-bgt-stop="chat:kid1"]');
   stop.click();
@@ -444,7 +303,10 @@ test('global API: loads the panel lazily, open, toggle, close and isOpen per mod
   const loaded = [];
   win.scriptLoaderUtils = { ensureScript: async ({ src }) => {
     loaded.push(src);
-    if (src.endsWith('-render.js')) win.rendererBackgroundTasksPanelRender = rr; else win.rendererBackgroundTasksPanelOwner = owner;
+    if (src.endsWith('-render.js')) win.rendererBackgroundTasksPanelRender = rr;
+    else if (src.endsWith('-output.js')) win.rendererBackgroundTasksOutput = require('../renderer/features/renderer-background-tasks-output.js');
+    else if (src.endsWith('-linked-chat-page.js')) win.rendererLinkedChatPage = require('../renderer/features/renderer-linked-chat-page.js');
+    else win.rendererBackgroundTasksPanelOwner = owner;
     return true;
   } };
   const surface = { previewContent: h.host };
@@ -466,7 +328,7 @@ test('global API: loads the panel lazily, open, toggle, close and isOpen per mod
   assert.equal(api.isOpen(), false);
   const opener = win.document.getElementById('opener');
   assert.equal(await api.open({ sessionId: 's1', opener }), true);
-  assert.deepEqual(loaded, ['renderer/features/renderer-background-tasks-panel-render.js', 'renderer/features/renderer-background-tasks-panel.js']);
+  assert.deepEqual([...new Set(loaded)], ['renderer/features/renderer-background-tasks-panel-render.js', 'renderer/features/renderer-background-tasks-output.js', 'renderer/features/renderer-linked-chat-page.js', 'renderer/features/renderer-background-tasks-panel.js']);
   assert.equal(api.isOpen(), true);
   assert.ok(h.$('.background-tasks-list'));
   state.ui.artifactReview.mode = 'tasks';
@@ -478,15 +340,14 @@ test('global API: loads the panel lazily, open, toggle, close and isOpen per mod
   assert.equal(win.document.activeElement, opener, 'close hands focus back to the opener');
   assert.equal(api.close(), false, 'closing a closed panel does nothing');
   assert.equal(await api.open({ sessionId: 's1', taskId: 'job:aaaaaaaaaaaa' }), true);
-  assert.ok(h.$('[data-bgt-detail="job:aaaaaaaaaaaa"]'));
-  assert.ok(api.titleHtml().includes('data-bgt-back'));
+  assert.ok(h.$('[data-bgt-open-area="job:aaaaaaaaaaaa"]'), 'a command opens in its row');
+  assert.ok(api.titleHtml().includes('Background tasks'));
   for (const fn of cleanups.reverse()) fn();
   assert.equal(win.rendererBackgroundTasksPanel, undefined, 'removed on dispose');
   win.close();
 });
 
 /* Row 176: servers in the Background tasks panel (the Servers filter, a serving job's page) and the Browser panel seam. */
-const statusWords = (h) => h.$('[data-bgt-status] > span:not(.status-dot):not(.background-tasks-actions)');
 const serving = (jobId, extra = {}) => job(jobId, 'running', { serving: { url: 'http://localhost:5173', host: 'localhost', port: 5173, sinceMs: NOW - 125_000 }, ...extra });
 
 test('Servers filter: lists only serving jobs, by address in mono; empty it says nothing is serving', async () => {
@@ -504,72 +365,6 @@ test('Servers filter: lists only serving jobs, by address in mono; empty it says
     'a stopped server is no longer serving');
   h.push([job('bbbbbbbbbbbb', 'running')]);
   assert.equal(h.$('.background-tasks-empty').textContent, 'No servers are running. A server Jenny starts, such as a dev server, shows up here.');
-  h.close();
-});
-
-test('serving page: Address, Port and Up with its clock under the status; foot has Open in browser and Copy address first', async () => {
-  const h = harness({ jobs: [serving('aaaaaaaaaaaa')] });
-  await h.panel.open({ sessionId: 's1', taskId: 'job:aaaaaaaaaaaa' });
-  const status = statusWords(h);
-  assert.equal(status.querySelector('[data-bgt-started-at]').getAttribute('data-bgt-started-at'), String(NOW - 125_000), 'the clock runs from when it came up');
-  assert.equal(statusWords(h).textContent, 'Up · 2:05');
-  const facts = [...h.$('[data-bgt-facts]').children].map((node) => node.textContent);
-  assert.deepEqual(facts, ['Address', 'http://localhost:5173', 'Port', '5173, this PC only']);
-  assert.equal(h.$('.background-tasks-status').nextElementSibling, h.$('[data-bgt-facts]'), 'under the status line');
-  assert.deepEqual([...h.$('[data-bgt-foot]').querySelectorAll('.background-tasks-link')].map((node) => node.textContent).slice(0, 3), ['Open in browser', 'Copy address', 'Copy command']);
-  h.close();
-});
-
-test('serving page: it appears and leaves with the serving fact; a plain job page has no facts or address links', async () => {
-  const h = harness({ jobs: [job('aaaaaaaaaaaa', 'running')] });
-  await h.panel.open({ sessionId: 's1', taskId: 'job:aaaaaaaaaaaa' });
-  assert.equal(h.$('[data-bgt-facts]').children.length, 0);
-  assert.equal(h.$('[data-bgt-open-address]'), null);
-  assert.match(statusWords(h).textContent, /^Running · /);
-  h.push([serving('aaaaaaaaaaaa')]);
-  assert.equal(h.$('[data-bgt-facts]').children.length, 4);
-  assert.ok(h.$('[data-bgt-open-address]'));
-  h.push([job('aaaaaaaaaaaa', 'running')]);
-  assert.equal(h.$('[data-bgt-facts]').children.length, 0);
-  assert.equal(h.$('[data-bgt-open-address]'), null);
-  h.close();
-});
-
-test('serving page: Copy address writes the url; Open in browser opens a loopback address in the user\'s browser only', async () => {
-  const h = harness({ jobs: [serving('aaaaaaaaaaaa')] });
-  const opened = [];
-  h.win.open = (...args) => { opened.push(args); return null; };
-  await h.panel.open({ sessionId: 's1', taskId: 'job:aaaaaaaaaaaa' });
-  h.$('[data-bgt-open-address]').click();
-  assert.deepEqual(opened, [['http://localhost:5173/', '_blank', 'noopener,noreferrer']]);
-  h.$('[data-bgt-copy-address]').click();
-  await flush();
-  assert.equal(h.calls.copied, 'http://localhost:5173');
-  h.close();
-});
-
-test('serving page: an address that is not this PC, or not http(s), has no Open in browser and opens nothing', async () => {
-  for (const url of ['http://192.168.1.4:5173', 'file:///C:/secrets.txt', 'javascript:alert(1)', 'https://example.com', 'not a url']) {
-    const h = harness({ jobs: [serving('aaaaaaaaaaaa', { serving: { url, host: 'x', port: 5173, sinceMs: NOW } })] });
-    const opened = [];
-    h.win.open = (...args) => { opened.push(args); return null; };
-    await h.panel.open({ sessionId: 's1', taskId: 'job:aaaaaaaaaaaa' });
-    assert.equal(h.$('[data-bgt-open-address]'), null, url);
-    assert.ok(h.$('[data-bgt-copy-address]'), 'copying is still offered');
-    h.$('[data-bgt-foot]').dispatchEvent(new h.win.MouseEvent('click', { bubbles: true }));
-    assert.deepEqual(opened, [], url);
-    h.close();
-  }
-  for (const url of ['http://127.0.0.1:3000', 'https://localhost:8443/x', 'http://[::1]:5173']) assert.ok(rr.loopbackUrl(url), url);
-  assert.equal(rr.loopbackUrl('http://localhost.evil.test:5173'), '');
-  assert.equal(rr.loopbackUrl('http://user@192.168.1.4:5173'), '');
-});
-
-test('serving page: a hostile address is text, never markup', async () => {
-  const h = harness({ jobs: [serving('aaaaaaaaaaaa', { serving: { url: 'http://localhost:1/"><img src=x onerror=alert(1)>', port: 1, sinceMs: NOW } })] });
-  await h.panel.open({ sessionId: 's1', taskId: 'job:aaaaaaaaaaaa' });
-  assert.equal(h.$('[data-bgt-facts] img, [data-bgt-foot] img'), null);
-  assert.ok(h.$('[data-bgt-facts]').textContent.includes('<img src=x onerror=alert(1)>'));
   h.close();
 });
 

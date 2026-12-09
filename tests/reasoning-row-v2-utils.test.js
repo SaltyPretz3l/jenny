@@ -10,6 +10,8 @@ const {
   formatReasoningDuration,
   buildReasoningPreview,
   deriveReasoningStatus,
+  firstSentence,
+  thoughtParagraphs,
 } = require('../renderer/chat/reasoning-row-v2-utils');
 
 test('REASONING_STATUS_VALUES exposes the v2 status enum', () => {
@@ -174,4 +176,30 @@ test('deriveReasoningStatus returns complete when entries exist but stream is do
 test('deriveReasoningStatus returns empty for messages without reasoning entries', () => {
   assert.equal(deriveReasoningStatus({ reasoning: { entries: [] } }), 'empty');
   assert.equal(deriveReasoningStatus({}), 'empty');
+});
+
+test('firstSentence skips stops that leave no header: openers, ellipses, list markers, abbreviations', () => {
+  // 2026-12-05 review: reasoning often opens with a filler word, which alone read as no header at all.
+  const cases = [
+    ['Hmm... let me check the loader. Then more.', 'Hmm... let me check the loader.'],
+    ['Wait… the cache is stale. Next.', 'Wait… the cache is stale.'],
+    ['1. Check the loader first. 2. Then fix.', '1. Check the loader first.'],
+    ['Dr. Smith said so. Next.', 'Dr. Smith said so.'],
+    ['We could use e.g. a cache to fix it. Next.', 'We could use e.g. a cache to fix it.'],
+    ['Okay. The user wants a vault check. Then.', 'Okay. The user wants a vault check.'],
+    ['I am reading save.rs to see the format. Next.', 'I am reading save.rs to see the format.'],
+    ['Done!', 'Done!'],
+    ['no sentence end at all', 'no sentence end at all'],
+  ];
+  for (const [text, expected] of cases) assert.equal(firstSentence(text), expected, text);
+  assert.equal(firstSentence(''), '');
+  assert.equal(firstSentence(`${'word '.repeat(80)}end.`, { maxChars: 40 }).length, 40, 'a long first sentence is cut');
+});
+
+test('thoughtParagraphs trims blocks and drops one that only repeats the block before it', () => {
+  // 2026-12-05: a summarizing engine sent "Still writing the skyline roll…" twice into the steady line's window.
+  assert.deepEqual(thoughtParagraphs('One idea.\n\n  Still writing…\n\nStill   writing…\n\n\n\nTwo\nlines.'),
+    ['One idea.', 'Still writing…', 'Two\nlines.']);
+  assert.deepEqual(thoughtParagraphs('A.\n\nB.\n\nA.'), ['A.', 'B.', 'A.'], 'only a repeat of the block just before is dropped');
+  assert.deepEqual(thoughtParagraphs(''), []);
 });

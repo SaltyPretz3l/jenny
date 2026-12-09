@@ -1,4 +1,5 @@
 'use strict';
+const { isRecord } = require('../value-utils');
 
 // Legacy normalization for `failure_retry_reasoning_snapshots` (session schema
 // v22). The capture that wrote this field and its `failure_retry_reasoning_carry`
@@ -7,10 +8,6 @@
 // on keep their bounded, normalized map so they load and round-trip unchanged.
 const FAILURE_RETRY_REASONING_SNAPSHOT_VERSION = 1;
 const MAX_FAILURE_RETRY_REASONING_SNAPSHOTS = 4;
-
-function isRecord(value) {
-  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
-}
 
 function normalizeId(value) {
   return typeof value === 'string' ? value.trim() : '';

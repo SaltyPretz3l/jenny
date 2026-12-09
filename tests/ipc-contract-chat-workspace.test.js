@@ -12,12 +12,16 @@ const {
   listBridgeMethodPaths,
 } = require('../services/ipc-contract');
 
-test('chatWorkspace descriptors pin the four closed-request invokes and the invalidation subscription', () => {
+test('chatWorkspace descriptors pin the eight closed-request invokes and the invalidation subscription', () => {
   const expected = {
     'chatWorkspace.getSummary': ['invoke', 'chat-workspace:get-summary'],
     'chatWorkspace.setView': ['invoke', 'chat-workspace:set-view'],
     'chatWorkspace.listChanges': ['invoke', 'chat-workspace:list-changes'],
     'chatWorkspace.getChangeDiff': ['invoke', 'chat-workspace:get-change-diff'],
+    'chatWorkspace.getFileRange': ['invoke', 'chat-workspace:get-file-range'],
+    'chatWorkspace.getLinkedChatDetail': ['invoke', 'chat-workspace:get-linked-chat-detail'],
+    'chatWorkspace.getInstructionFile': ['invoke', 'chat-workspace:get-instruction-file'],
+    'chatWorkspace.writeInstructionFile': ['invoke', 'chat-workspace:write-instruction-file'],
     'chatWorkspace.onChanged': ['subscribe', 'chat-workspace:changed'],
   };
   for (const [methodPath, [kind, channel]] of Object.entries(expected)) {

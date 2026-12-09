@@ -229,13 +229,26 @@ function listModels(service) {
     // so the port is not asked at all (a team model never takes the hint of a same-named local model).
     const teamEndpoint = desiredEngineType === 'openai-compatible'
       && resolveManagedServerOwner(service, resolveOpenAICompatibleApiUrl(service))?.kind === 'team-engine';
-    const payload = teamEndpoint ? { data: [], available: true } : await service.listModelsForEngine(desiredEngineType);
+    // Signed-in ChatGPT models sit next to the local ones whatever engine runs; with them off none is listed.
+    const showChatgpt = chatgptModelsEnabled(service.configService);
+    const fetchChatgpt = showChatgpt && desiredEngineType !== 'chatgpt'
+      && service.chatgptAuthService?.hasCredential?.() === true;
+    // The per-engine catalog reads are independent: they run together (each is a sidecar round trip). A
+    // failed primary read fails the list; the other engines' catalogs are best effort.
+    const read = async (engineType) => service.listModelsForEngine(engineType);
+    const [primarySettled, ollamaSettled, chatgptSettled] = await Promise.allSettled([
+      teamEndpoint ? { data: [], available: true } : read(desiredEngineType),
+      desiredEngineType !== 'ollama' ? read('ollama') : null,
+      fetchChatgpt ? read('chatgpt') : null,
+    ]);
+    if (primarySettled.status === 'rejected') throw primarySettled.reason;
+    const payload = primarySettled.value;
     let data = tagModelListEntries(payload.data, desiredEngineType);
     const primaryHasModels = data.length > 0;
     let available = payload.available !== false;
     let metadata = normalizeModelListMetadata(payload);
     if (desiredEngineType !== 'ollama') {
-      const ollamaPayload = await service.listModelsForEngine('ollama').catch(() => null);
+      const ollamaPayload = ollamaSettled.status === 'fulfilled' ? ollamaSettled.value : null;
       const ollamaData = tagModelListEntries(ollamaPayload?.data, 'ollama');
       if (ollamaPayload?.available !== false && ollamaData.length > 0) {
         data = mergeModelListEntries(data, ollamaData);
@@ -254,14 +267,11 @@ function listModels(service) {
       data = mergeModelListEntries(data, managedRows);
       available = true;
     }
-    // Cloud models (stage 2): signed-in ChatGPT models sit next to the local
-    // ones whatever engine runs (picking one switches through its engine tag);
-    // with ChatGPT models off none is listed, even from a ChatGPT engine.
-    const showChatgpt = chatgptModelsEnabled(service.configService);
+    // Cloud models (stage 2): picking one switches through its engine tag; with
+    // ChatGPT models off none is listed, even from a ChatGPT engine.
     let usesChatgptCatalog = desiredEngineType === 'chatgpt';
-    if (showChatgpt && !usesChatgptCatalog
-      && service.chatgptAuthService?.hasCredential?.() === true) {
-      const chatgptPayload = await service.listModelsForEngine('chatgpt').catch(() => null);
+    if (fetchChatgpt) {
+      const chatgptPayload = chatgptSettled.status === 'fulfilled' ? chatgptSettled.value : null;
       const chatgptData = tagModelListEntries(chatgptPayload?.data, 'chatgpt');
       if (chatgptPayload?.available !== false && chatgptData.length > 0) {
         data = mergeModelListEntries(data, chatgptData);

@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from sidecar.ai.context.context_count import (
+    CALIBRATED_HEADROOM,
     ContextCalibration,
     ScaledTokenizerBackend,
     engine_reports_full_prompt_tokens,
@@ -24,6 +25,7 @@ from sidecar.ai.context.context_count import (
 from sidecar.ai.context.token_budget import (
     CharEstimationBackend,
     TokenizerBackend,
+    apply_budget_check,
     estimate_tool_schema_tokens,
 )
 from sidecar.ai.engines.ollama import OllamaEngine
@@ -71,12 +73,57 @@ def test_scaled_backend_rescales_counts_and_satisfies_the_protocol() -> None:
     assert scaled.count_tokens("") == 0
     assert scaled.count_tokens("x" * 400) == math.ceil(100 * 1.5) == 150
     assert scaled.count_tokens("abc") == math.ceil(1 * 1.5)
-    # The scale carries the estimator's error, so no window headroom is kept.
-    assert scaled.headroom_factor == 0.0
+    # A calibrated scale carries most of the estimator's error: it keeps only 5% of the window.
+    assert scaled.headroom_factor == CALIBRATED_HEADROOM == 0.05
     assert scaled.is_exact_match is False
     assert ScaledTokenizerBackend(inner, 1.5, exact=True).is_exact_match is True
     assert scaled.get_context_window("m") == inner.get_context_window("m")
     assert scaled.get_max_output_tokens("m") == inner.get_max_output_tokens("m")
+
+
+def test_an_exact_scale_keeps_no_window_headroom() -> None:
+    inner = CharEstimationBackend()
+
+    assert ScaledTokenizerBackend(inner, 1.5, exact=True).headroom_factor == 0.0
+    assert ScaledTokenizerBackend(inner, 1.5, exact=False).headroom_factor == CALIBRATED_HEADROOM
+
+
+class _WindowEngine:
+    reports_full_prompt_input_tokens = True
+    fits_output_to_window = False
+
+    def __init__(self, window: int) -> None:
+        self._window = window
+
+    def get_model_context_length(self) -> int:
+        return self._window
+
+    def get_model_max_output_tokens(self) -> int:
+        return 1_024
+
+
+@pytest.mark.parametrize(
+    ("scale_source", "window"),
+    [("calibrated", int(32_000 * 0.95)), ("exact", 32_000)],
+)
+def test_the_budget_judges_a_calibrated_count_on_a_smaller_window(
+    monkeypatch: pytest.MonkeyPatch, scale_source: str, window: int
+) -> None:
+    monkeypatch.setattr(
+        "sidecar.ai.context.token_budget._create_best_backend",
+        lambda _config: CharEstimationBackend(),
+    )
+    config = SimpleNamespace(context_length=32_000, max_tokens=1_024, model="m", engine_type="ninfer")
+
+    _, budget, tracker = apply_budget_check(
+        [], config, _WindowEngine(32_000), token_scale=1.2, scale_source=scale_source
+    )
+
+    assert budget is not None and tracker is not None
+    assert tracker.count_source == scale_source
+    assert tracker.raw_context_window == 32_000
+    # calibrated: int(32_000 * (1 - 0.05)) = 30_400; exact: the served window.
+    assert budget.context_window == window
 
 
 @pytest.mark.parametrize("scale", [float("nan"), 0.0, -1.0, 0.1, 9.0])
@@ -376,3 +423,15 @@ def test_a_full_prompt_cloud_ratio_is_trusted_where_the_engine_declares_it() -> 
     assert reading.ratio is None  # the local band drops it
     assert reading.ratio_in(calibration_band(SimpleNamespace(calibration_ceiling=2.5))) == 1.75
     assert ContextCalibration(260_000, 100_000, "e", "m", "x").ratio_in((0.9, 2.5)) is None
+
+
+# -- the prompt-cache lifetime per engine (row 230) ---------------------------------------------
+
+
+def test_engines_declare_how_long_their_prompt_cache_lives() -> None:
+    from sidecar.ai.engines.api_provider_anthropic import ApiProviderAnthropicEngine
+    from sidecar.ai.engines.base import BaseEngine
+
+    assert BaseEngine.prompt_cache_lifetime_seconds == 3_600
+    assert OllamaEngine.prompt_cache_lifetime_seconds == 3_600
+    assert ApiProviderAnthropicEngine.prompt_cache_lifetime_seconds == 300

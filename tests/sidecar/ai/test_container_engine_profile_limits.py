@@ -156,11 +156,17 @@ def test_wire_room_honors_the_budget_reservation_up_to_the_error_threshold(
     reservation = budget._output_reservation()
     # The budget still caps its planning reservation at a quarter of the window.
     assert reservation == budget.context_window // 4
+    # This engine fits its reply to the room the prompt leaves, so the error line keeps half
+    # the reply free (5_734) or the summary request (5_734 + 1_200 = 6_934), whichever is
+    # larger (row 230): 45_875 - 6_934 = 38_941 budget tokens.
+    assert budget.fitted_output
+    assert budget.error_line() == budget.context_window - (5_734 + 1_200) == 38_941
+    assert budget.error_line() < budget.context_window - reservation // 2
     # The largest prompt the budget lets through before it errors must still
-    # get at least the reservation it planned for.
+    # get at least that half of the reservation it planned for.
     largest_prompt_tokens = budget.error_threshold()
     payload, _diagnostics = _send(engine, prompt_chars=largest_prompt_tokens * 4)
-    assert reservation <= payload["max_tokens"] <= WINDOW - _prompt_estimate(payload)
+    assert reservation // 2 <= payload["max_tokens"] <= WINDOW - _prompt_estimate(payload)
 
 
 def test_container_hands_the_profile_limits_to_an_ollama_engine(

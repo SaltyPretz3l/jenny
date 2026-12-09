@@ -201,6 +201,15 @@
         jt('settings.sections.team.keywords.server', 'server'), jt('settings.sections.team.keywords.members', 'members')],
     },
     {
+      // Remote Control (row 229): use this Jenny from the owner's own phone. No feature flag: the page itself says when the
+      // install has switched the feature off. Its scripts load on first open (renderer-settings-utils.js `syncRemoteSettingsSection`).
+      id: 'remote',
+      group: 'work',
+      label: jt('settings.sections.remote.title', 'Remote Control'),
+      keywords: [jt('settings.sections.remote.keywords.phone', 'phone'), jt('settings.sections.remote.keywords.mobile', 'mobile'),
+        jt('settings.sections.remote.keywords.pair', 'pair'), jt('settings.sections.remote.keywords.tailscale', 'tailscale')],
+    },
+    {
       id: 'usage',
       group: 'work',
       label: jt('settings.sections.usage.title', 'Usage'),

@@ -181,3 +181,65 @@ test('real auto-scroll gate follows an expanded live tail but cancels for histor
     historicalHarness.restore();
   }
 });
+
+// Owner, 2026-12-06: while a reply streams the bottom moves on between the
+// reader's wheel notches, so the 48 px band alone made a returning reader
+// chase it. Their own move down that ends within reach re-latches follow.
+function makeReturningReaderHarness({ streaming }) {
+  const harness = createViewportControllerHarness({
+    deriveFollowLatestFromScroll,
+    scrollCoordinator: { isStreaming: () => streaming },
+  });
+  harness.state.ui.followLatest = false;
+  return harness;
+}
+
+function moveDown(harness, bottomDistance, programmaticReason = null) {
+  // clientHeight 400, scrollHeight 2000: scrollTop = 1600 - bottomDistance.
+  harness.setScrollMetrics({ scrollTop: 1600 - bottomDistance, scrollHeight: 2000, clientHeight: 400 });
+  harness.controller.syncThreadScrollState({
+    scrollTop: 1600 - bottomDistance,
+    scrollHeight: 2000,
+    clientHeight: 400,
+    direction: 'down',
+    userInitiated: true,
+    programmaticReason,
+  });
+}
+
+test('a reader scrolling down to within reach of a streaming bottom re-latches follow', () => {
+  const harness = makeReturningReaderHarness({ streaming: true });
+  try {
+    moveDown(harness, 120);
+    assert.equal(harness.state.ui.followLatest, true, '120 px from a moving bottom is close enough to follow');
+    assert.ok(harness.getThinkingResumeReasons().includes('reader_away'), 'auto-scroll resumes with follow');
+  } finally {
+    harness.restore();
+  }
+});
+
+test('outside a stream, or outside reach, the 48 px band still decides', () => {
+  const idle = makeReturningReaderHarness({ streaming: false });
+  try {
+    moveDown(idle, 120);
+    assert.equal(idle.state.ui.followLatest, false, 'nothing moves the bottom: no wider reach');
+  } finally {
+    idle.restore();
+  }
+  const far = makeReturningReaderHarness({ streaming: true });
+  try {
+    moveDown(far, 300);
+    assert.equal(far.state.ui.followLatest, false, 'well above the bottom is still reading');
+  } finally {
+    far.restore();
+  }
+  // Inside the intent window our own write (an anchor restore) also reads as
+  // user-initiated; only the reader's movement earns the wider reach.
+  const restored = makeReturningReaderHarness({ streaming: true });
+  try {
+    moveDown(restored, 120, 'anchor_restore');
+    assert.equal(restored.state.ui.followLatest, false, 'a programmatic move down does not re-latch from 120 px');
+  } finally {
+    restored.restore();
+  }
+});

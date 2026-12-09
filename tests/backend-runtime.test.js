@@ -86,16 +86,19 @@ test('autoLoadDefaultModel starts an installed Ollama default when startup loadi
   });
 });
 
-test('autoLoadDefaultModel defers, without a warning, after a startup-load-off idle boot', () => {
-  const service = makeDefaultModelFallbackService();
-  service._startupIdleByChoice = true;
+test('autoLoadDefaultModel defers, without a warning, after an idle boot and names why', () => {
+  for (const [startupModelLoad, reason] of [[false, 'startup_model_load_off'], [true, 'no_boot_target']]) {
+    const service = makeDefaultModelFallbackService();
+    service.configService = { getLocalEngines: () => ({ startupModelLoad }) };
+    service._startupIdleByChoice = true;
 
-  autoLoadDefaultModel(service);
+    autoLoadDefaultModel(service);
 
-  assert.equal(service.logs.length, 1);
-  assert.equal(service.logs[0].level, 'INFO');
-  assert.equal(service.logs[0].event, 'backend.default_model_deferred');
-  assert.equal(service.logs[0].details.reason, 'startup_model_load_off');
+    assert.equal(service.logs.length, 1);
+    assert.equal(service.logs[0].level, 'INFO');
+    assert.equal(service.logs[0].event, 'backend.default_model_deferred');
+    assert.equal(service.logs[0].details.reason, reason);
+  }
 });
 
 test('autoLoadDefaultModel keeps Ollama lazy when startup loading is off', () => {
@@ -530,6 +533,8 @@ test('unloadManagedModelForShutdown clears its timeout after a fast unload', asy
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const clearTimeoutMock = t.mock.method(global, 'clearTimeout');
   const service = {
+    currentModel: 'qwen3:8b',
+    currentEngineType: 'ollama',
     sidecarManager: {
       mode: 'managed-dev',
       getStatus() {

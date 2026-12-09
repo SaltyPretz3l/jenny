@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 
 const { interpolate, normalizeTag } = require('../renderer/shared/i18n-utils');
+const { isRecord: isPlainObject } = require('./value-utils');
 
 let mainTranslator = null;
 
@@ -15,10 +16,6 @@ function t(key, englishDefault, params) {
   return mainTranslator
     ? mainTranslator.t(key, englishDefault, params)
     : interpolate(englishDefault, params);
-}
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 function mapAppLocaleToUiLanguage(locale) {

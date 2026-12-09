@@ -12,10 +12,11 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, fields
 from typing import TYPE_CHECKING
 
-from sidecar.ai.engines.model_name import canonicalize_model_name
+from sidecar.ai.engines.model_name import canonicalize_model_name, is_qwen38_model
 from sidecar.runtime.diagnostics import log_event
 
 if TYPE_CHECKING:
@@ -114,6 +115,9 @@ def _canonicalize_model_variant_key(model_name: str) -> str:
 
 _REGISTRY: dict[str, AppProfile] = {}
 _ALIAS_INDEX: dict[str, str] = {}  # normalized alias -> family
+# Families whose finetunes keep the base model's template and sampler recipe but
+# put their own name first ("Swift-1.5-Qwen3.8-27B"), so no alias prefix matches.
+_FINETUNE_MATCHERS: dict[str, Callable[[str], bool]] = {"qwen38": is_qwen38_model}
 
 
 def register_profile(profile: AppProfile) -> None:
@@ -147,6 +151,9 @@ def _detect_profile(model_name: str) -> AppProfile | None:
     for alias, family in _ALIAS_INDEX.items():
         if canon.startswith(alias):
             return _REGISTRY[family]
+    for family, names_finetune in _FINETUNE_MATCHERS.items():
+        if family in _REGISTRY and names_finetune(model_name):
+            return _REGISTRY[family]
     return None
 
 
@@ -154,7 +161,10 @@ def _profile_matches_model(profile: AppProfile, model_name: str) -> bool:
     canon = canonicalize_model_name(model_name)
     if not canon:
         return False
-    return any(canon.startswith(canonicalize_model_name(a)) for a in profile.family_aliases)
+    if any(canon.startswith(canonicalize_model_name(a)) for a in profile.family_aliases):
+        return True
+    names_finetune = _FINETUNE_MATCHERS.get(profile.family)
+    return names_finetune is not None and names_finetune(model_name)
 
 
 # ---------------------------------------------------------------------------

@@ -63,7 +63,7 @@ function failureFacts(messages, work) {
 function createSessionDirectoryService({
   sessionStore, projectService, runtime, configService, projectNotesService, chatWorkspaceService,
   pendingApprovals, visibleChat, cancelChatStream, primaryChatEnabled = null, stopSettleMs = STOP_SETTLE_MS,
-  waitNotices = null, log = () => {},
+  waitNotices = null, parkedApprovals = null, log = () => {},
 } = {}) {
   const note = (event, fields) => attempt(() => log('INFO', event, fields), null);
 
@@ -165,6 +165,11 @@ function createSessionDirectoryService({
     const approvals = new Map();
     for (const pending of attempt(() => [...(read(pendingApprovals)?.values?.() || [])], [])) {
       if (typeof pending?.sessionId === 'string') approvals.set(pending.sessionId, (approvals.get(pending.sessionId) || 0) + 1);
+    }
+    // Row 186: a request stored for the owner counts like a live card; its turn is paused, but the chat waits on them.
+    for (const parked of attempt(() => [...(read(parkedApprovals) || [])], [])) {
+      // An `approved` one is answered already: its turn is carrying on.
+      if (typeof parked?.session_id === 'string' && parked.status !== 'approved') approvals.set(parked.session_id, (approvals.get(parked.session_id) || 0) + 1);
     }
     const children = new Map();
     for (const record of scope.byId.values()) {

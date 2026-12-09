@@ -60,9 +60,9 @@ test('a board kind refuses an entry that breaks its rule, and no other kind may 
   const everyKind = [{ board_id: null }, { board_id: 'board_1' }, { board_id: `${BOARD}x` }, { board_id: '../x' },
     { actor_member_id: null }, { tool_name: 'write_file' }, { decision: 'approved' }, { project_id: null }];
   const broken = {
-    board_proposal_accepted: [{ session_id: null }, { prompter_member_id: null }, { detail: null }, { detail: { change: 1 } },
+    board_proposal_accepted: [{ session_id: 'not-a-session' }, { prompter_member_id: null }, { detail: null }, { detail: { change: 1 } },
       { detail: { change: 1, count: 1, text: 'note' } }, { detail: { change: -1, count: 1 } }, { detail: { change: 'n3', count: 1 } }],
-    board_proposal_rejected: [{ session_id: null }, { prompter_member_id: null }, { detail: null }, { detail: { count: 1 } }],
+    board_proposal_rejected: [{ session_id: 'not-a-session' }, { prompter_member_id: null }, { detail: null }, { detail: { count: 1 } }],
     board_deleted: [{ session_id: SESSION }, { prompter_member_id: PROMPTER }, { detail: { rev: 1 } }],
     board_restored: [{ session_id: SESSION }, { prompter_member_id: PROMPTER }, { detail: { items: 1 } }],
     board_batch_reverted: [{ detail: null }, { detail: { rev: 1.5 } }, { detail: { rev: 1, items: 2 } }, { session_id: SESSION }],
@@ -77,6 +77,15 @@ test('a board kind refuses an entry that breaks its rule, and no other kind may 
   assert.throws(() => audit.append({ kind: 'files_uploaded', project_id: P, actor_member_id: ACTOR, board_id: BOARD,
     detail: { files: 1, bytes: 1, skipped: 0 } }), TypeError, 'an upload names no board');
   assert.equal(fs.existsSync(fileOf(fx)), false, 'refused entries write nothing');
+});
+
+test('a proposal decision may name no conversation (an @Jenny channel reply made it), and no other board kind may', (t) => {
+  const fx = createFixture(t);
+  const audit = openAudit(fx);
+  assert.deepEqual(audit.append(valid('board_proposal_accepted', { session_id: null })), { ok: true, seq: 1 });
+  assert.deepEqual(audit.append(valid('board_proposal_rejected', { session_id: null })), { ok: true, seq: 2 });
+  assert.deepEqual(audit.read({ projectId: P }).entries.map((entry) => [entry.kind, entry.session_id]),
+    [['board_proposal_accepted', null], ['board_proposal_rejected', null]]);
 });
 
 test('a schema 2 file is read with a null board on every entry, and the next append writes schema 4', (t) => {

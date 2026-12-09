@@ -97,7 +97,7 @@ test('an unset optional field renders empty with the engine default as placehold
   const withDefault = sectionDom.advancedTuningFields.querySelector(
     '[data-tuning-input="maxToolsPerTurn"]'
   );
-  assert.equal(withDefault.value, '200', 'a field with a default shows the effective value');
+  assert.equal(withDefault.value, '500', 'a field with a default shows the effective value');
 });
 
 test('a fractional field keeps its precision instead of rounding to 1', () => {
@@ -223,15 +223,15 @@ test('a missing bridge degrades to a message rather than throwing', async () => 
 });
 
 test('tuning controls retain their schema quick picks and accessible row labels', () => {
-  const { sectionDom } = createHarness({ values: { maxToolsPerTurn: 40 } });
+  const { sectionDom } = createHarness({ values: { maxToolsPerTurn: 100 } });
   const host = sectionDom.advancedTuningFields;
   for (const line of host.querySelectorAll('[data-limits-line^="advancedTuningField-"]')) {
     assert.ok(line.querySelector('[data-setting-preset]'));
     assert.ok(line.querySelector('input').getAttribute('aria-label'));
   }
   const pressed = host.querySelector('[data-setting-preset="advancedTuningField-maxToolsPerTurn"][aria-pressed="true"]');
-  assert.equal(pressed.dataset.settingPresetValue, '40');
-  assert.equal(pressed.title, 'Tool calls per reply, Local preset: 40');
+  assert.equal(pressed.dataset.settingPresetValue, '100');
+  assert.equal(pressed.title, 'Tool calls per reply, Local preset: 100');
   assert.equal(host.querySelector('[data-tuning-input="cloudMaxToolsPerTurn"]').getAttribute('aria-label'), 'Tool calls per reply, Cloud');
   // Every engine control of a row points at the row's one help line.
   for (const input of host.querySelectorAll('[data-tuning-input]')) {
@@ -243,20 +243,20 @@ test('tuning controls retain their schema quick picks and accessible row labels'
 test('clicking a quick pick sends that value as an update', () => {
   const { sectionDom, calls, documentRef, window } = createHarness();
   const chip = sectionDom.advancedTuningFields.querySelector(
-    '[data-setting-preset="advancedTuningField-maxToolsPerTurn"][data-setting-preset-value="40"]'
+    '[data-setting-preset="advancedTuningField-maxToolsPerTurn"][data-setting-preset-value="100"]'
   );
   assert.ok(chip, 'preset chip rendered');
   fire(documentRef, window, chip, 'click');
   assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0], { method: 'update', payload: { key: 'maxToolsPerTurn', value: 40 } });
+  assert.deepEqual(calls[0], { method: 'update', payload: { key: 'maxToolsPerTurn', value: 100 } });
 });
 
 test('a per-field revert is offered only for overrides and reads as Revert', () => {
   const { sectionDom } = createHarness({ values: { maxToolsPerTurn: 7 } });
   const revert = sectionDom.advancedTuningFields.querySelector('[data-setting-revert="advancedTuningField-maxToolsPerTurn"]');
   assert.ok(revert, 'override row offers a revert');
-  assert.equal(revert.getAttribute('data-setting-revert-default'), '200');
-  assert.match(revert.getAttribute('aria-label') || '', /^Revert .* to 200$/);
+  assert.equal(revert.getAttribute('data-setting-revert-default'), '500');
+  assert.match(revert.getAttribute('aria-label') || '', /^Revert .* to 500$/);
   assert.ok(revert.classList.contains('settings-field-reset'), 'same affordance class as the Appearance per-field reset');
   assert.equal(sectionDom.advancedTuningFields.querySelector('[data-setting-revert="advancedTuningField-maxChatLoopIterations"]'), null);
 });
@@ -268,7 +268,7 @@ test('a stacked row places Modified beside the title and Revert before its side 
   const lines = [...row.querySelectorAll('.settings-field-stack-line')];
   assert.equal(lines.length, 2);
   assert.deepEqual([...lines[0].children].map(node => node.className), ['settings-field-revert-slot', 'settings-field-side', 'settings-field-number']);
-  assert.equal(lines[0].querySelector('button[data-setting-revert]').getAttribute('data-setting-revert-default'), '200');
+  assert.equal(lines[0].querySelector('button[data-setting-revert]').getAttribute('data-setting-revert-default'), '500');
   assert.equal(lines[1].querySelector('.settings-field-revert-slot').textContent, '');
   assert.equal(row.querySelector('.settings-field-meta-default'), null);
 });
@@ -296,7 +296,7 @@ test('the shared Revert goes through submit: one null update, controls locked un
   await new Promise((resolve) => setTimeout(resolve, 0));
   const row = sectionDom.advancedTuningFields.querySelector('[data-settings-field="limitsRow-toolCallsPerReply"]');
   assert.equal(row.querySelector('[data-setting-revert]'), null, 'the reverted row is back at its default');
-  assert.equal(documentRef.getElementById('advancedTuningField-maxToolsPerTurn').value, '200');
+  assert.equal(documentRef.getElementById('advancedTuningField-maxToolsPerTurn').value, '500');
   assert.equal(documentRef.getElementById('advancedTuningField-maxToolsPerTurn').disabled, false);
 });
 
@@ -433,7 +433,7 @@ test('W2-4 test 2: a cloud override reverts in its stacked line', () => {
   const h = createHarness({ values: { cloudMaxToolsPerTurn: 7 } });
   const slot = h.sectionDom.advancedTuningFields.querySelector('[data-setting-revert-slot="advancedTuningField-cloudMaxToolsPerTurn"]');
   assert.ok(slot);
-  assert.equal(slot.querySelector('button').getAttribute('data-setting-revert-default'), '200');
+  assert.equal(slot.querySelector('button').getAttribute('data-setting-revert-default'), '500');
   assert.equal(slot.closest('.settings-field').querySelector('.settings-field-meta-modified').hidden, false);
   assert.ok(h.sectionDom.advancedTuningActions.querySelector('[data-tuning-reset-all]'));
   slot.querySelector('button').click();
@@ -475,7 +475,7 @@ test('a value that is not a number in range is refused at the row and never clea
   assert.deepEqual(calls, [], 'nothing is written, and an empty required field is not a reset');
   const row = input.closest('.settings-field');
   assert.equal(row.getAttribute('data-state'), 'error');
-  assert.match(row.querySelector('.settings-field-error').textContent, /whole number from 1 to 500/);
+  assert.match(row.querySelector('.settings-field-error').textContent, /whole number from 1 to 1000/);
 });
 
 test('a limits update that changes nothing keeps the reset button, and arming keeps focus on it', () => {
@@ -538,7 +538,7 @@ test('focus comes back after an engine change settles: the field, the quick pick
   fire(documentRef, window, input, 'change');
   await settle();
   assert.equal(documentRef.activeElement, input, 'an edit committed with Enter keeps the field');
-  const pick = host.querySelector('[data-setting-preset="advancedTuningField-maxToolsPerTurn"][data-setting-preset-value="40"]');
+  const pick = host.querySelector('[data-setting-preset="advancedTuningField-maxToolsPerTurn"][data-setting-preset-value="100"]');
   pick.focus();
   fire(documentRef, window, pick, 'click');
   await settle();

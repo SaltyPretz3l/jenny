@@ -6,8 +6,8 @@
 model needs rides `content`; the dead declarations would keep implying a wire
 channel that does not exist. Pin the closed field set so a future engine
 cannot quietly start depending on fields the builder never fills.
-`images` is filled by `engine_messages()` on the anchored user row when the
-request context carries vision images.
+`images` and `audio` are filled by `engine_messages()` on the anchored user row
+when the request context carries vision images or audio clips.
 
 Row 166 brought `is_error` back under that same rule: `engine_messages()` now
 copies it from a failed tool row and the Anthropic Messages serializer sends it
@@ -27,6 +27,7 @@ def test_engine_message_declares_exactly_the_fields_the_builder_fills() -> None:
         "tool_call_id",
         "name",
         "images",
+        "audio",
         "is_error",
     }
 

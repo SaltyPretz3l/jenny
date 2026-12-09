@@ -26,6 +26,7 @@ on:
       - 'scripts/packaging/**'
       - 'native/jenny-file-access/**'
       - 'native/jenny-team-bridge/**'
+      - 'native/jenny-toolchain/**'
       - 'package*.json'
       - 'Dockerfile'
       - 'Dockerfile.team'
@@ -78,6 +79,21 @@ jobs:
           rustc --version
           cargo --version
           cargo test --locked
+      # The toolchain helper (row 224) ships on every OS: fmt, clippy and tests on the pinned
+      # toolchain, then the built binary against the JS client's method allowlist.
+      - name: Toolchain helper crate gates
+        shell: bash
+        working-directory: native/jenny-toolchain
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup component add clippy rustfmt --toolchain 1.99.1
+          cargo fmt --check
+          cargo clippy --release --all-targets --locked -- -D warnings
+          cargo test --release --locked
+      - name: Toolchain helper end-to-end test (built binary)
+        run: |
+          python scripts/packaging/build_toolchain.py
+          node scripts/run-node-tests-safe.js tests/workspace-toolchain-e2e.test.js
       - run: docker compose -f compose.host.yml config --quiet
       # The team image needs the Linux bridge built first; only its compose file is checked here.
       - run: docker compose -f compose.team.yml config --quiet
@@ -170,6 +186,18 @@ jobs:
         run: |
           cargo clippy --release --all-targets --locked --features test-seams --target-dir target/seams -- -D warnings
           cargo test --release --locked --features test-seams --target-dir target/seams
+      - name: Toolchain helper crate gates
+        shell: bash
+        working-directory: native/jenny-toolchain
+        run: |
+          cargo fmt --check
+          cargo clippy --release --all-targets --locked -- -D warnings
+          cargo test --release --locked
+      - name: Toolchain helper end-to-end test (built binary)
+        shell: bash
+        run: |
+          .venv/Scripts/python.exe scripts/packaging/build_toolchain.py
+          node scripts/run-node-tests-safe.js tests/workspace-toolchain-e2e.test.js
       - name: Build the shipping library
         shell: bash
         run: .venv/Scripts/python.exe scripts/packaging/build_file_access.py

@@ -10,6 +10,13 @@ const assert = require('node:assert/strict');
 const { loadRendererApp, waitForUi } = require('./helpers/renderer-shell-harness');
 const { withExactApproval } = require('./helpers/exact-approval-fixtures');
 
+// Row 206 C15: a click within PLACE_GUARD_MS of a docked card taking the place answers nothing.
+// These tests click a card that has stood there a while, so age its stamp past the guard.
+function settleDockedCard(window, button) {
+  const card = button.closest('[data-approval-shown-at]');
+  if (card) card.setAttribute('data-approval-shown-at', String(Date.now() - window.rendererApprovalDock.PLACE_GUARD_MS - 1));
+}
+
 test('a failed Allow once shows the approval error and frees the card', async (t) => {
   const sessionId = 'approval-failure-session';
   const streamId = 'approval-failure-stream';
@@ -42,6 +49,7 @@ test('a failed Allow once shows the approval error and frees the card', async (t
 
   const allow = doc.querySelector('.tool-approve-btn:not(.tool-approve-always-btn)');
   assert.ok(allow, 'Allow once is on the card');
+  settleDockedCard(window, allow);
   allow.click();
   await waitForUi(window, 80);
 
@@ -74,6 +82,7 @@ test('an Allow clicked before the resumed re-offer answers the new approval id',
 
   // The runtime pause suspended approval-a; Resume has not been re-offered yet.
   window.__rendererState.pendingToolApprovals.delete('approval-a');
+  settleDockedCard(window, allow);
   allow.click();
   await waitForUi(window, 30);
   assert.deepEqual(approveCalls, [], 'nothing is sent before main re-offers the call');
@@ -110,6 +119,7 @@ test('an Allow in the resume gap never answers another session with the same cal
   const approvals = window.__rendererState.pendingToolApprovals;
   approvals.delete('approval-a');
   approvals.set('approval-other', { approvalId: 'approval-other', callId: 'call-x', sessionId: 'other-session' });
+  settleDockedCard(window, allow);
   allow.click();
   await waitForUi(window, 30);
   assert.deepEqual(approveCalls, [], 'another session\'s approval is never answered');

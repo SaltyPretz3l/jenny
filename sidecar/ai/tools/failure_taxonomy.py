@@ -166,6 +166,8 @@ TAXONOMY: Mapping[str, str] = {
     error_codes.CMP_WEB_RATE_LIMITED: "limit_exceeded",
     error_codes.CMP_WEB_CONTENT_TOO_LARGE: "limit_exceeded",
     error_codes.CMP_CLOUD_RATE_LIMITED: "limit_exceeded",
+    # Out of credit: retrying cannot help until the owner adds credit on the Console.
+    error_codes.CMP_CLOUD_CREDIT_LOW: "limit_exceeded",
     # Retryable transport and I/O failures.
     # A busy lease is contention, not a quota: retry unchanged later.
     error_codes.CMP_PLUGIN_LEASE_BUSY: "transient",

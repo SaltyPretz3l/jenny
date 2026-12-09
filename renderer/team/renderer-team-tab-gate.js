@@ -179,12 +179,14 @@
     function forget(change) {
       if (!change || change.type !== 'cleared') return;
       windowRef.rendererTeamAttach?.forgetTeam?.(change.team_id);
+      windowRef.rendererTeamComposerRefs?.forgetTeam?.(change.team_id); windowRef.rendererTeamProjectRefs?.forgetTeam?.(change.team_id);
       windowRef.rendererTeamFiles?.forgetTeam?.(change.team_id);
       windowRef.rendererTeamPreview?.forgetTeam?.(change.team_id);
     }
 
     // Runs after every store change and every read: the tab, its count and the view.
-    function changed() {
+    function changed(change) {
+      if (change && change.type === 'jenny') return; // a Jenny stream frame changes no count, badge or list
       const data = store ? store.snapshot() : null;
       const next = Boolean(started && data && (data.teams.length > 0 || (data.host && data.host.deployed === true)));
       if (started) syncChat(data);
@@ -260,6 +262,7 @@
       chat = null;
       // Slice 2c: waiting files (object URLs, the expiry timer) and the pictures' cache go with it.
       windowRef.rendererTeamAttach?.disposeAll?.();
+      windowRef.rendererTeamComposerRefs?.disposeAll?.(); // the links waiting in a message box too
       windowRef.rendererTeamFiles?.disposeAll?.();
       windowRef.rendererTeamPreview?.disposeAll?.();
       chatLoad = null;

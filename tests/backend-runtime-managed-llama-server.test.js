@@ -7,7 +7,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { loadModel } = require('../services/backend/backend-runtime');
-const { managedLoadPatch } = require('../services/backend/managed-engine-load');
+const { isModelTransitionActive, managedLoadPatch } = require('../services/backend/managed-engine-load');
+const { modelLifecycleCoordinatorFor } = require('../services/backend/model-lifecycle-coordinator');
 const { vramRefusalError } = require('../services/backend/vram-load-preflight');
 const { managedModelKey } = require('../services/shell-config-engines');
 
@@ -26,6 +27,12 @@ test('managed load failures carry their cause while a reused server remains unlo
     if (expectedCause) assert.equal(patch.failure.model, 'qwen3:8b');
   }
 });
+
+// Every initialize carries the load's AbortSignal (a newer request cancels it); the call log keeps the rest.
+function withoutSignal({ signal, ...rest }) {
+  assert.ok(signal instanceof AbortSignal, 'the initialize call carries the load signal');
+  return rest;
+}
 
 const GAME_REFUSAL = {
   reason: 'vram_in_use',
@@ -77,7 +84,7 @@ function makeManagedLlamaLoadService({ managerState = 'ready', managerError = ''
     sidecarClient: { async modelsUnload(model) { calls.push(['modelsUnload', model]); if (unloadError) throw unloadError; } },
     configService: { getState: () => ({ preferredEngineType: 'openai-compatible' }), getLocalEngines: () => ({ openaiCompatible: { managed } }), updatePreferredEngineType(type) { calls.push(['updatePreferredEngineType', type]); }, updateManagedLlamaServer(patch) { calls.push(['updateManagedLlamaServer', patch]); } },
     _emitServiceLog(level, event, details) { logs.push({ level, event, details }); },
-    async _initializeManagedSidecar(options) { calls.push(['initialize', options]); service._lastEngineFallback = fallbackAfterInit; },
+    async _initializeManagedSidecar(options) { calls.push(['initialize', withoutSignal(options)]); service._lastEngineFallback = fallbackAfterInit; },
     async refreshStatusSnapshot() { return null; },
   };
   return service;
@@ -214,6 +221,16 @@ test('switching to Ollama stops an active llama-server first, then forgets the a
   assert.deepEqual(fell.calls.map(([name]) => name), ['stop', 'initialize']);
 });
 
+test('a cloud load stops a live llama-server but keeps its boot target and the engine pin', async () => {
+  // A cloud model never starts at boot: forgetting the local target left the next
+  // launch pinned to openai-compatible with nothing to start ("Model failed to load").
+  for (const engine of ['chatgpt', 'codex-cli']) {
+    const service = makeManagedLlamaLoadService();
+    await loadModel(service, { model: engine === 'chatgpt' ? 'gpt-6-astra' : 'codex-cli/gpt-6-astra', engine_type: engine });
+    assert.deepEqual(service.calls.map(([name]) => name), ['stop', 'initialize'], engine);
+  }
+});
+
 test('row 197 R3b: an Ollama refusal is thrown before anything starts and leaves the model lifecycle untouched', async () => {
   const service = makeManagedLlamaLoadService();
   Object.assign(service, gameService(), { _modelLifecycle: { state: 'ready', failure: null } });
@@ -226,4 +243,134 @@ test('row 197 R3b: an Ollama refusal is thrown before anything starts and leaves
   // Nothing was stopped or initialized, and no lifecycle failure was recorded: the thrown error is the only carrier.
   assert.deepEqual(service.calls, []);
   assert.deepEqual(service._modelLifecycle, { state: 'ready', failure: null });
+});
+
+test('C8: a managed load the pre-stop check refuses stops neither the running server nor Ollama', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  const fetched = [];
+  globalThis.fetch = async (url) => { fetched.push(String(url)); return { ok: true, json: async () => ({ models: [] }) }; };
+  // Server A runs for the chat; Jenny's own Ollama daemon is up too.
+  const service = makeManagedLlamaLoadService({ ollamaManager: { _ownedProcess: { pid: 9 }, _port: 11500 } });
+  service.currentEngineType = 'openai-compatible';
+  service.options.getLlamaServerManager().getStatus = () => ({ state: 'ready', lastError: '', pid: 4321 });
+  const requests = [];
+  Object.assign(service, gameService());
+  service.vramLoadPreflight.check = async (request) => { requests.push(request); return { ok: false, ...GAME_REFUSAL }; };
+
+  await assert.rejects(loadModel(service, { model: 'ornith:9b', engine_type: 'openai-compatible' }), (error) => {
+    assert.equal(error.code, 'vram_in_use');
+    assert.equal(error.category, 'model_busy');
+    return true;
+  });
+
+  assert.deepEqual(service.calls, [], 'no stop, no Ollama unload, no launch, no initialize');
+  assert.deepEqual(fetched, [], 'no stray Ollama eviction either');
+  assert.equal(requests.length, 1);
+  assert.deepEqual([requests[0].engine, requests[0].model], ['llama-server', 'ornith:9b']);
+  assert.ok(requests[0].reclaimPids.includes(4321), 'the server this load replaces counts as free');
+  assert.equal(isModelTransitionActive(service), false);
+});
+
+test('a load replaced while its server starts stops that server and ends superseded', async () => {
+  const service = makeManagedLlamaLoadService({ managerState: 'stopped', lastUsedTag: '' });
+  const manager = service.options.getLlamaServerManager();
+  const startEntered = Promise.withResolvers();
+  const finishStart = Promise.withResolvers();
+  manager.ensureRunning = async (spec) => {
+    service.calls.push(['ensureRunning', spec.modelTag]);
+    startEntered.resolve();
+    await finishStart.promise;
+    return { state: 'ready', lastError: '' };
+  };
+  manager.stop = async (options) => { service.calls.push(['stop', options]); return { state: 'stopped', lastError: '' }; };
+
+  const load = loadModel(service, { model: 'ornith:9b', engine_type: 'openai-compatible' });
+  const settled = assert.rejects(load, (error) => error.superseded === true && error.category === 'cancelled');
+  await startEntered.promise;
+  assert.equal(isModelTransitionActive(service), true, 'servers stopped mid-switch must not re-broker');
+  modelLifecycleCoordinatorFor(service).close('test');
+  finishStart.resolve();
+  await settled;
+
+  assert.deepEqual(service.calls, [
+    ['modelsUnload', 'old:latest'], ['ensureRunning', 'ornith:9b'], ['stop', { stoppedBy: 'engine_switch' }],
+  ]);
+  assert.equal(isModelTransitionActive(service), false);
+  assert.equal(service.calls.some(([name]) => name === 'initialize' || name === 'updateManagedLlamaServer'), false);
+});
+
+// A real model switch through the real runtime-shutdown controller and the real
+// llama-server manager (fake lifecycle): the sidecar initializes once, after the
+// new server is up; the server's own ready and stop never re-broker mid-switch.
+function makeSwitchingService() {
+  const { createRuntimeShutdownController } = require('../services/main/runtime-shutdown');
+  const llamaLifecycle = require('../services/llama-server-lifecycle');
+  const calls = [];
+  const refreshes = [];
+  const managed = {
+    enabled: true, profileId: '', lastUsedTag: 'ornith-9b',
+    perModel: {
+      'ornith-9b': { engine: 'llama-server', modelPath: 'G:/models/ornith.gguf', tag: '', mtp: null },
+      'gemma4-12b': { engine: 'llama-server', modelPath: 'G:/models/gemma.gguf', tag: '', mtp: null },
+    },
+  };
+  const service = {
+    calls, refreshes, currentEngineType: 'openai-compatible', currentModel: '', _lastEngineFallback: null,
+    providerIntegrationRegistry: null,
+    options: {},
+    sidecarClient: { async modelsUnload() {} },
+    sidecarManager: { getStatus: () => ({ phase: 'ready' }) },
+    configService: {
+      getState: () => ({ preferredEngineType: 'openai-compatible', featureOverrides: {} }),
+      getLocalEngines: () => ({ openaiCompatible: { managed } }),
+      updatePreferredEngineType() {}, updateManagedLlamaServer() {},
+    },
+    _modelLifecycle: { state: 'unloaded' },
+    emit() {},
+    _emitServiceLog() {},
+    async _initializeManagedSidecar(options) { calls.push(['initialize', withoutSignal(options)]); },
+    async refreshManagedConfig(reason) { refreshes.push(reason); },
+    async refreshStatusSnapshot() { return null; },
+  };
+  const controller = createRuntimeShutdownController({
+    app: { getPath: () => 'C:/jenny-user-data' },
+    processRef: { env: {}, resourcesPath: '' },
+    rootDir: 'C:/jenny-repo',
+    getShellConfigService: () => ({ getLocalEngines: () => service.configService.getLocalEngines(), getState: () => service.configService.getState() }),
+    getBackendService: () => service,
+    llamaServerLifecycleImpl: {
+      ...llamaLifecycle,
+      sweepStaleApiKeyFiles() {},
+      async startLlamaServer(options) {
+        calls.push(['launch', options.modelTag]);
+        return { pid: 4321, reused: false, apiKey: 'key', baseUrl: `http://127.0.0.1:${options.port}/v1`, async stop() { return { confirmed: true }; }, stopSync() {} };
+      },
+    },
+    resolveLaunchAccelerationImpl: () => ({ mode: 'off', reason: 'flag_off', extraArgs: [], drafter: '', vramHeadroomMb: 0 }),
+  });
+  service.options.getLlamaServerManager = () => controller.getLlamaServerManager();
+  return service;
+}
+
+test('a llama-server model switch runs one sidecar initialize and no key re-broker, and the clock covers the new load', async () => {
+  const service = makeSwitchingService();
+  const manager = service.options.getLlamaServerManager();
+  assert.equal((await manager.ensureRunning({ modelTag: 'ornith:9b', modelPath: 'G:/models/ornith.gguf', profileId: '' })).state, 'ready');
+  // Outside a switch the server's ready still brokers its key.
+  assert.deepEqual(service.refreshes, ['llama_server_ready']);
+  service.refreshes.length = 0;
+  service.calls.length = 0;
+  await loadModel(service, { model: 'gemma4:12b', engine_type: 'openai-compatible' });
+  assert.deepEqual(service.calls.map(([name, detail]) => (name === 'launch' ? `launch ${detail}` : name)), ['launch gemma4:12b', 'initialize']);
+  assert.deepEqual(service.refreshes, []);
+  assert.equal(service._modelLifecycle.requested_model, 'gemma4:12b');
+  assert.equal(service._modelTransitionDepth, 0);
+});
+
+test('the transition marker is released when the switch fails', async () => {
+  const service = makeSwitchingService();
+  service._initializeManagedSidecar = async () => { throw new Error('sidecar refused'); };
+  await assert.rejects(loadModel(service, { model: 'ornith:9b', engine_type: 'openai-compatible' }), /sidecar refused/);
+  assert.equal(service._modelTransitionDepth, 0);
 });

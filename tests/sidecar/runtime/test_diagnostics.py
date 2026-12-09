@@ -1180,3 +1180,40 @@ def test_blocked_rotation_recovers_after_ceiling(tmp_path, monkeypatch) -> None:
         handler.emit(logging.LogRecord("test", logging.INFO, "", 0, "recovered", (), None))
     handler.close()
     assert "recovered" in log_path.read_text("utf-8")
+
+
+def test_resolve_sidecar_log_dir_uses_an_existing_absolute_override(tmp_path, monkeypatch) -> None:
+    override = tmp_path / "profile" / "logs"
+    override.mkdir(parents=True)
+    monkeypatch.setenv("JENNY_SIDECAR_LOG_DIR", f"  {override}  ")
+
+    assert _diag_module.resolve_sidecar_log_dir() == override
+
+
+def test_resolve_sidecar_log_dir_defaults_to_the_home_companion_logs(tmp_path, monkeypatch) -> None:
+    monkeypatch.delenv("JENNY_SIDECAR_LOG_DIR", raising=False)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+
+    assert _diag_module.resolve_sidecar_log_dir() == tmp_path / ".companion" / "logs"
+
+
+@pytest.mark.parametrize("kind", ["relative", "missing", "file", "blank"])
+def test_resolve_sidecar_log_dir_ignores_an_unusable_override(
+    tmp_path, monkeypatch, kind: str
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    a_file = tmp_path / "not-a-dir.log"
+    a_file.write_text("x", encoding="utf-8")
+    value = {
+        "relative": "logs",
+        "missing": str(tmp_path / "does-not-exist"),
+        "file": str(a_file),
+        "blank": "   ",
+    }[kind]
+    monkeypatch.setenv("JENNY_SIDECAR_LOG_DIR", value)
+
+    assert _diag_module.resolve_sidecar_log_dir() == home / ".companion" / "logs"
+    assert not (tmp_path / "does-not-exist").exists()
+    assert not (home / ".companion").exists()

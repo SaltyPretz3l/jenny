@@ -130,7 +130,8 @@ test('hosting with people: the pending joiner comes first with Admit, Decline, t
   assert.match(rows[0].textContent, /Maya laptop/);
   assert.match(rows[0].textContent, /7F3A 91C2 05/);
   assert.ok(rows[0].querySelector('[data-team-action="admit"]') && rows[0].querySelector('[data-team-action="decline"]'));
-  assert.match(rows[0].textContent, /Check the name and the key with them before you admit them\. They see the same key on their screen\./);
+  assert.match(rows[0].textContent, /Ask Maya Okafor to read you the key on their screen\. Admit only if it is 7F3A 91C2 05\./);
+  assert.equal(rows[0].querySelector('.team-set-person__fact .team-key').textContent, 'key 7F3A 91C2 05', 'the key in bold, with the word');
   assert.match(rows[1].textContent, /Olive Owner \(you\)/);
   assert.match(rows[1].textContent, /Owner/);
   assert.equal(rows[1].querySelector('select'), null, 'no role picker on your own row');

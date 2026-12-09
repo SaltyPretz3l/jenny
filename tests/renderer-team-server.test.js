@@ -8,7 +8,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { TEAM, OTHER, flush, snapshot, memberTeam, hostState, NONE, harness, shell, heldAnswers } = require('./helpers/team-settings-harness');
+const { TEAM, OTHER, flush, pushed, snapshot, memberTeam, hostState, NONE, harness, shell, heldAnswers } = require('./helpers/team-settings-harness');
 
 const server = require('../renderer/team/renderer-team-server');
 const manifest = () => require('../renderer/shell/renderer-settings-script-manifest');
@@ -494,4 +494,76 @@ test('a team hosted elsewhere that is offline keeps its channel while this PC\'s
   assert.ok(page(h), 'the hosted team is selected first');
   assert.ok(s, 'the shell');
   assert.ok(h.view.q('#teamTabPanel'), 'the switcher is there to reach the other team');
+});
+
+// ------------------------------------------------- the firewall row (row 218)
+
+const FW_UFW = 'sudo ufw allow 59230/udp && sudo ufw allow 41701/udp';
+const FW_WIN = 'New-NetFirewallRule -DisplayName "Jenny team" -Direction Inbound -Protocol UDP -LocalPort 59230 -Action Allow; New-NetFirewallRule -DisplayName "Jenny team pairing" -Direction Inbound -Protocol UDP -LocalPort 41701 -RemoteAddress LocalSubnet -Action Allow';
+const firewall = (platform, commands) => ({ platform, tool: platform === 'win32' ? 'windows' : 'ufw', active: platform === 'win32' ? null : true, ports: [59230, 41701], commands });
+const OWNER_ONLY = { ok: true, team: { team_id: TEAM, name: 'Studio' }, members: [{ member_id: 'member_me', display_name: 'Olive Owner', role: 'owner', state: 'active', devices: [{ device_id: 'device_desk', member_id: 'member_me', label: 'Desk', state: 'active', fingerprint: '7f3a91c205' }] }] };
+const fwHost = (platform, commands) => hostState({ key: 'ok', direct_port: 59230, internet: null, firewall: firewall(platform, commands) });
+const fwRow = (h) => h.q('[data-settings-field="teamSetSrvFwRow"]');
+
+async function fwPage(t, host, members = OWNER_ONLY) {
+  const h = harness({ host, teams: [snapshot({ label: 'Desk' })], answers: { members, hostSummary: summary() } });
+  t.after(h.restore);
+  await flush();
+  return h;
+}
+
+test('Firewall on this PC: Linux says to run the command once in a terminal, in a block with its own Copy; Jenny runs nothing', async (t) => {
+  const h = await fwPage(t, fwHost('linux', [{ tool: 'ufw', text: FW_UFW }]));
+  const fw = fwRow(h);
+  assert.equal(fw.querySelector('.settings-field-title').textContent, 'Firewall on this PC');
+  assert.equal(fw.querySelector('.settings-field-help').textContent,
+    'Nobody has connected from another PC yet. If people cannot join, this PC’s firewall may be blocking them. Run this once in a terminal; it asks for your password. Jenny cannot run it for you.');
+  assert.equal(fw.querySelector('.team-set-code.team-fw__code code').textContent, FW_UFW);
+  assert.equal(h.q('[data-team-group="server"] .settings-field'), fw, 'the first row of This server');
+  h.copied.length = 0;
+  fw.querySelector('[data-team-action="server-fw-copy"]').click();
+  await flush();
+  assert.deepEqual(h.copied, [FW_UFW]);
+  assert.equal(fw.ownerDocument.querySelector('[data-team-action="server-fw-copy"]').textContent, 'Copied');
+  assert.deepEqual(h.methodNames().filter((name) => /fw|firewall|exec/i.test(name)), []);
+});
+
+test('Firewall on this PC: Windows says Windows asked once, with the PowerShell command; two commands each get a block', async (t) => {
+  const win = await fwPage(t, fwHost('win32', [{ tool: 'windows', text: FW_WIN }]));
+  assert.equal(fwRow(win).querySelector('.settings-field-help').textContent,
+    'Nobody has connected from another PC yet. Windows asked once whether to allow Jenny on your network. If that was dismissed, run this once in PowerShell as administrator.');
+  assert.equal(fwRow(win).querySelector('code').textContent, FW_WIN);
+  const two = await fwPage(t, fwHost('linux', [{ tool: 'ufw', text: FW_UFW }, { tool: 'firewalld', text: 'sudo firewall-cmd --reload' }]));
+  assert.deepEqual([...fwRow(two).querySelectorAll('code')].map((el) => el.textContent), [FW_UFW, 'sudo firewall-cmd --reload']);
+  assert.equal(fwRow(two).querySelectorAll('[data-team-action="server-fw-copy"]').length, 2);
+});
+
+test('Firewall on this PC: nothing without commands, a firewall that is off, a stopped server or an unread people list', async (t) => {
+  assert.equal(fwRow(await fwPage(t, fwHost('linux', []))), null, 'commands [] (detected and off)');
+  assert.equal(fwRow(await fwPage(t, hostState({ key: 'ok', direct_port: 59230, firewall: null }))), null, 'no firewall facts');
+  assert.equal(fwRow(await fwPage(t, { ...fwHost('linux', [{ tool: 'ufw', text: FW_UFW }]), state: 'stopped' })), null, 'the server is not running');
+  assert.equal(fwRow(await fwPage(t, fwHost('linux', [{ tool: 'ufw', text: FW_UFW }]), { ok: false, error: REFUSED.error })), null, 'the people list is not loaded');
+});
+
+test('Firewall on this PC goes once someone besides the owner is listed, in any state, or the owner has a second device', async (t) => {
+  const host = fwHost('linux', [{ tool: 'ufw', text: FW_UFW }]);
+  const [owner] = OWNER_ONLY.members;
+  for (const state of ['pending', 'active', 'revoked']) {
+    const other = { member_id: 'member_dot', display_name: 'Dot', role: 'member', state, devices: [] };
+    assert.equal(fwRow(await fwPage(t, host, { ...OWNER_ONLY, members: [owner, other] })), null, state);
+  }
+  const second = { ...owner.devices[0], device_id: 'device_laptop', label: 'Laptop' };
+  assert.equal(fwRow(await fwPage(t, host, { ...OWNER_ONLY, members: [{ ...owner, devices: [owner.devices[0], second] }] })), null, 'a second device of the owner');
+});
+
+test('Firewall on this PC is there while nobody has come, and goes when the list next read holds someone', async (t) => {
+  let members = OWNER_ONLY;
+  const h = harness({ host: fwHost('linux', [{ tool: 'ufw', text: FW_UFW }]), teams: [snapshot({ label: 'Desk' })], answers: { members: () => members, hostSummary: summary() } });
+  t.after(h.restore);
+  await flush();
+  assert.ok(fwRow(h));
+  members = { ...OWNER_ONLY, members: [...OWNER_ONLY.members, { member_id: 'member_dot', display_name: 'Dot', role: 'member', state: 'pending', devices: [] }] };
+  h.listeners.state({ teams: [snapshot({ label: 'Desk' })] });
+  await pushed();
+  assert.equal(fwRow(h), null);
 });

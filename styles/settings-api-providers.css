@@ -190,6 +190,28 @@
   font-size: var(--font-size-footnote);
 }
 
+/* Credit left: the estimate, its Update… button and the Console link, on one line. */
+.api-providers-credit {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.api-providers-credit-value {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Below the warning level, or after a refusal for credit: the app's warning colour. */
+.api-providers-credit-value--low {
+  color: var(--accent-amber);
+}
+
+.api-providers-money {
+  width: 110px;
+}
+
 .api-providers-empty {
   margin: 0;
   padding: var(--space-4);

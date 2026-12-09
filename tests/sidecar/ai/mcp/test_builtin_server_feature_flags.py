@@ -204,6 +204,8 @@ def test_main_defaults_shell_security_and_git_tracking_off(
         "edit_match_fallbacks",
         "test_progress",
         "background_live_output",
+        "fetch_main_content",
+        "grep_grouped_output",
     ],
 )
 def test_main_threads_row60_default_on_flags(

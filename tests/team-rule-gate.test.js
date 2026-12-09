@@ -192,18 +192,57 @@ test('a person who answers still settles with their own scope, no rule id and no
   assert.deepEqual(uses, []);
 });
 
-// D5 (docs/plans/TEAM_HOST_FILE_TOOLS_2026-11-16.md): while the host's file tools are on, no rule answers; a person
-// sees every write and edit.
-test('with file tools on (a root boundary set) a matching rule answers nothing and a person is asked', async () => {
+// Row 222 (owner, 2026-12-07) lifts row 123's D5: with the host's file tools on, the port is asked and its rule answers
+// (the port itself takes a project-relative path only there: tests/server/team-project-rules-approve.test.js).
+test('with file tools on (a root boundary set) the port is asked and its rule answers; the gate keeps its own refusals', async () => {
   const on = matchAll();
   const { svc, emitted } = service({ port: on.port, hostRootBoundary: '/srv/team/projects' });
-  assert.equal((await run(svc)).outcome, 'asked');
-  assert.equal(on.seen.length, 0, 'the port is never asked');
-  assert.equal(Object.hasOwn(emitted.find((event) => event.type === 'tool_approval_needed'), 'teamRuleSeq'), false);
-  assert.equal(teamRuleApproves({ hostMode: 'server', teamProjectRules: matchAll().port, hostRootBoundary: '/srv/p' },
-    { toolName: 'write_file', input: { path: 'a.md', content: 'x' }, executionAuthority: TURN }), null);
-  const off = matchAll();
-  assert.equal(teamRuleApproves({ hostMode: 'server', teamProjectRules: off.port, hostRootBoundary: null },
-    { toolName: 'write_file', input: { path: 'a.md', content: 'x' }, executionAuthority: TURN })?.rule_seq, 7,
-  'off, the rule answers as before');
+  assert.notEqual((await run(svc)).outcome, 'asked');
+  assert.equal(on.seen.length, 1, 'the port is asked once');
+  assert.equal(emitted.some((event) => event.type === 'tool_approval_needed'), false, 'no card');
+  const host = { hostMode: 'server', teamProjectRules: matchAll().port, hostRootBoundary: '/srv/p' };
+  const call = { toolName: 'write_file', input: { path: 'a.md', content: 'x' }, executionAuthority: TURN };
+  assert.equal(teamRuleApproves(host, call)?.rule_seq, 7);
+  assert.equal(teamRuleApproves(host, { ...call, oneOffOnly: true }), null, 'a call a person must see once is never ruled');
+  assert.equal(teamRuleApproves(host, { ...call, toolName: 'run_command' }), null);
+  assert.equal(teamRuleApproves(host, { ...call, executionAuthority: null }), null, 'no trusted binding');
+});
+
+// Row 223 Phase 5: a team host's review port (Second Eyes, a protected path) is asked first and supersedes every rule.
+test('a review port that does not answer exactly false blocks the rule: a person is asked and the rule port is never read', async () => {
+  for (const [name, blocks] of [['true', () => true], ['undefined', () => undefined], ['null', () => null], ['a string', () => 'second_eyes'],
+    ['an object', () => ({ blocked: true })], ['a throw', () => { throw new Error('policy unreadable'); }]]) {
+    const { seen, uses, port } = matchAll();
+    const asked = [];
+    const { svc, emitted } = service({ port, teamReview: { blocksRule: (args) => { asked.push(args); return blocks(); } } });
+    assert.equal((await run(svc)).outcome, 'asked', name);
+    assert.ok(emitted.some((event) => event.type === 'tool_approval_needed'), `${name}: the card is shown`);
+    assert.deepEqual([seen, uses], [[], []], `${name}: match and used are never called`);
+    assert.deepEqual(asked, [{ sessionId: SESSION, toolName: 'write_file', input: { path: 'posts/a.md', content: 'x' } }], name);
+  }
+});
+
+test('a review port that answers false lets the rule answer as before; no review port changes nothing', async () => {
+  const call = { toolName: 'write_file', sessionId: SESSION, input: { path: 'a.md', content: 'x' }, executionAuthority: TURN };
+  const { seen, port } = matchAll();
+  const host = { hostMode: 'server', teamProjectRules: port, teamReview: { blocksRule: () => false } };
+  assert.equal(teamRuleApproves(host, call)?.rule_seq, 7);
+  assert.deepEqual(seen, [{ sessionId: SESSION, toolName: 'write_file', input: call.input }]);
+  const blocked = matchAll();
+  const second = { hostMode: 'server', teamProjectRules: blocked.port, teamReview: { blocksRule: () => true } };
+  assert.equal(teamRuleApproves(second, call), null);
+  assert.deepEqual(blocked.seen, []);
+  assert.equal(teamRuleApproves({ hostMode: 'server', teamProjectRules: matchAll().port }, call)?.rule_seq, 7, 'no review port');
+  // The gate's own refusals come first: the review port is not asked for a call a person must see once.
+  const asked = [];
+  const guarded = { hostMode: 'server', teamProjectRules: matchAll().port, teamReview: { blocksRule: (args) => { asked.push(args); return false; } } };
+  assert.equal(teamRuleApproves(guarded, { ...call, oneOffOnly: true }), null);
+  assert.equal(teamRuleApproves(guarded, { ...call, executionAuthority: null }), null);
+  assert.deepEqual(asked, []);
+  // The whole waiter: Second Eyes on, so the rule that would have answered is ignored and the card is shown.
+  const { port: ruled, seen: ruledSeen } = matchAll();
+  const { svc, emitted } = service({ port: ruled, teamReview: { blocksRule: () => false } });
+  assert.notEqual((await run(svc)).outcome, 'asked');
+  assert.equal(ruledSeen.length, 1);
+  assert.equal(emitted.some((event) => event.type === 'tool_approval_needed'), false);
 });

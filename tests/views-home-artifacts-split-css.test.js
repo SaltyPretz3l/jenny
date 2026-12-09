@@ -47,7 +47,11 @@ test('home and artifacts split CSS loads immediately after the base view stylesh
   assert.equal(imports[viewIndex + 10], './styles/views-home-calendar-form.css');
   assert.equal(imports[viewIndex + 11], './styles/views-artifacts.css');
   assert.equal(imports[viewIndex + 12], './styles/views-home-setup.css');
-  assert.equal(imports[viewIndex + 13], './styles/ide-view.css');
+  // The two-pane dialog sheets follow the setup sheet so their ties with its inventory field rules go to them.
+  assert.equal(imports[viewIndex + 13], './renderer/inventory/inventory-master-detail-dialog.css');
+  assert.equal(imports[viewIndex + 14], './styles/chat-memory-dialog.css');
+  assert.equal(imports[viewIndex + 15], './styles/chat-instructions-dialog.css');
+  assert.equal(imports[viewIndex + 16], './styles/ide-view.css');
 });
 
 test('surface effect canvas selectors live in their focused stylesheet', () => {

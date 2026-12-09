@@ -6,6 +6,7 @@ const {
   MAX_METADATA_TITLE_CHARS,
   MAX_OVERLAPS_PER_INSTANCE,
 } = require('../tools/builtin/home-calendar-result-shape');
+const { isPlainObject } = require('../value-utils');
 
 const MAX_RESULT_FIELD_CHARS = 64;
 const MAX_ID_CHARS = 512;
@@ -18,12 +19,6 @@ const CALENDAR_ITEM_KINDS = new Set(['event', 'reminder']);
 const CALENDAR_RECENT_STATES = new Set(['created', 'updated']);
 const CALENDAR_RECEIPT_OPERATIONS = new Set(['create', 'update', 'delete']);
 const REMINDER_SCHEDULE_TYPES = new Set(['once_at', 'daily_at', 'interval_minutes']);
-
-function isPlainObject(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
 
 function hasOwn(source, key) {
   return Object.prototype.hasOwnProperty.call(source, key);

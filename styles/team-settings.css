@@ -418,3 +418,40 @@
 .team-set-profile { align-items: flex-end; }
 .team-set-profile .team-set-profile__field { flex: 1 1 0; min-width: 0; }
 .team-set-profile .inv-text-field-label { display: block; margin-bottom: var(--space-2); color: var(--text-secondary); font-size: var(--font-size-footnote); }
+
+/* Joining by a code or a picture (row 218; the owner-approved mockup). The owner's code while it is open: the one thing to read aloud. */
+.team-pair { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-6); margin-top: var(--space-4); }
+.team-pair__main { flex: 1 1 320px; min-width: 0; }
+.team-pair__code { display: flex; flex-wrap: wrap; gap: 0 var(--space-5); color: var(--text-primary); font-family: var(--font-family-mono); font-size: var(--font-size-2xl); font-variant-numeric: tabular-nums; letter-spacing: 0.06em; line-height: 1.3; user-select: all; }
+.team-pair__note, .team-pair__warn, .team-qr__note { margin: var(--space-2) 0 0; color: var(--text-secondary); font-size: var(--font-size-footnote); }
+.team-pair__left { color: var(--text-primary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.team-pair__warn { display: flex; align-items: baseline; gap: var(--space-3); color: var(--text-primary); }
+
+/* The pattern both PCs show while a code is open: sixteen cells whose timing comes from a value derived apart from the digits. Still under reduced motion. */
+.team-pair__pattern { display: grid; grid-template-columns: repeat(4, 10px); gap: 4px; flex: none; }
+.team-pair__pattern i { width: 10px; height: 10px; border-radius: 3px; background: var(--accent); opacity: 0.25; animation: team-pair-breathe 3.5s ease-in-out infinite; }
+.team-pair__pattern i[style*="--pair-hue:1"], .team-pair__pattern i[style*="--pair-hue:3"] { background: var(--accent-cyan); }
+@keyframes team-pair-breathe { 0%, 100% { opacity: 0.2; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .team-pair__pattern i { animation: none; opacity: 0.7; } }
+
+/* The join box says what it recognised, with the same pattern beside a full code. */
+.team-join__seen { display: flex; align-items: center; gap: var(--space-5); min-height: 24px; margin-top: var(--space-3); }
+
+/* The invite as a picture; the module draws its own colours (dark on light in every theme), so only the size is set here. */
+.team-qr { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-6); margin-top: var(--space-5); }
+.team-qr__svg { flex: none; width: 196px; height: 196px; }
+.team-qr__side { flex: 1 1 240px; min-width: 0; }
+
+/* The key the two people read to each other. */
+.team-key { color: var(--text-primary); font-family: var(--font-family-mono); font-weight: 600; letter-spacing: 0.04em; white-space: nowrap; }
+
+/* The firewall row: its command sits under the text, full width, and wraps instead of being cut off. */
+.team-fw .settings-field-control { flex-direction: column; align-items: stretch; }
+.team-fw .team-fw__code { margin-top: 0; }
+.team-fw .team-fw__code code { overflow: visible; overflow-wrap: anywhere; white-space: normal; }
+
+/* A project page's Review and Jenny's model (row 223 Phase 5): the second heading (protected paths) in the page's h3 rhythm, and the fields' spacing. */
+.team-review__sub { margin: var(--space-5) 0 var(--space-1); font-size: var(--font-size-body); font-weight: 600; }
+[data-team-project-section="review"] .inv-segmented { margin-block: var(--space-3) var(--space-2); }
+[data-team-project-section="review"] .inv-select-field,
+[data-team-project-section="model"] .inv-select-field { margin-block-start: var(--space-4); max-inline-size: 28rem; }

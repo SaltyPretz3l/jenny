@@ -28,6 +28,10 @@ if TYPE_CHECKING:
     from sidecar.ai.tools.workspace import WorkspaceGuard
 
 MAX_RENDERED_LINE_CHARS = 500
+# A rendered line is ``path:12:text``. Grouped output (row 108) asks for context
+# lines as ``path:12-text``, the way ripgrep marks them.
+MATCH_SEPARATOR = ":"
+CONTEXT_SEPARATOR = "-"
 MAX_BRACE_EXPANSIONS = 32
 _FILE_ATTRIBUTE_REPARSE_POINT = 0x400
 _IO_REPARSE_TAG_NAME_SURROGATE = 0x20000000
@@ -429,10 +433,13 @@ def search_lines(  # noqa: PLR0913
     *,
     line_label: str = "",
     first_line: int = 1,
+    context_separator: str = MATCH_SEPARATOR,
 ) -> FileSearchResult:
     """Search already-extracted lines, e.g. one PDF page, numbered from ``first_line``.
 
     ``line_label`` prefixes each rendered line number (``L`` gives ``p3:L7``).
+    ``context_separator`` ends a context line's prefix (``12-text``); the default
+    renders context lines like matches (``12:text``).
     """
     if context_lines <= 0:
         return _search_without_context(
@@ -453,6 +460,7 @@ def search_lines(  # noqa: PLR0913
         max_output_bytes,
         line_label=line_label,
         first_line=first_line,
+        context_separator=context_separator,
     )
 
 
@@ -497,7 +505,7 @@ def _render_search_line(
     Context lines (``match_start`` is None) keep the head clip.
     """
     content = line.rstrip("\r\n")
-    prefix = f"{display_path}:{line_label}{line_number}:"
+    prefix = f"{display_path}:{line_label}{line_number}{MATCH_SEPARATOR}"
     if len(content) <= MAX_RENDERED_LINE_CHARS:
         return f"{prefix}{content}", False
     if match_start is None:
@@ -560,6 +568,7 @@ def _search_with_context(  # noqa: PLR0913
     *,
     line_label: str = "",
     first_line: int = 1,
+    context_separator: str = MATCH_SEPARATOR,
 ) -> FileSearchResult:
     before: deque[tuple[int, str]] = deque(maxlen=context_lines)
     block_lines: list[_BlockLine] = []
@@ -605,6 +614,7 @@ def _search_with_context(  # noqa: PLR0913
                     block_lines,
                     output,
                     line_label,
+                    context_separator,
                 )
                 visible_match_count += visible_count
                 truncated_by_line_length = truncated_by_line_length or block_line_truncated
@@ -613,7 +623,7 @@ def _search_with_context(  # noqa: PLR0913
 
     if block_lines:
         visible_count, block_line_truncated = _flush_block(
-            display_path, block_lines, output, line_label
+            display_path, block_lines, output, line_label, context_separator
         )
         visible_match_count += visible_count
         truncated_by_line_length = truncated_by_line_length or block_line_truncated
@@ -655,6 +665,7 @@ def _flush_block(
     block_lines: list[_BlockLine],
     output: _OutputAccumulator,
     line_label: str = "",
+    context_separator: str = MATCH_SEPARATOR,
 ) -> tuple[int, bool]:
     visible_match_count = 0
     truncated_by_line_length = False
@@ -663,6 +674,10 @@ def _flush_block(
         rendered_line, line_truncated = _render_search_line(
             display_path, line_number, line, match_start, line_label
         )
+        if match_start is None and context_separator != MATCH_SEPARATOR:
+            # The separator after the line number marks this as a context line.
+            head = len(f"{display_path}:{line_label}{line_number}")
+            rendered_line = f"{rendered_line[:head]}{context_separator}{rendered_line[head + 1:]}"
         if not output.add_line(rendered_line):
             break
         appended_any = True
@@ -707,6 +722,7 @@ def run_lines_request(request: dict[str, object]) -> dict[str, object]:
             int(str(request.get("max_output_bytes", 0))),
             line_label=str(request.get("line_label") or ""),
             first_line=int(str(request.get("first_line", 1))),
+            context_separator=request_context_separator(request),
         )
     except Exception as error:  # noqa: BLE001
         return worker_error_response(
@@ -715,6 +731,12 @@ def run_lines_request(request: dict[str, object]) -> dict[str, object]:
             retryable=True,
         )
     return worker_ok_response(result)
+
+
+def request_context_separator(request: dict[str, object]) -> str:
+    """The request's context-line separator: only ``-`` is accepted besides the default."""
+    asked = request.get("context_separator") == CONTEXT_SEPARATOR
+    return CONTEXT_SEPARATOR if asked else MATCH_SEPARATOR
 
 
 def run_match_summary_request(request: dict[str, object]) -> dict[str, object]:

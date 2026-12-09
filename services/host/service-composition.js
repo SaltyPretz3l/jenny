@@ -21,12 +21,9 @@ const {
   HOST_MODE_SERVER,
   createHostPorts,
 } = require('./host-ports');
+const { isRecord } = require('../value-utils');
 
 const HOST_MODEL_ENGINES = Object.freeze(['ollama', 'openai-compatible', 'replay']);
-
-function isRecord(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 function invalidHostOption(code, message) {
   const error = new TypeError(message);
@@ -294,7 +291,7 @@ function createHostedBackend(options = {}) {
   // A host's turn route (services/backend/turn-route.js); null leaves every chat.send as before.
   backend.turnRoute = options.turnRoute || null;
   backend.hostExecutionStagingRoot = options.executionStagingRoot || null;
-  // Read by managed-sidecar-config.js (the worker's boundary) and team-rule-gate.js (rules paused, D5).
+  // Read by managed-sidecar-config.js (the worker's boundary) and server/team/team-project-rules.js (relative paths only).
   backend.hostRootBoundary = rootBoundary;
   // Propose mode (row 35): the same suggestion record and journaled apply as desktop.
   backend.suggestedChanges = createSuggestedChangesService({ backendService: backend, log });

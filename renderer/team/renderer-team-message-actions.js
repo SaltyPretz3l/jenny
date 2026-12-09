@@ -10,7 +10,8 @@
  *   message) and More. Copy link and L write the message's link token
  *   (renderer-team-link.js) to the clipboard and say so in a toast placed
  *   over the log (`.team-copied`, inventory toast markup).
- *   More offers Edit (your own message), Delete (your own, or any for the
+ *   More offers Save as decision after Pin (renderer-team-decision-save.js: a writer in a project's channel; greyed with its reason
+ *   elsewhere), Edit (your own message), Delete (your own, or any for the
  *   team owner) and Mark unread; a read-only member gets Mark unread only. A
  *   message whose edit or delete is still queued offers neither until it
  *   settles. In a thread More offers Edit and Delete only.
@@ -37,12 +38,12 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('./renderer-team-chat-writes'), require('./renderer-team-message-row'), require('./renderer-team-link'),
-      require('./renderer-team-marks'), require('./renderer-team-receipts'), require('./renderer-team-pop'));
+      require('./renderer-team-marks'), require('./renderer-team-receipts'), require('./renderer-team-pop'), require('./renderer-team-decision-save'), require('./renderer-team-pin'));
     return;
   }
   root.rendererTeamMessageActions = factory(root.rendererTeamChatWrites, root.rendererTeamMessageRow, root.rendererTeamLink,
-    root.rendererTeamMarks, root.rendererTeamReceipts, root.rendererTeamPop);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (chatWrites, rows, links, marksModule, receiptsModule, popModule) {
+    root.rendererTeamMarks, root.rendererTeamReceipts, root.rendererTeamPop, root.rendererTeamDecisionSave, root.rendererTeamPin);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (chatWrites, rows, links, marksModule, receiptsModule, popModule, decisionModule, pinModule) {
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
@@ -94,6 +95,11 @@
     const pops = pop || popModule.createPop({ host: root.closest('.team-thread') || root.closest('.team-main') || root });
     const marks = marksModule.createMarks({ chat, teamId, channelId, ctx, writes, redraw, messageOf, rowOf, pop: pops });
     const receipts = receiptsModule.createReceipts({ chat, teamId, channelId, ctx, writes, pop: pops, rowOf });
+    // Save as decision (row 223 Phase 4): the form sits in the message's foot; its typed words stay out of the row's signature.
+    const decisions = decisionModule.createDecisionSave({ root, call: (method, payload) => writes.call(method, payload), errorText: (error) => reason({ error }), redraw,
+      say: (text) => sayCopied(text), focusRow: (id) => { const row = rowOf(id); if (row) row.focus(); } });
+    // Pin to board… (row 223 Phase 7): the list and its toast are drawn in the same host as the popover, which a redraw of the row leaves alone.
+    const pins = pinModule.createPin({ teamId, call: (method, payload) => writes.call(method, payload), errorText: (error) => reason({ error }), host: () => root.closest('.team-thread') || root.closest('.team-main') || root });
     // An edit or delete of this message that is queued (not failed): a second one would be built on the old rev.
     const changing = (id) => chat.pending(teamId).some((e) => e && e.message_id === id && e.state !== 'failed' && (e.operation === 'edit' || e.operation === 'delete'));
     const canEdit = (message, c) => Boolean(c.canWrite && message && !message.deleted && rows.isOwnMessage(message, c.me) && !changing(message.id));
@@ -203,7 +209,8 @@
       const foot = related.map((entry) => entryFoot(entry, c)).join('')
         + (confirming === message.id ? confirmHtml(message.id) : '')
         + (notes.has('msg:' + message.id) ? failed(notes.get('msg:' + message.id)) : '') + mark.note;
-      return { sig: [foot, mark.sig, seen, c.canWrite, c.isOwner, c.online].join('|'), edit: '', chips: mark.chips, facts: mark.facts + seen, foot, acts: actsHtml(Boolean(message.deleted), c) };
+      return { sig: [foot, mark.sig, seen, c.canWrite, c.isOwner, c.online, decisions.sig(message.id)].join('|'), edit: '', chips: mark.chips, facts: mark.facts + seen,
+        foot: foot + decisions.html(message.id), acts: actsHtml(Boolean(message.deleted), c) };
     }
 
     // A queued or failed post's foot.
@@ -403,15 +410,29 @@
 
     // ------------------------------------------------------------ menu and keys
 
+    // Pin to board… (row 223 Phase 7): a project's channel pins into that project, any other channel into a project this member writes; a read-only member writes none.
+    function pinItem(message, c) {
+      const project = (c.kind === 'project' || c.kind === 'project_sub') && c.project ? c.project : null;
+      const choices = (project ? [project] : pins.projectChoices()).map((p) => ({ id: p.id, name: p.name, role: c.canWrite ? p.role : 'reader' }));
+      const more = () => { const row = rowOf(message.id); return row && row.querySelector('[data-team-msg-action="more"]'); };
+      return pins.menuItem({ choices, source: { kind: 'message', channel_id: channelId, message_id: message.id }, blocked: c.online ? '' : jt('team.actions.offline', 'Available when the team is online.'), anchor: more(), back: more });
+    }
+
     // More's entries for a message: Add reaction and Pin, then Edit, Delete and Mark unread where they apply.
     function moreItems(message, c) {
       const id = message.id;
       const items = [];
       if (!message.deleted) items.push({ label: jt('team.message.copyWithSource', 'Copy with source'), value: 'copy-source', action: () => { void copyWithSource(id); } });
+      if (!message.deleted && !c.direct && !inThread) items.push(pinItem(message, c));
       if (canEdit(message, c)) items.push({ label: jt('team.acts.edit', 'Edit'), value: 'edit', action: () => { openEdit(id); } });
       if (canDelete(message, c)) items.push({ label: jt('team.acts.delete', 'Delete'), value: 'delete', action: () => { askDelete(id); } });
       if (!inThread) items.push({ label: jt('team.acts.unread', 'Mark unread'), value: 'unread', action: () => { void markUnread(id); } });
       const first = marks.menuItems(message);
+      if (first.length) { // Save as decision follows Pin (none on a deleted message)
+        const project = (c.kind === 'project' || c.kind === 'project_sub') && c.project ? c.project : null;
+        first.push(decisions.menuItem({ project, writer: Boolean(project && c.canWrite && (project.role === 'writer' || project.role === 'admin')),
+          open: () => decisions.open({ key: id, project, ref: { kind: 'message', channel_id: channelId, message_id: id }, text: message.text, nameOf: c.knownName }) }));
+      }
       if (first.length && items.length) first.push({ separator: true });
       items.unshift(...first);
       return items;
@@ -531,6 +552,8 @@
         root.removeEventListener('contextmenu', onContextMenu);
         if (menuOpen) { const menu = menuApi(); if (menu && typeof menu.hide === 'function') menu.hide({ restoreFocus: false }); }
         if (copied) { clearTimeout(copied.timer); copied.el.remove(); copied = null; }
+        decisions.dispose();
+        pins.dispose();
         marks.dispose();
         receipts.dispose();
         if (!pop) pops.dispose();

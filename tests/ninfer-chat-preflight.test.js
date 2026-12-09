@@ -40,6 +40,20 @@ test('a ready NInfer answers after its chain settles; a crash relaunches on the 
   assert.equal(restart.details.stoppedBy, 'watchdog');
 });
 
+test('a turn that arrives during a model switch waits for it before it looks at the server', async () => {
+  const service = makeService({ state: 'crashed' });
+  let release;
+  service._modelTransitionDepth = 1;
+  service._modelLifecycleCoordinator = { settled: () => new Promise((resolve) => { release = resolve; }) };
+  const preflight = ensureManagedNinferReadyForChat(service, { engineType: 'openai-compatible' });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(service.calls, [], 'nothing relaunches while the switch runs');
+  service.currentModel = 'ornith:9b'; // the switch loaded another model
+  release();
+  assert.equal(await preflight, false);
+  assert.deepEqual(service.calls, [], 'the old server is not brought back beside the new model');
+});
+
 test('other engines, other models, no boot target and no manager are left alone', async () => {
   assert.equal(await ensureManagedNinferReadyForChat(makeService(), { engineType: 'ollama' }), false);
   assert.equal(await ensureManagedNinferReadyForChat(makeService({ currentModel: 'ornith:9b' }), { engineType: 'openai-compatible' }), false);

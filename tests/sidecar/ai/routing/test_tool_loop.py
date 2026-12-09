@@ -250,9 +250,10 @@ def test_tool_loop_compaction_requests_mid_turn_mode(
     assert compact_kwargs["mode"] == "mid_turn"
 
 
-def test_tool_loop_compaction_counts_micro_first_passes_per_request(
+def test_tool_loop_compaction_passes_no_micro_first_policy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Row 230: micro-first is retired; at the trigger a full summary always runs."""
     loop = _tool_loop_compaction_fixture([], [])
     loop.working_messages = [{"role": "user", "content": "x" * 240}]
     seen: list[dict[str, Any]] = []
@@ -261,22 +262,44 @@ def test_tool_loop_compaction_counts_micro_first_passes_per_request(
         seen.append(kwargs)
         return CompactionResult(
             messages=[{"role": "user", "content": "compacted"}],
-            strategy="micro",
+            strategy="full",
             tokens_before=64,
             tokens_after=32,
-            summary_status="not_applicable",
-            summary_failure_code="micro_first",
+            summary_status="created",
         )
 
     monkeypatch.setattr("sidecar.ai.routing.tool_loop_compaction.compact_context", _compact)
 
     compact_tool_loop_context(loop, num_tools=0)
+
+    assert "micro_passes_used" not in seen[0]
+    assert not hasattr(seen[0]["policy"], "micro_first")
+    assert loop.compaction_stalled is False
+
+
+def test_tool_loop_compaction_stalls_when_the_target_cannot_be_met(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A summary that still leaves the request over the trigger does not loop next call."""
+    loop = _tool_loop_compaction_fixture([], [])
     loop.working_messages = [{"role": "user", "content": "x" * 240}]
+    threshold = loop.budget_tracker.budget.auto_compact_threshold(0)
+
+    def _compact(*_args: Any, **_kwargs: Any) -> CompactionResult:
+        return CompactionResult(
+            messages=[{"role": "user", "content": "compacted"}],
+            strategy="full",
+            tokens_before=threshold * 2,
+            tokens_after=threshold + 1,
+            summary_status="created",
+            target_met=False,
+        )
+
+    monkeypatch.setattr("sidecar.ai.routing.tool_loop_compaction.compact_context", _compact)
+
     compact_tool_loop_context(loop, num_tools=0)
 
-    assert [kwargs["micro_passes_used"] for kwargs in seen] == [0, 1]
-    assert seen[0]["policy"] is not None and seen[0]["policy"].micro_first is True
-    assert loop.micro_first_passes == 2
+    assert loop.compaction_stalled is True
 
 
 def test_tool_loop_compaction_passes_the_turn_prompt_as_task_content(
@@ -526,7 +549,9 @@ def test_tool_loop_compaction_stalls_once_when_no_tokens_are_freed(
     assert loop.compaction_stalled is True
     assert loop.working_messages == [{"role": "user", "content": "current prompt"}]
     assert baseline_resets == []
-    assert not any(isinstance(event, ContextCompactedEvent) for event in events)
+    # Row 230 audit M5: one closing event ends the live activity; it carries no summary.
+    closed = [event for event in events if isinstance(event, ContextCompactedEvent)]
+    assert [event.reason_code for event in closed] == ["compaction_stalled"]
     stalled_logs = [entry for entry in logs if entry.get("event") == "ai.router.compaction_stalled"]
     assert len(stalled_logs) == 1
     assert stalled_logs[0]["status"] == "degraded"
@@ -1034,71 +1059,6 @@ _EMPTY_CHAT_HELP_MENU = (
     "* **Creating diagrams** (Mermaid)\n\n"
     "Just let me know what's on your mind!"
 )
-
-
-def test_tool_bearing_generation_counts_parse_success(monkeypatch) -> None:
-    """A generation that parses into tool calls increments ``parse_success``.
-
-    The counter is the success half of the ``well_formed_rate`` denominator;
-    it had zero call sites before 2026-07, so the headline metric could never
-    report a healthy turn.
-    """
-    from sidecar.ai.routing import tool_call_retry
-    from sidecar.ai.tools import tool_call_healing
-
-    recorded: list[str] = []
-    # Patch tool_call_retry's own binding (not route_policy_runtime's): the
-    # module-level `from ... import increment_counter_for_kernel` copy is what
-    # record_parse_success calls, and patching the source module during a
-    # first lazy import would leak the stub into later retry tests.
-    monkeypatch.setattr(
-        tool_call_retry,
-        "increment_counter_for_kernel",
-        lambda _kernel, kind: recorded.append(kind),
-    )
-    tool_call_healing.configure_tool_call_healing(
-        {"tool_call_reliability_net_enabled": True}
-    )
-    try:
-        engine = _ToolLoopEngine(
-            plans=[
-                _ToolPlan(
-                    result=GenerationResult(
-                        content="",
-                        finish_reason="tool_calls",
-                        tool_calls=(
-                            ToolCallRequest(
-                                tool_id="mermaid_generate",
-                                arguments={"prompt": "flowchart TD\n  a --> b"},
-                                call_id="call_mermaid_parse_success",
-                            ),
-                        ),
-                    )
-                ),
-                _ToolPlan(result=GenerationResult(content="All done.", finish_reason="stop")),
-            ]
-        )
-        router = _build_router(
-            engine=engine,
-            mcp_client=_StubMCPClient((_mermaid_descriptor(),)),
-        )
-        router.build_chat_decision(
-            request_id="req_parse_success",
-            messages=[{"role": "user", "content": "Diagram this."}],
-            latest_user_content="Diagram this.",
-            mode="assist",
-            approvals_pre_granted=True,
-            runtime=LoopRuntime(
-                emit=lambda _event: None,
-                request_id="req_parse_success",
-                max_iterations=3,
-                streaming=True,
-            ),
-        )
-    finally:
-        tool_call_healing.configure_tool_call_healing(None)
-
-    assert recorded.count("parse_success") == 1
 
 
 def test_duplicate_non_allowlisted_calls_are_not_coalesced() -> None:
@@ -3251,8 +3211,8 @@ def test_failed_web_calls_do_not_consume_per_turn_budget() -> None:
 
 
 def test_web_calls_capped_at_new_default_per_turn() -> None:
-    # 31 web calls in one iteration: the per-turn budget admits exactly the default
-    # (30) and blocks the 31st with web_per_turn at cap 30.
+    # 101 web calls in one iteration: the per-turn budget admits exactly the default
+    # (100) and blocks the 101st with web_per_turn at cap 100.
     engine = _ToolLoopEngine(
         plans=[
             _ToolPlan(
@@ -3265,7 +3225,7 @@ def test_web_calls_capped_at_new_default_per_turn() -> None:
                             arguments={"query": f"q{index}"},
                             call_id=f"call_web_{index}",
                         )
-                        for index in range(31)
+                        for index in range(101)
                     ),
                 )
             ),
@@ -3294,10 +3254,10 @@ def test_web_calls_capped_at_new_default_per_turn() -> None:
         ),
     )
 
-    assert RuntimeConfig().max_web_tool_calls_per_turn == 30
+    assert RuntimeConfig().max_web_tool_calls_per_turn == 100
     web_blocks = _web_per_turn_blocks(events)
     assert len(web_blocks) == 1
-    assert web_blocks[0].metadata["cap"] == 30
+    assert web_blocks[0].metadata["cap"] == 100
     # The model-facing message reassures it the network is available and resets next reply.
     assert "resets on your next reply" in web_blocks[0].content
 
@@ -3860,7 +3820,30 @@ def test_inband_recovery_does_not_fall_back_to_mcp_when_contract_is_empty() -> N
     assert recovered is result
 
 
-def test_reliability_counters_increment_on_dispatch() -> None:
+@pytest.mark.parametrize("net_enabled", [True, False])
+def test_reliability_counters_increment_on_dispatch(net_enabled: bool) -> None:
+    """One natively dispatched generation is one ``parse_success``, net on or off.
+
+    The route policy owns the count. The net's flag is module-global, so the
+    test sets it itself instead of inheriting whatever an earlier test left.
+    """
+    from sidecar.ai.tools import tool_call_healing
+
+    tool_call_healing.configure_tool_call_healing(
+        {"tool_call_reliability_net_enabled": net_enabled}
+    )
+    try:
+        counters = _native_dispatch_counters()
+    finally:
+        tool_call_healing.configure_tool_call_healing(None)
+
+    assert counters is not None
+    assert counters.tool_call_parse_success_count == 1
+    assert counters.tool_call_repair_count == 0
+    assert counters.tool_call_parse_failure_count == 0
+
+
+def _native_dispatch_counters() -> Any:
     store, profile_id = _seed_route_profile(route=ROUTE_NATIVE_TOOLS)
     engine = _StoreCarryingEngine(
         plans=[
@@ -3894,9 +3877,7 @@ def test_reliability_counters_increment_on_dispatch() -> None:
         runtime=LoopRuntime(request_id="req_counter", max_iterations=3),
     )
 
-    counters = store.get_reliability_counters(profile_id=profile_id)
-    assert counters is not None
-    assert counters.tool_call_parse_success_count == 1
+    return store.get_reliability_counters(profile_id=profile_id)
 
 
 # ---------------------------------------------------------------------------
@@ -4520,6 +4501,35 @@ def test_merge_generation_usage_overwrites_last_request_input_tokens() -> None:
     assert merged_three.prompt_eval_duration_ms == pytest.approx(260)
     assert merged_three.load_duration_ms == pytest.approx(60)
     assert merged_three.time_to_first_token_ms == pytest.approx(75)
+
+
+def test_merge_generation_usage_sums_the_prompt_cache_counters() -> None:
+    # Row 166 P2c: spend needs every call's cache reads and writes, not the last call's.
+    from sidecar.ai.routing.tool_loop import _merge_generation_usage
+    from sidecar.ai.tools.models import GenerationUsage
+
+    first = GenerationUsage(input_tokens=50, raw_usage={
+        "input_tokens": 10, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 40,
+        "cache_creation_1h_input_tokens": 40, "cache_creation_5m_input_tokens": 0,
+    })
+    second = GenerationUsage(input_tokens=60, raw_usage={
+        "input_tokens": 12, "cache_read_input_tokens": 40, "cache_creation_input_tokens": 8,
+        "cache_creation_1h_input_tokens": 8,
+    })
+    merged = _merge_generation_usage(first, second)
+    assert merged is not None
+    assert merged.raw_usage == {
+        "input_tokens": 12,  # the latest call's, as before
+        "cache_read_input_tokens": 40,
+        "cache_creation_input_tokens": 48,
+        "cache_creation_1h_input_tokens": 48,
+        "cache_creation_5m_input_tokens": 0,
+    }
+    # A usage with no cache counters (a local engine) gains none.
+    plain = _merge_generation_usage(
+        GenerationUsage(raw_usage={"eval_count": 3}), GenerationUsage(raw_usage={"eval_count": 4})
+    )
+    assert plain is not None and plain.raw_usage == {"eval_count": 4}
 
 
 def test_merge_generation_usage_last_request_falls_back_to_input_tokens() -> None:

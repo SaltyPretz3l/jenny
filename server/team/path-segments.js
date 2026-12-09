@@ -59,14 +59,36 @@ const SENSITIVE_KEYS = new Set(SENSITIVE_NAMES.map(foldKey));
 // never folded: an oversized one costs nothing here and is refused by the length rules (review pass).
 const SENSITIVE_MAX_CHARS = 32;
 
-function isSensitiveSegment(name) {
-  return typeof name === 'string' && name.length <= SENSITIVE_MAX_CHARS && SENSITIVE_KEYS.has(foldKey(name));
+// Row 225 wave 4 (owner decision D4): a project admin may switch these two on for one project ("carried"); the other
+// three are never carried. A caller with the project's carried set passes it (`carriedKeys` of the saved names); a
+// caller with none gets the whole list, as before. `CARRIABLE_KEYS` is for a check made before the project is known
+// (a route's header, a member's own validator): it only says a path could be open somewhere; the project-aware check
+// behind it decides.
+const CARRIABLE_NAMES = Object.freeze(['.github', '.vscode']);
+const CARRIABLE_KEYS = Object.freeze(new Set(CARRIABLE_NAMES.map(foldKey)));
+const NOTHING_CARRIED = Object.freeze(new Set());
+
+/** A project's saved carried names: a repeat-free list of the carriable names, exactly as spelled here. */
+function isCarriedNames(value) {
+  return Array.isArray(value) && value.length <= CARRIABLE_NAMES.length && new Set(value).size === value.length
+    && value.every((name) => CARRIABLE_NAMES.includes(name));
+}
+
+/** The fold keys of a saved carried list; anything that is not one answers nothing carried. */
+function carriedKeys(names) {
+  return isCarriedNames(names) && names.length > 0 ? new Set(names.map(foldKey)) : NOTHING_CARRIED;
+}
+
+function isSensitiveSegment(name, carried) {
+  if (typeof name !== 'string' || name.length > SENSITIVE_MAX_CHARS) return false;
+  const key = foldKey(name);
+  return SENSITIVE_KEYS.has(key) && !(carried instanceof Set && CARRIABLE_KEYS.has(key) && carried.has(key));
 }
 
 /** The first segment of a '/'-separated relative path that is on the list, as spelled; null when none is. */
-function sensitiveSegment(value) {
+function sensitiveSegment(value, carried) {
   if (typeof value !== 'string') return null;
-  return value.split('/').find(isSensitiveSegment) ?? null;
+  return value.split('/').find((segment) => isSensitiveSegment(segment, carried)) ?? null;
 }
 
 function refuse(reason) {
@@ -100,7 +122,10 @@ function validateRelativePath(value) {
   return { ok: true };
 }
 
+/** A relative path the folder rules take and the sensitive list does not name. */
+const isOpenPath = (relative, carried) => typeof relative === 'string' && validateRelativePath(relative).ok && sensitiveSegment(relative, carried) === null;
+
 module.exports = {
-  PATH_LIMITS, SEGMENT_REASONS, SENSITIVE_NAMES, foldKey, isSensitiveSegment, sensitiveSegment, validateRelativePath,
+  CARRIABLE_KEYS, CARRIABLE_NAMES, PATH_LIMITS, SEGMENT_REASONS, SENSITIVE_NAMES, carriedKeys, foldKey, isCarriedNames, isOpenPath, isSensitiveSegment, sensitiveSegment, validateRelativePath,
   validateSegment,
 };

@@ -324,7 +324,7 @@ test('invalid stored context preferences emit a normalization WARN (469-473)', a
   service.sessionStore.createSessionWithId(sessionId, {
     title: 'Has bad prefs',
     preferences: { preferred_model: 'mock-v1', session_start_date: '2026-04-29' },
-    // history_scope 'galaxy' normalizes to 'fresh' (a downgrade) -> warning;
+    // A stale history_scope (the retired History scope setting) is dropped without a warning;
     // include_memory 'sometimes' is non-boolean -> warning.
     context_preferences: { history_scope: 'galaxy', include_memory: 'sometimes' },
   });
@@ -349,7 +349,7 @@ test('invalid stored context preferences emit a normalization WARN (469-473)', a
   assert.equal(prefWarn.details.sessionId, sessionId);
   assert.deepEqual(
     prefWarn.details.warnings.slice().sort(),
-    ['context_preferences.history_scope:galaxy', 'context_preferences.include_memory'].sort()
+    ['context_preferences.include_memory']
   );
 });
 

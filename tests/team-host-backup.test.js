@@ -158,6 +158,25 @@ test('a write that fails part way leaves no file and no temporary file', async (
   assert.deepEqual(fs.readdirSync(dir), []);
 });
 
+// A cancelled export (2026-11-29): the stop is asked inside a file, not only between entries.
+test('a halt lands after the key is derived and inside one file, and leaves no file behind', async (t) => {
+  const dir = tempDir(t);
+  const target = path.join(dir, 'out', 'team.jennyteam');
+  fs.mkdirSync(path.dirname(target));
+  const big = seedFiles(dir).filter((entry) => entry.rel === 'big.bin'); // 200,000 bytes: four chunks
+  const stopAt = async (n) => {
+    let asked = 0;
+    const halt = () => { asked += 1; if (asked === n) throw new Error('stop'); };
+    await rejectsWith(writeBackup({ target, password: PASSWORD, manifest: {}, entries: big, halt }), 'team_backup_write_failed');
+    assert.deepEqual(fs.readdirSync(path.dirname(target)), [], `nothing left when stopped at ask ${n}`);
+  };
+  await stopAt(1); // once the key is derived, before the file is opened
+  await stopAt(3); // before the second chunk of big.bin
+  let asked = 0;
+  await writeBackup({ target, password: PASSWORD, manifest: {}, entries: big, halt: () => { asked += 1; } });
+  assert.equal(asked, 5, 'one ask after the key, one before each of the four chunks');
+});
+
 // ------------------------------------------------------------------ H8: short reads and writes, a source that moves
 
 // Every `fs.promises.open` with one of `flags` hands back `change(real, file)` instead of the real handle.

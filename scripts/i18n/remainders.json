@@ -94,5 +94,101 @@
     "file": "renderer/shell/model-library/model-library-strata.js",
     "text": "strata launch --family inkling-2-mini --model SQ-20",
     "reason": "a shell command the user copies and runs in Strata's own terminal (row 200 D6); its words are Strata's CLI, never translated."
+  },
+  {
+    "name": "ide-setup-install-commands",
+    "file": "renderer/features/renderer-ide-tool-hints.js",
+    "text": "npm install -g pyright",
+    "reason": "a terminal command the owner copies and runs as written; never translated"
+  },
+  {
+    "name": "ide-setup-install-commands",
+    "file": "renderer/features/renderer-ide-tool-hints.js",
+    "text": "python -m pip install debugpy",
+    "reason": "a terminal command the owner copies and runs as written; never translated"
+  },
+  {
+    "name": "ide-setup-install-commands",
+    "file": "renderer/features/renderer-ide-tool-hints.js",
+    "text": "winget install Docker.DockerDesktop",
+    "reason": "a terminal command the owner copies and runs as written; never translated"
+  },
+  {
+    "name": "ide-setup-install-commands",
+    "file": "renderer/features/renderer-ide-tool-hints.js",
+    "text": "brew install --cask docker",
+    "reason": "a terminal command the owner copies and runs as written; never translated"
+  },
+  {
+    "name": "ide-setup-install-commands",
+    "file": "renderer/features/renderer-ide-tool-hints.js",
+    "text": "npm install -g @devcontainers/cli",
+    "reason": "a terminal command the owner copies and runs as written; never translated"
+  },
+  {
+    "name": "ide-setup-install-commands",
+    "file": "renderer/features/renderer-ide-tool-hints.js",
+    "text": "winget install OpenJS.NodeJS.LTS",
+    "reason": "a terminal command the owner copies and runs as written; never translated"
+  },
+  {
+    "name": "ide-setup-install-commands",
+    "file": "renderer/features/renderer-ide-tool-hints.js",
+    "text": "brew install node",
+    "reason": "a terminal command the owner copies and runs as written; never translated"
+  },
+  {
+    "name": "ide-setup-install-commands",
+    "file": "renderer/features/renderer-ide-tool-hints.js",
+    "text": "winget install LLVM.LLVM",
+    "reason": "a terminal command the owner copies and runs as written; never translated"
+  },
+  {
+    "name": "ide-setup-install-commands",
+    "file": "renderer/features/renderer-ide-tool-hints.js",
+    "text": "brew install llvm",
+    "reason": "a terminal command the owner copies and runs as written; never translated"
+  },
+  {
+    "name": "ide-setup-install-commands",
+    "file": "renderer/features/renderer-ide-tool-hints.js",
+    "text": "rustup component add rust-analyzer",
+    "reason": "a terminal command the owner copies and runs as written; never translated"
+  },
+  {
+    "name": "ide-setup-install-commands",
+    "file": "renderer/features/renderer-ide-tool-hints.js",
+    "text": "npm install -D typescript",
+    "reason": "a terminal command the owner copies and runs as written; never translated"
+  },
+  {
+    "name": "ide-setup-install-commands",
+    "file": "renderer/features/renderer-ide-tool-hints.js",
+    "text": "winget install Kitware.CMake",
+    "reason": "a terminal command the owner copies and runs as written; never translated"
+  },
+  {
+    "name": "ide-setup-install-commands",
+    "file": "renderer/features/renderer-ide-tool-hints.js",
+    "text": "brew install cmake",
+    "reason": "a terminal command the owner copies and runs as written; never translated"
+  },
+  {
+    "name": "ide-setup-install-commands",
+    "file": "renderer/features/renderer-ide-tool-hints.js",
+    "text": "winget install Ninja-build.Ninja",
+    "reason": "a terminal command the owner copies and runs as written; never translated"
+  },
+  {
+    "name": "ide-setup-install-commands",
+    "file": "renderer/features/renderer-ide-tool-hints.js",
+    "text": "brew install ninja",
+    "reason": "a terminal command the owner copies and runs as written; never translated"
+  },
+  {
+    "name": "ide-setup-install-commands",
+    "file": "renderer/features/renderer-ide-tool-hints.js",
+    "text": "winget install Microsoft.VisualStudio.2022.BuildTools",
+    "reason": "a terminal command the owner copies and runs as written; never translated"
   }
 ]

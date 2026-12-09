@@ -284,7 +284,7 @@ const LIVE_TURN = (status) => '<div class="turn-row-list" data-turn-row-list dat
     + `<span class="tool-call-summary tool-call-row-summary">${index ? 'npm test' : 'notes.md'}</span></span></div></div></div></div>`).join('')
   + '</div>';
 
-test('while a reply runs with a draft, the status line says Jenny is working and that Enter queues', (t) => {
+test('while a reply runs with a draft, the status line says that Enter queues', (t) => {
   const { document, pipeline } = createHarness(t, { sendBusy: true, ownsActiveStream: true, runMode: 'auto' });
   pipeline.renderComposerState();
   const line = statusLine(document);
@@ -293,31 +293,36 @@ test('while a reply runs with a draft, the status line says Jenny is working and
   assert.equal(line.getAttribute('role'), 'status');
   assert.ok(line.classList.contains('composer-loading-line'));
   assert.ok(line.querySelector('.status-dot.status-dot--active'));
-  assert.equal(line.textContent, 'Jenny is working · Enter queues your message (runs in Auto)');
+  assert.equal(line.textContent, 'Enter queues your message (runs in Auto)');
   pipeline.renderComposerState();
   assert.equal(document.querySelectorAll('.composer-status-line').length, 1, 'a render updates the line in place');
 });
 
-test('with an empty draft and a queued follow-up, Queue reads queued and the line drops the Enter hint', (t) => {
+test('with an empty draft and a queued follow-up, Queue reads queued and no line is drawn', (t) => {
   const { document, pipeline, state } = createHarness(t, { sendBusy: true, ownsActiveStream: true, draftText: '' });
   state.queuedSendBySession.set('session-1', { text: 'Next' });
   pipeline.renderComposerState();
   const sendButton = document.getElementById('sendButton');
   assert.equal(sendButton.getAttribute('aria-label'), 'Queued follow-up — runs in Ask');
   assert.ok(sendButton.classList.contains('composer-send-queue--icon'));
-  assert.equal(statusLine(document).textContent, 'Jenny is working');
+  assert.equal(statusLine(document), null, 'a running reply alone adds nothing under the box (2026-12-05)');
 });
 
-test('the running step is named on the status line, and a step update is not announced', (t) => {
+test('the status line never names a step, keeps the queue hint, and a render is not announced', (t) => {
   const { document, pipeline } = createHarness(t, { sendBusy: true, ownsActiveStream: true, timelineHtml: LIVE_TURN('running') });
   pipeline.renderComposerState();
   const line = statusLine(document);
-  assert.equal(line.textContent, 'Step 2 · Run command npm test · Enter queues your message (runs in Ask)');
-  assert.equal(line.querySelector('.composer-status-line-text').getAttribute('aria-live'), 'off', 'steps change silently');
+  assert.equal(line.textContent, 'Enter queues your message (runs in Ask)');
+  assert.equal(line.nextElementSibling, document.getElementById('composerTurnTimer'), 'the clock beside the line stays');
+  assert.equal(line.querySelector('.composer-status-line-text').getAttribute('aria-live'), 'off', 'the line changes silently');
   const headed = createHarness(t, { sendBusy: true, ownsActiveStream: true,
     timelineHtml: LIVE_TURN('running').replace('data-turn-live="true">', 'data-turn-live="true"><div class="chat-row" data-row-kind="work_ledger" data-ledger-step="7"></div>') });
   headed.pipeline.renderComposerState();
-  assert.match(statusLine(headed.document).textContent, /^Step 7 · /, 'the line takes the steps heading\'s own number');
+  assert.equal(statusLine(headed.document).textContent, line.textContent, 'a steps heading\'s number is not read');
+  assert.doesNotMatch(statusLine(headed.document).textContent, /\bstep\b/i);
+  const quiet = createHarness(t, { sendBusy: true, ownsActiveStream: true, draftText: '', timelineHtml: LIVE_TURN('running') });
+  quiet.pipeline.renderComposerState();
+  assert.equal(statusLine(quiet.document), null, 'no draft: no line at all, and so no step');
 });
 
 test('an approval waiting turns the line into a polite question and keeps Send the arrow', (t) => {

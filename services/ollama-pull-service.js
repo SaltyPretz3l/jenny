@@ -50,8 +50,13 @@ class OllamaPullService extends EventEmitter {
     inactivityMs = PULL_INACTIVITY_MS,
     deleteTimeoutMs = DELETE_TIMEOUT_MS,
     logger = null,
+    ensureDaemon = null,
   } = {}) {
     super();
+    // Ollama is lazy at boot (D2) and the `ollama` CLI starts the tray app when no daemon answers: a pull
+    // or removal first starts Jenny's own. A late-bound function from the constructor's owner, which can reach
+    // the backend service; null (no start attempt) when there is none.
+    this.ensureDaemon = typeof ensureDaemon === 'function' ? ensureDaemon : null;
     this.spawnImpl = spawnImpl;
     this.requestIdProvider = requestIdProvider;
     this.nowProvider = nowProvider;
@@ -64,6 +69,13 @@ class OllamaPullService extends EventEmitter {
     this.logger = typeof logger === 'function' ? logger : null;
     this.activeByModel = new Map();
     this.activeByRequestId = new Map();
+  }
+
+  // A promise that settles once the daemon is up (a failed start is logged by the start itself, and the
+  // CLI then fails as it did before), or null when nothing needs starting.
+  _ensureDaemon() {
+    const pending = this.ensureDaemon ? this.ensureDaemon({ reason: 'pull' }) : null;
+    return pending ? Promise.resolve(pending).catch(() => null) : null;
   }
 
   _nowIso() {
@@ -164,6 +176,21 @@ class OllamaPullService extends EventEmitter {
     this.activeByModel.set(key, entry);
     this.activeByRequestId.set(requestId, entry);
     this._emit(entry);
+    const daemon = this._ensureDaemon();
+    if (!daemon) {
+      this._launch(entry);
+      return entry;
+    }
+    entry.awaitingDaemon = true;
+    void daemon.then(() => {
+      entry.awaitingDaemon = false;
+      if (!entry.finished && entry.status === 'running') this._launch(entry);
+    });
+    return entry;
+  }
+
+  _launch(entry) {
+    const { model, requestId } = entry;
     try {
       entry.child = this.spawnImpl(this._command(), ['pull', model], {
         windowsHide: true,
@@ -171,7 +198,7 @@ class OllamaPullService extends EventEmitter {
       });
     } catch (error) {
       this._finish(entry, { status: 'failed', summary: 'Failed to start Ollama pull.', error });
-      return entry;
+      return;
     }
     this._resetInactivity(entry);
     const consumeLine = (rawLine) => {
@@ -235,7 +262,6 @@ class OllamaPullService extends EventEmitter {
       });
     });
     this._log('INFO', 'setup.ollama_pull_started', { request_id: requestId, model });
-    return entry;
   }
 
   async delete(payload = {}) {
@@ -244,6 +270,8 @@ class OllamaPullService extends EventEmitter {
     if (this.activeByModel.has(pullKey(model))) {
       return { status: 'failed', code: 'pull_in_progress', message: t('main.ollamaPull.downloadInProgress', 'This model is still downloading.') };
     }
+    const daemon = this._ensureDaemon();
+    if (daemon) await daemon;
     let child;
     try {
       child = this.spawnImpl(this._command(), ['rm', model], {
@@ -327,6 +355,8 @@ class OllamaPullService extends EventEmitter {
             });
             terminationConfirmed = result?.terminated === true;
           } catch (_error) { terminationConfirmed = false; }
+        } else if (entry.awaitingDaemon) {
+          terminationConfirmed = true; // nothing was spawned yet
         } else {
           try { entry.child?.kill?.(); } catch (_error) { /* surfaced below */ }
         }

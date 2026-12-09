@@ -177,9 +177,14 @@ def run(  # noqa: PLR0913 -- focused dispatcher helper mirrors its request bound
     )
 
 
+# Captured before the autouse fixture patches it.
+_REAL_SESSION_BREAKER = rdc._session_breaker
+
+
 @pytest.fixture(autouse=True)
 def _fresh_breaker(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(rdc, "_MANUAL_COMPACTION_BREAKER", CompactionCircuitBreaker())
+    breaker = CompactionCircuitBreaker()
+    monkeypatch.setattr(rdc, "_session_breaker", lambda _context: breaker)
 
 
 def _compaction_result(strategy: str = "full", error: str | None = None) -> CompactionResult:
@@ -245,7 +250,7 @@ def test_open_circuit_breaker_fails_closed(monkeypatch: pytest.MonkeyPatch) -> N
     breaker = CompactionCircuitBreaker()
     for _ in range(breaker.max_failures):
         breaker.record_failure()
-    monkeypatch.setattr(rdc, "_MANUAL_COMPACTION_BREAKER", breaker)
+    monkeypatch.setattr(rdc, "_session_breaker", lambda _context: breaker)
     called: list[Any] = []
     monkeypatch.setattr(rdc, "compact_context", lambda *a, **k: called.append(1))
 
@@ -424,8 +429,9 @@ def test_success_returns_ok_and_emits_existing_notification(
     assert note["params"]["tokens_after"] == 200
     assert note["params"]["session_id"] == "sess-1"
 
-    # The manual path shares the module-level breaker and the SAME compact_context.
-    assert captured_kwargs["circuit_breaker"] is rdc._MANUAL_COMPACTION_BREAKER
+    # The manual path uses the session's breaker and the SAME compact_context.
+    assert captured_kwargs["circuit_breaker"] is rdc._session_breaker(None)
+    assert captured_kwargs["mode"] == "manual"
     assert len(captured_kwargs["messages"]) == 2
 
 
@@ -664,3 +670,19 @@ def test_manual_compaction_rejects_mismatched_closed_identity() -> None:
 
     assert outcome.response["error"]["code"] == -32602
     assert "match compact request identity" in outcome.response["error"]["data"]["detail"]
+
+
+def test_manual_compaction_uses_the_routers_per_session_breaker() -> None:
+    """Row 230: no global manual breaker; one breaker per session, shared with the auto path."""
+    from sidecar.ai.context.compaction_breaker import CompactionCircuitBreakerRegistry
+
+    registry = CompactionCircuitBreakerRegistry()
+    brain = SimpleNamespace(stack=SimpleNamespace(router=SimpleNamespace(_compaction_breakers=registry)))
+
+    def context(session_id: str) -> Any:
+        return SimpleNamespace(brain_container=brain, session_id=session_id)
+
+    breaker = _REAL_SESSION_BREAKER(context("sess-a"))
+    assert breaker is registry.for_key("sess-a")
+    assert breaker is not _REAL_SESSION_BREAKER(context("sess-b"))
+    assert not hasattr(rdc, "_MANUAL_COMPACTION_BREAKER")

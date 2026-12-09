@@ -117,3 +117,27 @@ test('the stop-sharing question is cleared when sharing is no longer serving', a
   await flush();
   assert.equal(h.q('[data-team-action="share-after"]'), null, 'the request ended: nothing to ask');
 });
+
+// A team project's page (renderer-team-project-page.js) draws its folds and its summary line with these two builders.
+test('the fold and the summary line are one markup for this page and a project page', () => {
+  const view = require('../renderer/shell/renderer-settings-team-view');
+  assert.equal(view.foldMarkup('rules', { title: 'Always allowed', count: '2', body: '<section></section>', open: true, summaryId: 'teamProjectFold_rules' }),
+    '<details class="settings-fold" data-team-fold="rules" open><summary id="teamProjectFold_rules">Always allowed<span class="settings-fold-count">2</span></summary><section></section></details>');
+  assert.equal(view.foldMarkup('use', { title: 'GPU use', body: '' }), '<details class="settings-fold" data-team-fold="use"><summary>GPU use</summary></details>');
+  const facts = [{ id: 'members', label: 'Members', value: '3 & you' }];
+  assert.equal(view.summaryLine(facts), '<ul class="team-set-summary"><li><a href="#" data-team-jump="members"><span>Members</span><b>3 &amp; you</b></a></li></ul>');
+  assert.match(view.summaryLine(facts, (id) => `data-project-action="summary-jump" data-jump="${id}"`), /<a href="#" data-project-action="summary-jump" data-jump="members">/);
+  assert.equal(view.summaryLine([]), '');
+});
+
+// Ollama offers the models the sharer chose, loaded or not: the share line does not call them running. (Here because the
+// sharing test file is at the line cap.)
+test('the share line for Ollama says a model loads when a request needs it', async (t) => {
+  const h = harness({ teams: [memberTeam({ label: 'Tower' })] });
+  t.after(h.restore);
+  await flush();
+  h.listeners.state({ teams: [memberTeam({ label: 'Tower' })], sharing: { team_id: OTHER, state: 'idle', serving_since: null, models: ['m1', 'm2'], engine: 'Ollama' }, pools: {} });
+  await flush();
+  assert.equal(h.q('.team-share-offers').textContent.replace(/\s+/g, ' ').trim(), 'Offers m1 and m2 from Ollama on Tower. Ollama loads a model when a request needs it.');
+  assert.equal(h.qa('.team-share-offers code').length, 2, 'each model in code');
+});

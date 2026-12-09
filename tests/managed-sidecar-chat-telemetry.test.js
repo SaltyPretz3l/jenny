@@ -81,7 +81,7 @@ test('context assembly phase logs record markers, percentiles and the elapsed ti
     phasePercentilesAggregator: { record: (name, value) => percentiles.push([name, value]) },
   });
   const markers = [];
-  const contextPreferences = { history_scope: 'recent', include_memory: false };
+  const contextPreferences = { include_memory: false };
 
   const startedAt = noteManagedContextAssemblyStarted(service, {
     recordTimingMarker: (name) => markers.push(name),
@@ -106,7 +106,6 @@ test('context assembly phase logs record markers, percentiles and the elapsed ti
     ['optimistic_render_to_context_assembly_started', 100],
   ]);
   const started = service.logs.find((entry) => entry.event === 'chat.context_assembly_started');
-  assert.equal(started.details.history_scope, 'recent');
   assert.equal(started.details.include_memory, false);
   assert.equal(started.details.include_personality, true);
   const completed = service.logs.find((entry) => entry.event === 'chat.context_assembly_completed');

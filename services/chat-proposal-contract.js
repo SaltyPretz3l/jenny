@@ -9,6 +9,7 @@
  */
 
 const { PROPOSAL_ERROR_CODES: CODES } = require('./backend/error-codes');
+const { isPlainObject } = require('./value-utils');
 
 const SCHEMA_VERSION = 1;
 const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/u;
@@ -55,11 +56,6 @@ const REASON_CLASSES = Object.freeze({
   dispatch_failed: [CODES.DISPATCH_FAILED, true],
   outcome_unknown: [CODES.OUTCOME_UNKNOWN, false],
 });
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-    && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-}
 
 function stableReason(reason) {
   const token = typeof reason === 'string' ? reason : '';

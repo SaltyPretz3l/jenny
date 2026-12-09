@@ -92,6 +92,7 @@ def _assert_supported(plan: Any, mutation: FrozenMutationCheckpoint | None = Non
     context = plan.request_context
     if ((getattr(plan, "change_set_id", "") and mutation is None)
             or getattr(context, "vision_images", ())
+            or getattr(context, "audio_clips", ())
             or getattr(context, "approvals_pre_granted", False)):
         raise ValueError("decision_transient_state_unsupported")
     if (any(item.effective_tool_arguments.get("_jenny_change_set_id")

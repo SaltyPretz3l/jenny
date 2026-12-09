@@ -98,6 +98,36 @@ const EXPECTED = Object.freeze({
   'model.read': ['OM', null, 'team'],
   'model.receive': ['OM', null, 'team'],
   'model.transfer': ['OM', null, 'team'],
+  // Rows 223 and 145 (Phase 0): reserved rows, no operation yet (collab-contract.js PLANNED_OPERATIONS).
+  'conversation.message': ['OM', 'writer', 'session'],
+  'conversation.queue': ['OM', 'writer', 'session'],
+  'conversation.typing': ['OM', 'writer', 'session'],
+  'conversation.thread.read': ['OMR', 'reader', 'session'],
+  'conversation.thread': ['OM', 'writer', 'session'],
+  'conversation.catch_up': ['OM', 'writer', 'session'],
+  'conversation.lifecycle': ['OM', 'writer', 'session'],
+  'chat.psub.create': ['OM', 'writer', 'project'],
+  'chat.jenny': ['OM', null, 'channel'],
+  'chat.jenny.project': ['OM', 'writer', 'project'],
+  'chat.jenny.prefs': ['OM', null, 'channel'],
+  'chat.brief.manage': ['OM', null, 'channel'],
+  'chat.brief.project': ['OM', 'admin', 'project'],
+  'project.brain.read': ['OMR', 'reader', 'project'],
+  'project.brain': ['OM', 'writer', 'project'],
+  'project.brain.admin': ['OM', 'admin', 'project'],
+  'project.settings.read': ['OMR', 'reader', 'project'],
+  'project.settings': ['OM', 'admin', 'project'],
+  'project.changes.read': ['OMR', 'reader', 'project'],
+  'project.changes': ['OM', 'writer', 'project'],
+  'search.unified': ['OMR', null, 'team'],
+  'execution.read': ['OMR', null, 'team'],
+  'execution.manage': ['O', null, 'team'],
+  'project.env.prepare': ['OM', 'admin', 'project'],
+  'project.git.read': ['OMR', 'reader', 'project'],
+  'project.git.write': ['OM', 'writer', 'project'],
+  'project.runner.read': ['OMR', 'reader', 'project'],
+  'project.runner': ['OM', 'writer', 'project'],
+  'project.runner.admin': ['OM', 'admin', 'project'],
 });
 
 // Rows the active owner may use on an active project they hold no row in (spec row "owner any
@@ -108,6 +138,12 @@ const OWNER_SEEN = Object.freeze(['session.takeover_running']);
 // Rows that exist only in an active project of the team (row 151 review): General, a project with no team row and a
 // project being deleted are not found for everyone, the owner included.
 const TEAM_PROJECT_ONLY = Object.freeze(['board.read', 'board.presence', 'board.write', 'board.admin',
-  'project.files.read', 'project.redo', 'project.conversation']);
+  'project.files.read', 'project.redo', 'project.conversation',
+  // Rows 223 and 145 (Phase 0).
+  'chat.psub.create', 'chat.jenny.project', 'project.brain.read', 'project.brain', 'project.brain.admin',
+  'project.settings.read', 'project.settings', 'project.changes.read', 'project.changes', 'project.env.prepare',
+  'project.git.read', 'project.git.write', 'project.runner.read', 'project.runner', 'project.runner.admin',
+  // Row 226: the daily brief's project row.
+  'chat.brief.project']);
 
 module.exports = { EXPECTED, OWNER_ANY, OWNER_SEEN, TEAM_PROJECT_ONLY };

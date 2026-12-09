@@ -124,10 +124,27 @@
     fontLigatures: true, insertSpaces: true, detectIndentation: true, autoSaveMode: 'off', autoSaveDelayMs: 1000,
     bracketPairColorization: true, indentGuides: true, stickyScroll: true, folding: true,
     scrollBeyondLastLine: false, mouseWheelZoom: true, inlineBlame: true, terminalScrollback: 1000, terminalDefaultProfile: '',
-    terminalStartFolder: '',
+    terminalStartFolder: '', lspProgramCpp: '', lspProgramPython: '', lspProgramTypescript: '', lspProgramRust: '',
+    debugAdapterPython: '', debugAdapterLldb: '', debugAdapterGdb: '', devcontainerAgentCommands: false,
   });
   const NORMALIZED_KEYS = ['fontFamily', 'cursorStyle', 'cursorBlinking', 'autoSaveMode', 'autoSaveDelayMs', 'terminalScrollback', 'terminalDefaultProfile',
     'terminalStartFolder'];
+  // Row 224 C2: the language-server rows, keys and program check live in the sibling module.
+  function languageServers() {
+    return globalThis.rendererSettingsEditorLanguageServers || require('./renderer-settings-editor-language-servers');
+  }
+  // Row 224 C6: the debugger rows (Debuggers group), their keys and the same program check.
+  function debugAdapters() {
+    return globalThis.rendererSettingsEditorDebugAdapters || require('./renderer-settings-editor-debug-adapters');
+  }
+  // Row 224 D4: the dev container switch (Dev containers group): its descriptor, words and row.
+  function devcontainer() {
+    return globalThis.rendererSettingsEditorDevcontainer || require('./renderer-settings-editor-devcontainer');
+  }
+  // The "Tools on this PC" group: what this PC has for the Workspace (rows() is null while the check is off or unavailable).
+  function setupCheck() {
+    return globalThis.rendererSettingsEditorSetup || require('./renderer-settings-editor-setup');
+  }
   function e1Prefs(source) {
     const ref = ideStateRef();
     const normalized = typeof ref?.normalizeEditorPrefs === 'function' ? ref.normalizeEditorPrefs(source) : {};
@@ -135,6 +152,8 @@
     Object.keys(E1_DEFAULTS).forEach((key) => {
       out[key] = Object.prototype.hasOwnProperty.call(normalized, key) ? normalized[key] : E1_DEFAULTS[key];
     });
+    languageServers().LSP_KEYS.forEach((key) => { out[key] = languageServers().lspProgramValue(source && source[key]); });
+    debugAdapters().DEBUG_KEYS.forEach((key) => { out[key] = debugAdapters().debugAdapterValue(source && source[key]); });
     return out;
   }
 
@@ -175,6 +194,8 @@
     if (key === 'rulers') return stringToRulers(value);
     if (key === 'wordWrap' || key === 'lineNumbers') return value ? 'on' : 'off';
     if (NORMALIZED_KEYS.includes(key)) return e1Prefs({ [key]: value })[key];
+    if (languageServers().LSP_KEYS.includes(key)) return languageServers().lspProgramValue(value);
+    if (debugAdapters().DEBUG_KEYS.includes(key)) return debugAdapters().debugAdapterValue(value);
     return value === true;
   }
 
@@ -199,6 +220,7 @@
       editorRulers: () => RULER_OPTIONS,
       terminalProfiles: () => terminalProfileOptions(form().terminalDefaultProfile),
     };
+    devcontainer().ensureDescriptor(fieldModules().descriptors);
     return fieldModules().descriptors.listSettingDescriptors({ adapterId: 'workspaceIde' }).map((d) => {
       const source = typeof d.options === 'string' ? sources[d.options.slice('source:'.length)] : null;
       return source ? Object.defineProperty(Object.assign({}, d), 'options', { get: source, enumerable: true }) : d;
@@ -238,9 +260,10 @@
   }
 
   // A top-level labelled run of rows (the Settings group markup).
-  function group(id, label, rows) {
-    return '<div class="settings-group" role="group" aria-labelledby="settingsEditorGroup-' + id + '" data-editor-group="' + id + '">'
-      + '<h4 class="settings-group-heading" id="settingsEditorGroup-' + id + '">' + escapeHtml(label) + '</h4>' + rows.join('') + '</div>';
+  function group(id, label, rows, headingId) {
+    const hid = headingId || 'settingsEditorGroup-' + id; // a group the page focuses names its own heading
+    return '<div class="settings-group" role="group" aria-labelledby="' + hid + '" data-editor-group="' + id + '">'
+      + '<h4 class="settings-group-heading" id="' + hid + '"' + (headingId ? ' tabindex="-1"' : '') + '>' + escapeHtml(label) + '</h4>' + rows.join('') + '</div>';
   }
 
   // Builds the rows from their descriptors and injects them into the stable
@@ -255,12 +278,18 @@
     const row = (key) => (key === 'terminalStartFolder'
       ? startFolderRow(byKey[key], form[key], container)
       : binding.renderSettingRow(byKey[key], descriptors.normalizeSettingValue(byKey[key], form[key])));
+    const languageServerRows = languageServers().rows({ container, deps: { binding, primitives: inventoryPrimitives() }, byKey, form,
+      onLoaded: () => renderEditorSection({ container, status, ide }) });
+    const debugAdapterRows = debugAdapters().rows({ container, deps: { binding, primitives: inventoryPrimitives() }, byKey, form,
+      onLoaded: () => renderEditorSection({ container, status, ide }) });
+    const setupRows = setupCheck().rows({ container, onLoaded: () => renderEditorSection({ container, status, ide }) });
     const advanced = ['renderWhitespace', 'rulers', 'bracketPairColorization', 'indentGuides', 'stickyScroll', 'folding',
       'scrollBeyondLastLine', 'mouseWheelZoom', 'inlineBlame'].map(row);
     // The delay only applies to the after-delay mode: a dependent sub row, off otherwise.
     const delayRow = binding.renderSettingRow(byKey.autoSaveDelayMs, descriptors.normalizeSettingValue(byKey.autoSaveDelayMs, form.autoSaveDelayMs),
       { sub: true, parentOff: form.autoSaveMode !== 'afterDelay' });
     const parts = [
+      setupRows ? group('setup', setupCheck().heading(), setupRows, setupCheck().HEADING_ID) : '',
       group('general', jt('settings.editor.general.heading', 'General'), ['fontSize', 'tabSize', 'wordWrap', 'minimap', 'lineNumbers'].map(row)),
       group('cursor', jt('settings.editor.group.cursorAndText', 'Cursor and text'),
         ['fontFamily', 'cursorStyle', 'cursorBlinking', 'cursorSmoothCaretAnimation', 'fontLigatures'].map(row)),
@@ -268,6 +297,9 @@
       group('autosave', jt('settings.editor.group.saving', 'Saving'),
         [row('autoSaveMode'), delayRow].concat(['formatOnSave', 'trimTrailingWhitespace', 'insertFinalNewline'].map(row))),
       group('terminal', jt('settings.editor.group.terminal', 'Terminal'), ['terminalDefaultProfile', 'terminalStartFolder', 'terminalScrollback'].map(row)),
+      group('language-servers', jt('settings.editor.languageServers.heading', 'Language servers'), languageServerRows),
+      group('debug-adapters', jt('settings.editor.debugAdapters.group', 'Debuggers'), debugAdapterRows),
+      group('dev-containers', devcontainer().heading(), devcontainer().rows({ binding, descriptors, byKey, form })),
       '<details class="settings-fold settings-editor-advanced"><summary>'
         + escapeHtml(jt('settings.editor.group.advanced', 'Advanced')) + '</summary>' + advanced.join('') + '</details>',
     ];
@@ -453,6 +485,16 @@
         if (action === START_FOLDER_BROWSE && !picking) void pickStartFolder();
         else if (action === START_FOLDER_RESET && !picking) { startFolderNote(''); void bound.commit(startFolder, ''); }
       }, listenerOptions);
+    }
+
+    if (bound) {
+      const pickerBinding = { container, registerListener, listenerOptions, commit: bound.commit, inventoryPrimitives,
+        getDescriptor: (id) => fieldModules().descriptors.getSettingDescriptor(id), ide: () => ensureIdeSlice(state),
+        repaint: () => renderEditorSection({ container, ide: ensureIdeSlice(state) }),
+        picking: { get: () => picking, set: (value) => { picking = value; } } };
+      languageServers().bind(pickerBinding);
+      debugAdapters().bind(pickerBinding);
+      setupCheck().bind(pickerBinding);
     }
 
     // Lazy hydration: if the IDE has never run (no editor prefs on the slice),

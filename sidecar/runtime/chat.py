@@ -7,10 +7,10 @@ surface that downstream code imports from ``sidecar.runtime.chat``.
 
 from __future__ import annotations
 
-import dataclasses
 import logging
 import re
-from typing import Any
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
 
 from sidecar.ai.container import BrainContainer
 from sidecar.ai.context.builder import normalize_learned_lessons
@@ -18,19 +18,16 @@ from sidecar.ai.context.messages import sanitize_semantic_message
 from sidecar.ai.context.prompt_cache import resolve_current_date
 from sidecar.ai.context.runtime_overlays import build_dynamic_system_messages  # noqa: F401
 from sidecar.ai.engines.vision_input import VisionImage
-from sidecar.ai.memory.contracts import MemoryPolicy
 from sidecar.ai.routing import vision_turn as _vision_turn
 from sidecar.ai.routing.iteration_limits import (
     effective_sub_agent_concurrency_budget,
     effective_sub_agent_iteration_budget,
 )
-from sidecar.ai.tools.handoff_preparation import handoff_preparation_from_params
 from sidecar.ai.tools.tool_call_healing import (
     bind_tool_call_healing,
     reset_tool_call_healing,
 )
 from sidecar.runtime.approval_plan import describe_approval_plan_changes  # noqa: F401
-from sidecar.runtime.chat_continuation_input import continuation_request_state_from_params
 from sidecar.runtime.chat_helpers import (  # noqa: F401
     CHAT_INVALID_PARAMS,
     _decision_usage_payload,
@@ -40,13 +37,14 @@ from sidecar.runtime.chat_helpers import (  # noqa: F401
     context_calibration_from_params,
     engine_supports_vision,
     estimate_text_tokens,
-    extract_latest_user_content,
+    idle_seconds_from_params,
     mode_from_params,
     notification_context,
     request_id_from_params,
     session_id_from_params,
     thinking_notification,
     tokenize_with_whitespace,
+    tool_trim_mark_from_params,
     trace_id_from_params,
 )
 
@@ -61,20 +59,18 @@ from sidecar.runtime.chat_models import (  # noqa: F401
     inference_performance_from_params,
 )
 from sidecar.runtime.chat_normalization import (
-    approved_plan_from_params,
-    memory_policy_from_params,
-    normalize_context_blocks,
     normalize_debug_options,
     normalize_interactive_response,
-    normalize_messages,
     normalize_tool_preferences,
-    normalize_vision_attachments,
-    plan_mode_from_params,
-    propose_request_from_params,
-    runtime_policy_flags_from_params,
-    session_role_from_params,
-    session_start_date_from_params,
     tool_preferences_require_sub_agent_fail_closed,
+)
+from sidecar.runtime.chat_send_request import (
+    _agent_identity_from_params,
+    _canonical_session_messages,
+    _ChatSendInputs,
+    _effective_memory_policy,
+    _read_chat_send_inputs,
+    _workspace_root_present,
 )
 from sidecar.runtime.chat_serialization import _serialize_loop_event  # noqa: F401
 from sidecar.runtime.chat_tool_observations import (
@@ -87,9 +83,9 @@ from sidecar.runtime.local_engine.request_context import (
 )
 from sidecar.runtime.multiplexer import TurnCancellationHandle
 from sidecar.runtime.plan_usage_snapshot import attach_plan_usage, bind_live_plan_usage
-from sidecar.runtime.vision_attachments import (
-    managed_image_attachment_root as _managed_image_attachment_root,
-)
+
+if TYPE_CHECKING:
+    from sidecar.ai.engines.media_input import AudioClip
 
 logger = logging.getLogger(__name__)
 SKILL_INVOCATION_ID_PATTERN = re.compile(
@@ -207,6 +203,180 @@ def _maybe_run_post_response_tasks(
     )
 
 
+def _vision_inputs(
+    image_attachments: list[dict[str, object]],
+    audio_clips: tuple[AudioClip, ...],
+    latest_user_content: str,
+    refuse: Callable[[str], ChatRequestError],
+) -> tuple[tuple[VisionImage, ...], str]:
+    """Pick the turn's images and their anchor text; images or audio with no anchor are refused."""
+    vision_images: tuple[VisionImage, ...] = tuple(
+        image for attachment in image_attachments
+        if isinstance(image := attachment.get("_vision_image"), VisionImage)
+    )
+    vision_anchor_text = str(
+        (sanitize_semantic_message({"role": "user", "content": latest_user_content}) or {}).get(
+            "content", ""
+        )
+    ) if vision_images or audio_clips else ""
+    if (vision_images or audio_clips) and not vision_anchor_text:
+        anchor_message = (
+            _vision_turn.VISION_ANCHOR_MESSAGE if vision_images
+            else _vision_turn.AUDIO_ANCHOR_MESSAGE
+        )
+        raise refuse(anchor_message)
+    return vision_images, vision_anchor_text
+
+
+def _build_request_context(
+    params: dict[str, Any],
+    inputs: _ChatSendInputs,
+    *,
+    request_id: str,
+    trace_id: str | None,
+    session_id: str | None,
+    brain_container: BrainContainer,
+    approvals_pre_granted: bool,
+    refuse: Callable[[str], ChatRequestError],
+) -> ChatRequestContext:
+    """Parse the remaining request options and build the turn's ``ChatRequestContext``.
+
+    Refuses an image turn with no anchor text, and opens the turn's diagnostics
+    record once the agent identity is known.
+    """
+    stack = brain_container.stack
+    from sidecar.ai.routing.tool_quotas import count_session_tool_results
+
+    session_tool_call_count = count_session_tool_results(_canonical_session_messages(params))
+    mode = mode_from_params(params, stack.config.mode)
+    raw_tool_preferences = params.get("tool_preferences")
+    tool_preferences = normalize_tool_preferences(raw_tool_preferences)
+    debug_options = normalize_debug_options(params.get("debug_options"))
+    turn_diagnostics = getattr(stack, "turn_diagnostics", None)
+    vision_images, vision_anchor_text = _vision_inputs(
+        inputs.image_attachments, inputs.audio_clips, inputs.latest_user_content, refuse
+    )
+    agent = _agent_identity_from_params(params, request_id)
+    raw_interrupted_receipts = params.get("interrupted_turn_receipts")
+    if turn_diagnostics is not None:
+        turn_diagnostics.begin_turn(
+            request_id=request_id,
+            session_id=session_id,
+            mode=mode,
+            agent_id=agent.agent_id,
+            debug_options=debug_options,
+        )
+    workspace_status = stack.context_builder.workspace_status()
+    workspace_root_present = _workspace_root_present(stack)
+    effective_memory_policy = _effective_memory_policy(
+        inputs.memory_policy, params, inputs.messages
+    )
+    skill_invocation = _normalize_skill_invocation(
+        params.get("skill_invocation"), request_id=request_id, session_id=session_id
+    )
+    from sidecar.ai.config_models import normalize_subagent_routing
+
+    execution_context = inputs.execution_context
+    return ChatRequestContext(
+        request_id=request_id,
+        trace_id=trace_id,
+        session_id=session_id,
+        session_messages_enabled=(
+            getattr(brain_container, "chat_workspace_session_messages", False) is True
+        ),
+        session_role=inputs.session_role,
+        mode=mode,
+        approvals_pre_granted=approvals_pre_granted,
+        logical_turn_id=inputs.logical_turn_id,
+        continuation_context=inputs.continuation_context,
+        runtime_continuation_resume=inputs.runtime_continuation_resume,
+        execution_context=execution_context,
+        inference_budget_required=inputs.inference_budget_required,
+        inference_performance=inference_performance_from_params(params),
+        inference_performance_enabled=inference_performance_enabled_for_config(stack.config),
+        runtime_children_enabled=inputs.runtime_children_enabled,
+        memory_policy=effective_memory_policy,
+        reasoning_effort=inputs.reasoning_effort,
+        subagent_routing=(normalize_subagent_routing(params['subagent_routing'])
+                          if 'subagent_routing' in params else None),
+        session_start_date=inputs.session_start_date,
+        current_date=resolve_current_date(),
+        plan_mode=inputs.plan_mode,
+        propose_mode=inputs.propose_mode,
+        suggested_changes_context=inputs.live_suggestions,
+        read_only=(
+            inputs.plan_mode
+            or inputs.propose_mode
+            or inputs.runtime_child_read_only
+            or agent.agent_surface != "main"
+        ),
+        approved_plan=inputs.approved_plan,
+        tool_preferences=tool_preferences,
+        approval_mode=(
+            "auto_run"
+            if str(params.get("approval_mode") or "").strip() == "auto_run"
+            else "prompt"
+        ),
+        session_offline_lockdown=inputs.session_offline_lockdown,
+        handoff_preparation=inputs.handoff_preparation,
+        sub_agent_tool_preferences_fail_closed=(
+            tool_preferences_require_sub_agent_fail_closed(raw_tool_preferences)
+        ),
+        workspace_root_present=(
+            execution_context.workspace_root_present
+            if execution_context is not None
+            else workspace_root_present
+        ),
+        workspace_instruction_present=workspace_status.instruction_file_present,
+        debug_options=debug_options,
+        interrupted_turn_receipts=(
+            raw_interrupted_receipts if isinstance(raw_interrupted_receipts, dict) else None
+        ),
+        context_blocks=tuple(inputs.context_blocks),
+        context_calibration=context_calibration_from_params(params),
+        tool_trim_mark=tool_trim_mark_from_params(params),
+        idle_seconds=idle_seconds_from_params(params),
+        skill_invocation=skill_invocation,
+        vision_images=vision_images,
+        audio_clips=inputs.audio_clips,
+        vision_anchor_text=vision_anchor_text,
+        vision_token_surcharge=(
+            _vision_turn.vision_token_surcharge(vision_images)
+            + _vision_turn.audio_token_surcharge(inputs.audio_clips)
+        ),
+        session_tool_call_count=session_tool_call_count,
+        agent_id=agent.agent_id,
+        parent_agent_id=agent.parent_agent_id,
+        agent_depth=agent.agent_depth,
+        agent_surface=agent.agent_surface,
+        parent_approval_plan_hash=agent.parent_approval_plan_hash,
+        sub_agent_iteration_budget=effective_sub_agent_iteration_budget(stack.config),
+        sub_agent_concurrency_budget=effective_sub_agent_concurrency_budget(stack.config),
+    )
+
+
+def _refuse_unservable_request(
+    params: dict[str, Any],
+    request_context: ChatRequestContext,
+    stack: Any,
+    refuse: Callable[[str], ChatRequestError],
+) -> None:
+    """Refuse a malformed interactive response, or media sent to an engine that cannot take it."""
+    # Unified mode: any turn may answer a clarifying question.
+    # interactive_response present-but-None-after-normalize means a
+    # malformed payload.
+    if (
+        "interactive_response" in params
+        and params.get("interactive_response") is not None
+        and normalize_interactive_response(params) is None
+    ):
+        raise refuse("interactive_response payload is invalid.")
+    if request_context.vision_images and not engine_supports_vision(stack.engine):
+        raise refuse(_vision_turn.VISION_REFUSAL_MESSAGE)
+    if request_context.audio_clips and not _vision_turn.engine_supports_audio(stack.engine):
+        raise refuse(_vision_turn.AUDIO_REFUSAL_MESSAGE)
+
+
 def build_chat_send_response(
     message_id: Any,
     params: Any,
@@ -226,209 +396,50 @@ def build_chat_send_response(
     request_id = request_id_from_params(params, message_id)
     trace_id = trace_id_from_params(params, message_id)
     session_id = session_id_from_params(params)
-    if not isinstance(params, dict):
-        raise ChatRequestError(
+
+    def _refuse(message: str) -> ChatRequestError:
+        """The invalid-params refusal for this request, carrying its ids."""
+        return ChatRequestError(
             request_id=request_id,
             trace_id=trace_id,
             session_id=session_id,
             code=CHAT_INVALID_PARAMS,
-            message="chat.send params must be an object",
+            message=message,
             rpc_code=invalid_params_code,
             retryable=False,
         )
 
+    if not isinstance(params, dict):
+        raise _refuse("chat.send params must be an object")
+
     stack = brain_container.stack
-
-    def _finalize_response(response: ChatResponse) -> ChatResponse:
-        return chat_response_with_tool_observations(response, stack)
-
     try:
         if cancel_handle is not None:
             cancel_handle.raise_if_cancelled()
-        messages = normalize_messages(params.get("messages"))
-        # Trusted, typed context channel — see normalize_context_blocks. These
-        # deliberately do NOT ride params.messages: the semantic admission gate
-        # rejects every system row on untrusted request history, which is
-        # exactly why the old splice-into-history overlays were inert.
-        context_blocks = normalize_context_blocks(params.get("context_blocks"))
-        latest_user_content = extract_latest_user_content(params.get("messages"))
-        image_attachments = normalize_vision_attachments(
-            params.get("attachments"),
-            managed_root=_managed_image_attachment_root(stack.config),
+        inputs = _read_chat_send_inputs(
+            params,
+            request_id=request_id,
+            session_id=session_id,
+            config=stack.config,
+            stream_notifications=stream_notifications,
         )
-        plan_mode = plan_mode_from_params(params)
-        approved_plan = approved_plan_from_params(params)
-        propose_mode, live_suggestions, reasoning_effort = propose_request_from_params(params)
-        session_start_date = session_start_date_from_params(params)
-        memory_policy = memory_policy_from_params(params)
-        (
-            execution_context, logical_turn_id, continuation_context,
-            runtime_continuation_resume,
-        ) = continuation_request_state_from_params(
-            params, request_id=request_id, session_id=session_id)
-        (inference_budget_required, runtime_children_enabled, runtime_child_read_only,
-         raw_session_offline_lockdown) = runtime_policy_flags_from_params(
-            params, execution_context, continuation_context, stack.config, stream_notifications)
-        handoff_preparation = handoff_preparation_from_params(params)
-        session_role = session_role_from_params(params)
     except ValueError as error:
-        raise ChatRequestError(
-            request_id=request_id,
-            trace_id=trace_id,
-            session_id=session_id,
-            code=CHAT_INVALID_PARAMS,
-            message=str(error),
-            rpc_code=invalid_params_code,
-            retryable=False,
-        ) from error
-
-    canonical_session_messages = (
-        params.get("canonical_session_messages")
-        if isinstance(params.get("canonical_session_messages"), list)
-        else None
-    )
-    from sidecar.ai.routing.tool_quotas import count_session_tool_results
-
-    session_tool_call_count = count_session_tool_results(canonical_session_messages)
-    session_title = str(params.get("session_title") or "").strip()
-    mode = mode_from_params(params, stack.config.mode)
-    interactive_response = normalize_interactive_response(params)
-    raw_tool_preferences = params.get("tool_preferences")
-    tool_preferences = normalize_tool_preferences(raw_tool_preferences)
-    approval_mode = (
-        "auto_run"
-        if str(params.get("approval_mode") or "").strip() == "auto_run"
-        else "prompt"
-    )
-    debug_options = normalize_debug_options(params.get("debug_options"))
-    turn_diagnostics = getattr(stack, "turn_diagnostics", None)
-    vision_images: tuple[VisionImage, ...] = tuple(
-        image for attachment in image_attachments
-        if isinstance(image := attachment.get("_vision_image"), VisionImage)
-    )
-    vision_anchor_text = str(
-        (sanitize_semantic_message({"role": "user", "content": latest_user_content}) or {}).get(
-            "content", ""
-        )
-    ) if vision_images else ""
-    if vision_images and not vision_anchor_text:
-        raise ChatRequestError(
-            request_id=request_id, trace_id=trace_id, session_id=session_id,
-            code=CHAT_INVALID_PARAMS, message=_vision_turn.VISION_ANCHOR_MESSAGE,
-            rpc_code=invalid_params_code, retryable=False,
-        )
-    agent_id = str(params.get("agent_id") or f"main@{request_id}").strip()
-    parent_agent_id = str(params.get("parent_agent_id") or "").strip() or None
-    try:
-        agent_depth = int(params.get("agent_depth") or 0)
-    except (TypeError, ValueError):
-        agent_depth = 0
-    agent_surface = str(params.get("agent_surface") or "main").strip() or "main"
-    parent_approval_plan_hash = str(params.get("parent_approval_plan_hash") or "").strip()
-    raw_interrupted_receipts = params.get("interrupted_turn_receipts")
-    interrupted_turn_receipts = (
-        raw_interrupted_receipts if isinstance(raw_interrupted_receipts, dict) else None
-    )
-    if turn_diagnostics is not None:
-        turn_diagnostics.begin_turn(
-            request_id=request_id,
-            session_id=session_id,
-            mode=mode,
-            agent_id=agent_id,
-            debug_options=debug_options,
-        )
-    workspace_status = stack.context_builder.workspace_status()
-    workspace_root = getattr(stack.context_builder, "workspace_root", None)
-    workspace_root_present = workspace_root is not None
-    if not workspace_root_present:
-        raw_workspace_root = getattr(stack.config, "tools_workspace_root", None) or getattr(
-            stack.config, "agent_workspace_root", None
-        )
-        workspace_root_present = bool(str(raw_workspace_root or "").strip())
-    has_legacy_learning_context = (
-        memory_policy is None and params.get("learning_context") is not None
-    )
-    effective_memory_policy = (
-        MemoryPolicy(enabled=False, capture="off", recall=False)
-        if has_legacy_learning_context
-        else dataclasses.replace(
-            memory_policy if memory_policy is not None else MemoryPolicy(),
-            recall_query="\n".join(
-                str(message.get("content") or "").strip()
-                for message in messages
-                if message.get("role") == "user"
-                and not str(message.get("kind") or "").strip()
-                and str(message.get("content") or "").strip()
-            )[-600:],
-        )
-    )
-    skill_invocation = _normalize_skill_invocation(
-        params.get("skill_invocation"), request_id=request_id, session_id=session_id
-    )
-    from sidecar.ai.config_models import normalize_subagent_routing
-
-    request_context = ChatRequestContext(
+        raise _refuse(str(error)) from error
+    request_context = _build_request_context(
+        params,
+        inputs,
         request_id=request_id,
         trace_id=trace_id,
         session_id=session_id,
-        session_messages_enabled=(
-            getattr(brain_container, "chat_workspace_session_messages", False) is True
-        ),
-        session_role=session_role,
-        mode=mode,
+        brain_container=brain_container,
         approvals_pre_granted=approvals_pre_granted,
-        logical_turn_id=logical_turn_id,
-        continuation_context=continuation_context,
-        runtime_continuation_resume=runtime_continuation_resume,
-        execution_context=execution_context,
-        inference_budget_required=inference_budget_required,
-        inference_performance=inference_performance_from_params(params),
-        inference_performance_enabled=inference_performance_enabled_for_config(stack.config),
-        runtime_children_enabled=runtime_children_enabled,
-        memory_policy=effective_memory_policy,
-        reasoning_effort=reasoning_effort,
-        subagent_routing=(normalize_subagent_routing(params['subagent_routing'])
-                          if 'subagent_routing' in params else None),
-        session_start_date=session_start_date,
-        current_date=resolve_current_date(),
-        plan_mode=plan_mode, propose_mode=propose_mode, suggested_changes_context=live_suggestions,
-        read_only=plan_mode or propose_mode or runtime_child_read_only or agent_surface != "main",
-        approved_plan=approved_plan,
-        tool_preferences=tool_preferences,
-        approval_mode=approval_mode,
-        session_offline_lockdown=raw_session_offline_lockdown,
-        handoff_preparation=handoff_preparation,
-        sub_agent_tool_preferences_fail_closed=(
-            tool_preferences_require_sub_agent_fail_closed(raw_tool_preferences)
-        ),
-        workspace_root_present=(
-            execution_context.workspace_root_present
-            if execution_context is not None
-            else workspace_root_present
-        ),
-        workspace_instruction_present=workspace_status.instruction_file_present,
-        debug_options=debug_options,
-        interrupted_turn_receipts=interrupted_turn_receipts,
-        context_blocks=tuple(context_blocks),
-        context_calibration=context_calibration_from_params(params),
-        skill_invocation=skill_invocation,
-        vision_images=vision_images,
-        vision_anchor_text=vision_anchor_text,
-        vision_token_surcharge=_vision_turn.vision_token_surcharge(vision_images),
-        session_tool_call_count=session_tool_call_count,
-        agent_id=agent_id,
-        parent_agent_id=parent_agent_id,
-        agent_depth=max(agent_depth, 0),
-        agent_surface=agent_surface,
-        parent_approval_plan_hash=parent_approval_plan_hash,
-        sub_agent_iteration_budget=effective_sub_agent_iteration_budget(stack.config),
-        sub_agent_concurrency_budget=effective_sub_agent_concurrency_budget(stack.config),
+        refuse=_refuse,
     )
     bind_chat_request_context(
         stack.engine,
         request_context=request_context,
         runtime_config=stack.config,
-        diagnostics_store=turn_diagnostics,
+        diagnostics_store=getattr(stack, "turn_diagnostics", None),
     )
     healing_token = bind_tool_call_healing(stack.config)
     try:
@@ -436,46 +447,22 @@ def build_chat_send_response(
             stack.engine, writer=notification_writer if stream_notifications else None,
             session_id=session_id,
         )
-        # Unified mode: any turn may answer a clarifying question.
-        # interactive_response present-but-None-after-normalize means a
-        # malformed payload.
-        if (
-            "interactive_response" in params
-            and params.get("interactive_response") is not None
-            and interactive_response is None
-        ):
-            raise ChatRequestError(
-                request_id=request_id,
-                trace_id=trace_id,
-                session_id=session_id,
-                code=CHAT_INVALID_PARAMS,
-                message="interactive_response payload is invalid.",
-                rpc_code=invalid_params_code,
-                retryable=False,
-            )
-        if vision_images and not engine_supports_vision(stack.engine):
-            raise ChatRequestError(
-                request_id=request_id,
-                trace_id=trace_id,
-                session_id=session_id,
-                code=CHAT_INVALID_PARAMS, message=_vision_turn.VISION_REFUSAL_MESSAGE,
-                rpc_code=invalid_params_code, retryable=False,
-            )
+        _refuse_unservable_request(params, request_context, stack, _refuse)
         learned_lessons = (
             None
-            if memory_policy is not None
+            if inputs.memory_policy is not None
             else normalize_learned_lessons(params.get("learning_context"))
         )
 
-        return _finalize_response(
+        return chat_response_with_tool_observations(
             _build_router_response(
                 request_context=request_context,
-                latest_user_content=latest_user_content,
-                messages=messages,
+                latest_user_content=inputs.latest_user_content,
+                messages=inputs.messages,
                 brain_container=brain_container,
                 learned_lessons=learned_lessons,
-                canonical_session_messages=canonical_session_messages,
-                session_title=session_title,
+                canonical_session_messages=_canonical_session_messages(params),
+                session_title=str(params.get("session_title") or "").strip(),
                 invalid_params_code=invalid_params_code,
                 stream_notifications=stream_notifications,
                 notification_writer=notification_writer,
@@ -485,6 +472,7 @@ def build_chat_send_response(
                 cancel_handle=cancel_handle,
                 canonical_seq_state=canonical_seq_state,
             ),
+            stack,
         )
     except ChatRequestError as error:
         # Router/tool-loop terminal errors (a ChatGPT 429 among them) leave
@@ -498,13 +486,7 @@ def build_chat_send_response(
         attach_plan_usage(error.data, stack.engine)
         raise
     except _vision_turn.VisionAnchorError as error:
-        raise ChatRequestError(
-            request_id=request_id,
-            trace_id=trace_id,
-            session_id=session_id,
-            code=CHAT_INVALID_PARAMS, message=str(error),
-            rpc_code=invalid_params_code, retryable=False,
-        ) from error
+        raise _refuse(str(error)) from error
     finally:
         reset_tool_call_healing(healing_token)
         clear_chat_request_context(stack.engine, request_id=request_id)

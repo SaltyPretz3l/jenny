@@ -13,6 +13,7 @@ const { MESSAGE_ERROR_CODES: CODES } = require('./backend/error-codes');
 const { isUuid } = require('./backend/chat-proposal-records');
 const { validateBody } = require('./backend/session-message-envelope');
 const { validPurpose } = require('./backend/session-mail-records');
+const { isPlainObject } = require('./value-utils');
 
 const SCHEMA_VERSION = 1;
 const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/u;
@@ -62,11 +63,6 @@ const REASON_CLASSES = Object.freeze({
   stale_cursor: [CODES.STALE_OPERATION, true],
   expired: [CODES.STALE_OPERATION, false],
 });
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-    && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-}
 
 function stableReason(reason) {
   const token = typeof reason === 'string' ? reason : '';

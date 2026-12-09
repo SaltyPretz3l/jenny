@@ -255,7 +255,7 @@ def _parse_expected_exit_codes(arguments: dict[str, object]) -> tuple[int, ...] 
 
 
 def _shell_name() -> str:
-    return "cmd.exe" if os.name == "nt" else "/bin/sh"
+    return shell_harness.container_shell() or ("cmd.exe" if os.name == "nt" else "/bin/sh")
 
 
 def _shell_environment() -> dict[str, str] | None:
@@ -618,7 +618,7 @@ def run_command_tool(  # noqa: PLR0915 - linear tool-result assembly is intentio
             metadata={"shell": _shell_name(), "exit_code": 0, "effects": "none"},
         )
 
-    argv = _shell_argv(command)
+    argv = shell_harness.container_argv(command, cwd, classification_meta) or _shell_argv(command)
 
     # ── Background execution ──────────────────────────────────────
     if arguments.get("run_in_background") is True:
@@ -768,7 +768,9 @@ def run_command_tool(  # noqa: PLR0915 - linear tool-result assembly is intentio
         payload["exit_code_covers"] = "final_segment_only"
         payload["semantic_note"] = (
             "The exit code reflects only the final segment of this chained command; "
-            "earlier segments may have failed. Check stderr."
+            "earlier segments may have failed. Check stderr. For a pass/fail check, run "
+            "the command on its own, without the pipe or filter, and search its output "
+            "afterwards."
         )
         if completed_with_warnings:
             payload["completed_with_warnings"] = True

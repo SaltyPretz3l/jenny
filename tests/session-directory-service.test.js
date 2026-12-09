@@ -23,7 +23,7 @@ function workRow(sessionId, status, extra = {}) {
     updated_at: '2026-10-20T11:00:00.000Z', admission_wait: null, resumable: null, ...extra };
 }
 
-function fixture({ sessions, activeTurns = {}, work = {}, approvals = [], details = {}, messages = {},
+function fixture({ sessions, activeTurns = {}, work = {}, approvals = [], parked = undefined, details = {}, messages = {},
   childIds = [], followUps = [], notes = {}, workspace = null, cancelStream = () => true, primaryChatEnabled = true,
   cancelWork = null, waits = {} } = {}) {
   const calls = { cancelStream: [], cancel: [], getSummary: [], snapshots: [], peeks: [] };
@@ -64,6 +64,7 @@ function fixture({ sessions, activeTurns = {}, work = {}, approvals = [], detail
     projectNotesService: () => ({ get: (id) => (notes[id] ? { ok: true, note: notes[id] } : { ok: false }) }),
     chatWorkspaceService: () => workspace && { getSummary: async (raw) => { calls.getSummary.push(raw); return workspace; } },
     pendingApprovals: () => pending,
+    parkedApprovals: () => parked,
     primaryChatEnabled: () => primaryChatEnabled,
     visibleChat: () => visibleChatPredicate(backend),
     cancelChatStream: (streamId, reason) => { calls.cancelStream.push([streamId, reason]); return cancelStream(streamId); },
@@ -188,6 +189,18 @@ test('every D7 status is derived from facts, and active lists only non-idle chat
   const active = directory.list({ callerSessionId: 'P', scope: 'active' });
   assert.deepEqual(active.rows.map((row) => row.session_id).sort(),
     ['approval', 'attention', 'failed', 'held', 'paused', 'plan', 'question', 'queued', 'run']);
+});
+
+// Row 186: a request kept for the owner. Its turn is paused, but the chat waits on the owner, not in a queue.
+test('a chat with a stored approval request reads waiting_approval until it is answered', () => {
+  const build = (parked) => fixture({ sessions: [chat('P', { session_role: 'primary' }), chat('kept')],
+    work: { kept: [workRow('kept', 'paused', { resumable: true })] }, parked }).directory
+    .list({ callerSessionId: 'P', scope: 'all' }).rows.find((row) => row.session_id === 'kept');
+  assert.equal(build(undefined).status, 'queued');
+  const waiting = build([{ parked_id: 'parked_1', session_id: 'kept', status: 'parked' }, null, { session_id: 7 }]);
+  assert.deepEqual([waiting.status, waiting.waiting_on_user], ['waiting_approval', true]);
+  assert.equal(build([{ parked_id: 'parked_1', session_id: 'kept', status: 'approved' }]).status, 'queued');
+  assert.equal(build({ not: 'a list' }).status, 'queued', 'an unreadable list counts nothing');
 });
 
 test('a denied newest turn reads denied and stopped, a real failure still reads failed', () => {

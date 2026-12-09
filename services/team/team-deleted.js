@@ -1,7 +1,7 @@
 'use strict';
 
-// A team its owner deleted, on a member's Jenny (slice 5-6, E61). When the host's `team_deleted` event arrives
-// (server/team/team-deleted-notice.js) the team's manager is stopped and the team stays as a kept row,
+// A team its owner deleted, on a member's Jenny (slice 5-6, E61). No host sends `team_deleted` since OD-6 (a
+// desktop delete tells no member; the host-side notice was removed 2026-12-06). When the event arrives the team's manager is stopped and the team stays as a kept row,
 // "deleted by its owner", with the owner's name and the date and one action, Remove this team. The saved
 // membership is not removed by the notice: `<userData>/team/<team_id>/team-deleted.json` marks it, so at each
 // start of Jenny the team is dialled once (a probe): if it answers, the team was restored and the mark goes;

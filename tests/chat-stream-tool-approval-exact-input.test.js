@@ -170,3 +170,34 @@ test('the hash covers the arguments Electron signs: hidden arguments behind a mi
   pendingFor(service, 'call-arguments').resolve(true, 'approved');
   assert.equal(await promise, false);
 });
+
+// Row 206 C13: the card's one box places some fields (a command, a path, a before and after) and lists
+// the rest; whichever it does, every field this module builds is on the card under its own name.
+test('every exact field the backend builds is on the card, whole, under its own name', () => {
+  const { JSDOM } = require('jsdom');
+  const { renderExactPayload } = require('../renderer/chat/renderer-approval-edit-diff');
+  const { escapeHtml } = require('../renderer/shared/string-utils');
+  const cases = [
+    ['run_command', { command: 'npm test -- --grep "a b"\necho done', cwd: 'C:/ws/app', run_in_background: true }],
+    ['edit_file', { file_path: 'src/a.txt', old_string: 'one\ntwo\nthree', new_string: 'one\n2\nthree', replace_all: true }],
+    ['edit_file', { file_path: 'src/a.txt', edits: [{ old_string: 'a', new_string: 'b' }, { old_string: 'c', new_string: 'd', replace_all: true }] }],
+    ['write_file', { path: 'src/new.js', content: 'const a = 1;\nconst b = 2;\n' }],
+    ['python_execute', { code: 'print(1)\nprint(2)', zz_extra: true }],
+  ];
+  for (const [toolName, input] of cases) {
+    const exact = buildExactApprovalPresentation(toolName, input);
+    const root = new JSDOM(`<main>${renderExactPayload(exact, toolName, escapeHtml)}</main>`).window.document.querySelector('main');
+    const shown = root.textContent;
+    for (const field of exact.fields) {
+      const node = root.querySelector(`[data-approval-exact-field~="${field.name}"]`);
+      assert.ok(node, `${toolName}: ${field.name} is on the card`);
+      // A placed before and after is read line by line; every other field is one element holding the whole text.
+      if (field.name === 'old_string' || field.name === 'new_string' || field.name === 'edits') {
+        const lines = field.name === 'edits' ? input.edits.flatMap((edit) => [edit.old_string, edit.new_string]) : field.text.split('\n');
+        for (const line of lines) assert.ok(shown.includes(line), `${toolName}: ${field.name} line "${line}" is readable`);
+      } else {
+        assert.equal(node.textContent, field.text, `${toolName}: ${field.name} is whole`);
+      }
+    }
+  }
+});

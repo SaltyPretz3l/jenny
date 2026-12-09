@@ -37,7 +37,33 @@ $ErrorActionPreference = 'Continue'
 . (Join-Path $PSScriptRoot 'jenny-process-identity.ps1')
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$profileRoot = if ($env:APPDATA) { Join-Path $env:APPDATA 'jenny' } else { $null }
+# The owner's profile folder, in the order services/main/profile-location.js uses: JENNY_USER_DATA_DIR,
+# JENNY_PROFILE_DIR (this process, then the user's own variable), the movedTo of the marker a moved profile
+# leaves in %APPDATA%\jenny (at most 4 KB; a malformed marker is ignored), then %APPDATA%\jenny.
+# $null when none of them is known. -ReadUserVariable is a test seam for the user-scope variable.
+function Resolve-JennyProfileDir {
+    param([scriptblock]$ReadUserVariable = { param($Name) [Environment]::GetEnvironmentVariable($Name, 'User') })
+    $override = ([Environment]::GetEnvironmentVariable('JENNY_USER_DATA_DIR', 'Process') + '').Trim()
+    if ($override) { return $override }
+    $profileVar = ([Environment]::GetEnvironmentVariable('JENNY_PROFILE_DIR', 'Process') + '').Trim()
+    if (-not $profileVar) { $profileVar = ([string](& $ReadUserVariable 'JENNY_PROFILE_DIR')).Trim() }
+    if ($profileVar) { return $profileVar }
+    if (-not $env:APPDATA) { return $null }
+    $legacy = Join-Path $env:APPDATA 'jenny'
+    $marker = Join-Path $legacy 'profile-moved.json'
+    if ((Test-Path -LiteralPath $marker -PathType Leaf) -and ((Get-Item -LiteralPath $marker).Length -le 4096)) {
+        $movedTo = $null
+        try {
+            $movedTo = (Get-Content -LiteralPath $marker -Raw -Encoding UTF8 | ConvertFrom-Json).movedTo
+        } catch {
+            Write-Verbose "profile-moved.json is not valid JSON and is ignored: $($_.Exception.Message)"
+        }
+        if ($movedTo -is [string] -and $movedTo.Trim()) { return $movedTo.Trim() }
+    }
+    return $legacy
+}
+
+$profileRoot = Resolve-JennyProfileDir
 
 Write-Host '==================================================' -ForegroundColor Cyan
 Write-Host '  Jenny Cleanup -- stopping lingering Jenny processes' -ForegroundColor Cyan

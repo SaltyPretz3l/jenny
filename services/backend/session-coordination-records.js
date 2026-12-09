@@ -11,6 +11,7 @@
 // away, and never written to).
 
 const { normalizeReceiptContainer } = require('./coordination-receipts');
+const { isPlainObject } = require('../value-utils');
 
 // background_tasks_finished is the Background tasks section's collapsible
 // "finished" divider (the per-chat job history), not a section of its own.
@@ -24,12 +25,6 @@ const COORDINATION_FIELDS = Object.freeze([
 ]);
 const WORKSPACE_VIEW_PATCH_KEYS = Object.freeze(['rail_visible', 'children_expanded', 'disclosures']);
 const WORKSPACE_VIEW_SCHEMA_VERSION = 1;
-
-function isPlainObject(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
-}
 
 function hasOwn(value, key) {
   return Object.prototype.hasOwnProperty.call(value, key);

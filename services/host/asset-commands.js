@@ -20,6 +20,7 @@ const {
   isSensitiveAttachmentPath,
 } = require('../attachment-service');
 const { readJson, writeJson } = require('./durable-json');
+const { isRecord } = require('../value-utils');
 
 const SCHEMA_VERSION = 1;
 const STAGED_TTL_MS = 24 * 60 * 60 * 1000;
@@ -32,10 +33,6 @@ const MAX_DISPLAY_NAME_LENGTH = 240;
 const IMAGE_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const TEXT_MIME_TYPES = new Set(['text/plain']);
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/u;
-
-function isRecord(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 function boundedId(value) {
   const normalized = String(value || '').trim();
@@ -435,6 +432,13 @@ function createAssetCommands({ backend, userDataPath } = {}) {
     if (unusable) return unusable;
     const normalizedAttachmentId = boundedId(attachmentId);
     if (!boundedId(sessionId) || !normalizedAttachmentId) return errorResult('invalid', 'attachment_reference_invalid');
+    // Row 223 L73: a side-thread reply's file (a team host's), served only while a live reply of this conversation names
+    // it; the route has already asked the one authorize for `session.read`. Required here: that module requires this one.
+    const threadFiles = require('../../server/team/conversation-thread-files');
+    if (threadFiles.FILE_ID.test(normalizedAttachmentId)) {
+      const found = threadFiles.readReplyFile(String(userDataPath || ''), sessionId, normalizedAttachmentId);
+      return found ? { ok: true, attachment: found.attachment, bytes: found.bytes } : errorResult('forbidden', 'attachment_reference_not_found');
+    }
     let messages;
     try { messages = await canonicalMessages(sessionId); } catch (_error) { return errorResult('unavailable', 'canonical_history_unavailable'); }
     const reference = messages.flatMap((message) => Array.isArray(message?.attachments)
@@ -499,4 +503,5 @@ module.exports = {
   SCHEMA_VERSION,
   STAGED_TTL_MS,
   createAssetCommands,
+  hasImageSignature,
 };

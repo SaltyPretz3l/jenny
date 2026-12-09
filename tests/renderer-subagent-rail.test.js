@@ -132,6 +132,7 @@ function rig(t, { prefs = null, sessions = ['session-a'], focus = 'session-a', m
   return { dom, doc, state, bridge, surface, panel, rail, makeController, shell, review, byId, controllers };
 }
 
+const { openHelperRun } = require('../renderer/features/renderer-subagent-rail');
 const key = (window, name, init = {}) => new window.KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...init });
 
 describe('the subagents rail mode: the pull, the record and the restore', () => {
@@ -173,7 +174,7 @@ describe('the subagents rail mode: the pull, the record and the restore', () => 
     r.byId('cardA').click();
     assert.equal(r.state.ui.subagentMonitor.page, 'detail');
     assert.ok(r.panel.querySelector('[data-subagent-page="detail"]'));
-    assert.equal(r.doc.activeElement, r.panel.querySelector('[data-subagent-runs-back]'), 'focus lands on the back control');
+    assert.equal(r.doc.activeElement, r.panel.querySelector('[data-subagent-panel-back]'), 'focus lands on the back control');
     r.panel.querySelector('.subagent-monitor-body').dispatchEvent(key(r.dom.window, 'Backspace'));
     assert.equal(r.state.ui.subagentMonitor.page, 'tree');
     assert.ok(r.panel.querySelector('[data-subagent-page="tree"]'));
@@ -188,8 +189,9 @@ describe('the subagents rail mode: the pull, the record and the restore', () => 
     const r = rig(t, { messages: { 'session-a': batchMessages('call-a') } });
     const opened = [];
     r.dom.window.rendererBackgroundTasksPanel = { open: (options) => { opened.push(options); return Promise.resolve(true); } };
-    r.makeController(0, 'session-a');
-    r.byId('cardA').click();
+    const controller = r.makeController(0, 'session-a');
+    assert.equal(controller.open('call-a', null, { origin: 'runs' }), true);
+    assert.equal(r.state.ui.subagentMonitor.origin, 'runs');
     for (const page of ['tree', 'detail']) {
       if (page === 'detail') r.panel.querySelector('[data-subagent-select]').click();
       assert.equal(r.shell().getAttribute('data-subagent-page'), page);
@@ -559,4 +561,38 @@ test('production rail repaint keeps selected live text, disclosure, scroll and f
   assert.match(answer.textContent, /extended/);
   r.state.messagesBySession.set('session-a', [{ agent_status_steps: [step(3, 'Selectable live response extended again')] }]);
   controller.render(); assert.match(answer.textContent, /extended again/);
+});
+
+describe('row 206 C32: a helper page opens by id and goes Back to where the panel was', () => {
+  const helperPage = (t, tasks = [TASKS[0]], extra = {}) => {
+    const r = rig(t, { messages: { 'session-a': batchMessages('call-a', tasks) }, ...extra });
+    const controller = r.makeController(0, 'session-a');
+    r.dom.window.rendererSubagentMonitors = new Map([[0, controller]]); const open = (request) => openHelperRun({ doc: r.doc, panes: r.state.panes.panes, panel: () => r.panel, sessionId: 'session-a', ...request });
+    return { r, controller, open };
+  };
+
+  test('opens a child page through the pane monitor when the helper card is not in the chat; false for an unknown delegation', (t) => {
+    const { r, open } = helperPage(t, TASKS);
+    r.byId('cardA').remove();
+    assert.equal(open({ key: 'call-zzz', childKey: 'task-1' }), false); assert.equal(r.state.ui.subagentMonitor ?? null, null);
+    assert.equal(open({ key: 'call-a', childKey: 'task-2' }), true);
+    assert.equal(r.state.ui.subagentMonitor.origin, 'runs'); assert.equal(r.shell().getAttribute('data-subagent-page'), 'detail');
+    assert.match(r.shell().querySelector('.subagent-detail-title').textContent, /Survey sidecar/);
+    assert.ok(r.shell().querySelector('[data-subagent-runs-back]'), 'a Runs open keeps the Runs header');
+    delete r.dom.window.rendererSubagentMonitors;
+    assert.equal(open({ key: 'call-a' }), false, 'no monitor, no open');
+  });
+
+  test('a chat row page shows Back, which restores the view the panel showed before; focus survives a repaint', (t) => {
+    const { r, controller } = helperPage(t, [TASKS[0]], { prefs: { enabled: true, collapsed: false, userDismissed: false } });
+    r.byId('cardA').click();
+    assert.equal(r.state.ui.subagentMonitor.origin, 'chat'); assert.equal(r.shell().querySelector('[data-subagent-runs-back]'), null);
+    const back = r.shell().querySelector('[data-subagent-panel-back]'); assert.equal(back.textContent.trim(), 'Back');
+    for (const attribute of ['data-subagent-panel-back']) { // a settled helper has no Stop; a running one's is pinned in the view test
+      r.shell().querySelector(`[${attribute}]`).focus(); controller.render({ force: true });
+      assert.equal(r.doc.activeElement, r.shell().querySelector(`[${attribute}]`), `${attribute} keeps focus through a repaint`);
+    }
+    back.click(); assert.equal(r.state.ui.subagentMonitor, null);
+    assert.deepEqual([r.review().mode, r.review().enabled], ['artifact', true], 'the prior view is back, the panel still open');
+  });
 });

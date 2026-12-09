@@ -116,14 +116,17 @@ def test_a_turn_with_the_computer_tool_gets_its_steps_on_top_too() -> None:
     assert turn_tool_call_limit(config, _contract("computer")) == 20 + COMPUTER_USE_TURN_STEPS
     both = _contract("browser", "computer")
     assert turn_tool_call_limit(config, both) == 20 + BROWSER_USE_TURN_STEPS + COMPUTER_USE_TURN_STEPS
-    assert turn_tool_call_limit(_config(500), both) == 530
+    assert turn_tool_call_limit(_config(500), both) == 590
+    # The largest tools-per-turn setting plus both step budgets is the checkpoint ceiling.
+    assert turn_tool_call_limit(_config(1000), both) == 1090
 
 
 def test_the_raised_limit_stays_within_what_a_checkpoint_can_hold() -> None:
     browsing = _contract("browser")
     assert turn_tool_call_limit(_config(240), browsing) == 270
     assert turn_tool_call_limit(_config(500), browsing) == 530
-    assert turn_tool_call_limit(_config(510), browsing) == 530
+    assert turn_tool_call_limit(_config(1000), browsing) == 1030
+    assert turn_tool_call_limit(_config(1085), browsing) == 1090
 
 
 def test_an_approval_plan_from_a_browsing_turn_resumes_on_the_same_limit() -> None:
@@ -179,7 +182,7 @@ def test_every_plan_mode_exit_site_widens_the_budget_with_the_build_tools() -> N
     sites = (
         "sidecar/ai/routing/tool_loop_calls.py",
         "sidecar/runtime/chat_continuation_resume.py",
-        "sidecar/runtime/chat_resume.py",
+        "sidecar/runtime/chat_resume_run.py",
     )
 
     def called(node: ast.AST) -> set[str]:

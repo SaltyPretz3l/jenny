@@ -86,6 +86,29 @@
   flex: 1;
 }
 
+/* The Running heading and the Finished fold row share one heading look: muted caption, a rule after it. */
+.background-tasks-group,
+.background-tasks-fold .session-rail-divider {
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+  font-weight: 500;
+}
+
+.background-tasks-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-block-size: 24px;
+  margin-block-start: var(--space-2);
+  padding-inline: var(--space-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.background-tasks-group-count {
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
 /* After Clear: what it did and the way back. Muted footnote text, no box, no border. */
 .background-tasks-undo {
   flex: none;
@@ -137,6 +160,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+  overflow-y: auto;
 }
 
 .background-tasks-command {
@@ -149,11 +173,6 @@
   user-select: text;
 }
 
-.background-tasks-command--plain {
-  font-family: inherit;
-  font-size: var(--font-size-footnote);
-}
-
 .background-tasks-status {
   display: flex;
   align-items: center;
@@ -162,14 +181,14 @@
   font-variant-numeric: tabular-nums;
 }
 
-.background-tasks-status .background-tasks-actions {
+.subagent-detail-titlerow .background-tasks-actions {
   margin-inline-start: auto;
   display: inline-flex;
   gap: var(--space-4);
   align-items: center;
 }
 
-.background-tasks-status .session-rail-job-stop {
+.subagent-detail-titlerow .session-rail-job-stop {
   opacity: 1;
   position: static;
   transform: none;
@@ -183,10 +202,6 @@
   margin: 0;
 }
 
-.background-tasks-facts:empty {
-  display: none;
-}
-
 .background-tasks-facts dt {
   color: var(--text-muted);
 }
@@ -196,6 +211,33 @@
   min-width: 0;
   color: var(--text-secondary);
   overflow-wrap: anywhere;
+}
+
+/* A command or server opened in its row: indented under the row's text, the output box bounded so the list keeps scrolling. */
+.background-tasks-open {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-inline: calc(var(--space-2) + 16px + var(--space-4)) var(--space-2);
+  padding-block: var(--space-1) var(--space-4);
+}
+
+.session-rail-job[data-bgt-expanded] > .session-rail-job-stop {
+  inset-block-start: 14px;
+}
+
+.background-tasks-prompt {
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.background-tasks-open .background-tasks-output {
+  flex: none;
+  min-height: 0;
+}
+
+.background-tasks-open .background-tasks-output pre {
+  max-block-size: calc(var(--space-12) * 8);
 }
 
 .background-tasks-output {
@@ -226,6 +268,15 @@
   white-space: nowrap;
 }
 
+/* The list header's muted "N running" beside the pane's name. */
+.background-tasks-running {
+  flex: none;
+  line-height: 28px;
+  color: var(--text-muted);
+  font-size: var(--font-size-footnote);
+  white-space: nowrap;
+}
+
 .background-tasks-back {
   display: inline-flex;
   align-items: center;
@@ -250,4 +301,130 @@
   stroke-width: 1.5;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+/* The open run's name beside the way back (row 204: the panel's one header row). */
+.background-tasks-title {
+  display: block;
+  flex: 0 1 auto;
+  line-height: 28px;
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--font-size-footnote);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The name ellipsizes beside Back instead of wrapping onto the clipped second line. */
+.artifact-panel-header-primary:has(.background-tasks-title) {
+  flex-wrap: nowrap;
+}
+
+.artifact-panel-header-primary > .background-tasks-back {
+  flex: none;
+}
+
+/* A linked chat's page (renderer-linked-chat-page.js): the helper page's title row, Task and Steps classes, then the message box. */
+.background-tasks-detail > * {
+  flex: none;
+}
+
+.background-tasks-detail [data-bgt-task-section]:empty,
+.background-tasks-detail [data-bgt-steps-section]:empty {
+  display: none;
+}
+
+.background-tasks-detail .subagent-detail-section {
+  margin-block-start: var(--space-4);
+}
+
+.background-tasks-detail .subagent-detail-titlerow {
+  align-items: center;
+}
+
+.background-tasks-detail .subagent-task-text + .background-tasks-link {
+  align-self: flex-start;
+  margin-block-start: var(--space-2);
+}
+
+.background-tasks-detail .subagent-detail-section:has(> .subagent-task-text) {
+  display: flex;
+  flex-direction: column;
+}
+
+.background-tasks-note,
+.background-tasks-earlier {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+}
+
+.background-tasks-earlier {
+  margin-block-end: var(--space-3);
+}
+
+.background-tasks-step .status-dot {
+  margin-block-start: calc((1.45em - 6px) / 2);
+}
+
+.background-tasks-step .subagent-step-copy {
+  min-inline-size: 0;
+}
+
+.background-tasks-message {
+  display: grid;
+  gap: var(--space-3);
+  margin-block-start: var(--space-4);
+}
+
+.background-tasks-message .inv-text-field {
+  display: grid;
+}
+
+/* The field's name is for assistive technology; the sentence under the box says where the message goes. */
+.background-tasks-message .inv-text-field-label {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.background-tasks-message .inv-text-field-control {
+  inline-size: 100%;
+  min-inline-size: 0;
+  box-sizing: border-box;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--surface-input-background);
+  color: var(--text-primary);
+  font: inherit;
+  resize: none;
+}
+
+.background-tasks-message .inv-text-field-control:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.background-tasks-message-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.background-tasks-message-note,
+.background-tasks-message-error {
+  margin: 0;
+  min-inline-size: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+}
+
+.background-tasks-message-error {
+  color: var(--text-danger-emphasis);
 }

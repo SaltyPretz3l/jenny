@@ -148,10 +148,12 @@ test('a flight that downloaded weights, a non-loading predecessor, or no store r
 const { AI_ERROR_CODES } = require('../services/backend/error-codes');
 const {
   buildObservedBackendStatus: observedStatus,
-  observeManagedLlamaServerState,
+  observeManagedEngineState,
   setModelLifecycle: writeLifecycle,
 } = require('../services/backend/local-engine-status');
+const observeManagedLlamaServerState = (service, status) => observeManagedEngineState(service, 'llama-server', status);
 
+const { beginModelTransition } = require('../services/backend/managed-engine-load');
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 const FLIGHT_BOUNDS = { inactivityTimeoutMs: 1_000, absoluteTimeoutMs: 2_000 };
 
@@ -396,4 +398,202 @@ test('a startup dead-port init with "Load model at startup" off reads ready with
   assert.equal(off._startupIdleByChoice, false);
   await run(off, 'feature_settings');
   assert.equal(off._modelLifecycle.state, 'unavailable');
+});
+
+test('a startup dead-port init with managed llama-server and no boot target reads ready, not a failure', async () => {
+  const deadPortService = (localEngines) => {
+    const service = createService(async () => ({
+      active_engine: 'mock',
+      active_model: 'mock-v1',
+      engine_fallback: { requested_engine: 'openai-compatible', reason: 'engine failed to initialize: EngineConnectionError' },
+    }));
+    service.currentEngineType = 'openai-compatible';
+    service.configService = { getLocalEngines: () => ({ startupModelLoad: true, ...localEngines }) };
+    service.logs = [];
+    service._emitServiceLog = (level, event, details) => service.logs.push({ level, event, details });
+    return service;
+  };
+  const init = (service) => initializeManagedSidecarWithTimeout(service, {
+    requestedEngineType: 'openai-compatible', reason: 'startup', ...FLIGHT_BOUNDS,
+  });
+  const managed = (patch = {}) => ({ enabled: true, lastUsedTag: '', perModel: {}, ...patch });
+
+  // A cloud chat (before the fix) or a removed model left the target empty: nothing was started.
+  const idle = deadPortService({ openaiCompatible: { managed: managed() } });
+  await init(idle);
+  assert.equal(idle._modelLifecycle.state, 'unloaded');
+  assert.equal(idle._modelLifecycle.failure, null);
+  assert.equal(idle._startupIdleByChoice, true);
+  assert.deepEqual(idle.logs.find((entry) => entry.event === 'backend.startup_idle_by_choice').details,
+    { engine: 'openai-compatible', reason: 'no_boot_target' });
+
+  // A target that should have started, the user's own endpoint, or another managed
+  // server's target makes the same dead port a failure.
+  for (const localEngines of [
+    { openaiCompatible: { managed: managed({ lastUsedTag: 'qwen4-35b' }) } },
+    { openaiCompatible: { apiUrl: 'http://127.0.0.1:9000', managed: managed() } },
+    { openaiCompatible: { managed: managed({ enabled: false }) } },
+    { openaiCompatible: { managed: managed() }, ninfer: { lastUsedArtifactId: 'qwen3.8-27b-nvfp4' } },
+    { openaiCompatible: { managed: managed() }, strata: { lastUsed: true } },
+  ]) {
+    const failing = deadPortService(localEngines);
+    await assert.rejects(init(failing), (error) => error.error_code === AI_ERROR_CODES.ENGINE_CONNECTION);
+    assert.equal(failing._modelLifecycle.state, 'unavailable', JSON.stringify(localEngines));
+  }
+});
+
+function collectStatuses(service) {
+  const statuses = [];
+  service.on('backend-status', (status) => statuses.push(status));
+  return statuses;
+}
+
+test('one initialize flight pushes ready once, even when the sidecar sent model_ready first', async () => {
+  const { service } = loadClockService();
+  const statuses = collectStatuses(service);
+  service.sidecarClient.initialize = async (_payload, { onProgress }) => {
+    onProgress({ method: 'runtime.progress', params: { state: 'model_loading', status: 'loading', percent: 50 } });
+    onProgress({ method: 'runtime.progress', params: { state: 'model_ready', status: 'ready', percent: 100 } });
+    assert.equal(service._modelLifecycle.state, 'loading', 'ready is announced by the flight, not the notification');
+    return readyPayload('gemma4:12b');
+  };
+
+  await initOpenAICompatible(service, 'gemma4:12b');
+
+  assert.equal(statuses.filter((status) => status.phase === 'ready').length, 1);
+  assert.equal(service._modelLifecycle.state, 'ready');
+});
+
+test('a model_ready notification still counts as progress for the inactivity watchdog', async () => {
+  const { service } = loadClockService();
+  service.sidecarClient.initialize = (_payload, { onProgress }) => new Promise((resolve) => {
+    setTimeout(() => onProgress({ method: 'runtime.progress', params: { state: 'model_ready', status: 'ready', percent: 100 } }), 60);
+    setTimeout(() => resolve(readyPayload('gemma4:12b')), 130);
+  });
+
+  await initializeManagedSidecarWithTimeout(service, {
+    requestedModel: 'gemma4:12b', requestedEngineType: 'openai-compatible',
+    inactivityTimeoutMs: 100, absoluteTimeoutMs: 2_000,
+  });
+
+  assert.equal(service._modelLifecycle.state, 'ready');
+});
+
+test('an aborted flight still pushes one corrective status from its finally', async () => {
+  const { service } = loadClockService();
+  service.sidecarClient.initialize = () => new Promise(() => {});
+  const controller = new AbortController();
+  const flight = initOpenAICompatible(service, 'gemma4:12b', { signal: controller.signal });
+  await tick();
+  const statuses = collectStatuses(service);
+  controller.abort();
+  await assert.rejects(flight);
+  assert.equal(statuses.length, 1);
+});
+
+test('a warmup failure rejects a model load, keeps its classified failure, and resolves for other reasons', async () => {
+  const warmupPayload = (model) => ({
+    ...readyPayload(model),
+    local_runtime: {
+      ...readyPayload(model).local_runtime,
+      load_failure: {
+        cause: 'out_of_memory', message: 'model requires more system memory', engine: 'openai-compatible',
+        model, at: '2026-10-07T12:00:00.000Z',
+      },
+    },
+  });
+
+  const loading = loadClockService().service;
+  const loadStatuses = collectStatuses(loading);
+  loading.sidecarClient.initialize = async () => warmupPayload('gemma4:12b');
+  await assert.rejects(
+    initOpenAICompatible(loading, 'gemma4:12b', { reason: 'model_load' }),
+    (error) => {
+      assert.equal(error.category, 'model_unavailable');
+      assert.equal(error.failure.cause, 'out_of_memory');
+      return true;
+    }
+  );
+  assert.equal(loading._modelLifecycle.state, 'unavailable');
+  assert.equal(loading._modelLifecycle.failure.cause, 'out_of_memory', 'the classified failure is not overwritten');
+  assert.equal(loading.currentModel, '');
+  assert.equal(loadStatuses.filter((status) => status.phase === 'model_unavailable').length, 1);
+
+  const startup = loadClockService().service;
+  startup.sidecarClient.initialize = async () => warmupPayload('gemma4:12b');
+  const payload = await initOpenAICompatible(startup, 'gemma4:12b', { reason: 'startup' });
+  assert.equal(payload.active_model, 'gemma4:12b');
+  assert.equal(startup._modelLifecycle.state, 'unavailable');
+  assert.equal(startup._modelLifecycle.failure.cause, 'out_of_memory');
+});
+
+// P3/D7: every backend-status push says what produced it, so the renderer skips
+// the boot-time reloads (session list, memories) for a model change.
+const OK_PAYLOAD = {
+  active_engine: 'ollama',
+  active_model: 'ornith:9b',
+  active_model_capabilities: { text: true },
+  local_runtime: { engine: { type: 'ollama' }, model: { id: 'ornith:9b', loaded: true } },
+};
+
+async function kindsForFlight(options) {
+  const service = createService(async () => OK_PAYLOAD);
+  const kinds = [];
+  service.on('backend-status', (status) => kinds.push(status.transition_kind));
+  await initializeManagedSidecarWithTimeout(service, { inactivityTimeoutMs: 1_000, absoluteTimeoutMs: 2_000, ...options });
+  return { service, kinds };
+}
+
+test('transition_kind follows the initialize flight reason on every push the flight makes', async () => {
+  const { buildObservedBackendStatus } = require('../services/backend/local-engine-status');
+  assert.equal('transition_kind' in buildObservedBackendStatus(createService(async () => ({}))), false, 'no transition, no kind');
+
+  const expected = [
+    ['startup', 'boot'], ['model_load', 'model_change'], ['restart', 'reconnect'],
+    ['retry_start', 'reconnect'], ['model_tuning_transaction', 'config_refresh'], [undefined, 'config_refresh'],
+  ];
+  for (const [reason, kind] of expected) {
+    const { kinds } = await kindsForFlight({ reason, requestedModel: 'ornith:9b' });
+    assert.ok(kinds.length >= 1, `${reason}: pushes status`);
+    assert.deepEqual([...new Set(kinds)], [kind], `reason ${reason} reads ${kind} on every push it makes`);
+  }
+});
+
+test('an unload and a managed-server state change outside a flight stamp their own kind on their one push', () => {
+  const { settleUnloadedState } = require('../services/backend/backend-runtime');
+  const service = createService(async () => ({}));
+  service._buildManagedStatusSnapshot = (overrides = {}) => ({ ...overrides });
+  const kinds = [];
+  service.on('backend-status', (status) => kinds.push(status.transition_kind));
+  settleUnloadedState(service);
+  assert.deepEqual(kinds, ['unload']);
+  assert.equal('transition_kind' in observedStatus(service), false, 'the terminal push spent the kind');
+  // A managed server starting with no flight open is a model change; inside a flight the flight owns the kind.
+  service.currentEngineType = 'openai-compatible';
+  service._transitionKind = 'config_refresh';
+  observeManagedEngineState(service, 'llama-server', { state: 'starting', alias: 'ornith' });
+  assert.deepEqual(kinds, ['unload', 'model_change']);
+});
+
+test('the flight of a switch inside a transition does not push a Preparing model status before the load shows', async () => {
+  const service = createService(async () => OK_PAYLOAD);
+  const phases = [];
+  service.on('backend-status', (status) => phases.push(status.phase));
+  const end = beginModelTransition(service);
+  await initializeManagedSidecarWithTimeout(service, {
+    inactivityTimeoutMs: 1_000, absoluteTimeoutMs: 2_000, reason: 'model_load', requestedModel: 'ornith:9b',
+  });
+  end();
+  assert.equal(phases.includes('sidecar_spawned'), false, phases.join());
+  assert.equal(phases.at(-1), 'ready');
+});
+
+test('a push outside a transition carries no transition_kind', async () => {
+  const { service, kinds } = await kindsForFlight({ reason: 'model_load', requestedModel: 'ornith:9b' });
+  assert.deepEqual([...new Set(kinds)], ['model_change']);
+  const after = [];
+  service.on('backend-status', (status) => after.push(status));
+  writeLifecycle(service, { state: 'ready', requested_model: 'ornith:9b', engine: 'ollama', status: 'Model ready' });
+  assert.equal('transition_kind' in after.at(-1), false, 'a lifecycle write with no transition running carries no kind');
+  assert.equal('transition_kind' in observedStatus(service), false);
 });

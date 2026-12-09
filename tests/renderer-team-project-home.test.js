@@ -1,0 +1,452 @@
+'use strict';
+// new-test-file: a new surface (row 223 Phase 7, C8 and C9: renderer/team/renderer-team-project-home.js, the page's Home and Settings views and
+// the one read of settings, brief and decisions); the Files and Boards cases moved here from tests/renderer-team-projects-page.test.js.
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const { P1, P2, S1, S2, OTHER, DOT, MAYA, project, listAnswer, conversation, openProjects, projectRow, pageSection, region, flush, memberTeam, CHAT_PEOPLE } = require('./helpers/team-project-renderer-host');
+const { chatChannel, overview } = require('./helpers/team-settings-harness');
+const words = require('../renderer/shell/renderer-settings-team-strings');
+
+const MB = 1024 * 1024;
+const text = (el) => { const walk = el.ownerDocument.createTreeWalker(el, 4); const out = []; while (walk.nextNode()) out.push(walk.currentNode.nodeValue); return out.join(' ').replace(/\s+/g, ' ').trim(); };
+const act = (h, action, extra = '') => region(h).querySelector(`[data-project-action="${action}"]${extra}`);
+const sections = (h) => [...region(h).querySelectorAll('[data-team-project-section]')].map((el) => el.dataset.teamProjectSection);
+const parts = (h) => [...region(h).querySelectorAll('[data-page-part]')].map((el) => el.dataset.pagePart);
+const doc = (h) => h.window.document;
+const menuItems = (h) => [...doc(h).querySelectorAll('.inv-context-menu-item')];
+const menuLabel = (el) => (el.querySelector('.inv-context-menu-text > span:first-child') || el.querySelector('span')).textContent;
+const SA = 'sess_' + 'd'.repeat(32);
+const SB = 'sess_' + 'e'.repeat(32);
+const SC = 'sess_' + 'f'.repeat(32);
+const SUB = 'chan_sub_design_aaaaaaaa';
+const intents = [];
+
+const brief = (over = {}) => ({ ok: true, rev: 7, brief: { text: 'jenny-site is **Jenny’s** public website.', updated_by: MAYA, updated_at: '2026-12-05T10:00:00.000Z', rev: 3, include_jenny_md: false, ...over }, jenny_md_available: true });
+const dec = (id, title, day, over = {}) => ({ id, title, body: '', created_by: MAYA, created_at: day + 'T09:00:00.000Z', updated_at: day + 'T09:00:00.000Z', source_ref: null, archived: false, ...over });
+const decisions = () => ({ ok: true, rev: 7, decisions: [dec('dec_a', 'Colours live in tokens.css only', '2026-12-06'), dec('dec_b', 'Node 22 is the floor', '2026-12-03'), dec('dec_c', 'One change per pull request', '2026-12-02'),
+  dec('dec_d', 'Ship on Fridays', '2026-11-20'), dec('dec_old', 'Webpack', '2026-11-01', { archived: true })] });
+const settings = () => ({ ok: true, settings: { project_id: P1, rev: 2, pulse: { enabled: false, events: [] }, review_mode: 'any_writer', protected_paths: [], approval_ttl_ms: 604800000, default_model: null, updated_by: MAYA, updated_at: 1 } });
+const BRAIN = { projectBriefGet: brief(), projectDecisionsList: decisions(), projectSettingsGet: settings() };
+const CHATS = [conversation(S1, P1, 'Palette loader cleanup', { updated_at: '2026-12-01T10:00:00.000Z' }),
+  conversation(S2, P1, 'Blog post draft', { updated_at: '2026-11-30T09:00:00.000Z', team_pinned: true, team_status: 'needs_review' }),
+  conversation(SA, P1, 'Token audit', { updated_at: '2026-12-02T12:00:00.000Z', team_status: 'needs_review' }),
+  conversation(SB, P1, 'Footer links', { updated_at: '2026-12-03T08:00:00.000Z', waiting: { approvals: 1, questions: 0 } }),
+  conversation(SC, P1, 'Old palette clean-up', { updated_at: '2026-12-04T08:00:00.000Z', team_status: 'resolved' })];
+
+async function openPage(id, options = {}) {
+  const opened = await openProjects({ ...options, answers: { ...BRAIN, ...(options.answers || {}) } });
+  globalThis.rendererTeamNotify = { request: (intent) => intents.push(intent) };
+  intents.length = 0;
+  projectRow(opened.h, id).click();
+  await flush();
+  return opened;
+}
+const settingsView = async (h) => { region(h).querySelector('.team-page-switch [data-value="settings"]').click(); await flush(); };
+function type(h, el, value) { el.value = value; el.dispatchEvent(new h.window.Event('input', { bubbles: true })); }
+const channelsOf = (extra = []) => overview({ channels: [chatChannel(), chatChannel({ channel_id: 'chan_' + P1, kind: 'project' }), ...extra], members: CHAT_PEOPLE });
+const subDesign = () => chatChannel({ channel_id: SUB, kind: 'project_sub', project_id: P1, name: 'design', unread: 3, archived: false });
+const boardsOn = (t, flag = true) => {
+  globalThis.rendererTopNavShellController = { openBoardView: () => flag };
+  globalThis.rendererBoardTeam = { requestOpen: (request) => { intents.push({ board: request }); return true; } };
+  t.after(() => { delete globalThis.rendererTopNavShellController; delete globalThis.rendererBoardTeam; delete globalThis.rendererTeamNotify; });
+};
+
+test('the header switch Home | Settings draws before Rename; Home is the default and the choice is kept for each project', async (t) => {
+  const { h } = await openPage(P2);
+  t.after(h.restore);
+  const group = region(h).querySelector('.team-head__actions .team-page-switch');
+  assert.equal(group.getAttribute('role'), 'radiogroup');
+  assert.deepEqual([...group.querySelectorAll('[role="radio"]')].map((el) => [el.textContent, el.getAttribute('aria-checked')]), [['Home', 'true'], ['Settings', 'false']]);
+  assert.ok(group.compareDocumentPosition(act(h, 'rename')) & 4, 'the switch comes before Rename (an admin)');
+  assert.deepEqual(parts(h), ['header', 'notes', 'lede', 'home', 'brain', 'members', 'rules', 'review', 'model', 'pulse', 'files', 'commands', 'activity', 'delete', 'join']);
+  assert.deepEqual(sections(h), ['home-actions', 'home-chats', 'home-brief', 'home-places']);
+  await settingsView(h);
+  assert.equal(region(h).querySelector('.team-page-switch [aria-checked="true"]').textContent, 'Settings');
+  assert.equal(sections(h).includes('home-chats'), false, 'Settings has no Home section');
+  projectRow(h, P1).click();
+  await flush();
+  assert.equal(region(h).querySelector('.team-page-switch [aria-checked="true"]').textContent, 'Home', 'another project opens on Home');
+  projectRow(h, P2).click();
+  await flush();
+  assert.equal(region(h).querySelector('.team-page-switch [aria-checked="true"]').textContent, 'Settings', 'this project is on Settings again');
+  region(h).querySelector('.team-page-switch [data-value="home"]').click();
+  assert.equal(sections(h)[0], 'home-actions');
+});
+
+test('Home: Actions, then Project Chats pinned first and newest first, with the notes and no resolved chat', async (t) => {
+  const { h, push } = await openPage(P1, { list: listAnswer({ conversations: [...CHATS, conversation(S1 + 'x', P2, 'Elsewhere')] }), answers: { chatOverview: channelsOf() } });
+  t.after(h.restore);
+  assert.deepEqual(sections(h).slice(0, 2), ['home-actions', 'home-chats']);
+  assert.deepEqual([...pageSection(h, 'home-actions').querySelectorAll('button')].map((b) => b.textContent.trim()), ['New Project Chat', 'Upload files', 'Open #jenny-site']);
+  assert.equal(act(h, 'conv-new').classList.contains('btn--primary'), true);
+  const heading = pageSection(h, 'home-chats').querySelector('h3');
+  assert.equal(text(heading), 'Project Chats 4 open');
+  const rows = () => [...pageSection(h, 'home-chats').querySelectorAll('.team-home__row')].map((el) => [el.querySelector('.team-row__name').textContent, el.querySelector('.team-row__note').textContent, Boolean(el.querySelector('time'))]);
+  assert.deepEqual(rows(), [['Blog post draft', 'Pinned · Needs review', true], ['Footer links', 'Jenny is waiting for an approval', true], ['Token audit', 'Needs review', true], ['Palette loader cleanup', '', true]]);
+  push({ kind: 'activity', session_id: S1, running: true, approvals: 2 });
+  await flush();
+  assert.equal(rows()[3][1], 'Jenny is waiting for an approval', 'a waiting approval the store knows of');
+  assert.equal(pageSection(h, 'home-chats').textContent.includes('Here now'), false, 'no source for who is viewing: the line is left out');
+  pageSection(h, 'home-chats').querySelector(`[data-session-id="${SA}"]`).click();
+  assert.deepEqual(intents, [{ kind: 'conversation', teamId: OTHER, sessionId: SA }]);
+  intents.length = 0;
+  act(h, 'channel-open').click();
+  assert.deepEqual(intents, [{ kind: 'open', teamId: OTHER, channelId: 'chan_' + P1 }]);
+});
+
+test('Home: no chats says so; New Project Chat asks the tab; a reader has it greyed with the reason', async (t) => {
+  const { h } = await openPage(P1, { list: listAnswer({ conversations: [] }), answers: { conversationCreate: { ok: true, session: { session_id: S1, title: 'New' } } } });
+  t.after(h.restore);
+  assert.equal(text(pageSection(h, 'home-chats')), 'Project Chats 0 open No open chats. Start one with New Project Chat.');
+  assert.equal(act(h, 'conv-new').disabled, false);
+  act(h, 'conv-new').click();
+  await flush();
+  assert.deepEqual(h.sent('conversationCreate').map((c) => c.payload), [{ team_id: OTHER, project_id: P1 }]);
+  const reader = await openPage(P1, { list: listAnswer({ projects: [project(P1, 'jenny-site', 'reader'), project(P2, 'palette-tools', 'admin')] }) });
+  t.after(reader.h.restore);
+  const make = act(reader.h, 'conv-new');
+  assert.deepEqual([make.disabled, make.title], [true, 'Only writers can start a Project Chat in jenny-site.']);
+  make.dispatchEvent(new reader.h.window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  assert.equal(reader.h.sent('conversationCreate').length, 0);
+});
+
+test('Home: the brief as text, the three newest active decisions and the link to Settings; empty states', async (t) => {
+  const { h } = await openPage(P1);
+  t.after(h.restore);
+  const section = pageSection(h, 'home-brief');
+  assert.equal(text(section.querySelector('h3')), 'Brief and decisions');
+  assert.equal(section.querySelector('.team-brief__text strong').textContent, 'Jenny’s');
+  assert.deepEqual([...section.querySelectorAll('.team-home__row')].map((el) => [el.querySelector('.team-row__name').textContent, el.querySelector('.team-row__note').textContent]),
+    [['Colours live in tokens.css only', 'Decision · Maya'], ['Node 22 is the floor', 'Decision · Maya'], ['One change per pull request', 'Decision · Maya']]);
+  assert.equal(section.querySelector('.team-home__more a').textContent, 'Edit the brief and all 4 decisions', 'the archived one is not counted');
+  assert.equal(h.sent('projectBriefGet').length, 1);
+  const none = await openPage(P2, { answers: { projectBriefGet: brief({ text: '', updated_by: null, updated_at: null }), projectDecisionsList: { ok: true, rev: 1, decisions: [] } } });
+  t.after(none.h.restore);
+  assert.equal(text(pageSection(none.h, 'home-brief')), 'Brief and decisions No brief yet. Jenny reads the brief in every Project Chat here. Write the brief');
+  const off = await openPage(P2, { answers: { projectBriefGet: { ok: false, error: { reason: 'team_brain_off' } }, projectDecisionsList: { ok: false, error: { reason: 'team_brain_off' } } } });
+  t.after(off.h.restore);
+  assert.equal(pageSection(off.h, 'home-brief'), null, 'a host with the brief turned off has no such section');
+});
+
+test('Home: a decision row and the brief link open Settings; the decision gets the focus and the jump tint', async (t) => {
+  const { h } = await openPage(P1);
+  t.after(h.restore);
+  pageSection(h, 'home-brief').querySelector('.team-home__more a').click();
+  await flush();
+  assert.equal(region(h).querySelector('.team-page-switch [aria-checked="true"]').textContent, 'Settings');
+  assert.equal(doc(h).activeElement, pageSection(h, 'brief').querySelector('h3'), 'the focus goes to the brief section’s heading');
+  region(h).querySelector('.team-page-switch [data-value="home"]').click();
+  pageSection(h, 'home-brief').querySelector('[data-decision-id="dec_b"]').click();
+  await flush();
+  const row = region(h).querySelector('li[data-decision-id="dec_b"]');
+  assert.ok(row, 'Settings is shown');
+  assert.equal(doc(h).activeElement, row, 'the decision’s row has the focus');
+  assert.equal(row.getAttribute('data-jumped'), 'true');
+});
+
+test('summary-jump on Home switches to Settings first and opens its fold', async (t) => {
+  const { h } = await openPage(P2);
+  t.after(h.restore);
+  region(h).querySelector('.team-page').insertAdjacentHTML('beforeend', '<a href="#" data-project-action="summary-jump" data-jump="rules">Always allowed</a>');
+  act(h, 'summary-jump').click();
+  await flush();
+  assert.equal(region(h).querySelector('.team-page-switch [aria-checked="true"]').textContent, 'Settings');
+  assert.equal(region(h).querySelector('details[data-team-fold="rules"]').open, true);
+});
+
+test('Home: Channels and boards list the channel, each live sub-channel with its unread and each board; an unread change redraws it', async (t) => {
+  boardsOn(t);
+  const { h, push } = await openPage(P1, { answers: { chatOverview: channelsOf([subDesign()]), boardList: { ok: true, boards: [{ id: 'board_1', name: 'Launch <b>', rev: 1 }] } } });
+  t.after(h.restore);
+  const rows = () => [...pageSection(h, 'home-places').querySelectorAll('.team-home__row')].map((el) => [el.querySelector('.team-row__name').textContent, el.querySelector('.team-row__note').textContent]);
+  assert.deepEqual(rows(), [['#jenny-site', 'The project’s channel'], ['#design', 'Channel · 3 unread'], ['Launch <b>', 'Board']]);
+  pageSection(h, 'home-places').querySelector(`[data-channel-id="${SUB}"]`).click();
+  assert.deepEqual(intents.pop(), { kind: 'open', teamId: OTHER, channelId: SUB });
+  pageSection(h, 'home-places').querySelector('[data-board-id="board_1"]').click();
+  await flush();
+  assert.deepEqual(intents.pop(), { board: { teamId: OTHER, projectId: P1, boardId: 'board_1' } });
+  h.listeners.chat({ team_id: OTHER, type: 'channels', partial: true, channels: [{ ...subDesign(), unread: 7, rev: 2 }] });
+  assert.equal(rows()[1][1], 'Channel · 7 unread', 'the chat store’s unread change redraws the section');
+  globalThis.rendererTopNavShellController = { openBoardView: () => false };
+  push({ kind: 'projects', ...listAnswer({ projects: [project(P1, 'jenny-site', 'writer'), project(P2, 'renamed', 'admin')] }) });
+  await flush();
+  assert.equal(pageSection(h, 'home-places').querySelector('[data-board-id]'), null, 'the Board tab is off: no board row');
+});
+
+test('Home: Recent changes shows the three newest with the Changes tab’s by-line; the link opens a chat’s Changes; left out on a refusal or with none', async (t) => {
+  const change = (n, over = {}) => ({ snapshot_id: 'snap_' + n, path: 'src/styles/file' + n + '.css', at: Date.UTC(2026, 11, 6, 15, n), status: 'edited', source: 'tool', prompter_member_id: MAYA, approver_member_id: DOT, session_id: S1, revert: null, ...over });
+  const { h, push } = await openPage(P1, { list: listAnswer({ conversations: CHATS }), answers: { projectChangesList: { ok: true, changes: [change(4), change(3, { status: 'created' }), change(2), change(1)], more: false } } });
+  t.after(h.restore);
+  assert.deepEqual(h.sent('projectChangesList').map((c) => c.payload), [{ team_id: OTHER, project_id: P1, scope: 'project' }]);
+  const rows = [...pageSection(h, 'home-changes').querySelectorAll('.team-home__row')].map((el) => [el.querySelector('.team-row__name').textContent, el.querySelector('.team-row__note').textContent]);
+  assert.deepEqual(rows.map((r) => r[0]), ['file4.css', 'file3.css', 'file2.css']);
+  assert.equal(rows[0][1], 'Edited · Maya asked · you allowed');
+  assert.match(rows[1][1], /^Created/);
+  assert.equal(pageSection(h, 'home-changes').querySelector('.team-home__more a').textContent, 'All changes in jenny-site');
+  pageSection(h, 'home-changes').querySelector('.team-home__more a').click();
+  assert.deepEqual(intents.pop(), { kind: 'conversation', teamId: OTHER, sessionId: SB, panel: 'changes', scope: 'project' });
+  push({ kind: 'changes_changed', project_id: P1, session_id: S1 });
+  await flush();
+  assert.equal(h.sent('projectChangesList').length, 2, 'a change of this project reads the list again');
+  const refused = await openPage(P1, { answers: { projectChangesList: { ok: false, error: { reason: 'unsupported_operation' } } } });
+  t.after(refused.h.restore);
+  assert.equal(pageSection(refused.h, 'home-changes'), null);
+  assert.equal(sections(refused.h).length >= 4, true, 'the rest of Home is there');
+  const none = await openPage(P1, { answers: { projectChangesList: { ok: true, changes: [], more: false } } });
+  t.after(none.h.restore);
+  assert.equal(pageSection(none.h, 'home-changes'), null, 'nothing yet: the section is left out');
+});
+
+test('Settings: every old section in the old order plus Commands (off, greyed, its words); no Files buttons and no Boards list; the new lede', async (t) => {
+  const { h } = await openPage(P2);
+  t.after(h.restore);
+  await settingsView(h);
+  assert.deepEqual(sections(h), ['brief', 'decisions', 'members', 'rules', 'review', 'model', 'pulse', 'commands', 'activity', 'delete']);
+  assert.match(text(region(h).querySelector('.team-page__lede')), /^Who is in palette-tools, what Jenny may do here without asking, and how changes are reviewed\. Admins change these; everyone can read them\./);
+  for (const action of ['browse-files', 'upload', 'download', 'upload-menu', 'board-open']) assert.equal(act(h, action), null, action);
+  const commands = pageSection(h, 'commands');
+  const toggle = commands.querySelector('[role="switch"]');
+  assert.deepEqual([text(commands.querySelector('h3')), toggle.getAttribute('aria-checked'), toggle.disabled], ['Commands', 'false', true]);
+  assert.equal(text(commands.querySelector('.inv-toggle-label')), 'Let Jenny run commands in this project');
+  assert.equal(text(commands.querySelector('.inv-toggle-description')), 'Not in this version yet. It arrives with shared commands, and needs Docker on the team’s host.');
+  const writer = await openPage(P1);
+  t.after(writer.h.restore);
+  await settingsView(writer.h);
+  assert.ok(pageSection(writer.h, 'commands').querySelector('[role="switch"]'), 'shown to everyone');
+});
+
+test('one read per project: a page makes one settings read and one brief and decisions read; their pushes make the next read fresh', async (t) => {
+  const { h, push } = await openPage(P2);
+  t.after(h.restore);
+  const reads = () => ['projectSettingsGet', 'projectBriefGet', 'projectDecisionsList'].map((m) => h.sent(m).length);
+  assert.deepEqual(reads(), [1, 1, 1], 'the pulse, Review, Jenny’s model, the brief, the decisions and Home read once');
+  await settingsView(h);
+  assert.deepEqual(reads(), [1, 1, 1], 'Settings reads nothing more');
+  push({ kind: 'settings_changed', project_id: P2, rev: 3 });
+  await flush();
+  assert.deepEqual(reads(), [2, 1, 1]);
+  push({ kind: 'brain_changed', project_id: P2, rev: 9 });
+  await flush();
+  assert.deepEqual(reads(), [2, 2, 2]);
+});
+
+test('Upload files: a writer’s menu holds Upload a file, Upload a folder and Download a copy; a reader’s button is greyed with its reason, a host with no files too', async (t) => {
+  const { h } = await openPage(P1, { answers: { uploadFolder: { ok: true }, downloadProject: { ok: true } } });
+  t.after(h.restore);
+  act(h, 'upload-menu').click();
+  assert.deepEqual(menuItems(h).map((el) => [menuLabel(el), el.disabled]), [['Upload a file', false], ['Upload a folder', false], ['Import a folder…', false], ['Download a copy', false]]);
+  menuItems(h)[1].click();
+  await flush();
+  assert.deepEqual(h.sent('uploadFolder').map((c) => c.payload), [{ team_id: OTHER, project_id: P1 }]);
+  act(h, 'upload-menu').click();
+  menuItems(h)[3].click();
+  await flush();
+  assert.deepEqual(h.sent('downloadProject').map((c) => c.payload), [{ team_id: OTHER, project_id: P1 }]);
+  const reader = await openPage(P1, { list: listAnswer({ projects: [project(P1, 'jenny-site', 'reader'), project(P2, 'palette-tools', 'admin')] }) });
+  t.after(reader.h.restore);
+  const upload = act(reader.h, 'upload-menu');
+  assert.deepEqual([upload.disabled, upload.title], [true, 'Only writers can add files to jenny-site.']);
+  upload.dispatchEvent(new reader.h.window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  assert.equal(menuItems(reader.h).length, 0);
+  const none = await openPage(P2, { list: listAnswer({ files_supported: false }) });
+  t.after(none.h.restore);
+  assert.deepEqual([act(none.h, 'upload-menu').disabled, act(none.h, 'upload-menu').title.slice(0, 40)], [true, 'This team’s host cannot give Jenny confi']);
+});
+
+test('upload: progress from the push, Cancel names the team only, a refusal’s sentence, a failure, done; one transfer at a time', async (t) => {
+  const { h, push } = await openPage(P1, { answers: { uploadFolder: { ok: false, error: { reason: 'team_upload_size_limit' } } } });
+  t.after(h.restore);
+  const home = () => pageSection(h, 'home-actions');
+  const start = async () => { act(h, 'upload-menu').click(); menuItems(h)[1].click(); await flush(); };
+  await start();
+  assert.match(text(home()), /One upload can be at most 512 MB/);
+  push({ kind: 'transfer', direction: 'upload', project_id: P1, state: 'running', folder: 'brand-assets', files_total: 1032, files_done: 1031, bytes_total: 120 * MB, bytes_done: 119 * MB });
+  assert.equal(home().querySelector('.inv-progress--warning, .inv-progress--danger'), null, 'neutral near the end');
+  assert.ok(home().querySelector('[role="progressbar"]'));
+  push({ kind: 'transfer', direction: 'upload', project_id: P1, state: 'running', folder: 'brand-assets', files_total: 1032, files_done: 214, bytes_total: 120 * MB, bytes_done: 38 * MB });
+  assert.match(text(home()), /Uploading brand-assets · 214 of 1,032 files · 38 of 120 MB/);
+  assert.match(text(home()), /It arrives as a new folder, brand-assets, once every file has been checked\./);
+  act(h, 'upload-menu').click();
+  assert.deepEqual(menuItems(h).slice(1).map((el) => el.disabled), [true, true, true], 'one transfer at a time');
+  globalThis.inventoryContextMenu.hide();
+  act(h, 'upload-cancel').click();
+  await flush();
+  assert.deepEqual(h.sent('uploadCancel').map((c) => c.payload), [{ team_id: OTHER }]);
+  push({ kind: 'transfer', direction: 'upload', project_id: P1, state: 'failed', reason: 'team_upload_hash_mismatch', folder: 'brand-assets' });
+  assert.match(text(home()), /A file arrived different from what was sent/);
+  push({ kind: 'transfer', direction: 'upload', project_id: P1, state: 'running', folder: 'brand-assets', files_total: 1032, files_done: 1032, bytes_total: 118 * MB, bytes_done: 118 * MB });
+  push({ kind: 'transfer', direction: 'upload', project_id: P1, state: 'done', files: 1032, bytes: 118 * MB }); // the real `done` push names no folder
+  assert.match(text(home()), /Uploaded brand-assets \(1,032 files, 118 MB\)\.$/);
+  // Owner, 2026-12-08: sensitive folders are left out and named (the running pushes and the done push carry them).
+  push({ kind: 'transfer', direction: 'upload', project_id: P1, state: 'running', folder: 'site', files_total: 2, files_done: 1, bytes_total: 2 * MB, bytes_done: MB, left_out: ['.env', '.git'] });
+  assert.match(text(home()), /Your own folder is not changed\. Left out: \.env, \.git\. These are never copied to a team\./);
+  push({ kind: 'transfer', direction: 'upload', project_id: P1, state: 'done', files: 2, bytes: 2 * MB, left_out: ['.env', '.git'] });
+  assert.match(text(home()), /Uploaded site \(2 files, 2 MB\)\. Left out: \.env, \.git\. These are never copied to a team\./);
+  // A picked folder that is itself on the list is the one refusal left, and it is named.
+  const named = await openPage(P1, { answers: { uploadFolder: { ok: false, error: { code: 'invalid_request', reason: 'team_project_path_invalid', name: '.vscode' } } } });
+  t.after(named.h.restore);
+  act(named.h, 'upload-menu').click(); menuItems(named.h)[1].click(); await flush();
+  assert.match(text(pageSection(named.h, 'home-actions')), /A team never copies a folder named \.vscode\./);
+});
+
+test('download done with skipped links; a transfer of another project greys the menu’s folder and download items and says why', async (t) => {
+  const { h, push } = await openPage(P1);
+  t.after(h.restore);
+  push({ kind: 'transfer', direction: 'download', project_id: P2, state: 'running', files_total: 3, files_done: 1, bytes_total: 10, bytes_done: 2 });
+  act(h, 'upload-menu').click();
+  assert.deepEqual(menuItems(h).slice(1).map((el) => el.querySelector('.inv-context-menu-description').textContent), Array(3).fill('Another upload or download for this team is still running.'));
+  push({ kind: 'transfer', direction: 'download', project_id: P1, state: 'done', files: 1032, bytes: 118 * MB, skipped: 3, path: 'D:\\Copies\\jenny-site' });
+  assert.match(text(pageSection(h, 'home-actions')), /Saved a copy of jenny-site to D:\\Copies\\jenny-site \(1,032 files, 118 MB\)\. 3 links were skipped\./);
+});
+
+test('every upload refusal shows its own sentence', async (t) => {
+  const REASONS = ['team_upload_empty', 'team_upload_changed', 'team_upload_file_limit', 'team_upload_size_limit', 'team_upload_manifest_invalid', 'team_upload_unreadable',
+    'team_upload_stale', 'team_upload_limit', 'team_upload_hash_mismatch', 'team_upload_staging_failed', 'team_upload_target_exists', 'team_transfer_busy', 'team_transfer_failed'];
+  let reason = '';
+  const { h } = await openPage(P1, { answers: { uploadFolder: () => ({ ok: false, error: { reason } }) } });
+  t.after(h.restore);
+  for (reason of REASONS) {
+    act(h, 'upload-menu').click();
+    menuItems(h)[1].click();
+    await flush();
+    assert.ok(text(pageSection(h, 'home-actions')).includes(words.errorText({ reason })), reason);
+  }
+  assert.equal(new Set(REASONS.map((r) => words.errorText({ reason: r }))).size, REASONS.length, 'each reason its own sentence');
+});
+
+test('ten transfer pushes write Home’s Actions part only and keep the scroll', async (t) => {
+  const { h, push } = await openPage(P2);
+  t.after(h.restore);
+  const scroller = region(h).querySelector('.team-page');
+  let top = 0;
+  Object.defineProperty(scroller, 'scrollTop', { configurable: true, get: () => top, set: (value) => { top = Number(value) || 0; } });
+  scroller.scrollTop = 420;
+  const written = new Set();
+  const observer = new h.window.MutationObserver((list) => { for (const m of list) written.add((m.target.closest ? m.target : m.target.parentElement).closest('[data-page-part]')?.dataset.pagePart || 'frame'); });
+  observer.observe(region(h), { childList: true, subtree: true, characterData: true });
+  for (let i = 1; i <= 10; i += 1) push({ kind: 'transfer', direction: 'upload', project_id: P2, state: 'running', folder: 'art', files_total: 10, files_done: i, bytes_total: 10 * MB, bytes_done: i * MB });
+  for (let i = 0; i < 4; i += 1) await flush();
+  observer.disconnect();
+  assert.equal(scroller.scrollTop, 420);
+  assert.deepEqual([...written], ['home']);
+});
+
+test('boards: nothing without boards or with the Board tab off; past 20 only 20; a refused open says so; offline they are greyed with the reason', async (t) => {
+  boardsOn(t);
+  const rows = (n) => Array.from({ length: n }, (_x, i) => ({ id: `board_${i}`, name: `Board ${i}`, rev: 1 }));
+  const none = await openPage(P1, { answers: { boardList: { ok: true, boards: [] } } });
+  t.after(none.h.restore);
+  assert.equal(pageSection(none.h, 'home-places').querySelector('[data-board-id]'), null);
+  const many = await openPage(P1, { answers: { boardList: { ok: true, boards: rows(30) } } });
+  t.after(many.h.restore);
+  assert.equal(pageSection(many.h, 'home-places').querySelectorAll('[data-board-id]').length, 20);
+  const refused = await openPage(P1, { answers: { boardList: { ok: true, boards: rows(2) } } });
+  t.after(refused.h.restore);
+  globalThis.rendererBoardTeam = { requestOpen: () => false };
+  pageSection(refused.h, 'home-places').querySelector('[data-board-id="board_0"]').click();
+  await flush();
+  assert.match(text(pageSection(refused.h, 'home-places')), /The Board tab could not be opened\. Try again\./);
+  const offline = await openPage(P1, { answers: { boardList: { ok: true, boards: rows(2) } } });
+  t.after(offline.h.restore);
+  offline.h.store.seed({ teams: [memberTeam({ state: 'offline' })] });
+  offline.push({ kind: 'projects', ...listAnswer() });
+  await flush();
+  const open = pageSection(offline.h, 'home-places').querySelector('[data-board-id="board_0"]');
+  assert.deepEqual([open.disabled, open.title], [true, 'Boards open when the team is online.']);
+  assert.match(text(pageSection(offline.h, 'home-places')), /Boards open when the team is online\./);
+});
+
+// Row 225: Import a folder… shows a preview first (owner pick P1); nothing is sent until Import.
+test('import: the preview shows the counts for the choice, the switch changes them, too big greys Import with its reason, Import sends the token', async (t) => {
+  const TOKEN = 'a'.repeat(32);
+  const plan = { ok: true, started: false, token: TOKEN, folder: 'jenny', git: true, on: { files: 9412, bytes: 640 * 1024 * 1024, ok: true },
+    off: { files: 41877, bytes: 3 * 1024 * 1024 * 1024, ok: false, reason: 'team_import_file_limit' }, left_out: ['.git'], links_skipped: 0, unreadable: 0 };
+  const { h, push } = await openPage(P1, { answers: { importPlan: plan, importStart: { ok: true, started: true, folder: 'jenny', files: 9412, bytes: 1, left_out: ['.git'] } } });
+  t.after(h.restore);
+  const home = () => pageSection(h, 'home-actions');
+  const block = () => home().querySelector('.team-import');
+  const counts = () => [...block().querySelectorAll('dt')].map((dt) => dt.textContent + ' ' + dt.nextElementSibling.textContent);
+  act(h, 'upload-menu').click();
+  menuItems(h)[2].click();
+  await flush();
+  assert.deepEqual(h.sent('importPlan').map((c) => c.payload), [{ team_id: OTHER, project_id: P1 }]);
+  assert.match(block().textContent, /Import jenny into jenny-site as a new folder\. Your own folder is only read\./);
+  assert.equal(block().querySelector('[role="switch"]').getAttribute('aria-checked'), 'true');
+  assert.deepEqual(counts(), ['9,412 files, 640 MB', '32,465 left out: what .gitignore ignores', '1 always left out: .git']);
+  assert.equal(act(h, 'import-start').disabled, false);
+  assert.equal(h.sent('importStart').length, 0, 'nothing is sent by the preview');
+
+  block().querySelector('[role="switch"]').click();
+  await flush();
+  assert.equal(block().querySelector('[role="switch"]').getAttribute('aria-checked'), 'false');
+  assert.equal(counts()[0].startsWith('41,877 files'), true);
+  assert.match(block().textContent, /jenny has 41,877 files with this choice\. A project on this team holds 10,000\./);
+  assert.equal(act(h, 'import-start').disabled, true);
+  block().querySelector('[role="switch"]').click();
+  await flush();
+
+  act(h, 'import-start').click();
+  await flush();
+  assert.deepEqual(h.sent('importStart').map((c) => c.payload), [{ team_id: OTHER, project_id: P1, token: TOKEN, leave_out: true }]);
+  assert.equal(block(), null, 'the preview closes when the import starts');
+  const base = { kind: 'transfer', direction: 'upload', project_id: P1, imported: true, folder: 'jenny', files_total: 9412, bytes_total: 640 * 1024 * 1024, parts: 5, left_out: ['.git'] };
+  push({ ...base, state: 'running', part: 2, files_done: 3480, bytes_done: 212 * 1024 * 1024 });
+  await flush();
+  assert.match(home().textContent, /Importing jenny · 3,480 of 9,412 files · 212 of 640 MB/);
+  assert.match(home().textContent, /in 5 parts\. If you stop, what has arrived stays on the team\./);
+  push({ ...base, state: 'done', files: 9412, bytes: 640 * 1024 * 1024 });
+  await flush();
+  assert.match(home().textContent, /Imported jenny \(9,412 files, 640 MB\)\. Left out: \.git\./);
+  push({ kind: 'transfer', direction: 'upload', project_id: P1, imported: true, folder: 'jenny', state: 'cancelled' });
+  await flush();
+  assert.match(home().textContent, /The import was stopped\. What had already arrived stays on the team\./);
+
+  // Cancel closes the preview and sends nothing.
+  act(h, 'upload-menu').click();
+  menuItems(h)[2].click();
+  await flush();
+  act(h, 'import-cancel').click();
+  await flush();
+  assert.deepEqual([block(), h.sent('importStart').length], [null, 1]);
+});
+
+// Row 225 wave 2 (owner picks P2 to P4): the linked line, and the update preview's five counts.
+test('linked folder: Home shows the line; Update previews five counts and the protected count, sends the token; Unlink forgets it', async (t) => {
+  const TOKEN = 'b'.repeat(32);
+  const link = { ok: true, linked: true, path: 'D:/Work/jenny', folder: 'jenny', leave_out: true, updated_at: Date.now() - 60_000 };
+  const plan = { ok: true, started: false, token: TOKEN, folder: 'jenny', path: 'D:/Work/jenny', add: 14, replace: 37, later: 0, team_changed: 5, conflict: 3, gone: 2, same: 9000, protected_files: 2, bytes: 1 };
+  let linked = true;
+  const { h, push } = await openPage(P1, { answers: { projectLink: () => (linked ? link : { ok: true, linked: false }), updatePlan: plan,
+    updateStart: { ok: true, started: true, folder: 'jenny', files: 51 }, projectUnlink: () => { linked = false; return { ok: true, linked: false }; } } });
+  t.after(h.restore);
+  await flush();
+  const home = () => pageSection(h, 'home-actions');
+  const line = () => home().querySelector('.team-link-line');
+  assert.match(line().textContent, /Linked to\s*D:\/Work\/jenny\s*on this PC · updated /);
+  assert.equal(act(h, 'link-update').disabled, false);
+  act(h, 'link-update').click();
+  await flush();
+  const block = () => home().querySelector('.team-import');
+  assert.deepEqual([...block().querySelectorAll('dt')].map((dt) => dt.textContent + ' ' + dt.nextElementSibling.textContent), ['14 new on this PC: added',
+    '37 changed on this PC: replaced (the old version is kept in Changes)', '5 changed on the team only: left alone', '3 changed on both sides: left alone', '2 deleted on this PC: kept on the team']);
+  assert.match(block().textContent, /Nothing on this PC is changed, and nothing on the team is deleted\./);
+  assert.match(block().textContent, /2 of the changed files are in a protected path\. They are replaced like the rest\./);
+  assert.equal(act(h, 'update-start').textContent, 'Update 51 files');
+  assert.equal(h.sent('updateStart').length, 0);
+  act(h, 'update-start').click();
+  await flush();
+  assert.deepEqual(h.sent('updateStart').map((c) => c.payload), [{ team_id: OTHER, project_id: P1, token: TOKEN }]);
+  assert.equal(block(), null);
+  const before = h.sent('projectLink').length;
+  push({ kind: 'transfer', direction: 'upload', project_id: P1, updated: true, folder: 'jenny', state: 'done', files: 51, bytes: 9, added: 14, replaced: 36, refused: 1 });
+  await flush();
+  assert.match(home().textContent, /Updated jenny-site from jenny: 14 added, 36 replaced\. 1 file changed on the team meanwhile and was left alone\./);
+  assert.equal(h.sent('projectLink').length, before + 1, 'the link is read again once the update ends');
+
+  act(h, 'link-unlink').click();
+  await flush();
+  assert.equal(line(), null);
+  assert.match(home().textContent, /Unlinked\. The files on the team and the folder on this PC are both as they were\./);
+});

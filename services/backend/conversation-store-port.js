@@ -149,12 +149,13 @@ function matchingMessageIndexes(messages, messageId) {
   return matches;
 }
 
-function applySessionPatch(store, sessionId, patch) {
+// bumpUpdatedAt false keeps the chat's place in recency (a metadata move, not activity).
+function applySessionPatch(store, sessionId, patch, { bumpUpdatedAt = true } = {}) {
   if (typeof store?.updateSession === 'function') {
-    return store.updateSession(sessionId, patch);
+    return store.updateSession(sessionId, patch, { bumpUpdatedAt });
   }
   if (typeof store?.upsertSession === 'function') {
-    return store.upsertSession(sessionId, patch, { allowCreate: false });
+    return store.upsertSession(sessionId, patch, { allowCreate: false, bumpUpdatedAt });
   }
   return null;
 }
@@ -430,9 +431,9 @@ function createConversationStorePort(store, { kind = 'unknown' } = {}) {
         reason: raw ? null : 'create_refused', durableRequested: durable,
       });
     },
-    updateSession(sessionId, patch = {}, { durable = false } = {}) {
+    updateSession(sessionId, patch = {}, { durable = false, bumpUpdatedAt = true } = {}) {
       const id = normalizeId(sessionId);
-      const raw = id ? applySessionPatch(store, id, patch) : null;
+      const raw = id ? applySessionPatch(store, id, patch, { bumpUpdatedAt }) : null;
       return finalizeCommit(store, id, {
         accepted: Boolean(raw), applied: Boolean(raw), value: raw,
         reason: raw ? null : 'update_refused', durableRequested: durable,

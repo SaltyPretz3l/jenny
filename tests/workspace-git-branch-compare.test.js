@@ -266,10 +266,13 @@ test('getBranchChangeDiff returns committed, uncommitted, untracked, deleted and
   const readme = await ask('README.md');
   assert.deepEqual([readme.ok, readme.change, readme.binary, readme.truncated], [true, 'modified', false, false]);
   assert.match(readme.diff, /\+four/u);
+  // Row 206 C29: line counts of the merge-base file and the working-tree file, and that file's fingerprint.
+  assert.deepEqual([readme.old_line_count, readme.new_line_count, /^[0-9a-f]{64}$/u.test(readme.fingerprint)], [3, 4, true]);
 
   const feat = await ask('feat.txt'); // committed as a,b and extended by an uncommitted c
   assert.equal(feat.change, 'added');
   assert.match(feat.diff, /\+a\n\+b\n\+c/u);
+  assert.deepEqual([feat.old_line_count, feat.new_line_count], [0, 3]);
 
   const fresh = await ask('fresh.txt');
   assert.deepEqual([fresh.ok, fresh.change], [true, 'untracked']);
@@ -277,6 +280,7 @@ test('getBranchChangeDiff returns committed, uncommitted, untracked, deleted and
 
   const blob = await ask('blob.bin');
   assert.deepEqual([blob.ok, blob.binary, blob.diff], [true, true, '']);
+  assert.deepEqual([blob.old_line_count, blob.new_line_count, blob.fingerprint], [null, null, null]);
 
   const gone = await ask('gone.txt');
   assert.deepEqual([gone.ok, gone.change], [true, 'deleted']);
@@ -295,6 +299,7 @@ test('getBranchChangeDiff caps a huge diff at MAX_DIFF_CHARS', async (t) => {
   const result = await compare().getBranchChangeDiff({ gitService: gitService(root), root, path: 'huge.txt' });
   assert.deepEqual([result.ok, result.truncated], [true, true]);
   assert.equal(result.diff.length, MAX_DIFF_CHARS);
+  assert.deepEqual([result.old_line_count, result.new_line_count, result.fingerprint], [null, null, null], 'a cut diff has no known gaps');
 });
 
 test('a path outside the branch list is refused: main-only, unchanged, traversal, absolute, or no comparison', async (t) => {

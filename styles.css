@@ -46,6 +46,7 @@
 @import url("./styles/chat-sprite-dot.css");
 @import url("./styles/chat-hero-v2.css");
 @import url("./styles/chat-tools.css");
+@import url("./styles/chat-approval-card.css");
 @import url("./styles/chat-calendar-block.css");
 @import url("./styles/chat-review-findings.css");
 @import url("./styles/chat-tool-diff.css");
@@ -58,6 +59,7 @@
 @import url("./styles/chat-tool-block-v2.css");
 @import url("./styles/chat-machinery.css");
 @import url("./styles/chat-activity-row.css");
+@import url("./styles/chat-thinking-steps.css");
 @import url("./styles/chat-plan-document.css");
 @import url("./styles/chat-test-progress.css");
 @import url("./styles/chat-hover-actions-v2.css");
@@ -99,11 +101,22 @@
 @import url("./styles/views-home-calendar-form.css");
 @import url("./styles/views-artifacts.css");
 @import url("./styles/views-home-setup.css");
+/* Row 206 wave 7: the two-pane dialog behind Chat's Memory and Instructions dialogs. Loaded after views-home-setup.css
+ * on purpose: the Instructions editor ties with its inventory field rules and must win them (display: grid, 40vh). */
+@import url("./renderer/inventory/inventory-master-detail-dialog.css");
+@import url("./styles/chat-memory-dialog.css");
+@import url("./styles/chat-instructions-dialog.css");
 @import url("./styles/ide-view.css");
 @import url("./styles/ide-tabs.css");
 @import url("./styles/ide-statusbar-quickpick.css");
+@import url("./styles/ide-environment.css");
+@import url("./styles/ide-location.css");
+@import url("./styles/ide-targets.css");
+@import url("./styles/ide-lsp.css");
+@import url("./styles/ide-debug.css");
 @import url("./styles/ide-workbench.css");
 @import url("./styles/chat-workbench.css");
+@import url("./styles/chat-right-rail.css");
 @import url("./styles/ide-view-replace.css");
 @import url("./styles/ide-diff-toolbar.css");
 @import url("./styles/ide-chrome.css");
@@ -141,6 +154,7 @@
 @import url("./styles/suggestion-bar.css");
 @import url("./styles/ide-chat-session-picker.css");
 @import url("./styles/settings.css");
+@import url("./styles/settings-editor-setup.css");
 @import url("./styles/context-panel.css");
 @import url("./styles/artifact-panel.css");
 @import url("./styles/chat-panes.css");
@@ -157,6 +171,7 @@
 @import url("./styles/browser-use-panel.css");
 @import url("./styles/live-run-panel.css");
 @import url("./styles/workbench-health-pill.css");
+@import url("./styles/workbench-health-popover-card.css");
 @import url("./styles/surface-states.css");
 @import url("./styles/origin-chip.css");
 @import url("./styles/chat-system-notices-v2.css");

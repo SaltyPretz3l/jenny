@@ -112,6 +112,7 @@ function harness(options = {}) {
     + div('usageBadge')
     + group('scope', ['usageScope', 'usageStats'])
     + group('model', ['usageByModel'])
+    + group('byday', ['usageByDay'])
     + group('recent', ['usageRecentMeta', 'usageRecentTurns', 'usageMore'])
     + group('retention', ['usageRetentionSummary', 'usageRecordWarning', 'usageActions', 'usageActionStatus'])
     + '</section></body>', { url: 'http://localhost' });
@@ -141,6 +142,7 @@ function harness(options = {}) {
     dom,
     inventory: { actionButton, segmentedControl },
     now: () => Date.parse('2026-08-18T13:00:00.000Z'),
+    apiProviderNotice: options.notice,
     callbacks: {
       getCurrentSessionId: () => 'session-a',
       isVisible: () => options.visible !== false,
@@ -418,4 +420,172 @@ test('row actions route to chat and trace, and live refresh is trailing and coal
   controller.deactivate();
   assert.equal(timers[1].cleared, true);
   controller.dispose();
+});
+
+// Row 166 P2: estimated spend on the Usage page.
+const CLOUD_MODEL = 'api-provider/anthropic-1/claude-sonnet-5-5';
+
+function spendSnapshot({ unpriced = 0, providerReported = 0, windowLimited = false } = {}) {
+  const snapshot = makeSnapshot(makeRows(4));
+  const bucket = (turns, cost, cloud) => ({
+    ...snapshot.today.models.gemma, turn_count: turns, total_tokens: 100, estimated_cost_usd: cost, cloud,
+  });
+  snapshot.today = {
+    ...snapshot.today,
+    turn_count: 9 + unpriced,
+    estimated_cost_usd: 4.17,
+    provider_cost_usd: 0,
+    cost_coverage: {
+      local_zero_turns: 3, provider_reported_turns: providerReported, unavailable_turns: unpriced,
+      estimated_cost_turns: 5, cloud_unpriced_turns: unpriced,
+    },
+    models: {
+      [CLOUD_MODEL]: bucket(5, 4.17, true),
+      gemma: bucket(3, 0, false),
+      'gpt-5': bucket(unpriced || 1, 0, true),
+    },
+  };
+  snapshot.session = { ...snapshot.today };
+  snapshot.session_window_limited = windowLimited;
+  const days = [4.17, 6.02, 0, 0, 2.4, 0, 1.15];
+  snapshot.spend_by_day = days.map((cost, index) => ({
+    date: `2026-08-${String(18 - index).padStart(2, '0')}`,
+    cloud_turns: cost ? index + 5 : 0,
+    estimated_cost_usd: cost,
+  }));
+  return snapshot;
+}
+
+function creditStub(initial) {
+  const stub = { list: initial, listeners: new Set(), unsubscribed: 0 };
+  stub.credits = () => stub.list;
+  stub.subscribe = (listener) => {
+    stub.listeners.add(listener);
+    return () => { stub.unsubscribed += 1; stub.listeners.delete(listener); };
+  };
+  stub.fire = () => stub.listeners.forEach((listener) => listener());
+  return stub;
+}
+
+const credit = (overrides = {}) => ({
+  instanceId: 'anthropic-1', label: 'Anthropic', amountUsd: 50, estimateUsd: 35.83, warnUsd: 5, low: false, outAt: null, ...overrides,
+});
+
+test('the Estimated spend tile and its columns appear only for a scope with estimated turns', async () => {
+  const local = harness();
+  await local.controller.activate();
+  assert.equal(local.document.querySelector('.usage-stat--spend'), null);
+  assert.equal(local.dom.usageStats.classList.contains('usage-stats--spend'), false);
+  assert.equal(local.document.querySelector('.usage-col-spend'), null);
+  assert.equal(local.dom.usageByDay.innerHTML, '');
+  assert.equal(local.document.querySelector('[data-usage-group="byday"]').hidden, true);
+  local.controller.dispose();
+
+  const cloud = harness({ snapshot: spendSnapshot() });
+  await cloud.controller.activate();
+  const tile = cloud.dom.usageStats.firstElementChild;
+  assert.ok(tile.classList.contains('usage-stat--spend'), 'the tile leads the row');
+  assert.equal(cloud.dom.usageStats.classList.contains('usage-stats--spend'), true);
+  assert.match(tile.textContent, /Estimated spend\$4\.175 cloud turns · list prices/);
+  cloud.controller.dispose();
+});
+
+test('the tile note shows the lowest credit, amber when low or out, and follows credit changes', async () => {
+  const notice = creditStub([]);
+  const ctx = harness({ snapshot: spendSnapshot(), notice });
+  await ctx.controller.activate();
+  const note = () => ctx.dom.usageStats.querySelector('.usage-stat--spend .usage-stat-note');
+  assert.equal(note().textContent, '5 cloud turns · list prices');
+  assert.equal(notice.listeners.size, 1, 'subscribed while the page is open');
+
+  notice.list = [credit()];
+  notice.fire();
+  assert.equal(note().textContent, 'about $35.83 credit left on Anthropic');
+  assert.equal(note().classList.contains('usage-stat-note--low'), false);
+
+  notice.list = [credit({ estimateUsd: 3.62, low: true }), credit({ instanceId: 'b', label: 'Other', estimateUsd: 20 })];
+  notice.fire();
+  assert.equal(note().textContent, 'about $3.62 credit left on Anthropic');
+  assert.equal(note().classList.contains('usage-stat-note--low'), true);
+  assert.match(ctx.dom.usageStats.querySelector('.usage-stat--spend').title, /^Also: about \$20\.00 credit left on Other$/);
+
+  notice.list = [credit({ estimateUsd: 0, low: true, outAt: '2026-08-18T10:00:00.000Z' })];
+  notice.fire();
+  assert.equal(note().textContent, 'out of credit on Anthropic');
+  assert.equal(note().classList.contains('usage-stat-note--low'), true);
+
+  ctx.controller.dispose();
+  assert.equal(notice.unsubscribed, 1);
+  assert.equal(notice.listeners.size, 0);
+});
+
+test('By model gains an Est. spend column with a reason on each dash', async () => {
+  const ctx = harness({ snapshot: spendSnapshot() });
+  await ctx.controller.activate();
+  const heads = [...ctx.document.querySelectorAll('.usage-model-table thead th')].map((th) => th.textContent);
+  assert.deepEqual(heads.slice(0, 4), ['Model', 'Turns', 'Tokens', 'Est. spend']);
+  const cellOf = (model) => ctx.document.querySelector(`[data-usage-model="${model}"] .usage-col-spend`);
+  assert.equal(cellOf(CLOUD_MODEL).textContent, '$4.17');
+  assert.equal(cellOf(CLOUD_MODEL).title, '');
+  assert.equal(cellOf('gemma').textContent, '—');
+  assert.equal(cellOf('gemma').title, 'Runs on this PC');
+  assert.equal(cellOf('gpt-5').textContent, '—');
+  assert.equal(cellOf('gpt-5').title, 'No list price');
+  ctx.controller.dispose();
+});
+
+test('Spend by day lists Today first with dashes for idle days and a seven-day total', async () => {
+  const ctx = harness({ snapshot: spendSnapshot() });
+  await ctx.controller.activate();
+  assert.equal(ctx.document.querySelector('[data-usage-group="byday"]').hidden, false);
+  const rows = [...ctx.dom.usageByDay.querySelectorAll('tbody tr')].map((tr) => [...tr.children].map((cell) => cell.textContent));
+  assert.equal(rows.length, 7);
+  assert.deepEqual(rows[0], ['Today', '5', '$4.17']);
+  assert.deepEqual(rows[1], ['Mon 17 Aug', '6', '$6.02']);
+  assert.deepEqual(rows[2], ['Sun 16 Aug', '—', '—']);
+  const total = [...ctx.dom.usageByDay.querySelectorAll('tfoot tr')[0].children].map((cell) => cell.textContent);
+  assert.deepEqual(total, ['Last 7 days', '31', '$13.74']);
+  ctx.controller.dispose();
+
+  const idle = spendSnapshot();
+  idle.spend_by_day = idle.spend_by_day.map((day) => ({ ...day, cloud_turns: 0, estimated_cost_usd: 0 }));
+  const quiet = harness({ snapshot: idle });
+  await quiet.controller.activate();
+  assert.equal(quiet.dom.usageByDay.innerHTML, '');
+  assert.equal(quiet.document.querySelector('[data-usage-group="byday"]').hidden, true);
+  quiet.controller.dispose();
+});
+
+test('footnotes say what the spend is, what it leaves out, and never a false zero', async () => {
+  const notes = async (snapshot) => {
+    const ctx = harness({ snapshot });
+    await ctx.controller.activate();
+    const text = [...ctx.dom.usageRecentTurns.querySelectorAll('.usage-footnote')].map((node) => node.textContent);
+    ctx.controller.dispose();
+    return text;
+  };
+  const priced = await notes(spendSnapshot());
+  assert.ok(priced.includes('Spend is estimated from each model\u2019s list price, cache savings included. It is not your invoice.'));
+  assert.equal(priced.some((line) => /no list price/.test(line)), false, 'the second sentence needs unpriced cloud turns');
+
+  const unpriced = await notes(spendSnapshot({ unpriced: 3 }));
+  assert.ok(unpriced.includes('3 cloud turns have no list price, so they are not in the estimate. Helper calls are not counted yet.'));
+  for (const line of [...priced, ...unpriced]) assert.doesNotMatch(line, /\$0\.00 across|not reported/);
+
+  const local = await notes(makeSnapshot(makeRows(31)));
+  assert.ok(local.includes('All 31 turns ran on this PC, so there is nothing to pay.'));
+  assert.equal(local.some((line) => /Provider-reported|estimated from/.test(line)), false);
+
+  const reported = makeSnapshot(makeRows(4));
+  reported.today.cost_coverage = { local_zero_turns: 2, provider_reported_turns: 2, unavailable_turns: 0, estimated_cost_turns: 0, cloud_unpriced_turns: 0 };
+  reported.today.provider_cost_usd = 0.5;
+  assert.ok((await notes(reported)).includes('Provider-reported spend: $0.50 across 2 turns.'));
+
+  const limited = harness({ snapshot: spendSnapshot({ windowLimited: true }) });
+  await limited.controller.activate();
+  const lines = () => [...limited.dom.usageRecentTurns.querySelectorAll('.usage-footnote')].map((node) => node.textContent);
+  assert.equal(lines().some((line) => /may be low/.test(line)), false, 'the Today scope is not window-limited');
+  limited.dom.usageScope.dispatchEvent(new limited.jsdom.window.CustomEvent('inv-segmented-change', { detail: { id: 'usage-scope', value: 'session' } }));
+  assert.ok(lines().includes('Older turns of this chat are no longer kept, so this total may be low.'));
+  limited.controller.dispose();
 });

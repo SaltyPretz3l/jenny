@@ -11,6 +11,9 @@ const path = require('path');
 
 const { MAX_RUNTIME_BUILD, isLlamaServerRuntimePath, isLocalAbsolutePath, managedModelKey } = require('../shell-config-engines');
 const { peekCapabilities, probeCapabilitiesAsync } = require('../backend/llama-server-capabilities');
+const { isRecord: isPlainObject } = require('../value-utils');
+const { sameExtraArgs } = require('../llama-server-extra-args');
+const { reconcileExtraArgs } = require('./llama-server-extra-args-gate');
 
 const MAX_RUNTIME_PICKS = 8;
 const MAX_LOGGED_KEYS = 64;
@@ -20,10 +23,6 @@ const BUILD_TAG = /(?:^|[^a-z0-9])(b\d{3,9})(?![0-9])/i;
 
 function hasOwn(value, key) {
   return Object.prototype.hasOwnProperty.call(value, key);
-}
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 // A build number the saved shape can hold; anything else is no build at all.
@@ -90,8 +89,10 @@ async function validateRuntimeExecutable(runtimePath, {
 //   anything else           -> keep the saved runtime and report the key
 // A renderer-sent runtimeBuild is always dropped. Keys are canonicalized, the
 // last sorted raw key winning per canonical key exactly as the normalizer merges.
-function reconcileManagedRuntimePaths(patch, { persisted = null, picks = null, platform = process.platform } = {}) {
-  const result = { patch: {}, acceptedPaths: [], acceptedKeys: [], rejectedKeys: [] };
+function reconcileManagedRuntimePaths(patch, {
+  persisted = null, picks = null, extraArgsConfirmed = null, platform = process.platform,
+} = {}) {
+  const result = { patch: {}, acceptedPaths: [], acceptedKeys: [], rejectedKeys: [], acceptedArgKeys: [], rejectedArgKeys: [] };
   if (!isPlainObject(patch)) {
     return result;
   }
@@ -122,9 +123,14 @@ function reconcileManagedRuntimePaths(patch, { persisted = null, picks = null, p
     }
     const raw = isPlainObject(value) ? value : {};
     const entry = Object.fromEntries(Object.entries(raw).filter(
-      ([field]) => field !== '__proto__' && field !== 'runtimePath' && field !== 'runtimeBuild'
+      ([field]) => !['__proto__', 'runtimePath', 'runtimeBuild', 'extraArgs'].includes(field)
     ));
     const saved = hasOwn(savedPerModel, key) && isPlainObject(savedPerModel[key]) ? savedPerModel[key] : null;
+    // Extra arguments (row 205 S5b) land only as the main dialog confirmed them.
+    const extra = reconcileExtraArgs(raw, saved, key, extraArgsConfirmed);
+    if (extra.args.length) entry.extraArgs = extra.args;
+    if (extra.accepted) result.acceptedArgKeys.push(key);
+    if (extra.rejected) result.rejectedArgKeys.push(key);
     const savedPath = typeof saved?.runtimePath === 'string' ? saved.runtimePath : '';
     const keepSaved = () => {
       if (!savedPath) return;
@@ -200,11 +206,15 @@ function writeManagedPatch({
   patch,
   picks = null,
   folderPicks = null,
+  extraArgsConfirmed = null,
   log = () => {},
   platform = process.platform,
 } = {}) {
   const persisted = shellConfigService?.getLocalEngines?.()?.openaiCompatible?.managed || null;
-  const reconciled = reconcileManagedRuntimePaths(patch, { persisted, picks, platform });
+  const reconciled = reconcileManagedRuntimePaths(patch, { persisted, picks, extraArgsConfirmed, platform });
+  if (reconciled.rejectedArgKeys.length) {
+    log('WARN', 'engines.managed_extra_args_rejected', { keys: reconciled.rejectedArgKeys.slice(0, MAX_LOGGED_KEYS) });
+  }
   if (reconciled.rejectedKeys.length) {
     log('WARN', 'engines.managed_runtime_rejected', { keys: reconciled.rejectedKeys.slice(0, MAX_LOGGED_KEYS) });
   }
@@ -222,6 +232,13 @@ function writeManagedPatch({
     log('INFO', 'engines.managed_runtime_root_accepted', { count: landedRoots.length });
   }
   const savedPerModel = savedManaged?.perModel;
+  // A confirmation is spent once its list is saved; a write that did not land keeps it.
+  const landedArgKeys = reconciled.acceptedArgKeys.filter((key) => isPlainObject(savedPerModel) && hasOwn(savedPerModel, key)
+    && sameExtraArgs(savedPerModel[key]?.extraArgs, reconciled.patch.perModel[key]?.extraArgs));
+  for (const key of landedArgKeys) extraArgsConfirmed?.consume?.(key);
+  if (landedArgKeys.length) {
+    log('INFO', 'engines.managed_extra_args_accepted', { keys: landedArgKeys.slice(0, MAX_LOGGED_KEYS) });
+  }
   const landedKeys = reconciled.acceptedKeys.filter((key, index) => {
     const saved = isPlainObject(savedPerModel) && hasOwn(savedPerModel, key) ? savedPerModel[key] : null;
     const sent = reconciled.patch.perModel[key];

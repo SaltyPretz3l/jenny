@@ -78,6 +78,8 @@ function registerAuxiliaryIpcHandlers({
   createAuthService = createChatGptAuthServiceDefault,
   workspaceGitService = null,
   workspaceIdeService = null,
+  isMediaAttachmentsEnabled,
+  getMediaWorker,
 } = {}) {
   const fileActions = createArtifactFileActions({ artifactService, dialog, getMainWindow, clipboard, nativeImage });
   const chatImageActions = createChatImageFileActions({
@@ -113,7 +115,7 @@ function registerAuxiliaryIpcHandlers({
   });
   registerChatStreamIpcHandlers(ipcMainLike, {
     backendService, shellConfigService, dialog, getMainWindow, prepareAttachmentEntries,
-    attachmentAssetStore, processRef, isChildPath, log, ipcAuthorization,
+    attachmentAssetStore, processRef, isChildPath, log, ipcAuthorization, isMediaAttachmentsEnabled, getMediaWorker,
   });
   registerWindowIpcHandlers(ipcMainLike, {
     clipboard, getMainWindow, getWindowState, getMainLifecycle, windowExitGuard, appearanceRelay, log,

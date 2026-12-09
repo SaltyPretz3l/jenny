@@ -1,0 +1,10 @@
+{
+  "contents": {
+    "kind": "markdown",
+    "value": "### function `main`\n\n---\n```cpp\nint main(int argc, char **argv)\n```\n\n<script>alert(1)</script>"
+  },
+  "range": {
+    "start": { "line": 2, "character": 4 },
+    "end": { "line": 2, "character": 8 }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "docs",
+  "type": "UTILITY",
+  "id": "docs::@6890427a1f51a3e7e1df",
+  "paths": { "build": ".", "source": "." }
+}

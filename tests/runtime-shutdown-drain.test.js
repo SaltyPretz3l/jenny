@@ -113,7 +113,8 @@ test('emergency runtime shutdown invokes every injected shutdown impl with the u
   controller.runEmergencyRuntimeShutdownSync();
 
   // Each destructive helper must be invoked exactly once via its injected impl.
-  assert.equal(fakes.calls.llama.length, 1, 'emergency path must invoke the llama-server shutdown impl once');
+  // The pid-file shutdown runs once per managed pid file (chat server, NInfer, Strata, embedding).
+  assert.equal(fakes.calls.llama.length, 4, 'emergency path must invoke the pid-file shutdown impl once per managed file');
   assert.equal(fakes.calls.sidecar.length, 1, 'emergency path must invoke the managed-sidecar shutdown impl once');
   assert.equal(fakes.calls.ollama.length, 1, 'emergency path must invoke the local-ollama shutdown impl once');
 
@@ -126,7 +127,7 @@ test('emergency runtime shutdown invokes every injected shutdown impl with the u
   // Source order: llama-server, then managed sidecar, then local ollama.
   assert.deepEqual(
     fakes.order,
-    ['llama', 'sidecar', 'ollama'],
+    ['llama', 'llama', 'llama', 'llama', 'sidecar', 'ollama'],
     'emergency path must stop llama-server, then sidecar, then local ollama, in that order'
   );
 
@@ -215,7 +216,7 @@ test('emergency runtime shutdown drains stores only once across repeated trigger
   // The latch must also keep the destructive shutdown helpers single-shot.
   assert.equal(fakes.calls.ollama.length, 1, 'the emergency latch must invoke the ollama shutdown impl only once');
   assert.equal(fakes.calls.sidecar.length, 1, 'the emergency latch must invoke the sidecar shutdown impl only once');
-  assert.equal(fakes.calls.llama.length, 1, 'the emergency latch must invoke the llama shutdown impl only once');
+  assert.equal(fakes.calls.llama.length, 4, 'the emergency latch must not sweep the pid files a second time');
 });
 
 // ---------------------------------------------------------------------------

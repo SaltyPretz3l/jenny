@@ -792,13 +792,13 @@ test('context compaction notice renders one latest pair and no count token for a
 
   const metas = [...document.querySelectorAll('.context-compacted-notice-status .context-compacted-notice-meta')]
     .map((node) => node.textContent);
-  assert.deepEqual(metas, ['5,000 → 3,200 tokens'], 'the status line carries the latest pair and nothing else');
+  assert.deepEqual(metas, ['5k → 3.2k (−36%)'], 'the status line carries the latest pair and nothing else');
   // F2: the summed "saved" figure mixed deltas measured at different moments,
   // so it no longer rides the line beside a single latest pair.
   assert.doesNotMatch(document.querySelector('.context-compacted-notice-status')?.textContent || '', /saved/);
-  assert.match(html, /Summarized older context with the model/);
-  assert.match(html, /Before sending the request/);
-  assert.match(html, /Summary saved for future turns/);
+  assert.match(html, /Before this turn/);
+  assert.match(html, /5,000 → 3,200 · saved 36%/);
+  assert.match(html, /Summarized and saved for future turns/);
   assert.match(html, /Your transcript is intact\. Compaction only changes what is sent to the model\./);
 });
 
@@ -841,7 +841,7 @@ test('context compaction notice pluralises the count and renders one body row pe
 
   const metas = [...document.querySelectorAll('.context-compacted-notice-status .context-compacted-notice-meta')]
     .map((node) => node.textContent);
-  assert.deepEqual(metas, ['3 compactions', '3,000 → 2,500 tokens'], 'count token, then the latest pair only');
+  assert.deepEqual(metas, ['3 compactions', '3k → 2.5k (−17%)'], 'count token, then the latest pair only');
   const rows = [...document.querySelectorAll('.context-compacted-notice-row')];
   assert.equal(rows.length, 3, 'one body row per compaction');
   assert.equal(rows[2].querySelector('.context-compacted-notice-key')?.textContent, 'Compaction 3 (latest)');
@@ -850,10 +850,8 @@ test('context compaction notice pluralises the count and renders one body row pe
   assert.match(rows[0].querySelector('.context-compacted-notice-value')?.textContent || '', /^Compaction 1: /);
   assert.doesNotMatch(html, / at \d/);
   // HB-028: a failed summary always falls back to trimming; no summary exists.
-  assert.match(html, /Compaction 3 \(latest\)[^]*Automatic summarization failed; a bounded fallback was used[^<]*Trimmed without summarizing/);
-  assert.match(html, /Mid-task, inside the tool loop/);
-  assert.match(html, /Folded 7 messages \/ 2,048 bytes/);
-  assert.match(html, /Some older messages were omitted from the summarizer input/);
+  assert.match(html, /Compaction 3 \(latest\)[^]*Mid-task · 3k → 2\.5k \(−17%\) · The summary failed, so old tool output was trimmed/);
+  assert.doesNotMatch(html, /Folded 7 messages|omitted from the summarizer input|left out of the summary/);
   assert.match(html, /Your transcript is intact\. Compaction only changes what is sent to the model\./);
 });
 
@@ -906,7 +904,7 @@ test('an expanded compaction body survives a re-render that appends a second com
     context_compactions: [first],
   })).window.document;
   assert.equal(before.querySelector('.context-compacted-notice-body')?.hasAttribute('hidden'), false);
-  assert.equal(before.querySelectorAll('.context-compacted-notice-row').length, 2);
+  assert.equal(before.querySelectorAll('.context-compacted-notice-row').length, 3, 'When, Tokens and Result');
 
   const after = new JSDOM(renderer.renderContextCompactedNotice({
     id: 'msg_cc_live',
@@ -919,7 +917,7 @@ test('an expanded compaction body survives a re-render that appends a second com
   );
   assert.equal(after.querySelector('.context-compacted-notice-toggle')?.getAttribute('aria-expanded'), 'true');
   assert.equal(after.querySelectorAll('.context-compacted-notice-row').length, 2);
-  assert.match(after.querySelector('.context-compacted-notice-status')?.textContent || '', /4,600 → 2,100 tokens/);
+  assert.match(after.querySelector('.context-compacted-notice-status')?.textContent || '', /4\.6k → 2\.1k \(−54%\)/);
 });
 
 test('context compaction notice escapes untrusted values in its single root status element', () => {

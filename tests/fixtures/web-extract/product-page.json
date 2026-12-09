@@ -1,0 +1,19 @@
+{
+  "description": "Online shop product page built from divs with class and id names only: gallery, price box, buy buttons, a hidden off-canvas menu, a cookie bar and a 28-link menu around a description, a specification table and reviews; an also-bought list, newsletter box and four-column footer follow. The content is not wrapped in main or article, so the selector must score it.",
+  "expect": "main",
+  "article": true,
+  "keep": [
+    "The Alderwood 28 is a day pack built for people who walk further than they planned to.",
+    "Most day packs in this size are tall and deep, which pulls the load away from your spine.",
+    "A removable foam seat pad that doubles as a rigid insert when the pack is nearly empty",
+    "Recycled nylon ripstop, 210 denier, with a water-repellent finish",
+    "Wipe the pack with a damp cloth, let it dry away from direct heat and keep it unbuckled in storage so the foam does not take a permanent set."
+  ],
+  "drop": [
+    "We use cookies to remember your basket and to measure which pages are useful.",
+    "Free delivery on orders over 75 pounds until Sunday night",
+    "A small waist pack for phone, keys and a windshell on short evening walks.",
+    "Get ten per cent off your first order and a short email each fortnight about new routes and kit.",
+    "Registered in England, company number 00000000. All rights reserved."
+  ]
+}

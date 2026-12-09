@@ -46,8 +46,8 @@ test('a prefix scope labels Always allow with the prefix and explains the covera
   assert.equal(note.textContent, 'Covers npm test with any arguments, in this project. Other commands still ask.');
   assert.equal(note.querySelector('code').textContent, 'npm test');
   assert.equal(root.querySelectorAll('.tool-approval-actions > button').length, 3);
-  // The note sits under the actions, inside the card.
-  assert.equal(root.querySelector('.tool-approval-actions').nextElementSibling, note);
+  // The note sits above the actions, inside the card (row 206: it is read before the buttons).
+  assert.equal(root.querySelector('.tool-approval-actions').previousElementSibling, note);
 });
 
 test('an exact scope offers "Always allow this command"', () => {

@@ -37,7 +37,8 @@ test('renderApprovalBlock (inline) wraps the block in approval-gap-row with both
 
   const prompt = block.querySelector('.tool-approval-prompt');
   assert.ok(prompt && prompt.tagName.toLowerCase() === 'p', 'inline prompt should be a <p>');
-  assert.equal(prompt.textContent, 'Approve file read?');
+  assert.equal(prompt.textContent, 'Allow Read?', "the title is the app's own question, not the prompt it was handed");
+  assert.equal(block.querySelector('.tool-approval-kicker'), null, 'a card being waited on has no state line above its question');
 });
 
 test('renderApprovalBlock (card) returns the block without the gap wrapper', () => {
@@ -118,7 +119,7 @@ test('renderApprovalBlock hides Always allow for one-off-only approvals', () => 
   assert.equal(root.querySelectorAll('.tool-approval-actions > button').length, 2);
 });
 
-test('renderApprovalBlock falls back to a default prompt when none is supplied', () => {
+test('renderApprovalBlock asks about the tool by its label, or by its name when it has none', () => {
   const inlineHtml = renderApprovalBlock({
     toolCallId: 'call_1',
     toolName: 'Read',
@@ -130,11 +131,11 @@ test('renderApprovalBlock falls back to a default prompt when none is supplied',
     displayToolName: 'Read',
     mode: 'card',
   });
-  assert.match(parseFragment(inlineHtml).querySelector('.tool-approval-prompt').textContent, /Approval is required/);
-  assert.match(parseFragment(cardHtml).querySelector('.tool-approval-prompt').textContent, /Approve Read\?/);
+  assert.equal(parseFragment(inlineHtml).querySelector('.tool-approval-prompt').textContent, 'Allow Read?');
+  assert.equal(parseFragment(cardHtml).querySelector('.tool-approval-prompt').textContent, 'Allow Read?');
 });
 
-test('renderApprovalBlock orders headline, consequence and facts before the raw preview', () => {
+test('renderApprovalBlock orders the question, the raw preview, the facts line and the actions', () => {
   const html = renderApprovalBlock({
     toolCallId: 'call_policy',
     toolName: 'write_file',
@@ -149,25 +150,22 @@ test('renderApprovalBlock orders headline, consequence and facts before the raw 
   const root = parseFragment(html);
   const block = root.querySelector('.tool-approval-block');
   const headline = block.querySelector('.tool-approval-prompt');
-  const consequence = block.querySelector('.tool-approval-consequence');
   const facts = block.querySelector('.tool-approval-facts');
   const command = block.querySelector('.tool-approval-command');
   const actions = block.querySelector('.tool-approval-actions');
 
-  assert.equal(headline.textContent, 'Approve the requested write?');
-  assert.equal(consequence.textContent, 'May change data in this scope.');
+  assert.equal(headline.textContent, 'Allow Write file?');
+  // The policy's consequence is one of the facts on the line; only a reason gets a line of its own.
+  assert.equal(block.querySelector('.tool-approval-consequence'), null);
   assert.deepEqual(
     [...facts.querySelectorAll('.tool-approval-fact')].map((chip) => chip.textContent),
-    ['Write file', 'Workspace files', 'Writes notes.md']
+    ['Workspace files', 'May change data in this scope.', 'Writes notes.md']
   );
-  assert.ok(
-    headline.compareDocumentPosition(command) & root.ownerDocument.defaultView.Node.DOCUMENT_POSITION_FOLLOWING,
-    'context should precede the raw preview'
-  );
-  assert.ok(
-    command.compareDocumentPosition(actions) & root.ownerDocument.defaultView.Node.DOCUMENT_POSITION_FOLLOWING,
-    'raw preview should precede actions'
-  );
+  assert.ok(command.compareDocumentPosition(facts) & root.ownerDocument.defaultView.Node.DOCUMENT_POSITION_FOLLOWING,
+    'the facts line sits under the box');
+  const FOLLOWING = root.ownerDocument.defaultView.Node.DOCUMENT_POSITION_FOLLOWING;
+  assert.ok(headline.compareDocumentPosition(command) & FOLLOWING, 'context should precede the raw preview');
+  assert.ok(command.compareDocumentPosition(actions) & FOLLOWING, 'raw preview should precede actions');
 });
 
 test('renderApprovalBlock replaces the generic consequence with the specific approval reason', () => {
@@ -198,10 +196,10 @@ test('renderApprovalBlock without a reason or purpose renders the derived card e
     mode: 'card',
   });
   const expectedMarkup = '<div class="tool-approval-block" data-tool-call-id="call_no_reason" data-call-id="call_no_reason" data-approval-id="approval_no_reason">'
-    + '<div class="tool-approval-prompt" data-approval-intent="derived">Approve the requested write?</div>'
-    + '<div class="tool-approval-consequence">May change data in this scope.</div>'
-    + '<ul class="tool-approval-facts"><li class="tool-approval-fact" data-approval-fact="tool">Write file</li>'
-    + '<li class="tool-approval-fact" data-approval-fact="scope">Workspace files</li></ul>'
+    + '<div class="tool-approval-head"><span class="status-dot status-dot--pending tool-approval-dot" aria-hidden="true"></span>'
+    + '<div class="tool-approval-prompt">Allow Write file?</div></div>'
+    + '<ul class="tool-approval-facts"><li class="tool-approval-fact" data-approval-fact="scope">Workspace files</li>'
+    + '<li class="tool-approval-fact" data-approval-fact="consequence">May change data in this scope.</li></ul>'
     + '<div class="tool-approval-actions"><button class="tool-approve-btn" type="button" data-action="approve" data-approval-scope="once" data-tool-call-id="call_no_reason" data-call-id="call_no_reason" data-approval-id="approval_no_reason" title="Allow this tool call" aria-label="Allow Write file once">Allow once</button>'
     + '<button class="tool-approve-btn tool-approve-always-btn" type="button" data-action="approve" data-approval-scope="always" data-tool-call-id="call_no_reason" data-call-id="call_no_reason" data-approval-id="approval_no_reason" title="Allow this tool call and stop asking for Write file" aria-label="Always allow Write file">Always allow</button>'
     + '<button class="tool-deny-btn" type="button" data-action="deny" data-tool-call-id="call_no_reason" data-call-id="call_no_reason" data-approval-id="approval_no_reason" title="Deny this tool call" aria-label="Deny Write file">Deny</button></div></div>';
@@ -219,7 +217,7 @@ test('renderApprovalBlock degrades older or malformed policy metadata to neutral
   });
   const root = parseFragment(html);
 
-  assert.equal(root.querySelector('.tool-approval-policy-fallback').textContent, 'Review requested input');
+  assert.equal(root.querySelector('[data-approval-fact="consequence"]').textContent, 'Review requested input');
   assert.equal(root.querySelector('[data-approval-fact="scope"]'), null);
 });
 
@@ -254,7 +252,7 @@ test('renderApprovalBlock rejects unknown future policy presentation strings', (
   // 'May change data.' is not in the consequence enum either, so both policy
   // strings are rejected and the card falls back to neutral copy.
   assert.equal(root.querySelector('.tool-approval-consequence'), null);
-  assert.equal(root.querySelector('.tool-approval-policy-fallback').textContent, 'Review requested input');
+  assert.equal(root.querySelector('[data-approval-fact="consequence"]').textContent, 'Review requested input');
 });
 
 test('renderApprovalBlock escapes user-controlled strings', () => {
@@ -287,7 +285,7 @@ test('renderApprovalBlock uses the injected escapeHtml when provided', () => {
     mode: 'inline',
   }, { escapeHtml });
   assert.ok(seen.length > 0, 'custom escapeHtml should be called');
-  assert.match(html, /~Hello~/);
+  assert.match(html, /~Allow Tool\?~/);
   assert.match(html, /~call_x~/);
 });
 
@@ -322,7 +320,7 @@ test('renderApprovalBlock clips an oversized command preview with an honest mark
   assert.match(command.textContent, /\(\+100 more chars\)/);
 });
 
-test('renderApprovalBlock omits the command block when empty or identical to the prompt', () => {
+test('renderApprovalBlock omits the command block when empty, and keeps a preview its question does not say', () => {
   const emptyHtml = renderApprovalBlock({
     toolCallId: 'call_none',
     toolName: 'Read',
@@ -338,7 +336,8 @@ test('renderApprovalBlock omits the command block when empty or identical to the
     commandText: 'src/app.js',
     mode: 'inline',
   });
-  assert.equal(parseFragment(duplicateHtml).querySelector('.tool-approval-command'), null);
+  // The question is the app's own, so the path the caller also passed as its prompt is still quoted.
+  assert.equal(parseFragment(duplicateHtml).querySelector('.tool-approval-command').textContent, 'src/app.js');
 });
 
 test('renderApprovalBlock escapes hostile command text', () => {
@@ -354,7 +353,7 @@ test('renderApprovalBlock escapes hostile command text', () => {
   assert.match(root.querySelector('.tool-approval-command code').textContent, /<script>alert\(1\)<\/script>/);
 });
 
-test('a model-authored purpose becomes the headline and is marked as stated', () => {
+test('a model-authored purpose is a line of its own under the question, marked as stated', () => {
   const html = renderApprovalBlock({
     toolCallId: 'call_purpose',
     toolName: 'python_execute',
@@ -364,21 +363,23 @@ test('a model-authored purpose becomes the headline and is marked as stated', ()
     facts: [{ kind: 'execute', label: 'Jenny cannot check what this does' }],
     mode: 'card',
   });
-  const headline = parseFragment(html).querySelector('.tool-approval-prompt');
+  const root = parseFragment(html);
+  const stated = root.querySelector('.tool-approval-jenny');
 
-  assert.equal(headline.textContent, 'Jenny says Check which colour keys the page uses but never defines');
-  assert.equal(headline.getAttribute('data-approval-intent'), 'stated');
+  assert.equal(root.querySelector('.tool-approval-prompt').textContent, 'Allow Python?');
+  assert.equal(stated.textContent, 'Jenny: Check which colour keys the page uses but never defines');
+  assert.equal(stated.getAttribute('data-approval-intent'), 'stated');
   assert.doesNotMatch(html, /Approve Python\?/);
 });
 
-test('an absent purpose leaves the derived prompt as the headline', () => {
+test('an absent purpose leaves the question alone, with no line of Jenny\'s', () => {
   const html = renderApprovalBlock({
-    toolCallId: 'call_no_purpose', toolName: 'python_execute', prompt: 'Approve Python?', mode: 'card',
+    toolCallId: 'call_no_purpose', toolName: 'python_execute', displayToolName: 'Python', prompt: 'Approve Python?', mode: 'card',
   });
-  const headline = parseFragment(html).querySelector('.tool-approval-prompt');
+  const root = parseFragment(html);
 
-  assert.equal(headline.textContent, 'Approve Python?');
-  assert.equal(headline.getAttribute('data-approval-intent'), 'derived');
+  assert.equal(root.querySelector('.tool-approval-prompt').textContent, 'Allow Python?');
+  assert.equal(root.querySelector('[data-approval-intent]'), null);
 });
 
 test('facts are bounded, escaped, and malformed entries are dropped rather than rendered blank', () => {
@@ -402,9 +403,10 @@ test('facts are bounded, escaped, and malformed entries are dropped rather than 
 
   assert.equal(root.querySelector('script'), null);
   // The two malformed entries are dropped, not rendered blank, and the fifth
-  // surviving fact is past MAX_FACTS: one tool chip plus four facts.
+  // surviving fact is past MAX_FACTS: the neutral consequence plus four facts. The title names the tool.
   assert.equal(chips.length, 5);
-  assert.equal(chips[0].textContent, 'Bash');
+  assert.equal(chips[0].textContent, 'Review requested input');
+  assert.equal(root.querySelector('[data-approval-fact="tool"]'), null);
   assert.equal(chips[1].textContent, '<script>alert(1)</script>');
   assert.equal(chips[2].textContent.length, 160);
   assert.doesNotMatch(html, /fifth is past the cap/);
@@ -440,18 +442,19 @@ test('a stated intent is attributed to Jenny in the visible text; a derived prom
     toolCallId: 'call_intent', toolName: 'run_command', prompt: 'Approve Bash?',
     purpose: 'Run the focused tests', mode: 'card',
   }));
-  const prompt = stated.querySelector('.tool-approval-prompt');
-  assert.equal(prompt.getAttribute('data-approval-intent'), 'stated');
-  const source = prompt.querySelector('.tool-approval-intent-source');
+  const line = stated.querySelector('.tool-approval-jenny');
+  assert.equal(line.getAttribute('data-approval-intent'), 'stated');
+  const source = line.querySelector('.tool-approval-intent-source');
   assert.ok(source, 'the attribution is in the DOM, not only in a data attribute');
-  assert.equal(source.textContent, 'Jenny says');
-  assert.equal(prompt.textContent, 'Jenny says Run the focused tests');
+  assert.equal(source.textContent, 'Jenny:');
+  assert.equal(line.textContent, 'Jenny: Run the focused tests');
+  assert.equal(stated.querySelector('.tool-approval-prompt .tool-approval-intent-source'), null, "the question is the app's");
 
   const derived = parseFragment(renderApprovalBlock({
     toolCallId: 'call_intent', toolName: 'run_command', prompt: 'Approve Bash?', mode: 'card',
   }));
   assert.equal(derived.querySelector('.tool-approval-intent-source'), null);
-  assert.equal(derived.querySelector('.tool-approval-prompt').textContent, 'Approve Bash?');
+  assert.equal(derived.querySelector('.tool-approval-prompt').textContent, 'Allow run_command?');
 });
 
 test('the disclosure counts the whole payload in the tool\'s own unit, not the clipped preview', () => {
@@ -482,8 +485,8 @@ test('the disclosure counts the whole payload in the tool\'s own unit, not the c
 });
 
 test('free text on the card loses format controls and marks a clip visibly', () => {
-  // A right-to-left override in a model-authored purpose would render the
-  // headline backwards; the bounded text must not carry it.
+  // A right-to-left override in a model-authored purpose would render Jenny's
+  // line backwards; the bounded text must not carry it.
   const html = renderApprovalBlock({
     toolCallId: 'call_bidi', toolName: 'delete_file', prompt: 'Approve delete?',
     purpose: 'Deletes \u202Etxt.sgol\u202C and a\u200Bb',
@@ -491,9 +494,9 @@ test('free text on the card loses format controls and marks a clip visibly', () 
     mode: 'card',
   });
   const root = parseFragment(html);
-  const headline = root.querySelector('.tool-approval-prompt').textContent;
+  const headline = root.querySelector('.tool-approval-jenny').textContent;
   assert.doesNotMatch(headline, /[\u202E\u202C\u200B]/);
-  assert.equal(headline, 'Jenny says Deletes txt.sgol and ab');
+  assert.equal(headline, 'Jenny: Deletes txt.sgol and ab');
 
   // The backend bounds a reason at 512 + '...'; the card's own bound sits
   // above that so a sanitized reason is never clipped twice, and a longer

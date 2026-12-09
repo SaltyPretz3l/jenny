@@ -1,9 +1,10 @@
 'use strict';
 
-// "Deleted by its owner" on a member's Jenny (slice 5-6, E61): the host's `team_deleted` notice
-// (server/team/team-deleted-notice.js) reaches a connected member through the real event stream, the team stays as
-// a kept `deleted` row with Remove this team, and one probe at each start brings it back if it was restored.
-// Through the real team service and connection manager against the in-process team host.
+// "Deleted by its owner" on a member's Jenny (slice 5-6, E61): a `team_deleted` event reaches a connected member
+// through the real event stream, the team stays as a kept `deleted` row with Remove this team, and one probe at each
+// start brings it back if it was restored. Through the real team service and connection manager against the
+// in-process team host. No host sends the event since OD-6 (the host-side notice was removed 2026-12-06); the test
+// publishes it itself, with the shape and audience the notice used.
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -12,7 +13,8 @@ const test = require('node:test');
 
 const { loadClientFile } = require('../services/team/client-file');
 const { MARK_FILE } = require('../services/team/team-deleted');
-const { announceTeamDeleted } = require('../server/team/team-deleted-notice');
+const { TEAM_DELETED_EVENT, createEventScope } = require('../server/team/event-scope');
+const { chatBucket } = require('../server/team/authorize');
 const { createTeamClientHost, joinAs, waitUntil } = require('./helpers/team-client-host');
 
 const AT = Date.parse('2026-11-12T09:30:00.000Z');
@@ -29,10 +31,24 @@ async function connectedMember(t) {
 const rowOf = (service, teamId) => service.snapshot().teams.find((team) => team.team_id === teamId);
 const deletedNow = (service, teamId) => waitUntil(() => rowOf(service, teamId)?.state === 'deleted');
 
+// The event the removed host notice published: the owner's name and the time, to the active members, under #team's
+// chat bucket.
 function announce(host) {
-  return announceTeamDeleted({ store: host.env.context.store, now: () => AT,
-    publish: (type, payload, options) => host.env.core.events.publish(type, payload, options) });
+  const store = host.env.context.store;
+  const owner = store.snapshot().members.find((member) => member.role === 'owner' && member.state === 'active');
+  const audience = new Set(store.directory.activeMemberIds());
+  if (!owner || audience.size === 0) return false;
+  host.env.core.events.publish(TEAM_DELETED_EVENT, { owner_name: owner.display_name, deleted_at: AT },
+    { audience, bucket: chatBucket('chan_team') });
+  return true;
 }
+
+test('the event type is publisher-scoped: without an audience it is dropped', () => {
+  const scope = createEventScope({ sessionScope: { audience: () => null }, logger: () => {} });
+  assert.equal(scope(TEAM_DELETED_EVENT, {}, undefined), null);
+  const audience = new Set(['member_o']);
+  assert.equal(scope(TEAM_DELETED_EVENT, {}, { audience, bucket: chatBucket('chan_team') }).audience, audience);
+});
 
 test('a connected member sees the team deleted by its owner; the membership stays until Remove this team', async (t) => {
   const { host, service, me } = await connectedMember(t);

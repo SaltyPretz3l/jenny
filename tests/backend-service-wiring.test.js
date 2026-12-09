@@ -526,14 +526,25 @@ test('backend-status handler: a model_unavailable status reaches the packaged sm
   }
 });
 
-test('backend-status handler: calls refreshGpuMemorySample with force:true when phase is ready', async () => {
+test('backend-status handler: a burst of ready pushes takes one forced GPU sample, 500 ms after the last', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const { created, gpuRefreshCalls } = createRecordingFixture();
   try {
-    created.backendService.emit('backend-status', { phase: 'ready' });
-    // refreshGpuMemorySample is called with void + .catch, wait a tick
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(gpuRefreshCalls.length, 1, 'refreshGpuMemorySample must be called once on ready');
+    for (let i = 0; i < 4; i += 1) {
+      created.backendService.emit('backend-status', { phase: 'ready' });
+      t.mock.timers.tick(100);
+    }
+    created.backendService.emit('backend-status', { phase: 'model_loading' });
+    assert.equal(gpuRefreshCalls.length, 0, 'nothing samples inside the burst');
+    t.mock.timers.tick(399); // 100 ms already passed since the last ready push
+    assert.equal(gpuRefreshCalls.length, 0, 'still inside the 500 ms window');
+    t.mock.timers.tick(1);
+    assert.equal(gpuRefreshCalls.length, 1, 'one sample for the whole burst');
     assert.deepEqual(gpuRefreshCalls[0], { force: true });
+    created.backendService.emit('backend-status', { phase: 'ready' });
+    created.backendService.dispose();
+    t.mock.timers.tick(1000);
+    assert.equal(gpuRefreshCalls.length, 1, 'dispose drops a pending sample');
   } finally {
     created.backendService.dispose?.();
   }

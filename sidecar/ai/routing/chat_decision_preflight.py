@@ -21,7 +21,7 @@ from sidecar.ai.context.context_count import (
 )
 from sidecar.ai.routing import context_usage_events as _context_usage_events
 from sidecar.ai.routing import loop_events as _loop_events
-from sidecar.ai.routing import tool_budget_filter as _tool_budget_filter
+from sidecar.ai.routing import turn_prompt as _turn_prompt
 from sidecar.protocol import CHAT_THINKING_KIND_STATUS
 from sidecar.runtime.chat_decision_support import (
     CMP_CTX_BUDGET_EXHAUSTED,
@@ -34,7 +34,6 @@ from sidecar.runtime.chat_decision_support import (
     compact_context,
     compaction_policy,
     estimate_messages_tokens,
-    estimate_tool_schema_tokens,
     is_feature_flag_enabled,
     resolve_compaction_prompt,
     resolve_effective_max_tokens,
@@ -43,12 +42,10 @@ from sidecar.runtime.diagnostics import log_event
 
 # The preflight logs under the chat-decision logger it was split from.
 logger = logging.getLogger("sidecar.ai.routing.chat_decision")
-# A provider-counted turn starting at this share of its trigger compacts first (row 183 D2).
-_PREEMPT_SHARE = 0.9
 
 ContextCompactionStartedEvent = _loop_events.ContextCompactionStartedEvent
 ContextCompactedEvent = _loop_events.ContextCompactedEvent
-count_full_tool_schemas = _tool_budget_filter.count_full_tool_schemas
+count_full_tool_schemas = _turn_prompt.count_full_tool_schemas
 
 
 @dataclass(frozen=True)
@@ -65,10 +62,11 @@ class _BudgetPreflightContext:
     cache_source_key: str
     reasoning_effort: str | None
     input_complete: bool
-    # Last turn's provider-vs-estimate reading (count-source ladder, context_count.py),
-    # and the ladder result the tool-budget probe already resolved this turn.
+    # Last turn's provider-vs-estimate reading (count-source ladder, context_count.py).
     context_calibration: ContextCalibration | None = None
-    count_scale: tuple[float | None, str] | None = None
+    # The live system prompt as the step sends it (structured or text), so a shared-prefix
+    # summary starts with the same bytes (row 230 O2).
+    system_prompt: Any = None
 
 
 @dataclass(frozen=True)
@@ -131,7 +129,7 @@ def _prepare_context_budget(
     # Count-source ladder: an engine's exact count, else last turn's calibration,
     # else the plain estimate. The scaled backend it yields counts the status,
     # the compaction and (via the tracker) the tool loop in one set of units.
-    token_scale, scale_source = context.count_scale or resolve_token_scale(
+    token_scale, scale_source = resolve_token_scale(
         engine=kernel._engine,
         config=kernel._config,
         messages=working_messages,
@@ -146,7 +144,7 @@ def _prepare_context_budget(
         kernel._engine,
         num_tools=num_tools,
         reasoning_effort=context.reasoning_effort,
-        tool_schema_tokens=estimate_tool_schema_tokens(context.tool_payload) if num_tools else None,
+        tool_payload=context.tool_payload,
         token_scale=token_scale,
         scale_source=scale_source,
     )
@@ -172,26 +170,26 @@ def _prepare_context_budget(
     _emit_preflight_context_usage(
         context, budget_tracker=budget_tracker, tokens_used=status.tokens_used
     )
-    # Compact ahead of the edge (row 183 D2): a provider-counted turn that would start at
-    # 90% of its trigger compacts now, while the user waits anyway, so the tool loop starts
-    # with room instead of compacting (and re-sending the prompt uncached) mid-turn.
-    preempt = bool(getattr(budget, "provider_units", False)) and status.tokens_used >= int(
-        budget.auto_compact_threshold(num_tools) * _PREEMPT_SHARE
-    )
+    # Compact ahead of the edge (row 183 D2, row 230 O1): a turn that would start at 90% of
+    # its trigger compacts now, while the user waits anyway, so the tool loop starts with room
+    # instead of compacting (and re-sending the prompt uncached) mid-turn. The context table's
+    # tick is this point.
+    preempt = status.tokens_used >= budget.new_turn_threshold(num_tools)
     should_run_compaction = (status.should_compact or preempt) and is_feature_flag_enabled(
         context.feature_flags, FEATURE_CONTEXT_COMPACTION
     )
-    advisory = kernel._context_builder.build_context_pressure_advisory(status)
-    if advisory:
-        runtime_system_messages.append(advisory)
-        if not should_run_compaction:
+    # Only a turn that does not compact takes its advisory from this reading. A
+    # compacting turn measures it after compaction (_insert_overlays_after_compaction):
+    # this count would tell the model it is full right after compaction made room.
+    if not should_run_compaction:
+        advisory = kernel._context_builder.build_context_pressure_advisory(status)
+        if advisory:
+            runtime_system_messages.append(advisory)
             working_messages = kernel._context_builder.insert_runtime_system_messages(
                 working_messages,
                 runtime_system_messages,
             )
-    if not should_run_compaction:
         return _BudgetPreflightResult(working_messages, budget_tracker)
-
     return _run_context_compaction(
         context,
         _CompactionInput(
@@ -269,6 +267,12 @@ def _run_context_compaction(
             ),
             prompt_cache_enabled=context.prompt_cache_enabled,
             runtime=context.runtime,
+            shared_prompt=(
+                context.system_prompt
+                if context.system_prompt is not None
+                else context.system_prompt_text,
+                list(context.tool_payload) if kernel._config.tools_enabled else [],
+            ),
         ),
     )
     _compaction_diag.log_preflight_compaction_result(
@@ -296,15 +300,8 @@ def _run_context_compaction(
             kernel._engine, context.request_id, "preflight", compaction_result
         )
 
-    working_messages = kernel._context_builder.insert_runtime_system_messages(
-        list(compaction_result.messages),
-        compaction.runtime_system_messages,
-    )
-    final_status = check_budget(
-        estimate_messages_tokens(working_messages, budget_backend)
-        + compaction.vision_token_surcharge,
-        compaction.budget,
-        num_tools=compaction.num_tools,
+    working_messages, final_status = _insert_overlays_after_compaction(
+        context, compaction, compaction_result.messages
     )
     # E2: compaction just freed context — correct the ring downward now rather
     # than leaving the pre-compaction reading up until the turn's terminal.
@@ -328,14 +325,48 @@ def _run_context_compaction(
     return _BudgetPreflightResult(working_messages, compaction.budget_tracker)
 
 
+def _insert_overlays_after_compaction(
+    context: _BudgetPreflightContext,
+    compaction: _CompactionInput,
+    compacted_messages: list[dict[str, object]],
+) -> tuple[list[dict[str, object]], Any]:
+    """Put the held-out runtime overlays back around the compacted history.
+
+    The context-pressure advisory is measured here, on the compacted prompt, not
+    on the pre-compaction count: a session at 469k on a 350k window compacted to
+    207k and was still told "100% ... 0 available" (2026-12-05). Returns the
+    messages and the budget status that includes any advisory added.
+    """
+    builder = context.kernel._context_builder
+    tracker = compaction.budget_tracker
+    backend = tracker.backend if tracker is not None else None
+
+    def _assemble() -> tuple[list[dict[str, object]], Any]:
+        messages = builder.insert_runtime_system_messages(
+            list(compacted_messages), compaction.runtime_system_messages
+        )
+        status = check_budget(
+            estimate_messages_tokens(messages, backend) + compaction.vision_token_surcharge,
+            compaction.budget,
+            num_tools=compaction.num_tools,
+        )
+        return messages, status
+
+    working_messages, status = _assemble()
+    advisory = builder.build_context_pressure_advisory(status)
+    if not advisory:
+        return working_messages, status
+    compaction.runtime_system_messages.append(advisory)
+    return _assemble()
+
+
 def _terminal_compaction_result(
     context: _BudgetPreflightContext,
     compaction: _CompactionInput,
     compaction_result: Any,
 ) -> _BudgetPreflightResult:
-    working_messages = context.kernel._context_builder.insert_runtime_system_messages(
-        list(compaction_result.messages),
-        compaction.runtime_system_messages,
+    working_messages, _status = _insert_overlays_after_compaction(
+        context, compaction, compaction_result.messages
     )
     soft_overrun = _soft_overrun_preflight_result(
         context,

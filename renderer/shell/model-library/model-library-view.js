@@ -153,8 +153,8 @@
     }
     // An NInfer row's Download is the block's set-up: hidden while it runs (one owner per message).
     if (action === 'pull') return card.installed !== true && !running && card.ninferSetupRunning !== true;
-    if (action === 'menu') {
-      return compact !== true && card.installed === true && card.engineVisible === true
+    if (action === 'menu') { // a found file has none yet
+      return compact !== true && card.installed === true && card.engineVisible === true && card.foundGguf !== true
         && mergeUtils.isLocalOrUnknownEngine(card);
     }
     return action === 'cancel' && running;
@@ -518,14 +518,14 @@
     return left - right || compareByName(a, b);
   }
 
-  // What the Library lists for a query, scope and sort. The running model is never listed (Running now shows it), nor is a cloud model.
+  // The Library's rows for a query, scope and sort: local models, running one too
   function libraryRowsModel(merged, options) {
     var opts = objectOrEmpty(options);
     var cards = (Array.isArray(objectOrEmpty(merged).cards) ? merged.cards : []).filter(function (card) { return card && typeof card === 'object' && !Array.isArray(card); });
     var scope = LIBRARY_SCOPES.indexOf(opts.scope) >= 0 ? opts.scope : 'all';
     var query = String(opts.query == null ? '' : opts.query).trim().toLowerCase();
     var bySize = opts.sort === 'size';
-    var matched = cards.filter(function (card) { return card.active !== true && !isHostedCard(card) && (!query || [libraryName(card), card.tag, card.quant, libraryEngineName(card)].join(' ').toLowerCase().indexOf(query) >= 0); });
+    var matched = cards.filter(function (card) { return !isHostedCard(card) && (!query || [libraryName(card), card.tag, card.quant, libraryEngineName(card)].join(' ').toLowerCase().indexOf(query) >= 0); });
     var mine = matched.filter(function (card) { return card.installed === true; })
       .sort(bySize ? compareBySize : compareByName);
     var catalog = matched.filter(function (card) { return card.installed !== true; }).sort(bySize ? compareBySize : function (a, b) {
@@ -577,9 +577,11 @@
     }
     if (model.serving === true) flags.push(libraryFlag(jt('settings.models.library.flag.serving', 'Serving on :{port}', { port: model.servingPort }), jt('settings.models.library.flag.servingTip', 'Loaded on llama-server and holding GPU memory')));
     else if (model.servingPaused === true) flags.push(libraryFlag(jt('models.library.pausedForImageRender', 'Paused for an image render')));
+    else if (model.active === true) flags.push(libraryFlag(jt('activity.state.running', 'Running')));
     if (model.preferredLocal === true) flags.push(libraryFlag(jt('settings.models.library.flag.default', 'Default'), jt('settings.models.library.flag.defaultTip', 'New chats set to Default use this model')));
     if (loadFailure) flags.push(libraryFlag(jt('models.library.didNotLoad', "Didn't load"), '', true));
     if (model.installed !== true && model.recommended === true && model.fitState === 'fits') flags.push(libraryFlag(jt('models.library.bestFit', 'Best fit')));
+    if (model.foundGguf === true) flags.push(libraryFlag(jt('settings.models.library.flag.found', 'Found in your models folder')));
     if (model.ollamaOnly === true) {
       flags.push(libraryFlag(jt('models.library.ollamaOnly', 'Ollama only'), jt('models.library.currentEngineUnavailable', 'Not available to the current engine')));
     }
@@ -662,7 +664,7 @@
     var loadFailure = pending ? null : cardLoadFailure(model);
     var hosted = isHostedCard(model);
     var key = escapeHtml(model.key || '');
-    return '<div class="mrow" data-model-key="' + key + '" data-active="' + (model.active === true ? 'true' : 'false')
+    return '<div class="mrow' + (model.foundGguf === true ? ' mlib-found' : '') + '" data-model-key="' + key + '" data-active="' + (model.active === true ? 'true' : 'false')
       + '" data-pending="' + (pending ? 'true' : 'false') + '" data-load-failed="' + (loadFailure ? 'true' : 'false') + '">'
       + '<div class="mrow-main"><div class="mrow-title"><span class="mrow-name" title="' + escapeHtml(model.tag || '') + '">'
       + escapeHtml(model.displayName || model.tag || jt('models.library.localModel', 'Local model')) + '</span>' + libraryFlags(model, loadFailure) + (opts.flag || '') + '</div>'
@@ -675,14 +677,14 @@
       + '</div>';
   }
 
-  function buildLibraryPullRow(text) {
+  function buildLibraryPullRow(text, fitHtml) { // fitHtml: row 205's throbber while a Hugging Face lookup runs
     var address = text.indexOf('/') >= 0;
     return '<div class="mrow mrow--pull" data-item="pull"><div class="mrow-main"><div class="mrow-title"><span class="mrow-name" title="' + escapeHtml(text) + '">'
       + escapeHtml(jt('settings.models.library.pullRow', 'Pull “{tag}”', { tag: text })) + '</span></div>'
       + '<div class="mrow-meta">' + escapeHtml(address
         ? jt('settings.models.library.pullRowAddress', 'A Hugging Face GGUF address, pulled through Ollama. Jenny shows the size before anything downloads.')
         : jt('settings.models.library.pullRowTag', 'An Ollama tag from ollama.com. Jenny shows the size before anything downloads.')) + '</div></div>'
-      + '<div class="mrow-fit"><span class="mrow-fit-num mrow-fit-num--text">' + escapeHtml(jt('settings.models.library.sizeCheckedFirst', 'Size checked first')) + '</span></div>'
+      + (fitHtml || '<div class="mrow-fit"><span class="mrow-fit-num mrow-fit-num--text">' + escapeHtml(jt('settings.models.library.sizeCheckedFirst', 'Size checked first')) + '</span></div>')
       + '<div class="mrow-actions">' + inventoryActionButton({
         id: 'pull-tag', label: jt('settings.models.library.pull', 'Pull'), variant: 'primary', size: 'sm',
         dataset: { 'model-library-section-action': 'pull-tag' },
@@ -728,7 +730,7 @@
   }
 
   // The Library list as one HTML string per element, keyed, so a caller can patch only what changed.
-  // options: { query, scope, sort, showAllCatalog, actions, pulls, activation, shareOf(card), before }.
+  // options: { query, scope, sort, showAllCatalog, actions, pulls, activation, shareOf(card), before, hfRows(text), canAddGguf }.
   function buildLibraryItems(merged, options) {
     var opts = objectOrEmpty(options);
     var hardware = objectOrEmpty(objectOrEmpty(merged).hardware);
@@ -741,7 +743,7 @@
         actions: opts.actions, pull: pullForCard(opts.pulls, card.key), activation: opts.activation, budgetMb: budgetMb,
       }, opts.shareOf ? opts.shareOf(card) : null)) });
     };
-    if (model.pullRow) items.push({ key: ':pull', html: buildLibraryPullRow(model.pullRow) });
+    if (model.pullRow) items.push.apply(items, opts.hfRows ? opts.hfRows(model.pullRow) : [{ key: ':pull', html: buildLibraryPullRow(model.pullRow) }]); // hfRows: a Hugging Face repo's versions (model-library-hf.js)
     if (model.scope !== 'get') { items.push.apply(items, opts.before || []); model.mine.forEach(addRow); } // before: incoming models (6-7)
     if (model.scope === 'all' && model.collapsed) {
       model.pulling.forEach(addRow);
@@ -763,7 +765,8 @@
     if (!items.length) {
       var raw = String(opts.query == null ? '' : opts.query).trim();
       items.push({ key: ':empty', html: raw
-        ? '<p class="model-library-empty mp-empty" data-item="empty">' + escapeHtml(jt('settings.models.library.nothingMatches', 'Nothing matches “{query}”. To pull a model Jenny does not list, paste its full tag, such as qwen3:8b.', { query: raw }))
+        ? '<p class="model-library-empty mp-empty" data-item="empty">' + escapeHtml(jt('settings.models.library.nothingOnPc', 'Nothing on this PC matches “{query}”. To get it, paste its Ollama tag or its Hugging Face address here.', { query: raw }))
+          + (opts.canAddGguf === true ? ' ' + escapeHtml(jt('settings.models.library.alreadyHaveFile', 'Already have the file?')) + ' ' + libraryLink(jt('settings.models.library.addGguf', 'Add GGUF file…'), 'add-gguf') + ' ·' : '')
           + ' ' + libraryLink(jt('settings.models.library.clear', 'Clear'), 'clear-search') + '</p>'
         : '<p class="model-library-empty mp-empty" data-item="empty">' + escapeHtml(jt('models.library.noFilterMatches', 'No models match this filter.')) + '</p>' });
     }
@@ -775,6 +778,7 @@
 
   return {
     buildLibraryRow: buildLibraryRow,
+    formatContext: formatContext, buildLibraryPullRow: buildLibraryPullRow, libraryFitCell: libraryFitCell, // row 205: model-library-hf.js draws with these
     buildLibraryItems: buildLibraryItems,
     buildLibraryList: buildLibraryList,
     libraryRowsModel: libraryRowsModel,

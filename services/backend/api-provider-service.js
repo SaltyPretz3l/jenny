@@ -8,6 +8,7 @@
 // engine uses re-initializes the sidecar so the next turn runs on it.
 
 const {
+  CACHE_TTLS,
   MAX_INSTANCES,
   enabledModels,
   findInstance,
@@ -16,6 +17,13 @@ const {
   parseNamespacedModelId,
   validModelId,
 } = require('./api-provider-config');
+const {
+  DEFAULT_WARN_USD,
+  creditAfterTurn,
+  creditUsdInput,
+  newCredit,
+  publicCredit,
+} = require('./api-provider-credit');
 const { fetchModelListing } = require('./api-provider-discovery');
 const { validateProviderEndpoint } = require('./api-provider-endpoint');
 const { limitsAreUnknown } = require('./api-provider-limits');
@@ -33,6 +41,7 @@ const {
 } = require('./api-provider-sidecar-config');
 const { registerExactSecret } = require('./exact-secret-redaction');
 
+const { MESSAGES_TRANSPORT } = require('./api-provider-presets');
 const MAX_KEY_CHARS = 4096;
 // A key is one token: no whitespace, no control characters.
 const KEY_RE = /^[\x21-\x7e]+$/;
@@ -61,6 +70,11 @@ function publicInstance(instance, hasKey) {
     tokenLimitField: instance.tokenLimitField,
     hasKey,
     noticeAcknowledgedAt: instance.noticeAcknowledgedAt,
+    // Only the Messages transport has a cache lifetime to choose and priced turns to tally.
+    cacheTtl: instance.cacheTtl,
+    cacheTtlSupported: instance.transport === MESSAGES_TRANSPORT,
+    creditSupported: instance.transport === MESSAGES_TRANSPORT, // the same rule today; two names for two screens
+    credit: publicCredit(instance.credit),
     models: listedModels(instance).map((model) => {
       const selection = { instance, modelId: model.id };
       const limits = resolveSelectionLimits(selection);
@@ -319,6 +333,62 @@ function createApiProviderService({
     });
   }
 
+  function setCacheTtl(instanceId, cacheTtl) {
+    return withInstance(instanceId, (config, instance) => {
+      if (!CACHE_TTLS.includes(cacheTtl)) return failure('invalid_request');
+      if (instance.transport !== MESSAGES_TRANSPORT) return failure('cache_ttl_unsupported');
+      writeConfig(replaceInstance(config, instance, { cacheTtl }));
+      reinitIfActive(instanceId, 'api_provider_cache_ttl_updated');
+      return { ok: true };
+    });
+  }
+
+  // `amountUsd: null` clears the estimate; a number starts the count again from now; leaving it
+  // out changes only the warning level of an existing credit.
+  function setCredit(instanceId, { amountUsd, warnUsd } = {}) {
+    return withInstance(instanceId, (config, instance) => {
+      if (instance.transport !== MESSAGES_TRANSPORT) return failure('credit_unsupported');
+      if (amountUsd === null) {
+        writeConfig(replaceInstance(config, instance, { credit: null }));
+        return { ok: true };
+      }
+      const warn = warnUsd === undefined || warnUsd === null ? null : creditUsdInput(warnUsd);
+      if (warnUsd !== undefined && warnUsd !== null && warn === null) return failure('invalid_request');
+      let credit;
+      if (amountUsd === undefined) {
+        if (!instance.credit || warn === null) return failure('invalid_request');
+        credit = { ...instance.credit, warnUsd: warn };
+      } else {
+        const amount = creditUsdInput(amountUsd);
+        if (amount === null) return failure('invalid_request');
+        credit = newCredit({ amountUsd: amount, warnUsd: warn ?? instance.credit?.warnUsd ?? DEFAULT_WARN_USD }, nowProvider().toISOString());
+      }
+      writeConfig(replaceInstance(config, instance, { credit }));
+      return { ok: true };
+    });
+  }
+
+  // A turn the usage history just recorded: add its estimated cost to that instance's credit and
+  // mark an out-of-credit refusal. Skips the write (and the change push) when nothing moves.
+  function recordTurn(turn) {
+    const active = turn && typeof turn === 'object' ? parseNamespacedModelId(turn.model) : null;
+    if (!active || !available()) return Promise.resolve({ ok: true, changed: false });
+    const apply = (config) => {
+      const instance = findInstance(config, active.instanceId);
+      const credit = instance?.credit ? creditAfterTurn(instance.credit, turn, nowProvider().toISOString()) : null;
+      return { instance, credit };
+    };
+    const probe = apply(readConfig());
+    if (!probe.instance || probe.credit === probe.instance.credit) return Promise.resolve({ ok: true, changed: false });
+    return mutate(() => {
+      const config = readConfig();
+      const { instance, credit } = apply(config);
+      if (!instance || credit === instance.credit) return { ok: true, changed: false };
+      writeConfig(replaceInstance(config, instance, { credit }));
+      return { ok: true, changed: true };
+    });
+  }
+
   function acknowledgeNotice(instanceId) {
     return withInstance(instanceId, (config, instance) => {
       writeConfig(replaceInstance(config, instance, { noticeAcknowledgedAt: nowProvider().toISOString() }));
@@ -344,8 +414,11 @@ function createApiProviderService({
     discover,
     getState,
     purgeOrphanKeys,
+    recordTurn,
     removeInstance,
     renameInstance,
+    setCacheTtl,
+    setCredit,
     setKey,
     setModelEnabled,
     setModelPin,

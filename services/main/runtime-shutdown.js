@@ -1,22 +1,27 @@
-const { observeManagedLlamaServerState } = require('../backend/local-engine-status');
+const { observeManagedEngineState } = require('../backend/local-engine-status');
 const { shutdownAnyLocalOllamaSync } = require('../backend/ollama-shutdown');
 const { drainSessionStoresSync } = require('../backend/session-store-drain');
 const { shutdownManagedSidecarSync } = require('../backend/sidecar-shutdown');
 const llamaServerLifecycle = require('../llama-server-lifecycle');
 const { chatModelRefusal } = require('../llama-server-gguf-files');
+const { firstLoadSourceFor } = require('../llama-server-first-load-context');
 const { stopRuntimeWithDependencies } = require('../runtime-stop');
 const { resolveLaunchAcceleration } = require('./llama-server-acceleration-launch');
 const { createLlamaServerManager } = require('./llama-server-manager');
+const { createLlamaServerFitCache } = require('../backend/llama-server-fit-cache');
 const { createNinferManager } = require('./ninfer-manager');
 const ninferLifecycle = require('../ninfer-lifecycle');
 const { createStrataManager } = require('./strata-manager');
 const strataLifecycle = require('../strata-lifecycle');
 const { buildFeatureFlags } = require('../feature-flags');
 const {
-  estimateLlamaServerMb, estimateNinferMb, estimateStrataMb, withVramPreflight,
+  estimateLlamaServerMb, estimateNinferMb, estimateStrataMb,
 } = require('../backend/vram-load-preflight');
 const {
-  localSubagentEngineLoadPlan, localSubagentEngineOwnsManager, startLocalSubagentEngine,
+  createEndpointBrokering, sweepManagedPidFilesSync, wireManagedServer,
+} = require('./managed-server-wiring');
+const {
+  localSubagentEngineLoadPlan, startLocalSubagentEngine,
 } = require('../backend/local-subagent-engine');
 
 const SHUTDOWN_STEP_COUNT = 7;
@@ -137,182 +142,146 @@ function createRuntimeShutdownController({
     // A stop whose exit was never confirmed may still hold the GPU.
     return managedNinfer?.cleanupUnconfirmed?.() ? 'ninfer_stop_unconfirmed' : '';
   }
-  // The sidecar's api_url and key point at NInfer only while it is ready: when
-  // it leaves readiness for good (stop, crash, watchdog, unload; not a parked
-  // identity the GPU handoff restores) the config is re-brokered so the client
-  // drops the dead origin and that launch's key.
-  let ninferEndpointBrokered = false;
-  // Set when app shutdown begins; re-brokering the sidecar to the stopped NInfer is then waste.
+  // Set when app shutdown begins; re-brokering the sidecar to a stopped engine is then waste.
   let runtimeShutdownStarted = false;
-  function releaseNinferEndpoint(status) {
-    if (!ninferEndpointBrokered || !['stopped', 'crashed'].includes(status.state) || status.identityRetained === true) return undefined;
-    ninferEndpointBrokered = false; // cleared even on shutdown: the endpoint is gone either way
-    // An engine switch initializes the sidecar for its new model itself; a re-broker
-    // here would start a flight for the OLD model and refuse the switch as busy.
-    if (runtimeShutdownStarted || status.stoppedBy === 'engine_switch') return undefined;
-    const backendService = getBackendService();
-    // Row 179: a NInfer local subagent engine under a cloud primary drops its key the same way.
-    const brokered = backendService?.currentEngineType === 'openai-compatible'
-      || ownsHelper(backendService, 'ninfer');
-    if (!brokered || typeof backendService.refreshManagedConfig !== 'function') return undefined;
-    return Promise.resolve(backendService.refreshManagedConfig('ninfer_stopped')).catch(() => null);
-  }
-  // Same release rule as NInfer's, for the Strata origin and key.
-  let strataEndpointBrokered = false;
-  function releaseStrataEndpoint(status) {
-    if (!strataEndpointBrokered || !['stopped', 'crashed'].includes(status.state) || status.identityRetained === true) return undefined;
-    strataEndpointBrokered = false;
-    if (runtimeShutdownStarted || status.stoppedBy === 'engine_switch') return undefined;
-    const backendService = getBackendService();
-    if (backendService?.currentEngineType !== 'openai-compatible' || typeof backendService.refreshManagedConfig !== 'function') return undefined;
-    return Promise.resolve(backendService.refreshManagedConfig('strata_stopped')).catch(() => null);
-  }
-  function ownsHelper(backendService, kind) {
+  // The sidecar's api_url and key follow a managed engine while it is ready (managed-server-wiring.js).
+  const brokering = createEndpointBrokering({ getBackendService, isShuttingDown: () => runtimeShutdownStarted });
+  const { ownsHelper } = brokering;
+  // Once per manager state change (a cold start reads as a model load with a clock
+  // and feeds the last-load record); a helper's start is not a primary model load.
+  // Isolated so a status fault can never skip the key re-broker.
+  function observeEngineState(kind, status) {
     try {
-      return Boolean(backendService) && localSubagentEngineOwnsManager(backendService, kind);
-    } catch (_error) {
-      return false;
-    }
-  }
-  // A llama-server local subagent engine under a cloud primary (row 179) has
-  // no endpoint release of its own: its key leaves the sidecar on stop or crash.
-  let llamaHelperBrokered = false;
-  function releaseLlamaHelperEndpoint(status, backendService) {
-    if (!llamaHelperBrokered || !['stopped', 'crashed'].includes(status.state) || status.identityRetained === true) return undefined;
-    llamaHelperBrokered = false;
-    if (runtimeShutdownStarted || status.stoppedBy === 'engine_switch') return undefined;
-    if (!ownsHelper(backendService, 'llama-server') || typeof backendService.refreshManagedConfig !== 'function') return undefined;
-    return Promise.resolve(backendService.refreshManagedConfig('local_subagent_engine_stopped')).catch(() => null);
-  }
-  // Every managed launch mints a new api key; a sidecar already talking to
-  // the openai-compatible engine (or a cloud primary's local subagent engine) must receive it or every request 401s.
-  function rebrokerManagedServer(status, reason, kind = 'llama-server') {
-    const backendService = getBackendService();
-    const helper = ownsHelper(backendService, kind);
-    // A cold start reads as a model load with a clock (and feeds the
-    // last-load record) instead of a bare "Starting engine". A helper's
-    // start is not a primary model load.
-    // Isolated so a status fault can never skip the key re-broker below.
-    try {
-      if (backendService && !helper) observeManagedLlamaServerState(backendService, status);
+      const backendService = getBackendService();
+      if (backendService && !ownsHelper(backendService, kind)) observeManagedEngineState(backendService, kind, status);
     } catch (_error) { /* the status is advisory; the launch proceeds */ }
-    if (kind === 'llama-server' && status.state !== 'ready') {
-      return releaseLlamaHelperEndpoint(status, backendService);
-    }
-    if (status.state !== 'ready') {
-      return;
-    }
-    if (kind === 'llama-server') llamaHelperBrokered = helper;
-    // An identity restore (chat GPU handoff) relaunched with the key the
-    // parked turn already holds: nothing to re-broker, and a stack rebuild
-    // here would race the turn that is about to resume.
-    if (status.identityReused === true) {
-      return;
-    }
-    if ((backendService?.currentEngineType !== 'openai-compatible' && !helper)
-      || typeof backendService.refreshManagedConfig !== 'function') {
-      return;
-    }
-    // Returned so the manager holds ensureRunning() until the key is brokered.
-    return Promise.resolve(backendService.refreshManagedConfig(reason))
-      .catch(() => null); // refreshManagedConfig logs its own failure
   }
-  const managedLlamaServer = llamaServerManager || createLlamaServerManager({
-    processRef,
-    rootDir,
-    userDataPath: () => app.getPath('userData'),
-    getShellConfigService,
-    emitStartupAuditMark,
-    log,
-    // Every launch but an identity restore checks free VRAM first (vram-load-preflight.js).
-    lifecycle: withVramPreflight(llamaServerLifecycleImpl, { startKey: 'startLlamaServer', engine: 'llama-server', estimate: estimateLlamaServerMb, getPreflight: () => getBackendService()?.vramLoadPreflight, pidFileName: llamaServerLifecycle.PID_FILENAME, modelOf: (options) => options.modelTag || '' }),
-    resolveLaunchAccelerationImpl,
-    // A diffusion GGUF (image model) picked or persisted as a chat model is
-    // refused at plan resolution, so boot autostart and the chat reconnect
-    // never serve it through llama-server.
-    chatModelGate: ({ modelPath }) => (modelPath ? chatModelRefusal(modelPath) : ''),
-    // While the chat GPU handoff holds the lease (or the app is closing) no
-    // launch may take the GPU back except the handoff's own identity restore.
-    launchGate: () => {
-      try {
-        return getBackendService()?.chatGpuHandoff?.launchRefusal?.() || strataLaunchRefusal() || ninferLaunchRefusal();
-      } catch (_error) {
-        return strataLaunchRefusal() || ninferLaunchRefusal();
-      }
+  // What the three managed GPU servers share (wireManagedServer).
+  const wired = {
+    getBackendService,
+    observe: observeEngineState,
+  };
+  // Every launch but an identity restore checks free VRAM first (vram-load-preflight.js).
+  const managedLlamaServer = llamaServerManager || wireManagedServer({
+    ...wired,
+    ...brokering.wiringFor('llama-server'),
+    kind: 'llama-server',
+    lifecycleImpl: llamaServerLifecycleImpl,
+    startKey: 'startLlamaServer',
+    estimate: estimateLlamaServerMb,
+    pidFileName: llamaServerLifecycle.PID_FILENAME,
+    modelOf: (options) => options.modelTag || '',
+    createManager: createLlamaServerManager,
+    managerOptions: {
+        processRef,
+        rootDir,
+        userDataPath: () => app.getPath('userData'), storageRoot: () => require('./storage-roots').getStorageRoot(app), // row 216: models and runtimes
+        getShellConfigService,
+        emitStartupAuditMark,
+        log,
+        resolveLaunchAccelerationImpl,
+        // A diffusion GGUF (image model) picked or persisted as a chat model is
+        // refused at plan resolution, so boot autostart and the chat reconnect
+        // never serve it through llama-server.
+        chatModelGate: ({ modelPath }) => (modelPath ? chatModelRefusal(modelPath) : ''),
+        firstLoad: firstLoadSourceFor(getBackendService, () => app.getPath('userData')), // row 205 D3: a new model's first-load context, card remembered
+        fitCache: createLlamaServerFitCache({ userDataPath: () => app.getPath('userData'), logger: log }), // D5: remembered memory plans
+        // While the chat GPU handoff holds the lease (or the app is closing) no
+        // launch may take the GPU back except the handoff's own identity restore.
+        launchGate: () => {
+          try {
+            return getBackendService()?.chatGpuHandoff?.launchRefusal?.() || strataLaunchRefusal() || ninferLaunchRefusal();
+          } catch (_error) {
+            return strataLaunchRefusal() || ninferLaunchRefusal();
+          }
+        },
+        // Managed-engine liveness heartbeat for the sidecar's stream-inactivity
+        // watchdog: llama-server streams no chat chunks while the model composes a
+        // buffered tool call, but keeps printing decode telemetry (mirrors the
+        // Ollama manager's sink in services/main/backend-service-wiring.js).
+        onEngineActivity: () => {
+          try {
+            getBackendService()?.sidecarClient?.notifyEngineActivity?.();
+          } catch (_error) {
+            /* best-effort */
+          }
+        },
     },
-    // Managed-engine liveness heartbeat for the sidecar's stream-inactivity
-    // watchdog: llama-server streams no chat chunks while the model composes a
-    // buffered tool call, but keeps printing decode telemetry (mirrors the
-    // Ollama manager's sink in services/main/backend-service-wiring.js).
-    onEngineActivity: () => {
-      try {
-        getBackendService()?.sidecarClient?.notifyEngineActivity?.();
-      } catch (_error) {
-        /* best-effort */
-      }
-    },
-    onStateChange: (status) => rebrokerManagedServer(status, 'llama_server_ready', 'llama-server'),
   });
-  managedNinfer = ninferManager || createNinferManager({
-    userDataPath: () => app.getPath('userData'),
-    getShellConfigService,
-    getRuntime: () => getBackendService()?.ninferRuntime || null,
-    getLlamaServerManager: () => managedLlamaServer,
-    emitStartupAuditMark,
-    log,
-    lifecycle: withVramPreflight(ninferLifecycleImpl, { startKey: 'startNinferServer', engine: 'ninfer', estimate: estimateNinferMb, getPreflight: () => getBackendService()?.vramLoadPreflight, pidFileName: ninferLifecycle.NINFER_PID_FILENAME, modelOf: (options) => options.modelId || '' }),
-    ...(createNinferWatchdogImpl ? { createWatchdog: createNinferWatchdogImpl } : {}),
-    launchGate: () => {
-      try {
-        return getBackendService()?.chatGpuHandoff?.launchRefusal?.() || strataLaunchRefusal();
-      } catch (_error) {
-        return strataLaunchRefusal();
-      }
-    },
-    onStateChange: (status) => {
+  managedNinfer = ninferManager || wireManagedServer({
+    ...wired,
+    ...brokering.wiringFor('ninfer'),
+    kind: 'ninfer',
+    lifecycleImpl: ninferLifecycleImpl,
+    startKey: 'startNinferServer',
+    estimate: estimateNinferMb,
+    pidFileName: ninferLifecycle.NINFER_PID_FILENAME,
+    modelOf: (options) => options.modelId || '',
+    createManager: createNinferManager,
+    onStatus: (status) => {
       sendBridgeEvent('ninfer.onChanged', { source: 'manager', state: status.state, stoppedBy: status.stoppedBy || '' });
       getBackendService()?.performance?.refreshRuntime?.(); // new launch -> new GPU runtime identity
-      if (status.state !== 'ready') return releaseNinferEndpoint(status);
-      ninferEndpointBrokered = true;
-      return rebrokerManagedServer(status, 'ninfer_ready', 'ninfer');
+    },
+    managerOptions: {
+        userDataPath: () => app.getPath('userData'),
+        getShellConfigService,
+        getRuntime: () => getBackendService()?.ninferRuntime || null,
+        getLlamaServerManager: () => managedLlamaServer,
+        emitStartupAuditMark,
+        log,
+        ...(createNinferWatchdogImpl ? { createWatchdog: createNinferWatchdogImpl } : {}),
+        launchGate: () => {
+          try {
+            return getBackendService()?.chatGpuHandoff?.launchRefusal?.() || strataLaunchRefusal();
+          } catch (_error) {
+            return strataLaunchRefusal();
+          }
+        },
     },
   });
-  managedStrata = strataManager || createStrataManager({
-    userDataPath: () => app.getPath('userData'),
-    getShellConfigService,
-    getRuntime: () => getBackendService()?.strataRuntime || null,
-    getLowerManagers: () => [['ninfer', managedNinfer], ['llama-server', managedLlamaServer]],
-    emitStartupAuditMark,
-    log,
-    lifecycle: withVramPreflight(strataLifecycleImpl, { startKey: 'startStrataServer', engine: 'strata', estimate: estimateStrataMb, getPreflight: () => getBackendService()?.vramLoadPreflight, pidFileName: strataLifecycle.STRATA_PID_FILENAME, modelOf: () => 'Inkling 2 Mini' }),
-    ...(createStrataWatchdogImpl ? { createWatchdog: createStrataWatchdogImpl } : {}),
-    launchGate: () => {
-      try {
-        return getBackendService()?.chatGpuHandoff?.launchRefusal?.() || '';
-      } catch (_error) {
-        return '';
-      }
-    },
-    onEngineActivity: () => {
-      try {
-        getBackendService()?.sidecarClient?.notifyEngineActivity?.();
-      } catch (_error) {
-        /* best-effort */
-      }
-    },
-    onWindowLearned: (key, window) => {
-      try {
-        const config = getShellConfigService();
-        const learnedFits = { ...(config?.getLocalEngines?.()?.strata?.learnedFits || {}), [key]: window };
-        config?.updateStrataSettings?.({ learnedFits });
-      } catch (_error) { /* the next launch starts from the default cap again */ }
-    },
-    onStateChange: (status) => {
+  managedStrata = strataManager || wireManagedServer({
+    ...wired,
+    ...brokering.wiringFor('strata'),
+    kind: 'strata',
+    lifecycleImpl: strataLifecycleImpl,
+    startKey: 'startStrataServer',
+    estimate: estimateStrataMb,
+    pidFileName: strataLifecycle.STRATA_PID_FILENAME,
+    modelOf: () => 'Inkling 2 Mini',
+    createManager: createStrataManager,
+    onStatus: (status) => {
       sendBridgeEvent('strata.onChanged', { source: 'manager', state: status.state, phase: status.phase || '', stoppedBy: status.stoppedBy || '' });
       getBackendService()?.performance?.refreshRuntime?.();
-      if (status.state !== 'ready') return releaseStrataEndpoint(status);
-      strataEndpointBrokered = true;
-      return rebrokerManagedServer(status, 'strata_ready', 'strata');
+    },
+    managerOptions: {
+        userDataPath: () => app.getPath('userData'),
+        getShellConfigService,
+        getRuntime: () => getBackendService()?.strataRuntime || null,
+        getLowerManagers: () => [['ninfer', managedNinfer], ['llama-server', managedLlamaServer]],
+        emitStartupAuditMark,
+        log,
+        ...(createStrataWatchdogImpl ? { createWatchdog: createStrataWatchdogImpl } : {}),
+        launchGate: () => {
+          try {
+            return getBackendService()?.chatGpuHandoff?.launchRefusal?.() || '';
+          } catch (_error) {
+            return '';
+          }
+        },
+        onEngineActivity: () => {
+          try {
+            getBackendService()?.sidecarClient?.notifyEngineActivity?.();
+          } catch (_error) {
+            /* best-effort */
+          }
+        },
+        onWindowLearned: (key, window) => {
+          try {
+            const config = getShellConfigService();
+            const learnedFits = { ...(config?.getLocalEngines?.()?.strata?.learnedFits || {}), [key]: window };
+            config?.updateStrataSettings?.({ learnedFits });
+          } catch (_error) { /* the next launch starts from the default cap again */ }
+        },
     },
   });
   let emergencyRuntimeShutdownTriggered = false;
@@ -796,16 +765,14 @@ function createRuntimeShutdownController({
       // best effort only
     }
     try {
-      // F2d: consume {hadState, killed} exactly like the sidecar result below —
-      // a retained (unconfirmed) llama-server kill must not be reported as a
-      // clean emergency shutdown.
-      const llamaResult = shutdownLlamaServerSyncImpl({
+      // F2d: a retained (unconfirmed) kill must not be reported as a clean
+      // emergency shutdown. Every managed pid file is swept, whether or not its
+      // manager still holds a handle (a crash mid-spawn leaves a record only).
+      llamaExitConfirmed = sweepManagedPidFilesSync({
         userDataPath: app.getPath('userData'),
         logger: log,
-      });
-      llamaExitConfirmed = llamaResult?.hadState === true
-        ? llamaResult.killed === true
-        : true;
+        shutdownLlamaServerSyncImpl,
+      }).confirmed;
     } catch (_error) {
       llamaExitConfirmed = false;
     }

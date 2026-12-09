@@ -198,6 +198,10 @@ function createAuthorizer({ directory, sessionProject, dmParticipants } = {}) {
       const ownerAny = row.ownerAny === true && activeOwner && !directory.isDegraded() && resource.kind === 'project'
         && typeof directory.projectState === 'function' && directory.projectState(projectId) === 'active';
       if (!ownerAny && !isVisible(directory, live, resource, lookup, projectId, dmParticipants)) return notFound();
+      // A no-direct row (row 223, C8), after visibility so a non-participant still reads not found.
+      if (row.noDirect === true && resource.kind === 'channel' && channelKind(resource.id) === 'dm') {
+        return forbid('team_jenny_not_in_dm');
+      }
       const denied = ownerAny ? null : projectDenial(directory, live, row, resource, projectId);
       return denied ? forbid(denied) : { ok: true };
     } catch (_error) {

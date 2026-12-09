@@ -145,6 +145,22 @@ describe('markup escaping and shape', () => {
     assert.equal(source.includes('Sandboxed'), false);
   });
 
+  test('the bar omits the kind label for plain code and keeps it where it informs', () => {
+    const plain = render.buildFilePreviewBarHtml({ kind: 'code', path: 'a/b.py' }, OPTIONS);
+    assert.equal(plain.includes('artifact-file-preview-kind'), false);
+    const toggled = render.buildFilePreviewBarHtml({ kind: 'code', path: 'a/b.py', canToggleView: true }, OPTIONS);
+    assert.ok(toggled.includes('artifact-file-preview-kind'));
+    const image = render.buildFilePreviewBarHtml({ kind: 'image', path: 'a/b.png' }, OPTIONS);
+    assert.ok(image.includes('<span class="artifact-file-preview-kind">Image</span>'));
+  });
+
+  test('the directory carries its full text as a title inside a bdi so start-truncation stays readable', () => {
+    const html = render.buildFilePreviewBarHtml({ kind: 'code', path: 'sidecar/ai/tools/models.py' }, OPTIONS);
+    assert.ok(html.includes('<span class="artifact-file-preview-path" title="sidecar/ai/tools"><bdi>sidecar/ai/tools</bdi></span>'));
+    const root = render.buildFilePreviewBarHtml({ kind: 'code', path: 'models.py' }, OPTIONS);
+    assert.equal(root.includes('artifact-file-preview-path'), false);
+  });
+
   test('the bar renders an escaped note only when one is present', () => {
     const withNote = render.buildFilePreviewBarHtml({
       kind: 'html', path: 'a/x.html', note: '<b>x</b>',

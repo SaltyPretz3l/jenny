@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from sidecar.ai.config import resolve_effective_max_tokens
 from sidecar.ai.context.builder import LearnedLesson
 from sidecar.ai.context.compaction import compact_context, compaction_policy
+from sidecar.ai.context.compaction_micro import apply_request_tool_trim
 from sidecar.ai.context.compaction_prompts import resolve_compaction_prompt
 from sidecar.ai.context.prompt_cache import StructuredSystemPrompt
 from sidecar.ai.context.token_budget import (
@@ -36,7 +39,7 @@ from sidecar.ai.tools.tool_search import (
 )
 
 
-def budget_meter_fields(budget_tracker: BudgetTracker | None) -> dict[str, int | None]:
+def budget_meter_fields(budget_tracker: BudgetTracker | None) -> dict[str, Any]:
     """ChatDecision's context-meter fields for the request's budget.
 
     ``compact_threshold_tokens`` is the compaction trigger in whole-prompt
@@ -62,6 +65,7 @@ def budget_meter_fields(budget_tracker: BudgetTracker | None) -> dict[str, int |
 
 
 __all__ = [
+    "apply_request_tool_trim",
     "BudgetTracker",
     "CMP_CTX_BUDGET_EXHAUSTED",
     "FEATURE_CONTEXT_COMPACTION",

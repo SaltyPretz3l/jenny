@@ -143,6 +143,7 @@
     isToolRunFoldable, groupToolRuns, summarizeToolRun, toolRunState, toolRunVerb, formatToolRunDuration,
     buildToolRunToggleInner, buildToolRunMemberAttributes, readToolRunMemberAttributes, getToolRunRows, isToolRunLiveStatus,
     workLedgerTail, applyWorkLedgerShow, summarizeWorkLedger, workLedgerToggleTitle, buildWorkLedgerToggleInner, buildWorkLedger,
+    toolRunMemberLines, stampToolRunMemberLines,
   } = _toolRunUtils.createToolRunUtils({
     normalizeString, normalizeToolKind, normalizeToolStatus, getToolDisplayName,
     statusToneFor, formatToolDurationMs, escapeHtml: _stringUtils.escapeHtml, jt, jtn,
@@ -162,6 +163,22 @@
       case 'screenshot': return jt('browserUse.row.screenshot', 'Looked at the page');
       case 'wait': return jt('browserUse.row.wait', 'Watched the page');
       default: return getToolDisplayName('browser');
+    }
+  }
+
+  // Row 215: a scheduled-check transcript row reads "Scheduled checks"; its approval card keeps the tool name.
+  function getToolRowDisplayName(toolName, catalogDisplayName) {
+    return /^schedule_(change|list)$/.test(normalizeString(toolName)) ? jt('chat.toolCall.scheduledChecks', 'Scheduled checks') : getToolDisplayName(toolName, catalogDisplayName);
+  }
+
+  function scheduleChangeLabel(action) { // Row 215: fixed words chosen by the action enum alone, never model text.
+    switch (action) {
+      case 'create': return jt('chat.toolCall.scheduleAdded', 'Added a check');
+      case 'update': return jt('chat.toolCall.scheduleChanged', 'Changed a check');
+      case 'enable': return jt('chat.toolCall.scheduleTurnedOn', 'Turned a check on');
+      case 'disable': return jt('chat.toolCall.scheduleTurnedOff', 'Turned a check off');
+      case 'cancel': return jt('chat.toolCall.scheduleDeleted', 'Deleted a check');
+      default: return getToolRowDisplayName('schedule_change');
     }
   }
 
@@ -250,6 +267,8 @@
       }
       case 'browser':
         return browserRowLabel(input.action);
+      case 'schedule_change': return scheduleChangeLabel(input.action);
+      case 'schedule_list': return jt('chat.toolCall.scheduleListed', 'Looked at your checks');
       default: {
         // For unknown tools, try to extract a meaningful subject from common input fields
         const subject = normalizeString(
@@ -315,6 +334,10 @@
         project_notes: { read: jt('chat.toolCall.notesRead', 'notes read'), append: notesUpdated, replace: notesUpdated },
       })[meta.result_kind][normalizeString(meta.action)] || '';
     }
+    // Row 215: a scheduled check's stored name, or how many checks were listed.
+    const count = normalizeString(meta.status) === 'ok' && meta.result_kind === 'schedule_list' && Number.isInteger(meta.check_count) && meta.check_count >= 0 ? meta.check_count : null;
+    if (count !== null) return jtn('chat.toolCall.checkCount', count, { count }, '{count} check', '{count} checks');
+    if (normalizeString(meta.status) === 'ok' && meta.result_kind === 'schedule_change') return clipLabel(normalizeString(meta.label), 80);
     if (normalizeToolKind(toolName) !== 'verify' || meta.result_kind !== 'verify') return '';
     const status = normalizeString(meta.status);
     const action = normalizeString(meta.action);
@@ -557,7 +580,7 @@
 
   return {
     APPROVAL_FACT_KINDS, APPROVAL_PRESENTATION_KEYS, deriveApprovalVariant, hasPlanDocumentForTool, normalizeToolKind, getToolDisplayName,
-    formatToolCallSummary, formatToolResultMeta, getToolIcon,
+    getToolRowDisplayName, formatToolCallSummary, formatToolResultMeta, getToolIcon,
     getApprovalLabel, getApprovalPurpose, getApprovalFacts, getApprovalCommandPreview,
     getToolPrimaryPath, getToolPathTarget, getToolTargetBasename,
     formatToolElapsedLabel, formatToolDurationMs,
@@ -567,7 +590,7 @@
     isToolRunFoldable, groupToolRuns, summarizeToolRun, toolRunState, toolRunVerb, formatToolRunDuration,
     buildToolRunToggleInner, buildToolRunMemberAttributes, readToolRunMemberAttributes, getToolRunRows, isToolRunLiveStatus,
     workLedgerTail, applyWorkLedgerShow, summarizeWorkLedger, workLedgerToggleTitle, buildWorkLedgerToggleInner, buildWorkLedger,
-    buildToolRowDomToken,
+    toolRunMemberLines, stampToolRunMemberLines, buildToolRowDomToken,
     statusToneFor,
     buildToolHeaderInner,
     getToolLineCounts,

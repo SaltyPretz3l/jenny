@@ -29,7 +29,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { loadHostConfig } = require('../config');
+const { DEFAULT_PYTHON, TEAM_PYTHON_MISSING, loadHostConfig } = require('../config');
 const { FileSecretStore, TEAM_HOST_SECRET_FILES } = require('../file-secret-store');
 const { HOST_ERROR_CODES } = require('../../services/backend/error-codes');
 const { acquireProfileAsync } = require('../../services/host/profile-ownership');
@@ -49,14 +49,15 @@ const STAGING = /^\.jenny-restoring-[a-f0-9]{12}$/u;
 const KEPT_IN_PROFILE = new Set(['.host.lock', 'profile-owner.json', DELETE_MARKER, RESTORE_MARKER]);
 const OWNER_TEMP = /^\.profile-owner-[a-f0-9]{32}\.tmp$/u;
 // host-core.js's default interpreter for the Linux profile lock (the image's venv).
-const DEFAULT_PYTHON = '/opt/jenny-venv/bin/python';
 
 function refusal(reason) {
   return { ok: false, reason };
 }
 
-// Only a busy lock reads as locked; an ownership refusal or any other failure is unavailable.
+// Only a busy lock reads as locked and only a missing lock Python has its own word (profile-ownership.js
+// `acquireProfile`, asked for it below); an ownership refusal or any other failure is unavailable.
 function lockReason(error) {
+  if (error?.code === HOST_ERROR_CODES.UNAVAILABLE && error.reason === TEAM_PYTHON_MISSING) return TEAM_PYTHON_MISSING;
   return error?.code === HOST_ERROR_CODES.CONFLICT && error.reason === 'profile_locked'
     ? 'team_profile_locked' : 'team_unavailable';
 }
@@ -274,7 +275,8 @@ function removeMarker(roots, name) {
 async function lockProfile(configPath, acquireProfileImpl = acquireProfileAsync) {
   const before = loadHostConfig(configPath);
   const lock = await acquireProfileImpl({ userDataPath: before.userDataPath,
-    pythonExecutable: before.pythonExecutable || DEFAULT_PYTHON });
+    pythonExecutable: before.pythonExecutable || DEFAULT_PYTHON,
+    ...(before.team ? { pythonMissingReason: TEAM_PYTHON_MISSING } : {}) });
   try {
     const config = loadHostConfig(configPath);
     if (config.userDataPath !== before.userDataPath) throw new Error('host_profile_changed_during_start');
@@ -321,6 +323,7 @@ async function withTeamProfile({ configPath, acquireProfileImpl, logger, event }
 
 module.exports = {
   DELETE_MARKER, RESTORE_MARKER, STAGING, STAGING_PREFIX, findLinks, hasTeam, KEPT_IN_PROFILE, keygenRefusal, lockProfile,
+  lockReason,
   mountRoot, namesIn, readHostSeed, refusal, removeMarker, removeStaging, removeTeamData, rootsReason, teamRoots, teamState,
   unfinishedWork, withTeamProfile, writeMarker,
 };

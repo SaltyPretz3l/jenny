@@ -14,6 +14,8 @@
  *   Markdown is rendered once per (id, rev). At the bottom it follows new
  *   replies; scrolled up it holds its place.
  * - Then the typing line and the thread's own composer (`threadRootId`).
+ * - Row 223 Phase 3 (renderer-team-channel-jenny.js): her live line at the bottom while a frame of her answer is held for this
+ *   thread, her reply's quiet line and Continue in Project Chat (a group under the reply; its Esc stays inside it).
  * - Esc that nothing inside handled (a menu, an edit, a confirm, the mention
  *   list) and that cancels no text composition closes the thread.
  * - It watches its thread's typing in the chat store while open and follows
@@ -53,10 +55,16 @@
   const BELL = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 11V7.5a4 4 0 0 1 8 0V11l1 1.5H3zM6.5 14h3"/></svg>';
   const CLOSE = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
   const BOTTOM_SLACK_PX = 24;
-  const CLASSES = { day: 'team-day', count: 'team-thread__count', capped: 'team-thread__capped', error: 'team-thread__error' };
+  const CLASSES = { day: 'team-day', count: 'team-thread__count', capped: 'team-thread__capped', error: 'team-thread__error', jenny: 'team-jenny-live' };
   const LINE_ONLY = new Set(['typing', 'presence']); // changes that touch the typing line and nothing else here
 
   function inv() { return globalThis.inventory || {}; }
+  // The @Jenny module (resolved when used: it loads before the rows and after the writes).
+  function jenny() { return globalThis.rendererTeamChannelJenny || (typeof require === 'function' ? require('./renderer-team-channel-jenny') : null); }
+  // Row 223 Phase 4: Catch me up (renderer-team-catch-up.js, resolved when used).
+  function catchUps() { return globalThis.rendererTeamCatchUp || (typeof require === 'function' ? require('./renderer-team-catch-up') : null); }
+  // Row 226: the channel's Tools chip, model pill and Catch me up's model reason (renderer-team-channel-controls.js, resolved when used).
+  function channelControls() { return globalThis.rendererTeamChannelControls || (typeof require === 'function' ? require('./renderer-team-channel-controls') : null); }
 
   // `ctx()` is the frame's context for its team (see renderer-team-tab.js `timelineContext`). `onClose` for
   // Close, Back and Esc; `onGone` when the host no longer has the root.
@@ -66,6 +74,17 @@
     el.className = 'team-thread';
     el.dataset.teamRegion = 'thread';
     el.setAttribute('aria-label', jt('team.thread.label', 'Thread'));
+    // The recap's line and card stand just above the thread's box.
+    const modelWhy = () => { const box = channelControls(); const row = chat.channel(teamId, channelId); return box && row ? box.modelWhy({ row, pool: box.poolRead(teamId) }) : ''; };
+    const catchUp = catchUps().createCatchUp({ doc, root: el, teamId, kind: 'thread', channelId, rootId, call: writes.call, toastHost: () => el, rights: () => ({ ...catchUps().rightsOf(ctx()), modelWhy: modelWhy() }),
+      button: () => el.querySelector('[data-catch-up="press"]'), nameOf: (id) => ctx().nameOf(id), channelName: () => ctx().channelName,
+      slot(create) {
+        const held = el.querySelector('[data-team-recap]');
+        if (held || !create) return held;
+        const made = catchUps().makeSlot(doc, 'thread');
+        el.querySelector('[data-team-region="thread-composer"]').before(made);
+        return made;
+      } });
     el.innerHTML = headHtml(ctx()) + '<p class="team-thread__note" role="status" hidden></p>'
       + '<div class="team-scroll team-thread__scroll" role="log" aria-live="polite" tabindex="-1" aria-label="' + escapeHtml(jt('team.thread.logLabel', 'Replies')) + '"></div>'
       + '<div class="team-composer-root" data-team-region="thread-composer"></div>';
@@ -87,7 +106,9 @@
     let composer = null;
     const acts = actions.createActions({ root: scroll, chat, teamId, channelId, ctx, writes, inThread: true, onReply, list: shown,
       redraw: draw, focusComposer: () => Boolean(composer && composer.focus()) });
-    composer = composers.createComposer({ root: composerRoot, chat, teamId, channelId, ctx, writes, threadRootId: rootId, onEditLast: () => acts.editLast() });
+    composer = composers.createComposer({ root: composerRoot, chat, teamId, channelId, ctx, writes, threadRootId: rootId, onEditLast: () => acts.editLast(),
+      pool: () => channelControls().poolRead(teamId) });
+    const herPart = jenny().createThreadJenny({ scroll, chat, teamId, channelId, rootId, ctx, writes, rootText: () => (data.state.root ? data.state.root.text : ''), redraw: () => draw() });
 
     function headHtml(c) {
       const back = c.direct ? jt('team.dm.threadBack', 'Back to {names}', { names: c.channelTitle }) : jt('team.thread.back', 'Back to #{channel}', { channel: c.channelName });
@@ -96,7 +117,7 @@
         dataset: { 'team-thread-action': 'back' }, trustedHtml: BACK })
         + '<h2 class="team-head__name">' + escapeHtml(jt('team.thread.label', 'Thread')) + '</h2>'
         + '<span class="team-head__sub" dir="auto">' + escapeHtml(c.channelTitle) + '</span><div class="team-head__actions">'
-        + inv().actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: close, title: close, dataset: { 'team-thread-action': 'close' }, trustedHtml: CLOSE })
+        + catchUp.buttonHtml() + inv().actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: close, title: close, dataset: { 'team-thread-action': 'close' }, trustedHtml: CLOSE })
         + '</div></header>';
     }
 
@@ -107,7 +128,7 @@
       if (typeof st.following !== 'boolean') { if (bell) bell.remove(); return; }
       const label = st.following ? jt('team.thread.following', 'Following this thread') : jt('team.thread.follow', 'Follow this thread');
       if (!bell) {
-        actionsBar.insertAdjacentHTML('afterbegin', inv().actionButton({ plain: true, className: 'team-icon-btn', ariaPressed: st.following,
+        actionsBar.querySelector('[data-team-thread-action="close"]').insertAdjacentHTML('beforebegin', inv().actionButton({ plain: true, className: 'team-icon-btn', ariaPressed: st.following,
           title: label, dataset: { 'team-thread-action': 'follow' }, trustedHtml: BELL }));
         bell = actionsBar.querySelector('[data-team-thread-action="follow"]');
       }
@@ -147,9 +168,10 @@
         const names = rows.mentionKey(ids, c, message.text);
         const part = acts.parts(message, related.get(message.id) || [], c);
         const block = files.row(message, c);
-        items.push({ key: 'msg:' + message.id, kind: 'msg', message, first, inThread: true, edit: part.edit, chips: part.chips, facts: part.facts, foot: part.foot, acts: part.acts,
+        const her = herPart.after(message, c);
+        items.push({ key: 'msg:' + message.id, kind: 'msg', message, first, inThread: true, edit: part.edit, chips: part.chips, facts: part.facts, foot: part.foot, acts: part.acts, after: her.html,
           body: message.deleted ? '' : body(message.id, rows.bodyKey(message), names, message.text, ids, c), files: block.html,
-          sig: part.sig === 'edit' ? 'edit' : [message.rev, first, author.name, author.former, deletedBy, message.edited_at, names, part.sig, block.sig].join('|') });
+          sig: part.sig === 'edit' ? 'edit' : [message.rev, first, author.name, author.former, deletedBy, message.edited_at, names, part.sig, block.sig, her.sig].join('|') });
         prev = message;
       };
       if (st.root) {
@@ -171,13 +193,15 @@
       }
       const posts = all.filter((e) => rows.isOpenPost(e) && e.channel_id === channelId && e.thread_root_id === rootId);
       for (const entry of rows.pendingPosts(posts, st.replies, c.me, (id) => chat.settledId(teamId, id))) {
-        const message = { id: entry.entry_id, thread_root_id: rootId, author: { kind: 'member', member_id: c.me }, created_at: entry.created_at, text: entry.text, edited_at: null, deleted: null, reply_count: 0 };
+        const message = { id: entry.entry_id, thread_root_id: rootId, author: { kind: 'member', member_id: c.me }, created_at: entry.created_at, text: entry.text, ...(Array.isArray(entry.refs) && entry.refs.length ? { refs: entry.refs } : {}), edited_at: null, deleted: null, reply_count: 0 };
         const ids = chatWrites.tokenIds(entry.text);
         const names = rows.mentionKey(ids, c, entry.text);
         const part = acts.pendingParts(entry, c);
         items.push({ key: 'out:' + entry.entry_id, kind: 'msg', message, first: true, inThread: true, pending: entry.state, foot: part.foot,
           body: body('out:' + entry.entry_id, entry.text, names, entry.text, ids, c), sig: [part.sig, c.author(message.author).name, names].join('|') });
       }
+      const live = herPart.live(c); // her answer, while it is on its way
+      if (live) items.push(live);
       return items;
     }
 
@@ -186,6 +210,8 @@
       if (item.kind !== 'msg') {
         node.className = CLASSES[item.kind];
         if (item.kind === 'day' || item.kind === 'count') node.setAttribute('role', 'separator');
+        else if (item.role) node.setAttribute('role', item.role);
+        else node.removeAttribute('role');
         node.innerHTML = item.html;
         return;
       }
@@ -208,11 +234,18 @@
       if (stick) scroll.scrollTop = scroll.scrollHeight;
       files.scan();
       syncBell();
+      catchUp.sync();
       revealWanted();
       markRead();
     }
 
     const atBottom = () => scroll.clientHeight > 0 && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= BOTTOM_SLACK_PX;
+    function patchLive() {
+      const stick = atBottom();
+      if (!herPart.patchLive(ctx())) return false;
+      if (stick) scroll.scrollTop = scroll.scrollHeight;
+      return true;
+    }
     const focused = () => !doc.hidden && (typeof doc.hasFocus === 'function' ? doc.hasFocus() : true);
 
     // The cheap checks first; the layout is read last.
@@ -272,6 +305,8 @@
       update(change) {
         if (disposed) return;
         if (change && LINE_ONLY.has(change.type)) { composer.update(); return; }
+        // Her next words: the live row's text is set in place and the thread is not drawn (a change of state draws it).
+        if (change && change.type === 'jenny' && ctx().online === wasOnline && patchLive()) return;
         let reload = false;
         if (change && change.type === 'messages' && change.channel_id === channelId) {
           if (change.reset) reload = true; else data.onRecords(change.records);
@@ -295,6 +330,8 @@
         disposed = true;
         data.dispose();
         acts.dispose();
+        herPart.dispose();
+        catchUp.dispose();
         composer.dispose();
         files.dispose();
         unwatch();

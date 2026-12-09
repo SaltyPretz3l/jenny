@@ -205,6 +205,34 @@ test('turn row list segment sink splits the list body per child, dividers before
   assert.equal(sink.map((segment) => segment.markup).join(''), body, 'joined segments are the list body');
 });
 
+// Row 206 C3: the steady line is a row the builder emits, last in a running turn's list.
+test('the steady line is the last row of a running turn in the Thinking view, absent when settled and in Answers and Everything', () => {
+  const steadyLine = require('../renderer/chat/renderer-steady-line');
+  const previous = globalThis.rendererSteadyLine;
+  globalThis.rendererSteadyLine = steadyLine;
+  try {
+    const rowList = createTurnRowListUtils({
+      buildRowBodyMarkup: (row) => `<div class="tool-call-row" data-tool-status="${row.payload.state}">${row.payload.tool_name}</div>`,
+    });
+    const rows = [{
+      row_id: 'r1', turn_id: 'turn-live', kind: 'tool_call', tool_call_id: 'c1',
+      payload: { tool_call_id: 'c1', tool_name: 'read_file', state: 'running', input: { path: 'a.js' } },
+    }];
+    const options = { sessionId: 's-list', turnId: 'turn-live', projectionContext: {}, turnLive: true };
+    const lastRowKind = (html) => [...html.matchAll(/<div class="chat-row" data-row-id="[^"]*" data-row-kind="([^"]*)"/g)].map((match) => match[1]).pop();
+    const live = rowList.buildTurnRowListMarkup(rows, [], { ...options, transcriptView: 'thinking' });
+    assert.equal(lastRowKind(live), 'now_line');
+    assert.match(live, /data-row-id="turn-live:now_line"/);
+    assert.doesNotMatch(rowList.buildTurnRowListMarkup(rows, [], { ...options, transcriptView: 'thinking', turnLive: false }), /now_line/);
+    for (const transcriptView of ['answers', 'everything']) {
+      assert.doesNotMatch(rowList.buildTurnRowListMarkup(rows, [], { ...options, transcriptView }), /now_line/, transcriptView);
+    }
+  } finally {
+    globalThis.rendererSteadyLine = previous;
+    steadyLine.dispose();
+  }
+});
+
 // F3c hides the handoff preparation row only while it runs or once it worked.
 // A handoff stopped, abandoned or timed out (the projector's own words) is a
 // failure, and a failure keeps its ordinary row in every view.

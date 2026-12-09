@@ -26,6 +26,9 @@ const { createFixture } = require('./team-store-fixture');
 
 async function createTeamChatCommandsFixture(t, {
   beforeStart = null, maxResponseBytes, adminLimit = null, storeLimits, searchOptions, storeYield,
+  // Row 223 Phase 3: the @Jenny port getter and the project role lookup the chat host takes, and `teamCollab(chat)`
+  // for the router (channel-promote.js); each as team-main.js wires it.
+  jenny, roleOf, teamCollab = null,
 } = {}) {
   const fx = createFixture(null);
   const store = fx.openStore();
@@ -53,6 +56,7 @@ async function createTeamChatCommandsFixture(t, {
     ...(maxResponseBytes ? { maxResponseBytes } : {}), ...(storeLimits ? { storeLimits } : {}),
     // Slice 2a-3b: the overview roster as team-main composes it, search and load hooks.
     roster: chatRoster(store), audit: chatAudit(store), ...(searchOptions ? { searchOptions } : {}), ...(storeYield ? { storeYield } : {}),
+    ...(jenny ? { jenny } : {}), ...(roleOf ? { roleOf } : {}), authorize,
   });
   const teamCommands = createTeamCommands({
     store, invites, directory: store.directory, clock: fx.clock, logger: fx.logger, chat: chat.commands,
@@ -66,6 +70,7 @@ async function createTeamChatCommandsFixture(t, {
     backend, clients, leases: new ControlLeases(),
     receipts: new CommandReceipts({ filePath: path.join(fx.dir, 'command-receipts.json') }),
     bootEpoch: BOOT, eventStream, authorize, teamCommands, canAdmit: () => admit,
+    ...(teamCollab ? { teamCollab: teamCollab(chat) } : {}),
   });
   await chat.start();
 

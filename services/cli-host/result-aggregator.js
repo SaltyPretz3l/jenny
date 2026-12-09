@@ -8,6 +8,7 @@
 const { AI_ERROR_CODES, RUNTIME_ERROR_CODES, SIDECAR_ERROR_CODES } = require('../backend/error-codes');
 const { CLI_PROFILE_ERROR_CODES } = require('./profile-lock');
 const { CLI_LIMITS, EXIT_CODES } = require('./event-projection');
+const { isRecord } = require('../value-utils');
 
 // Errors that mean "nothing ran because the engine or profile is not there", which an agent
 // should retry later rather than treat as a model failure (exit 6). Kept explicit and small.
@@ -34,10 +35,6 @@ const RESUMABLE_REASONS = new Set(['tool_cap', 'max_iterations', 'diminishing_re
 const MAX_DENIALS = 64;
 const RESULT_LIMIT = CLI_LIMITS.result_text;
 const SEGMENT_SEPARATOR = '\n\n';
-
-function isRecord(value) {
-  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
-}
 
 function count(value) {
   return Number.isSafeInteger(value) && value >= 0 ? value : 0;

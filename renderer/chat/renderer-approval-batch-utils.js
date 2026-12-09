@@ -8,7 +8,9 @@
   'use strict';
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, params); };
-  const TURN_NODE_SELECTOR = '.chat-thread-node[data-thread-message-id]';
+  // How a batch reads its turns. The chat's are thread nodes, with the bar above the turn's rows; a
+  // permission dock passes its own (row 206 C11: `options.turn`), and the rules below do not change.
+  const CHAT_TURN = Object.freeze({ selector: '.chat-thread-node[data-thread-message-id]', idAttribute: 'data-thread-message-id', hostSelector: '.chat-thread-children' });
   // Plan-variant gap rows are deliberately actionless (the plan card owns the
   // decision), so they never join the batch Allow all once / Deny all count. A standing grant is
   // only ever given on its own card (row 192 C7): the bar never says "always".
@@ -36,9 +38,9 @@
   }
   const approvalClaims = createApprovalClaimRegistry();
 
-  function getTurnId(turnNode) {
+  function getTurnId(turnNode, turn) {
     if (!turnNode || typeof turnNode.getAttribute !== 'function') return '';
-    return String(turnNode.getAttribute('data-thread-message-id') || '').trim();
+    return String(turnNode.getAttribute(turn.idAttribute) || '').trim();
   }
 
   function collectPendingApprovalGaps(turnNode) {
@@ -82,15 +84,15 @@
       || turnNode.querySelector('.' + BATCH_BANNER_CLASS + '[data-approval-batch-banner]');
   }
 
-  function findRowsHost(turnNode) {
+  function findRowsHost(turnNode, turn) {
     if (!turnNode || typeof turnNode.querySelector !== 'function') return null;
-    return turnNode.querySelector(':scope > .chat-thread-children')
-      || turnNode.querySelector('.chat-thread-children')
+    return turnNode.querySelector(':scope > ' + turn.hostSelector)
+      || turnNode.querySelector(turn.hostSelector)
       || turnNode;
   }
 
-  function syncBannerForTurn(turnNode, documentRef) {
-    const turnId = getTurnId(turnNode);
+  function syncBannerForTurn(turnNode, documentRef, turn) {
+    const turnId = getTurnId(turnNode, turn);
     const pending = collectPendingApprovalGaps(turnNode);
     let banner = findExistingBanner(turnNode);
 
@@ -117,7 +119,7 @@
       }
       return;
     }
-    const host = findRowsHost(turnNode);
+    const host = findRowsHost(turnNode, turn);
     if (!host) return;
     const wrapper = documentRef.createElement('div');
     wrapper.innerHTML = markup;
@@ -283,7 +285,8 @@
     return { dispose, start };
   }
 
-  function syncAllTurns(scopeRoot, documentRef) {
+  // `decorate(banner, pendingRows)`: the owner's own marks on a bar, written on every pass.
+  function syncAllTurns(scopeRoot, documentRef, turn, decorate) {
     if (!scopeRoot || typeof scopeRoot.querySelectorAll !== 'function') return;
     // Skip scanning when neither pending approvals nor a stale batch banner exists; checking for a banner preserves resolved-turn cleanup.
     if (typeof scopeRoot.querySelector === 'function'
@@ -291,8 +294,11 @@
       && !scopeRoot.querySelector('[' + BATCH_BANNER_DATA + ']')) {
       return;
     }
-    const turns = scopeRoot.querySelectorAll(TURN_NODE_SELECTOR);
-    turns.forEach((turn) => syncBannerForTurn(turn, documentRef));
+    scopeRoot.querySelectorAll(turn.selector).forEach((turnNode) => {
+      syncBannerForTurn(turnNode, documentRef, turn);
+      const banner = decorate ? findExistingBanner(turnNode) : null;
+      if (banner) decorate(banner, collectPendingApprovalGaps(turnNode));
+    });
   }
 
   function bindApprovalBatchUx(options) {
@@ -306,6 +312,10 @@
     const onError = typeof callbacks.onError === 'function' ? callbacks.onError : null;
     const setRowBusy = typeof callbacks.setRowBusy === 'function' ? callbacks.setRowBusy : function noopSetRowBusy() {};
     const claims = opts.claims || approvalClaims;
+    const turn = opts.turn || CHAT_TURN;
+    const decorate = typeof opts.decorateBanner === 'function' ? opts.decorateBanner : null;
+    const canApproveAll = typeof opts.canApproveAll === 'function' ? opts.canApproveAll : null;
+    const findTurn = (turnId) => Array.from(scopeRoot.querySelectorAll(turn.selector)).find((node) => getTurnId(node, turn) === turnId) || null;
 
     if (!scopeRoot || !documentRef || !approveOne || !denyOne) {
       return { sync: function noop() {}, dispose: function noop() {} };
@@ -334,13 +344,8 @@
         scheduled = false;
         frameHandle = null;
         if (disposed) return;
-        syncAllTurns(scopeRoot, documentRef);
-        claimedTurnIds.forEach((turnId) => {
-          const turnNode = scopeRoot.querySelector(
-            '.chat-thread-node[data-thread-message-id="' + cssEscape(turnId) + '"]'
-          );
-          setBannerBusy(findExistingBanner(turnNode), true);
-        });
+        syncAllTurns(scopeRoot, documentRef, turn, decorate);
+        claimedTurnIds.forEach((turnId) => setBannerBusy(findExistingBanner(findTurn(turnId)), true));
       });
     }
 
@@ -418,26 +423,17 @@
       if (banner && busyBanners.has(banner)) return;
       const action = String(button.getAttribute('data-approval-batch-action') || '').trim();
       const turnId = String(button.getAttribute('data-turn-id') || '').trim();
-      const turnNode = turnId
-        ? scopeRoot.querySelector('.chat-thread-node[data-thread-message-id="' + cssEscape(turnId) + '"]')
-        : button.closest(TURN_NODE_SELECTOR);
+      const turnNode = turnId ? findTurn(turnId) : button.closest(turn.selector);
       if (!turnNode) return;
-      const claimedTurnId = turnId || getTurnId(turnNode);
+      const claimedTurnId = turnId || getTurnId(turnNode, turn);
       if (!claimedTurnId || claimedTurnIds.has(claimedTurnId)) return;
       const pending = collectPendingApprovalGaps(turnNode);
       if (pending.length === 0) return;
+      // The owner may hold "Allow all once" back (a dock: until each card has been shown). "Deny all" always goes.
+      if (action === 'approve-all-once' && canApproveAll && !canApproveAll(pending)) return;
 
       claimedTurnIds.add(claimedTurnId);
       processBatch(button, action, pending, claimedTurnId);
-    }
-
-    function cssEscape(value) {
-      const win = typeof window !== 'undefined' ? window : null;
-      const escaper = win && win.CSS && typeof win.CSS.escape === 'function' ? win.CSS.escape : null;
-      if (escaper) return escaper(String(value || ''));
-      return String(value || '').replace(/[^a-zA-Z0-9_-]/g, function (ch) {
-        return '\\' + ch;
-      });
     }
 
     scopeRoot.addEventListener('click', handleClick, true);

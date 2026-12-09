@@ -10,9 +10,9 @@ const {
   loadAccelerationCatalog,
   resolveAccelerationArgs,
 } = require('../backend/llama-server-acceleration');
-const { probeCapabilities } = require('../backend/llama-server-capabilities');
+const { probeCapabilitiesAsync } = require('../backend/llama-server-capabilities');
 const { resolveGgufPath } = require('../llama-server-lifecycle');
-const { readGgufHeader } = require('../gguf-header');
+const { parseGgufHeaderBuffer, readGgufHeader } = require('../gguf-header');
 
 function offResult(reason) {
   return {
@@ -24,21 +24,61 @@ function offResult(reason) {
   };
 }
 
+const MTP_HEADER_MAX_BYTES = 32 * 1024 * 1024;
+const MTP_LAYER_CACHE_MAX = 16;
+// path -> { size, mtimeMs, layers }: an unchanged model file is not reread on the next launch.
+const mtpLayerCache = new Map();
+
+function layersFromHeader({ architecture, kv }) {
+  const layers = architecture ? kv[`${architecture}.nextn_predict_layers`] : undefined;
+  return Number.isInteger(layers) && layers >= 0 ? layers : 0;
+}
+
 // `<arch>.nextn_predict_layers` of the model GGUF: 0 when the header has no
 // such key, null when the header cannot be read (the resolver then keeps its
 // pre-header behavior). The tokenizer arrays sit in the header, so the read
 // budget is larger than the architecture-only probe's (Qwen3.8 needs ~10 MB;
-// one synchronous read per launch, ~40 ms).
+// ~40 ms). Synchronous: the Model library's embedded-MTP cache calls this one.
 function readEmbeddedMtpLayers(modelPath, { readHeader = readGgufHeader } = {}) {
   if (!modelPath) {
     return null;
   }
   try {
-    const { architecture, kv } = readHeader(modelPath, { maxBytes: 32 * 1024 * 1024 });
-    const layers = architecture ? kv[`${architecture}.nextn_predict_layers`] : undefined;
-    return Number.isInteger(layers) && layers >= 0 ? layers : 0;
+    return layersFromHeader(readHeader(modelPath, { maxBytes: MTP_HEADER_MAX_BYTES }));
   } catch (_error) {
     return null;
+  }
+}
+
+// The launch's own read: the same header off the main thread, kept per file by size and mtime.
+async function readEmbeddedMtpLayersAsync(modelPath, { fsImpl = fs.promises, parseHeader = parseGgufHeaderBuffer } = {}) {
+  if (!modelPath) {
+    return null;
+  }
+  let handle = null;
+  try {
+    handle = await fsImpl.open(modelPath, 'r');
+    const { size, mtimeMs } = await handle.stat();
+    const known = mtpLayerCache.get(modelPath);
+    if (known && known.size === size && known.mtimeMs === mtimeMs) {
+      return known.layers;
+    }
+    const buffer = Buffer.alloc(Math.min(size, MTP_HEADER_MAX_BYTES));
+    let offset = 0;
+    while (offset < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    const layers = layersFromHeader(parseHeader(buffer.subarray(0, offset)));
+    mtpLayerCache.delete(modelPath);
+    mtpLayerCache.set(modelPath, { size, mtimeMs, layers });
+    while (mtpLayerCache.size > MTP_LAYER_CACHE_MAX) mtpLayerCache.delete(mtpLayerCache.keys().next().value);
+    return layers;
+  } catch (_error) {
+    return null;
+  } finally {
+    await handle?.close().catch(() => {});
   }
 }
 
@@ -54,22 +94,25 @@ function normalizeResult(result) {
   };
 }
 
-function resolveLaunchAcceleration({
+// Async: the build probe (two child processes the first time) and the header read stay off the main thread.
+async function resolveLaunchAcceleration({
   settings = {},
   // The executable this launch spawns, resolved once by the manager
   // (llama-server-runtime.js), so the probe and the spawn can never disagree.
   // Empty means none was found: the probe fails and acceleration stays off.
   binaryPath = '',
   profile = null,
+  // The model's own saved launch options (row 205 S5b), after the profile's.
+  modelExtraArgs = [],
   featureFlags = {},
   shellAcceleration = null,
   repoRoot = process.cwd(),
   userDataPath = '',
-  probeCapabilitiesImpl = probeCapabilities,
+  probeCapabilitiesImpl = probeCapabilitiesAsync,
   loadAccelerationCatalogImpl = loadAccelerationCatalog,
   resolveAccelerationArgsImpl = resolveAccelerationArgs,
   resolveGgufPathImpl = resolveGgufPath,
-  readEmbeddedMtpLayersImpl = readEmbeddedMtpLayers,
+  readEmbeddedMtpLayersImpl = readEmbeddedMtpLayersAsync,
   fsImpl = fs,
 } = {}) {
   try {
@@ -84,7 +127,9 @@ function resolveLaunchAcceleration({
     }
 
     const modelTag = profile ? profile.modelTag : DEFAULT_MANAGED_SHELL_MODEL;
-    const capabilities = probeCapabilitiesImpl({ binaryPath });
+    // Started first, awaited with the header read below: the build probe is the slow part.
+    const probing = Promise.resolve(probeCapabilitiesImpl({ binaryPath }));
+    probing.catch(() => {}); // a throw in the lines below must not leave this rejection unhandled
     const loadedCatalog = loadAccelerationCatalogImpl({ repoRoot });
     const catalog = loadedCatalog && !loadedCatalog.error ? loadedCatalog.catalog : null;
     const resolvedModel = settings.modelPathOverride
@@ -93,6 +138,10 @@ function resolveLaunchAcceleration({
     const modelDir = resolvedModel && resolvedModel.path
       ? path.dirname(resolvedModel.path)
       : '';
+    const [capabilities, embeddedMtpLayers] = await Promise.all([
+      probing,
+      readEmbeddedMtpLayersImpl(resolvedModel && resolvedModel.path),
+    ]);
 
     const result = normalizeResult(resolveAccelerationArgsImpl({
       modelTag,
@@ -101,10 +150,10 @@ function resolveLaunchAcceleration({
       allowUnverified: requested.allowUnverified,
       catalog,
       capabilities,
-      profileExtraArgs: profile ? profile.extraArgs : [],
+      profileExtraArgs: modelExtraArgs.length ? [...(profile ? profile.extraArgs : []), ...modelExtraArgs] : (profile ? profile.extraArgs : []),
       modelDir,
       modelFile: resolvedModel && resolvedModel.path ? path.basename(resolvedModel.path) : '',
-      embeddedMtpLayers: readEmbeddedMtpLayersImpl(resolvedModel && resolvedModel.path),
+      embeddedMtpLayers,
       fsImpl,
     }));
     // A projector's residency is not an acceleration cost.
@@ -134,6 +183,7 @@ function shouldRetryWithoutAcceleration({ error, accelExtraArgs, aborted } = {})
 
 module.exports = {
   readEmbeddedMtpLayers,
+  readEmbeddedMtpLayersAsync,
   resolveLaunchAcceleration,
   shouldRetryWithoutAcceleration,
 };

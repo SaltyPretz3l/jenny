@@ -71,15 +71,34 @@ test('the agenda renders one "Jenny checks" list with cadence, next run and the 
   assert.match(html, />Jenny checks</);
   assert.match(html, /data-cal-check-id="c1"/);
   assert.match(html, /title="Tell me what finished overnight">What finished overnight</);
-  assert.match(html, /cal-agenda__standing-cadence">Weekdays · /);
-  assert.match(html, /cal-agenda__check-next">tomorrow /);
+  // Row 215 D2 A: line 2 is "schedule · next run", the next run named as such, the buttons in their own slot.
+  assert.match(html, /cal-agenda__check-when">Weekdays · [^<]+<span aria-hidden="true"> · <\/span>next tomorrow [^<]+<\/span><span class="cal-agenda__check-actions">/);
   assert.match(html, /data-cal-check-toggle="c1" data-cal-check-enable="false">Turn off</);
-  assert.match(html, /cal-agenda__standing-row cal-agenda__standing-row--off" data-cal-check-id="off"/);
+  assert.match(html, /cal-agenda__standing-row cal-agenda__check cal-agenda__standing-row--off" data-cal-check-id="off"/);
   assert.match(html, /data-cal-check-toggle="off" data-cal-check-enable="true">Turn on</);
-  assert.match(html, /cal-agenda__check-next">off</);
+  assert.match(html, /cal-agenda__check-when">Fri · [^<]+<span aria-hidden="true"> · <\/span>off<\/span>/);
   assert.match(html, /data-cal-reminder-dismiss="c1">Delete</);
   const none = agenda.buildAgendaMarkup({ weekStart: new Date(2026, 10, 1), instances: [], reminders: [], now: NOW, actionButton });
   assert.ok(!none.includes('cal-agenda__checks'), 'no list when there are no checks');
+});
+
+test('a one-off check that already ran reads "done" and offers Delete only (row 215)', () => {
+  const done = record({ id: 'once', label: 'Q4 numbers', scheduleType: 'once_at', onceAt: '2026-11-01T15:00', weekdays: [], lastFiredAt: new Date(2026, 10, 1, 15, 0).toISOString() });
+  const html = agenda.buildAgendaMarkup({ weekStart: new Date(2026, 10, 1), instances: [], categories: [], now: NOW, actionButton, reminders: [done] });
+  const row = html.slice(html.indexOf('data-cal-check-id="once"'));
+  assert.match(row, /<span aria-hidden="true"> · <\/span>done<\/span>/);
+  assert.ok(!row.includes('data-cal-check-toggle'), 'no Turn off or Turn on for a check that can never run again');
+  assert.match(row, /data-cal-reminder-dismiss="once">Delete</);
+  // A one-off past due that never fired may still run (late): it keeps Turn off.
+  const late = record({ id: 'late', scheduleType: 'once_at', onceAt: '2026-11-02T09:00', weekdays: [] });
+  const lateHtml = agenda.buildAgendaMarkup({ weekStart: new Date(2026, 10, 1), instances: [], categories: [], now: NOW, actionButton, reminders: [late] });
+  assert.match(lateHtml, /data-cal-check-toggle="late" data-cal-check-enable="false">Turn off</);
+});
+
+test('the shared labels name a run by day and time', () => {
+  assert.match(agenda.checkWhenLabel(new Date(2026, 10, 2, 16, 0), NOW), /^today /);
+  assert.match(agenda.checkWhenLabel(new Date(2026, 10, 3, 8, 0), NOW), /^tomorrow /);
+  assert.equal(agenda.checkCadenceLabel({ scheduleType: 'interval_minutes', intervalMinutes: 120 }), 'Every 120 min');
 });
 
 test('Turn off writes enabled through the Home write path and repaints', async () => {

@@ -410,7 +410,7 @@ test('tool transcript view model normalizes canonical approval and interrupted r
 
   assert.equal(awaitingApprovalViewModel.status, 'awaiting_approval');
   assert.equal(awaitingApprovalViewModel.isPending, true);
-  assert.equal(awaitingApprovalViewModel.defaultExpanded, true);
+  assert.equal(awaitingApprovalViewModel.defaultExpanded, false, 'row 206 C11: a waiting step is not opened in the chat');
 
   const interruptedViewModel = renderer.buildToolCallViewModel(
     toolUseMessage,
@@ -700,11 +700,11 @@ test('legacy fallback defers collapsed payload DOM and bounds first materializat
   assert.ok(materialized.length < 30_000, `materialized legacy preview must stay bounded, got ${materialized.length}`);
 });
 
-test('phase 7: only a call still awaiting the user auto-expands by default', () => {
+test('phase 7: no call opens itself by default, a call awaiting the user included (row 206 C11)', () => {
   const renderer = createRenderer();
   const waiting = buildToolViewModelFixture(renderer, 'phase7_call_awaiting_default', 'awaiting_approval');
-  assert.equal(waiting.defaultExpanded, true,
-    'a call still waiting on the user should open itself');
+  assert.equal(waiting.defaultExpanded, false,
+    'a call waiting on the user is answered in the permission dock; its row stays folded');
   // Failures are settled rows: the status label and severity tint report them.
   for (const status of ['errored', 'blocked']) {
     const viewModel = buildToolViewModelFixture(renderer, `phase7_call_${status}_default`, status);
@@ -729,19 +729,23 @@ test('phase 7: user expansion override wins over the collapsed default', () => {
     'a user-recorded expand should override the collapsed default');
 });
 
-test('phase 7: user collapse override wins over a status-derived auto-expand', () => {
+test('phase 7: a user override on a call awaiting approval is kept either way', () => {
   const renderer = createRenderer();
   const callId = 'phase7_call_user_collapsed_awaiting';
 
   const before = buildToolViewModelFixture(renderer, callId, 'awaiting_approval');
-  assert.equal(before.defaultExpanded, true);
+  assert.equal(before.defaultExpanded, false);
+
+  renderer.setToolCallExpansion(before.rowKey, true);
+  assert.equal(buildToolViewModelFixture(renderer, callId, 'awaiting_approval').defaultExpanded, true,
+    'a user-recorded expand opens the waiting row');
 
   renderer.setToolCallExpansion(before.rowKey, false);
   assert.equal(renderer.getToolCallExpansion(before.rowKey), false);
 
   const after = buildToolViewModelFixture(renderer, callId, 'awaiting_approval');
   assert.equal(after.defaultExpanded, false,
-    'a user-recorded collapse should suppress the awaiting-approval auto-expand');
+    'a user-recorded collapse folds it again');
 });
 
 test('phase 7: clearToolCallExpansionOverrides reverts every row to its status-derived default', () => {
@@ -752,17 +756,17 @@ test('phase 7: clearToolCallExpansionOverrides reverts every row to its status-d
   const completedBefore = buildToolViewModelFixture(renderer, completedCallId, 'completed');
   const awaitingBefore = buildToolViewModelFixture(renderer, awaitingCallId, 'awaiting_approval');
   renderer.setToolCallExpansion(completedBefore.rowKey, true);
-  renderer.setToolCallExpansion(awaitingBefore.rowKey, false);
+  renderer.setToolCallExpansion(awaitingBefore.rowKey, true);
   assert.equal(buildToolViewModelFixture(renderer, completedCallId, 'completed').defaultExpanded, true);
-  assert.equal(buildToolViewModelFixture(renderer, awaitingCallId, 'awaiting_approval').defaultExpanded, false);
+  assert.equal(buildToolViewModelFixture(renderer, awaitingCallId, 'awaiting_approval').defaultExpanded, true);
 
   renderer.clearToolCallExpansionOverrides();
   assert.equal(renderer.getToolCallExpansion(completedBefore.rowKey), undefined);
   assert.equal(renderer.getToolCallExpansion(awaitingBefore.rowKey), undefined);
   assert.equal(buildToolViewModelFixture(renderer, completedCallId, 'completed').defaultExpanded, false,
     'after clear, completed reverts to collapsed default');
-  assert.equal(buildToolViewModelFixture(renderer, awaitingCallId, 'awaiting_approval').defaultExpanded, true,
-    'after clear, awaiting approval reverts to auto-expand default');
+  assert.equal(buildToolViewModelFixture(renderer, awaitingCallId, 'awaiting_approval').defaultExpanded, false,
+    'after clear, awaiting approval reverts to the folded default');
 });
 
 test('phase 7: empty / blank call ids are silently ignored by setToolCallExpansion', () => {

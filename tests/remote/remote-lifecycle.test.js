@@ -1,0 +1,399 @@
+'use strict';
+
+// The Remote Control service (row 229 R1.4): off by default, one serialized
+// reconcile, the Force local hold, the origin table and the remote.* answers.
+// The running composition is a fake here; remote-e2e.integration.js runs the
+// real one.
+
+const assert = require('node:assert/strict');
+const test = require('node:test');
+
+const { createRemoteControlService, buildOrigins } = require('../../services/remote/remote-control-service');
+const { normalizeRemoteControl } = require('../../services/shell-config-remote-control');
+const { REMOTE_LIMITS } = require('../../services/remote/remote-limits');
+
+function memorySecureStore(ready = true) {
+  const values = new Map();
+  return {
+    getStatus: () => ({ ready, storageBackend: 'dpapi' }),
+    get: (key) => values.get(key) || '',
+    set: (key, value) => { values.set(key, String(value)); },
+    delete: (key) => { values.delete(key); },
+  };
+}
+
+// Injected timers: nothing here waits on a clock.
+function fakeTimers() {
+  const timers = [];
+  return {
+    timers,
+    setTimer: (fn, ms) => {
+      const timer = { fn, ms, cleared: false, unref: false, unref_: () => { timer.unref = true; } };
+      timers.push(timer);
+      return { unref: timer.unref_, timer };
+    },
+    clearTimer: (handle) => { handle.timer.cleared = true; },
+    live: () => timers.filter((timer) => !timer.cleared),
+  };
+}
+
+function setup(overrides = {}) {
+  const config = { remoteControl: normalizeRemoteControl({}) };
+  const world = {
+    mode: 'disabled', runtimes: [], states: [], detectCalls: [], lanRows: [
+      { name: 'Ethernet', address: '192.168.1.20', virtual: false, is_default: true },
+    ],
+    tailscale: { installed: false, running: false, dns_name: '', serve: { active: false, https_origin: '' }, funnel: false, command: '', reason: 'not_installed' },
+    staticResult: { ok: true, assets: new Map() },
+    listenError: null,
+  };
+  const shellConfigService = {
+    getState: () => config,
+    updateRemoteControlSettings: (patch) => {
+      config.remoteControl = normalizeRemoteControl({ ...config.remoteControl, ...patch });
+    },
+  };
+  const secureStore = memorySecureStore(overrides.secureReady !== false);
+  const service = createRemoteControlService({
+    backendService: {},
+    shellConfigService,
+    getSecureStore: () => secureStore,
+    readOfflineMode: () => world.mode,
+    staticDir: 'C:\\app\\build\\remote',
+    sendState: (state) => world.states.push(state),
+    detect: async (options) => { world.detectCalls.push(options); return world.tailscale; },
+    listLan: async () => world.lanRows,
+    loadStatic: () => world.staticResult,
+    createRuntime: (options) => {
+      const runtime = {
+        options, severed: 0, closed: 0, revoked: [], dropped: 0, listenArgs: [],
+        listen: async (args) => {
+          runtime.listenArgs.push(args);
+          if (world.listenError && world.listenError(args)) throw world.listenError(args);
+          return { port: args.port, loopback: '127.0.0.1', lan: args.lanAddress };
+        },
+        sever: () => { runtime.severed += 1; },
+        close: async () => { runtime.closed += 1; },
+        revokeDevice: (id) => runtime.revoked.push(id),
+        dropAllDevices: () => { runtime.dropped += 1; },
+        connectedDeviceIds: () => [],
+      };
+      world.runtimes.push(runtime);
+      return runtime;
+    },
+    ...overrides.options,
+  });
+  return { service, world, config, shellConfigService };
+}
+
+async function update(ctx, patch) {
+  const answer = await ctx.service.handle('updateSettings', patch);
+  assert.equal(answer.ok, true, JSON.stringify(answer));
+  return answer.state;
+}
+
+test('off by default: a look and a reconcile create nothing', async () => {
+  const ctx = setup();
+  const look = await ctx.service.handle('getState', { detail: true });
+  assert.equal(look.state.phase, 'off');
+  assert.equal(look.state.enabled, false);
+  assert.deepEqual(look.state.origins, []);
+  await ctx.service.reconcile('backend_started');
+  assert.equal(ctx.world.runtimes.length, 0);
+  assert.equal(ctx.world.detectCalls.length, 0);
+  assert.equal((await ctx.service.handle('probeTailscale', {})).reason, 'invalid_request');
+  assert.equal((await ctx.service.handle('openPairing', { origin: 'http://192.168.1.20:41720' })).ok, false);
+  assert.equal(ctx.world.detectCalls.length, 0);
+});
+
+test('the owner switch starts loopback only; LAN needs its own switch', async () => {
+  const ctx = setup();
+  const state = await update(ctx, { enabled: true });
+  assert.equal(state.phase, 'running');
+  assert.equal(ctx.world.runtimes.length, 1);
+  assert.deepEqual(ctx.world.runtimes[0].listenArgs, [{ port: 41720, lanAddress: null }]);
+  assert.deepEqual(state.origins, []);
+  assert.deepEqual(ctx.world.detectCalls, [{ port: 41720 }]);
+
+  const withLan = await update(ctx, { allow_lan: true });
+  assert.equal(ctx.world.runtimes.length, 2);
+  assert.equal(ctx.world.runtimes[0].closed, 1);
+  assert.deepEqual(withLan.origins, [{ origin: 'http://192.168.1.20:41720', transport: 'lan_http', kind: 'lan' }]);
+  assert.equal(withLan.lan.address, '192.168.1.20');
+});
+
+test('a custom origin changes the table without a restart; a port change restarts', async () => {
+  const ctx = setup();
+  await update(ctx, { enabled: true });
+  const state = await update(ctx, { custom_https_origin: 'https://jenny.example.net' });
+  assert.equal(ctx.world.runtimes.length, 1);
+  assert.deepEqual(state.origins, [{ origin: 'https://jenny.example.net', transport: 'loopback_https', kind: 'custom' }]);
+  assert.deepEqual(ctx.world.runtimes[0].options.getOrigins().map((entry) => entry.host), ['jenny.example.net']);
+  await update(ctx, { port: 41999 });
+  assert.equal(ctx.world.runtimes.length, 2);
+  assert.deepEqual(ctx.world.runtimes[1].listenArgs, [{ port: 41999, lanAddress: null }]);
+});
+
+test('Force local denies admission at once, stops everything and comes back', async () => {
+  const ctx = setup();
+  await update(ctx, { enabled: true });
+  assert.equal(ctx.service.isAdmitted(), true);
+  ctx.world.mode = 'force_local';
+  // Before any reconcile ran, a request is already refused.
+  assert.equal(ctx.service.isAdmitted(), false);
+  assert.equal(ctx.world.runtimes[0].options.isAdmitted(), false);
+  await ctx.service.reconcile('config');
+  assert.equal(ctx.service.getPhase(), 'held');
+  assert.equal(ctx.world.runtimes[0].severed >= 1, true);
+  assert.equal(ctx.world.runtimes[0].closed, 1);
+  assert.equal((await ctx.service.handle('sendTestAlert', {})).ok, false);
+
+  ctx.world.mode = 'disabled';
+  await ctx.service.reconcile('config');
+  assert.equal(ctx.service.getPhase(), 'running');
+  assert.equal(ctx.world.runtimes.length, 2);
+});
+
+test('Force local turning on during the Tailscale probe never announces running', async () => {
+  const ctx = setup({ options: {
+    detect: async () => { ctx.world.mode = 'force_local'; return ctx.world.tailscale; },
+  } });
+  await update(ctx, { enabled: true });
+  assert.equal(ctx.world.states.some((state) => state.phase === 'running'), false);
+  assert.equal(ctx.world.runtimes[0].closed, 1);
+  assert.notEqual(ctx.service.getPhase(), 'starting');
+  await ctx.service.reconcile('config');
+  assert.equal(ctx.service.getPhase(), 'held');
+});
+
+test('a settings change before the backend has started binds nothing until it has', async () => {
+  let ready = false;
+  const ctx = setup({ options: { isReady: () => ready } });
+  await update(ctx, { enabled: true });
+  assert.equal(ctx.world.runtimes.length, 0);
+  ready = true;
+  await ctx.service.reconcile('backend_started');
+  assert.equal(ctx.service.getPhase(), 'running');
+  assert.equal(ctx.world.runtimes.length, 1);
+});
+
+test('an unreadable offline mode counts as Force local', async () => {
+  const ctx = setup({ options: { readOfflineMode: () => { throw new Error('x'); } } });
+  const state = await update(ctx, { enabled: true });
+  assert.equal(state.phase, 'held');
+  assert.equal(ctx.world.runtimes.length, 0);
+});
+
+test('Tailscale Serve becomes an origin; Funnel never does', async () => {
+  const ctx = setup();
+  ctx.world.tailscale = { installed: true, running: true, dns_name: 'pc.tail1.ts.net', serve: { active: true, https_origin: 'https://pc.tail1.ts.net' }, funnel: false, command: '', reason: '' };
+  const state = await update(ctx, { enabled: true });
+  assert.deepEqual(state.origins, [{ origin: 'https://pc.tail1.ts.net', transport: 'loopback_https', kind: 'tailscale' }]);
+  ctx.world.tailscale = { ...ctx.world.tailscale, funnel: true, reason: 'funnel_on' };
+  const probed = await ctx.service.handle('probeTailscale', {});
+  assert.deepEqual(probed.state.origins, []);
+  assert.equal(probed.state.tailscale.funnel, true);
+  assert.deepEqual(buildOrigins({
+    config: normalizeRemoteControl({}), port: 1, lanAddress: null,
+    tailscale: { serve: { active: true, https_origin: 'https://a.ts.net' }, funnel: true },
+  }), []);
+  // R5.2 review: the same name typed as the custom origin is not re-admitted while Funnel is on; another name is.
+  const custom = (customHttpsOrigin, funnel) => buildOrigins({
+    config: normalizeRemoteControl({ customHttpsOrigin }), port: 1, lanAddress: null,
+    tailscale: { dns_name: 'a.ts.net.', serve: { active: true, https_origin: 'https://a.ts.net' }, funnel },
+  }).map((entry) => entry.origin);
+  assert.deepEqual(custom('https://A.ts.net:8443', true), []);
+  assert.deepEqual(custom('https://jenny.example', true), ['https://jenny.example']);
+  assert.deepEqual(custom('https://a.ts.net:8443', false), ['https://a.ts.net', 'https://a.ts.net:8443']);
+});
+
+test('pairing opens only for an origin in the table and answers the link once', async () => {
+  const ctx = setup();
+  await update(ctx, { enabled: true, allow_lan: true });
+  const refused = await ctx.service.handle('openPairing', { origin: 'https://evil.example' });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.detail, 'bad_origin');
+  const opened = await ctx.service.handle('openPairing', { origin: 'http://192.168.1.20:41720' });
+  assert.equal(opened.ok, true);
+  assert.match(opened.pairing.url, /^http:\/\/192\.168\.1\.20:41720\/#pair=[A-Za-z0-9_-]{43}$/);
+  assert.match(opened.pairing.code, /^[A-Z2-9]{8}$/);
+  assert.equal(opened.pairing.transport, 'lan_http');
+  const state = (await ctx.service.handle('getState', {})).state;
+  assert.equal(state.pairing.open, true);
+  assert.ok(!JSON.stringify(state).includes(opened.pairing.code));
+  assert.equal((await ctx.service.handle('closePairing', {})).state.pairing.open, false);
+});
+
+test('payloads are closed: unknown keys, methods and bad values are refused', async () => {
+  const ctx = setup();
+  for (const [method, payload] of [
+    ['updateSettings', { enabled: true, run_mode: 'auto' }],
+    ['updateSettings', {}],
+    ['updateSettings', { port: 80 }],
+    ['updateSettings', { lan_interface: '8.8.8.8' }],
+    ['updateSettings', { custom_https_origin: 'http://plain.example' }],
+    ['updateSettings', { webhook_url: 'ftp://x' }],
+    ['revokeDevice', { device_id: '../x' }],
+    ['openPairing', {}],
+    ['nope', {}],
+    ['getState', { detail: 'yes' }],
+  ]) {
+    const answer = await ctx.service.handle(method, payload);
+    assert.equal(answer.ok, false, `${method} ${JSON.stringify(payload)}`);
+    assert.equal(answer.reason, 'invalid_request');
+  }
+  assert.equal(ctx.config.remoteControl.enabled, false);
+  assert.equal(ctx.world.runtimes.length, 0);
+});
+
+test('start failures are named and leave nothing bound', async () => {
+  const noStore = setup({ secureReady: false });
+  assert.equal((await update(noStore, { enabled: true })).error_reason, 'secure_store');
+  assert.equal(noStore.world.runtimes.length, 0);
+
+  let builds = 0;
+  const noPage = setup({ options: { buildStatic: async () => { builds += 1; } } });
+  noPage.world.staticResult = { ok: false, reason: 'not_built' };
+  const state = await update(noPage, { enabled: true });
+  assert.equal(state.phase, 'error');
+  assert.equal(state.error_reason, 'page_not_built');
+  assert.equal(builds, 1);
+
+  const busy = setup();
+  busy.world.listenError = () => Object.assign(new Error('x'), { name: 'RemoteError', reason: 'not_reachable', detail: 'port_in_use' });
+  const failed = await update(busy, { enabled: true });
+  assert.equal(failed.phase, 'error');
+  assert.equal(busy.world.runtimes[0].closed, 1);
+});
+
+test('a LAN adapter that cannot be bound falls back to loopback and says so', async () => {
+  const ctx = setup();
+  const { remoteError } = require('../../services/remote/remote-errors');
+  ctx.world.listenError = (args) => (args.lanAddress ? remoteError('not_reachable', 'bind_failed') : null);
+  const state = await update(ctx, { enabled: true, allow_lan: true });
+  assert.equal(state.phase, 'running');
+  assert.equal(state.lan.reason, 'bind_failed');
+  assert.equal(state.lan.address, null);
+  assert.deepEqual(state.origins, []);
+
+  const gone = setup();
+  gone.world.lanRows = [];
+  const none = await update(gone, { enabled: true, allow_lan: true });
+  assert.equal(none.lan.reason, 'no_adapter');
+});
+
+test('revoke and Forget All reach the running sockets; quit severs synchronously', async () => {
+  const ctx = setup();
+  await update(ctx, { enabled: true });
+  const runtime = ctx.world.runtimes[0];
+  assert.equal((await ctx.service.handle('revokeDevice', { device_id: 'rdev_0123456789abcdef01234567' })).reason, 'not_found');
+  const forgot = await ctx.service.handle('forgetAll', {});
+  assert.equal(forgot.ok, true);
+  assert.equal(runtime.dropped, 1);
+
+  ctx.service.denyAdmission();
+  assert.equal(ctx.service.isAdmitted(), false);
+  assert.equal(runtime.severed, 1);
+  await ctx.service.dispose();
+  assert.equal(runtime.closed, 1);
+  assert.equal((await ctx.service.handle('getState', {})).ok, false);
+});
+
+test('waking from sleep rebinds only when the LAN address moved', async () => {
+  const ctx = setup();
+  await update(ctx, { enabled: true, allow_lan: true });
+  await ctx.service.reconcile('resume');
+  assert.equal(ctx.world.runtimes.length, 1);
+  ctx.world.lanRows = [{ name: 'Ethernet', address: '192.168.1.77', virtual: false, is_default: true }];
+  await ctx.service.reconcile('resume');
+  assert.equal(ctx.world.runtimes.length, 2);
+  assert.equal(ctx.service.snapshot().lan.address, '192.168.1.77');
+});
+
+test('R5.2: Funnel is looked for again on a slow timer that exists only while running', async () => {
+  const clocks = fakeTimers();
+  const ctx = setup({ options: { setTimer: clocks.setTimer, clearTimer: clocks.clearTimer } });
+  ctx.world.tailscale = { installed: true, running: true, dns_name: 'pc.tail1.ts.net', serve: { active: true, https_origin: 'https://pc.tail1.ts.net' }, funnel: false, command: '', reason: '' };
+  // Off: no timer and no probe.
+  await ctx.service.reconcile('backend_started');
+  assert.equal(clocks.timers.length, 0);
+  assert.equal(ctx.world.detectCalls.length, 0);
+
+  const started = await update(ctx, { enabled: true });
+  assert.equal(started.origins.length, 1);
+  assert.equal(clocks.live().length, 1);
+  const [timer] = clocks.live();
+  assert.equal(timer.ms, REMOTE_LIMITS.TAILSCALE_RECHECK_MS);
+  assert.equal(timer.unref, true);
+  assert.equal(ctx.world.detectCalls.length, 1);
+
+  // Funnel is switched on later: the timer's check does what Check again does.
+  ctx.world.tailscale = { ...ctx.world.tailscale, funnel: true, reason: 'funnel_on' };
+  const before = ctx.world.states.length;
+  await timer.fn();
+  assert.equal(ctx.world.detectCalls.length, 2);
+  assert.deepEqual(ctx.world.runtimes[0].options.getOrigins(), []);
+  const latest = ctx.world.states[ctx.world.states.length - 1];
+  assert.ok(ctx.world.states.length > before);
+  assert.equal(latest.tailscale.funnel, true);
+  assert.deepEqual(latest.origins, []);
+  assert.equal(ctx.service.snapshot().phase, 'running');
+});
+
+test('R5.2: the Funnel timer is cleared on Force local and on stop, and a late tick probes nothing', async () => {
+  const clocks = fakeTimers();
+  const ctx = setup({ options: { setTimer: clocks.setTimer, clearTimer: clocks.clearTimer } });
+  await update(ctx, { enabled: true });
+  const first = clocks.live()[0];
+  ctx.world.mode = 'force_local';
+  await ctx.service.reconcile('config');
+  assert.equal(ctx.service.getPhase(), 'held');
+  assert.equal(first.cleared, true);
+  assert.equal(clocks.live().length, 0);
+  const calls = ctx.world.detectCalls.length;
+  await first.fn();
+  assert.equal(ctx.world.detectCalls.length, calls);
+
+  ctx.world.mode = 'disabled';
+  await ctx.service.reconcile('config');
+  assert.equal(clocks.live().length, 1);
+  await update(ctx, { enabled: false });
+  assert.equal(clocks.live().length, 0);
+
+  await update(ctx, { enabled: true });
+  assert.equal(clocks.live().length, 1);
+  await ctx.service.dispose();
+  assert.equal(clocks.live().length, 0);
+});
+
+// M6: a webhook address that sending would never use is refused when it is saved, not accepted with "Saved.".
+test('a webhook address that would never be sent to is refused at save with bad_webhook_url', async () => {
+  const ctx = setup();
+  for (const url of ['http://example.com/hook', 'http://127.0.0.1:8080/x', 'http://169.254.169.254/x', 'http://100.128.0.1/x', 'http://[::1]/x']) {
+    const answer = await ctx.service.handle('updateSettings', { webhook_url: url });
+    assert.equal(answer.ok, false, url);
+    assert.equal(answer.reason, 'invalid_request', url);
+    assert.equal(answer.detail, 'bad_webhook_url', url);
+    assert.equal(ctx.config.remoteControl.webhookUrl, '', url);
+  }
+  for (const url of ['https://ntfy.example/jenny', 'http://192.168.1.9:8080/x', 'http://pc.tail1234.ts.net/x', 'http://100.101.102.103/x']) {
+    const state = await update(ctx, { webhook_url: url });
+    assert.equal(state.settings.webhook_url, url.replace(/^(https?:\/\/[^/]+)$/, '$1/'));
+  }
+  assert.equal((await update(ctx, { webhook_url: '' })).settings.webhook_url, '', 'clearing the address stays allowed');
+});
+
+// H5: the main process's "owner is at Desktop" signal reaches the runtime that makes the alert rules.
+test('the runtime gets the main process Desktop-active signal', async () => {
+  let active = true;
+  const ctx = setup({ options: { isDesktopActive: () => active } });
+  await update(ctx, { enabled: true });
+  const given = ctx.world.runtimes[0].options.isDesktopActive;
+  assert.equal(typeof given, 'function');
+  assert.equal(given(), true);
+  active = false;
+  assert.equal(given(), false);
+  const plain = setup();
+  await update(plain, { enabled: true });
+  assert.equal(plain.world.runtimes[0].options.isDesktopActive(), false, 'false when the main process gives none');
+});

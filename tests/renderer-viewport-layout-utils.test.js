@@ -90,7 +90,7 @@ function withFakeResizeObserverAndRaf(run) {
   global.cancelAnimationFrame = (handle) => { if (handle) { rafQueue[handle - 1] = null; } };
   try {
     return run({
-      fireResize() { if (roCallback) { roCallback(); } },
+      fireResize(entries) { if (roCallback) { roCallback(entries); } },
       pendingFrames() { return rafQueue.filter(Boolean).length; },
       flushFrames() {
         for (let i = 0; i < rafQueue.length; i += 1) {
@@ -175,4 +175,59 @@ test('entering Chat reads nothing while the view is still hidden or the composer
   layout.updateComposerSafeOffset({ force: true });
   assert.ok(reads > 0, 'then it measures');
   dom.window.close();
+});
+
+// Row 206 C11: the permission dock is a row between the thread and the message box. Open, it is the
+// thread's lower neighbour, so the thread's end padding does not grow by the dock's height.
+test('an open permission dock is measured as the thread\'s lower neighbour; a hidden one is not', () => {
+  const dom = new JSDOM('<main id="chatView"><section id="stage"></section><div id="dock" data-approval-dock></div><form id="composer"></form></main>');
+  const byId = (id) => dom.window.document.getElementById(id);
+  const [chatView, chatThreadStage, dock, composerWrap] = ['chatView', 'stage', 'dock', 'composer'].map(byId);
+  setRect(chatView, { height: 600 });
+  setRect(chatThreadStage, { top: 0, bottom: 300, height: 300 });
+  setRect(dock, { top: 320, height: 100 });
+  setRect(composerWrap, { top: 440, height: 80 });
+  const layout = createViewportLayoutUtils({
+    state: { currentSessionId: 's1', ui: { activeView: 'chat', chatMode: 'thread' } },
+    dom: { chatView, chatThreadStage, composerWrap },
+    callbacks: { getCurrentSessionMessages: () => [], scheduleMessageViewportSync() {} },
+  });
+  assert.equal(layout.measureComposerSafeOffset(), 48, 'the gap to the dock, plus the minimum');
+  dock.hidden = true;
+  assert.equal(layout.measureComposerSafeOffset(), 168, 'closed, the message box is the neighbour again');
+});
+
+// Owner, 2026-12-06: a side panel narrows the chat column and the transcript
+// rewraps while the gaps the measurement watches stay the same. The width
+// change alone forces the viewport sync that keeps a follower at the bottom.
+test('a chat column width change forces a viewport sync; the first width and a hidden column do not', () => {
+  const dom = new JSDOM('<main id="chatView"><section id="stage"><div id="column"></div></section><form id="composer"></form></main>');
+  const documentRef = dom.window.document;
+  const [chatView, chatThreadStage, chatThreadColumn, composerWrap] = ['chatView', 'stage', 'column', 'composer']
+    .map((id) => documentRef.getElementById(id));
+  setRect(chatView, { height: 600 });
+  setRect(chatThreadStage, { top: 0, bottom: 400, height: 400 });
+  setRect(composerWrap, { top: 420, height: 80 });
+  const syncCalls = [];
+  const layout = createViewportLayoutUtils({
+    state: { currentSessionId: 's1', ui: { activeView: 'chat', chatMode: 'thread' } },
+    dom: { chatView, chatThreadStage, chatThreadColumn, composerWrap },
+    callbacks: { scheduleMessageViewportSync: (messages, options) => syncCalls.push(options) },
+  });
+  withFakeResizeObserverAndRaf(({ fireResize, flushFrames }) => {
+    layout.initializeComposerLayoutObserver();
+    const resizeColumn = (width) => {
+      fireResize([{ target: chatThreadColumn, contentRect: { width } }]);
+      flushFrames();
+    };
+    resizeColumn(700);
+    resizeColumn(700);
+    resizeColumn(0);
+    assert.equal(syncCalls.length, 0, 'the first width, an unchanged width and a hidden column sync nothing');
+    resizeColumn(540);
+    assert.equal(syncCalls.length, 1, 'a narrower column syncs');
+    assert.equal(syncCalls[0].preserveFollowLatest, true);
+    resizeColumn(540);
+    assert.equal(syncCalls.length, 1, 'the force is spent by one measurement');
+  });
 });

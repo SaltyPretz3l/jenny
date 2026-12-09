@@ -240,6 +240,27 @@ function resolveLlamaServerSettings({
   };
 }
 
+// True when a boot starts nothing on Jenny's managed openai-compatible port by
+// design: managed llama-server is on but has no boot target (the same rule as
+// `autostart` above: a removed model, or a switch to another local engine
+// forgot it), no NInfer or Strata target replaces it, the endpoint is not the
+// user's own URL, and no env forces a launch. A dead port then means "nothing
+// to load yet", not a failed load (local-engine-status.js).
+function managedBootTargetMissing(localEngines, env = process.env) {
+  const engines = localEngines && typeof localEngines === 'object' ? localEngines : {};
+  const openaiCompatible = engines.openaiCompatible || {};
+  const managed = openaiCompatible.managed || {};
+  if (managed.enabled !== true || String(managed.lastUsedTag || '').trim()) return false;
+  if (String(openaiCompatible.apiUrl || '').trim()) return false;
+  if (String(engines.ninfer?.lastUsedArtifactId || '').trim() || engines.strata?.lastUsed === true) return false;
+  return !isTrueish(env?.JENNY_LLAMA_SERVER_AUTOSTART);
+}
+
+// Why a boot that started no local server reads idle: the setting, or no target.
+function startupIdleLabel(localEngines) {
+  return localEngines?.startupModelLoad === false ? 'startup_model_load_off' : 'no_boot_target';
+}
+
 module.exports = {
   DEFAULT_LLAMA_SERVER_HOST,
   DEFAULT_LLAMA_SERVER_PORT,
@@ -251,6 +272,8 @@ module.exports = {
   DEFAULT_MANAGED_OLLAMA_FALLBACK_MODEL,
   DEFAULT_MANAGED_SHELL_CONTEXT_LENGTH,
   loadLlamaServerProfile,
+  managedBootTargetMissing,
   resolveLlamaServerSettings,
+  startupIdleLabel,
   validateExtraArgs,
 };

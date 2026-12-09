@@ -24,15 +24,69 @@
 
     const focusedPane = () => doc.querySelector('#chatView > .chat-pane[data-pane-focused="true"]') || doc.getElementById('chatPane0');
 
-    // Changes waiting for the owner, from what the Changes client already holds (it loads when Changes first opens):
-    // reading the count never starts a load. The strip repaints when that list changes.
+    // Changes waiting for the owner (row 204, section 7.3). While the Changes client is loaded its cached list answers
+    // (reading it never starts a load). Before that, a small watcher: the suggestedChanges.onChanged event (it carries
+    // pending_count) and one list() per chat change and per window focus. Never the Changes view's scripts, no timer.
     let stopChangesWatch = null;
-    function changesWaiting() {
-      const client = win.rendererSuggestedChangesClient?.getSharedClient?.() || null;
-      if (!client || typeof client.peek !== 'function') return 0;
-      if (!stopChangesWatch && typeof client.subscribe === 'function') stopChangesWatch = client.subscribe(() => onSignals());
-      return Number(client.peek(o.state?.currentSessionId)?.pending_count) || 0;
+    const pendingBySession = new Map();
+    let listedFor = '';
+    const currentSession = () => String(o.state?.currentSessionId || '');
+    // The rail repaints only when the shown chat's count changed (a window focus or another chat's event costs no render).
+    function notePending(sessionId, count) {
+      const before = pendingBySession.get(sessionId) || 0;
+      pendingBySession.set(sessionId, count);
+      if (pendingBySession.size > 32) pendingBySession.delete(pendingBySession.keys().next().value);
+      if (count !== before && sessionId === currentSession()) onSignals();
     }
+    function listPending(sessionId) {
+      const api = win.jennyShell?.suggestedChanges;
+      if (!sessionId || typeof api?.list !== 'function') return;
+      Promise.resolve().then(() => api.list({ sessionId })).then((list) => {
+        if (list && list.ok !== false) notePending(sessionId, Number(list.pending_count) || 0);
+      }, () => {});
+    }
+    let stopPendingEvents = null;
+    try {
+      stopPendingEvents = win.jennyShell?.suggestedChanges?.onChanged?.((event) => {
+        const sessionId = String(event?.session_id || '');
+        if (!sessionId) return;
+        if (typeof event.pending_count === 'number' && Number.isFinite(event.pending_count)) notePending(sessionId, event.pending_count);
+        else if (sessionId === currentSession()) listPending(sessionId);
+      }) || null;
+    } catch (_error) { stopPendingEvents = null; }
+    // Back in the window: one read for the shown chat, unless another room shows or the Changes client already holds its list.
+    const onWindowFocus = () => {
+      const sessionId = currentSession();
+      const view = doc.documentElement.dataset.activeView;
+      if ((view && view !== 'chat') || win.rendererSuggestedChangesClient?.getSharedClient?.()?.peek?.(sessionId)) return;
+      listedFor = sessionId;
+      listPending(sessionId);
+    };
+    win.addEventListener?.('focus', onWindowFocus);
+    function changesWaiting() {
+      const sessionId = currentSession();
+      const client = win.rendererSuggestedChangesClient?.getSharedClient?.() || null;
+      if (client && typeof client.peek === 'function') {
+        if (!stopChangesWatch && typeof client.subscribe === 'function') stopChangesWatch = client.subscribe(() => onSignals());
+        const list = client.peek(sessionId);
+        if (list) return Number(list.pending_count) || 0;
+      }
+      if (sessionId && sessionId !== listedFor) { listedFor = sessionId; listPending(sessionId); }
+      return pendingBySession.get(sessionId) || 0;
+    }
+
+    // Artifacts: an accent dot from a turn's new artifacts while the drawer is closed or on another view, until
+    // Artifacts shows (per chat, in memory only; renderer-shell-artifact-bridge.js sends the event).
+    const artifactsUnread = new Set();
+    const onArtifactsArrived = (event) => {
+      const sessionId = String(event?.detail?.sessionId || '');
+      if (!sessionId || (sessionId === currentSession() && controller?.isViewVisible?.('artifacts') === true)) return;
+      artifactsUnread.add(sessionId);
+      if (artifactsUnread.size > 64) artifactsUnread.delete(artifactsUnread.values().next().value);
+      onSignals();
+    };
+    win.addEventListener?.('jenny:artifacts-arrived', onArtifactsArrived);
+    function settleArtifacts() { if (controller?.isViewVisible?.('artifacts') === true) artifactsUnread.delete(currentSession()); }
 
     function build() {
       const utils = win.rendererChatWorkbench;
@@ -59,23 +113,34 @@
         openMode: (mode) => o.getArtifactBridge()?.openRailMode?.(mode) === true,
         resumeMode: (mode) => o.getArtifactBridge()?.resumeRailMode?.(mode) === true,
         rail: () => o.getArtifactBridge()?.getRailState?.() || null,
-        // Row 195: a number means "look here". Runs: how many are running. Changes: how many wait for the owner (known
-        // once the Changes client has loaded for this chat). Project: a dot when Jenny changed a note not opened since.
-        counts: {
-          runs: () => win.rendererBackgroundTasksPanel?.runningCount?.() || 0,
-          changes: changesWaiting,
+        // Row 204: the rail's quiet badges (a count means "look here"; a dot "something changed").
+        badges: {
+          session: () => { const asked = win.rendererSessionRail?.attention?.(); return asked ? { dot: asked } : null; }, // { tone: 'warn' } or { pulse: true }; the rail normalises it
+          artifacts: () => (artifactsUnread.has(currentSession()) ? { dot: { tone: 'accent' } } : null),
+          changes: () => { const count = changesWaiting(); return count > 0 ? { count } : null; },
+          project: () => (win.rendererProjectTabSignals?.noteChanged?.() === true ? { dot: { tone: 'accent' }, label: jt('chat.workbench.noteChanged', 'a note changed') } : null),
+          runs: () => {
+            const count = win.rendererBackgroundTasksPanel?.runningCount?.() || 0;
+            return count > 0 ? { count, dot: { tone: 'accent', pulse: true }, label: jt('chat.rightRail.running', '{count} running', { count }) } : null;
+          },
         },
-        unread: { project: () => win.rendererProjectTabSignals?.noteChanged?.() === true },
-        unreadLabel: { project: () => jt('chat.workbench.noteChanged', 'a note changed') },
+        // The chat pane's More menu offered Terminal on the same condition (row 178).
+        isViewAvailable: (id) => id !== 'terminal' || (typeof win.rendererChatTerminalPanel?.toggle === 'function'
+          && Boolean(win.jennyShell?.workspacePty) && o.state?.features?.featureFlags?.chat_terminal_panel !== false),
         modeFor: (viewId) => (viewId === 'project' ? win.rendererProjectTabSignals?.preferredSide?.() || '' : ''),
         isActivityAvailable: () => o.state?.features?.featureFlags?.activity_monitor === true,
         isLiveViewAvailable: () => o.state?.features?.featureFlags?.live_run_view !== false, // row 197
         // The tab's Close: Activity's own close control (renderer-chat-activity.js listens on the document).
         closeActivity: () => doc.querySelector('#chatContextPanel.activity-mode [data-activity-action="close"]')?.click?.(),
         onSessionShown: () => { win.rendererSessionRail?.syncHosts?.(); syncSessionOwner(); },
+        // Row 206: a maximized detail pane says so when a tool approval waits in the shown chat.
+        isWaiting: () => {
+          const sessionId = currentSession();
+          return Boolean(sessionId) && [...(o.state?.pendingToolApprovals?.values?.() || [])].some((approval) => String(approval?.sessionId || '') === sessionId);
+        },
         onUnmount: () => { win.rendererSessionRail?.syncHosts?.(); settleProject(); },
         // A fold, reopen, room switch or pane count change: the rail catches up when shown, the owner line follows.
-        onRendered: () => { win.rendererSessionRail?.syncHosts?.(); syncSessionOwner(); settleProject(); },
+        onRendered: () => { win.rendererSessionRail?.syncHosts?.(); syncSessionOwner(); settleProject(); settleArtifacts(); },
         log,
       });
     }
@@ -98,34 +163,38 @@
       getRunningRows: (sessionId) => win.rendererBackgroundTasksPanel?.runningRows?.(sessionId) ?? null,
       openRun: (id, context) => win.rendererBackgroundTasksPanel?.openRun?.(id, { sessionId: context?.ownerSessionId }),
       openRuns: (context) => win.rendererBackgroundTasksPanel?.open?.({ sessionId: context?.ownerSessionId }),
+      // Row 206 C22: how many of the tasks pane's rows have finished, and Stop for a task that has one.
+      getFinishedCount: (sessionId) => win.rendererBackgroundTasksPanel?.finishedCount?.(sessionId) ?? null,
+      stopRun: (id, context) => win.rendererBackgroundTasksPanel?.stopRun?.(id, { sessionId: context?.ownerSessionId }),
       // The checklist is the focused chat's (the Tasks list read the same source before it moved here).
       getChecklist: (sessionId) => (sessionId === o.state?.currentSessionId ? win.rendererProjectTabSignals?.checklist?.() || [] : []),
       isFullAuto: (sessionId) => win.rendererPrimaryChatStore?.peekDefaultPrimaryChatStore?.()?.fullAutoFor?.(sessionId) === 'armed',
+      // Row 204: the hub's Project button and its links into Settings (absent: the control is disabled with a reason).
+      getProjectSwitcher: typeof o.getProjectSwitcher === 'function' ? () => o.getProjectSwitcher() : null,
+      openSettings: typeof o.openSettingsSection === 'function' ? (section) => o.openSettingsSection(section) : null,
+      // Row 206 C25, the Context table: the bridge Settings saves a model's auto-compact point through, the chat's model
+      // (as the composer ring names it), and the titles of the always-on memories in the preview (only those ids).
+      getModelTuning: () => win.jennyShell?.modelTuning || null,
+      getActiveModel: (sessionId) => {
+        const session = (Array.isArray(o.state?.sessions) ? o.state.sessions : []).find((entry) => String(entry?.id || '') === String(sessionId || ''));
+        return String(session?.preferred_model || session?.last_model_used || o.state?.status?.model || '').trim();
+      },
+      readMemoryTitles: (ids) => Promise.resolve().then(() => win.jennyShell?.memory?.listApproved?.()).then((listed) => {
+        const wanted = new Set(ids);
+        const titles = {};
+        for (const row of Array.isArray(listed?.memories) ? listed.memories : []) {
+          const id = String(row?.id ?? '');
+          if (wanted.has(id) && typeof row.title === 'string') titles[id] = row.title;
+        }
+        return titles;
+      }),
     });
 
-    // Two panes: the Session view names the chat it is for, as the side panel does ("From <title>").
+    // Two panes: the Session view names the focused pane's chat ("From <title>") through the side panel's one builder
+    // (renderer-shell-side-panel.js); it writes only when the chat or its title changes.
     function syncSessionOwner() {
       const host = controller?.isMounted() ? controller.hostFor('session') : null;
-      if (!host) return;
-      let line = host.querySelector(':scope > .side-panel-owner-line');
-      const split = doc.getElementById('chatView')?.dataset?.paneCount === '2';
-      const id = o.state?.currentSessionId;
-      const title = split && id ? String((o.state.sessions || []).find((s) => s.id === id)?.title || '').trim() : '';
-      if (!split || !id) { line?.remove(); return; }
-      if (!line) { line = doc.createElement('p'); line.className = 'side-panel-owner-line'; host.prepend(line); }
-      const shown = title || jt('chat.empty.newSession', 'New session');
-      const template = String(jt('artifacts.panel.fromChat', 'From {title}'));
-      // It re-syncs on every workbench render: write only on a change of title or of language.
-      if (line.dataset.shown === shown && line.dataset.template === template) return;
-      line.dataset.shown = shown;
-      line.dataset.template = template;
-      const [before = '', after = ''] = template.split('{title}');
-      const titleEl = doc.createElement('span');
-      titleEl.className = 'side-panel-owner-title';
-      titleEl.setAttribute('dir', 'auto');
-      titleEl.textContent = shown;
-      titleEl.title = shown;
-      line.replaceChildren(...[before.trim(), titleEl, after.trim()].filter(Boolean));
+      if (host) o.getArtifactBridge()?.sidePanel?.syncOwnerLine?.(host, 'session', { sessionId: currentSession() });
     }
 
     // Row 195: the Project tab stopped showing, so a task Delete held for its Undo line is carried out.
@@ -140,8 +209,17 @@
     function onSignals() { if (controller?.isMounted()) controller.render(); }
     win.addEventListener?.('jenny:side-signals-changed', onSignals);
 
-    // The focused pane changed: its rail moves into Session and the owner line follows.
-    const onFocusedChat = () => { if (controller?.isMounted()) { win.rendererSessionRail?.syncHosts?.(); syncSessionOwner(); } };
+    // The focused pane or its chat changed: its rail moves into Session, the owner line follows, and the icons'
+    // badges are read again for that chat (a closed drawer has nothing else to repaint them).
+    // Another chat: a maximized detail pane goes back to its column first (row 206: Maximize ends on a chat switch).
+    let focusedSession = currentSession();
+    const onFocusedChat = () => {
+      if (!controller?.isMounted()) return;
+      if (focusedSession !== currentSession()) { focusedSession = currentSession(); controller.restoreDetail?.(); }
+      win.rendererSessionRail?.syncHosts?.();
+      syncSessionOwner();
+      onSignals();
+    };
     win.addEventListener?.('jenny:focused-chat-changed', onFocusedChat);
 
     // Wave 3: one header row per pane (renderer-chat-pane-rows.js); renderer-workspace-session-utils.js reads it.
@@ -162,7 +240,7 @@
       return true;
     }
 
-    // Row 197: the More menu's Live entry opens the Live tab's mode (its scripts load on that first render).
+    // Row 197: a Runs row opens Live's mode (its scripts load on that first render).
     const liveView = { open: () => o.getArtifactBridge()?.openRailMode?.('live') === true };
     win.rendererLiveRunView = liveView;
 
@@ -171,7 +249,10 @@
       if (win.rendererLiveRunView === liveView) delete win.rendererLiveRunView;
       win.removeEventListener?.('jenny:focused-chat-changed', onFocusedChat);
       win.removeEventListener?.('jenny:side-signals-changed', onSignals);
+      win.removeEventListener?.('jenny:artifacts-arrived', onArtifactsArrived);
+      win.removeEventListener?.('focus', onWindowFocus);
       stopChangesWatch?.();
+      try { stopPendingEvents?.(); } catch (_error) { /* best-effort */ }
       rows?.dispose?.();
       if (win.rendererChatPaneRowsLive === rows) delete win.rendererChatPaneRowsLive;
       controller?.dispose?.();

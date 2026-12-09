@@ -2,8 +2,8 @@
 
 // new-test-file: role and membership outcomes through the member client against the real in-process team host (row 123
 // slice 3-9 fix list items 5, 20, 21, 23): every refusal names its reason, ids from another project and an unknown
-// project, the turn rule on a take over, a member removed or made read-only while a conversation is open, and a team
-// role change re-reading the list. tests/team-project-ipc.test.js holds the mapping, the list and the lease flow.
+// project, the stop rule and the shared queue (row 223), a member removed or made read-only while a conversation is open, and a team
+// role change re-reading the list. tests/team-project-ipc.test.js holds the mapping, the list and the room flow.
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -66,14 +66,14 @@ test('every refused call through the client names its reason; the final ones are
   assert.deepEqual((await outsider.call('conversationRename', { ...s, title: 'x' })).error, { code: 'CMP-HOST-0003', reason: 'team_not_found' });
   assert.equal(reasonOf(await reader.call('conversationRename', { ...s, title: 'x' })), 'team_project_read_only', 'reader rename');
   assert.equal(reasonOf(await writer.call('conversationDelete', s)), 'role_forbidden', 'writer delete');
-  assert.equal((await writer.call('conversationRename', { ...s, title: 'Renamed from the list' })).ok, true, 'the refused delete handed the lease back');
+  assert.equal((await writer.call('conversationRename', { ...s, title: 'Renamed from the list' })).ok, true, 'a refused delete leaves nothing behind');
   assert.equal((await owner.call('conversationDelete', s)).ok, true, 'a project admin deletes from the list');
   // A team id this device holds no seat in is the client's own refusal.
   assert.equal(reasonOf(await writer.call('projectMembers', { team_id: 'team_unknownTeamId123', project_id: projectId })),
     'team_not_found');
 });
 
-test('a take over while another member\'s turn runs is refused control_turn_active through the client', async (t) => {
+test('row 223: another writer cannot stop the running turn (team_stop_forbidden); their ask joins Next up', async (t) => {
   const f = await projectTeam(t);
   const { teamId, projectId, writer, owner, outsider } = f;
   const team = { team_id: teamId };
@@ -82,12 +82,13 @@ test('a take over while another member\'s turn runs is refused control_turn_acti
   await writer.call('conversationOpen', s);
   assert.equal((await writer.call('conversationSend', { ...s, prompt: 'go' })).ok, true, 'the writer\'s turn runs');
   await outsider.call('conversationOpen', s);
-  const refused = await outsider.call('conversationControl', { ...s, action: 'takeover' });
-  assert.equal(reasonOf(refused), 'control_turn_active');
-  assert.equal(lastPush(writer, 'lease')?.held, true, 'the writer keeps the lease');
+  assert.equal(reasonOf(await outsider.call('conversationCancel', { ...s, stream_id: 'stream_1' })), 'team_stop_forbidden');
+  const asked = await outsider.call('conversationSend', { ...s, prompt: 'and then this' });
+  assert.equal(asked.ok, true);
+  assert.deepEqual([asked.queued, asked.position], [true, 1], 'no seat to take: the ask waits its turn');
 });
 
-test('a member removed from the project with a conversation open: closed, both timers stopped, nothing more sent', async (t) => {
+test('a member removed from the project with a conversation open: closed, its timer stopped, nothing more sent', async (t) => {
   const f = await projectTeam(t);
   const { teamId, projectId, writer, owner } = f;
   const team = { team_id: teamId };
@@ -95,8 +96,7 @@ test('a member removed from the project with a conversation open: closed, both t
   // As the screen does: the conversation is picked from its project's list, so the client knows its project.
   await writer.call('projectConversations', { ...team, project_id: projectId });
   assert.equal((await writer.call('conversationOpen', s)).ok, true);
-  assert.equal((await writer.call('conversationControl', { ...s, action: 'take' })).ok, true);
-  assert.equal(writer.service.projectResources().timers, 2, 'a viewing timer and a lease timer');
+  assert.equal(writer.service.projectResources().timers, 1, 'a viewing timer only (no lease since row 223)');
   await owner.call('projectRemoveMember', { ...team, project_id: projectId, member_id: writer.member.member_id });
   assert.ok(await waitUntil(() => lastPush(writer, 'closed', (p) => p.session_id === s.session_id)), 'closed pushed');
   assert.equal(lastPush(writer, 'closed').reason, 'project_not_found');
@@ -105,29 +105,26 @@ test('a member removed from the project with a conversation open: closed, both t
   const before = f.seen.length;
   writer.timers.tick();
   await drained(writer, f.seen);
-  assert.deepEqual(f.seen.slice(before).map((c) => c.operation).filter((op) => op === 'session.view' || op === 'control.heartbeat'), []);
+  assert.deepEqual(f.seen.slice(before).map((c) => c.operation).filter((op) => op === 'session.view' || op.startsWith('control.')), []);
 });
 
-test('a member made read-only while holding the lease: the lease ends with its reason, the conversation stays open', async (t) => {
+test('a member made read-only with a conversation open: it stays open and keeps viewing; a send is refused', async (t) => {
   const f = await projectTeam(t);
   const { teamId, projectId, writer, owner } = f;
   const team = { team_id: teamId };
   const s = { ...team, session_id: (await owner.call('conversationCreate', { ...team, project_id: projectId })).session.session_id };
   await writer.call('projectConversations', { ...team, project_id: projectId });
   await writer.call('conversationOpen', s);
-  assert.equal((await writer.call('conversationControl', { ...s, action: 'take' })).ok, true);
   await owner.call('projectSetMember', { ...team, project_id: projectId, member_id: writer.member.member_id, role: 'reader' });
-  // No tick: the list re-read on the members change ends it.
-  assert.ok(await waitUntil(() => lastPush(writer, 'lease', (p) => p.session_id === s.session_id)?.held === false), 'lease ended');
-  assert.equal(lastPush(writer, 'lease').reason, 'team_project_read_only');
+  // The host checks the role on each request: the new reader's ask is refused at once.
+  assert.equal(reasonOf(await writer.call('conversationSend', { ...s, prompt: 'x' })), 'team_project_read_only');
   assert.deepEqual([writer.service.projectResources().conversations, writer.service.projectResources().timers], [1, 1]);
   await drained(writer, f.seen);
   const before = f.seen.length;
   writer.timers.tick();
-  // The tick's view reaches the host (a reader keeps viewing); a heartbeat would have gone with it.
   assert.ok(await waitUntil(() => f.seen.slice(before).some((c) => c.operation === 'session.view')), 'a reader keeps viewing');
   await drained(writer, f.seen);
-  assert.equal(f.seen.slice(before).some((c) => c.operation === 'control.heartbeat'), false, 'no heartbeat after the lease ended');
+  assert.equal(f.seen.slice(before).some((c) => c.operation.startsWith('control.')), false, 'no control call');
 });
 
 test('F1: the owner\'s list on a host holding General answers the real projects; General is never addressable', async (t) => {

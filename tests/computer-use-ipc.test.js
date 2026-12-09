@@ -24,9 +24,10 @@ function fakeIpc() {
   };
 }
 
-function backend({ flag = true, safetyMode = 'normal', sandbox = false, engine = 'ollama', computer, sessions = ['chat'], hostMode } = {}) {
+function backend({ flag = true, safetyMode = 'normal', sandbox = false, engine = 'ollama', computer, sessions = ['chat'], hostMode, helper = true } = {}) {
   return {
     hostMode,
+    computerHelperInstalled: () => helper,
     featureFlags: { tools_computer_use_enabled: flag },
     currentEngineType: engine,
     sessionStore: { peekSession: (id) => (sessions.includes(id) ? { id } : null) },
@@ -99,6 +100,9 @@ test('the block reason follows the turn gate: platform, switch, safety, sandbox,
   assert.equal(computerBlockReason(backend({ safetyMode: 'strict' }), { platform: 'win32' }), 'strict_safety');
   assert.equal(computerBlockReason(backend({ sandbox: true }), { platform: 'win32' }), 'sandbox');
   assert.equal(computerBlockReason(backend({ engine: 'chatgpt' }), { platform: 'win32' }), 'engine_not_local');
+  assert.equal(computerBlockReason(backend({ helper: false }), { platform: 'win32' }), 'not_installed', 'no window helper');
+  assert.equal(computerBlockReason(backend({ helper: false, computer: false }), { platform: 'win32' }), 'disabled', 'the switch reason comes first');
+  assert.equal(computerBlockReason(backend({ helper: false, sandbox: true }), { platform: 'win32' }), 'not_installed', 'nothing else helps without the helper');
   assert.equal(computerBlockReason({}, { platform: 'win32' }), 'disabled', 'nothing readable fails closed');
 });
 

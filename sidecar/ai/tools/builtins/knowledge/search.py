@@ -21,6 +21,7 @@ from pathlib import Path
 from sidecar.ai.error_codes import CMP_TOOL_INVALID_PATH
 from sidecar.ai.tools.builtins.file_state import is_binary_extension
 from sidecar.ai.tools.builtins.grep_search import (
+    _SEARCH_SETTINGS,
     DEFAULT_MAX_RESULTS,
     MATCH_SUMMARY_OP,
     MAX_BATCH_FILES,
@@ -30,6 +31,7 @@ from sidecar.ai.tools.builtins.grep_search import (
     MAX_TOTAL_RUNTIME_SECONDS,
     REGEX_SEARCH_TIMEOUT_SECONDS,
     FileSearchResult,
+    GroupedScan,
     ScanOutcome,
     _bounded_include_patterns,
     _bounded_int,
@@ -66,7 +68,7 @@ MAX_TOTAL_FILES_VISITED = 5000
 # Lexical-only sources hashed per call so the model can pin them; the rest of the
 # (at most 20) sources stay unpinned and the payload says identity_truncated.
 MAX_LEXICAL_SOURCE_HASHES = 16
-_MATCH_LINE_PARTS = 3
+_WORKER_LINE_RE = re.compile(r"[^:]*:[0-9]+[:-](.*)", re.DOTALL)
 # JSON-encoded characters of line texts per match-summary request; with a
 # maximal escaped pattern it stays inside the worker's 64 KiB protocol line.
 _SUMMARY_TEXT_BUDGET = 48_000
@@ -113,7 +115,13 @@ def knowledge_search_tool(
         maximum=MAX_RESULTS,
     )
 
-    state = _SearchState(max_results=max_results, searched_root=_scope_label(roots, start_paths))
+    state = _SearchState(
+        max_results=max_results,
+        searched_root=_scope_label(roots, start_paths),
+        grouped=bool(_SEARCH_SETTINGS["grouped_output"]),
+    )
+    if state.grouped:  # row 108: one line per file; no per-file cap across folders
+        state.grouped_scan = GroupedScan()
     search_context = _RootSearchContext(
         compiled=compiled,
         include_patterns=include_patterns,
@@ -247,6 +255,7 @@ def _scan_chunk(root: KnowledgeRoot, chunk: list[Path], context: _RootSearchCont
         max_output_bytes=context.state.remaining_output_bytes,
         max_file_bytes=_max_search_file_bytes(),
         timeout_seconds=REGEX_SEARCH_TIMEOUT_SECONDS,
+        grouped=context.state.grouped_scan,
     )
     matched: list[tuple[Path, FileSearchResult]] = []
     try:
@@ -301,18 +310,21 @@ def _apply_outcomes(
             matched.append((candidate, result))
         # Worker lines are root-relative; re-anchor them to the display label.
         anchored = [f"{root.label}/{line}" if line else line for line in result.lines]
-        state.consume(replace(result, lines=anchored))
+        state.consume(replace(result, lines=anchored), display_path(root, candidate))
     return True
 
 
 def _line_texts(lines: list[str]) -> list[str]:
-    """The text of each rendered ``path:line:text`` worker line (blank separators dropped)."""
+    """The text of each rendered worker line (blank separators dropped).
+
+    A match is ``path:12:text``; with grouped output a context line is ``path:12-text``.
+    """
     texts: list[str] = []
     for line in lines:
         if not line:
             continue
-        parts = line.split(":", 2)
-        texts.append(parts[2] if len(parts) == _MATCH_LINE_PARTS else line)
+        rendered = _WORKER_LINE_RE.match(line)
+        texts.append(rendered.group(1) if rendered else line)
     return texts
 
 

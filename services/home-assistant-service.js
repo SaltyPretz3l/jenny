@@ -431,6 +431,11 @@ class HomeAssistantService extends EventEmitter {
     };
   }
 
+  /** Push the current reminders and journal to Home (a fired time saved in main changes a reminder without a journal entry). */
+  announceReminders() {
+    this.emit('changed', this._changedPayload());
+  }
+
   _changedPayload() {
     let proactive;
     try {

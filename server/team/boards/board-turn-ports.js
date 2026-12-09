@@ -13,6 +13,10 @@
 //                                who sent the turn. There is no `applyAuto`: nothing is applied without a member.
 //   boardTurnsEnabled            tells the session runtime to read a completed turn's reply for `board` blocks.
 //
+// A fourth port, `channelBoards`, is for an @Jenny reply in a project channel (row 223 Phase 7 C5, channel-jenny-board.js):
+// the same restricted board service for one (project, board), and `record` for the reply's `board` blocks, stored with
+// no conversation. It has no `applyAuto` either.
+//
 // So the board section of a turn is built by the host from its own copy. Nothing a member sends is board text:
 // `chat.send` carries a board id only (its schema is closed), and `admitChat` accepts that id only as (the
 // conversation's project, board id), for a sender the one authorization function lets read that project's boards.
@@ -27,6 +31,43 @@ const { answers } = require('./board-host-load');
 
 const READ_ACTION = 'board.read';
 
+// The boards of one team project, and no other: `list` answers only for that project and `get` reads only (that
+// project, board id); with `onlyBoardId`, `get` answers only that one board.
+function projectBoardService(boards, projectId, onlyBoardId = null) {
+  return {
+    list: async (args) => {
+      if (args?.projectId !== projectId) return { ok: false, reason: 'not_found' };
+      const listed = await boards.list({ projectId });
+      return listed?.ok === true ? { ok: true, boards: listed.boards } : { ok: false, reason: 'io' };
+    },
+    get: async (args) => {
+      if (onlyBoardId !== null && args?.boardId !== onlyBoardId) return { ok: false, reason: 'not_found' };
+      const got = await boards.get({ projectId, boardId: args?.boardId });
+      return got?.ok === true ? { ok: true, board: got.board, readOnly: got.read_only === true } : { ok: false, reason: 'not_found' };
+    },
+  };
+}
+
+/**
+ * What an @Jenny reply in a project channel may do with a board: `service({ projectId, boardId })` is the restricted
+ * board service for that one board (null for anything that is not a team project's board id), and `record(...)` stores
+ * the reply's `board` blocks as a proposal for `prompter` (the asker), naming the channel and the posted reply.
+ */
+function createChannelBoardPort({ boards, proposals, logger = null } = {}) {
+  const log = safeLogger(logger);
+  return Object.freeze({
+    service: ({ projectId, boardId } = {}) => (isTeamProjectId(projectId) && isBoardId(boardId)
+      ? projectBoardService(boards, projectId, boardId) : null),
+    record: async ({ projectId, boardId, channelId, messageId, text, sentWhole, prompter } = {}) => {
+      if (!isTeamProjectId(projectId) || !isBoardId(boardId)) {
+        log('INFO', 'team_board.proposal_not_recorded', { reason: 'no_project' });
+        return { ok: false, reason: 'invalid' };
+      }
+      return proposals.record({ projectId, boardId, sessionId: null, channelId, messageId, text, sentWhole, prompter });
+    },
+  });
+}
+
 /**
  * boards: the host board store. proposals: board-proposals-host.js. sessionProject(id): the project a conversation is
  * in, or null. Answers { admitChat(command, context), attach(backend) }.
@@ -39,6 +80,7 @@ function createBoardTurnPorts({ boards, proposals, sessionProject, logger = null
     throw new TypeError('createBoardTurnPorts requires the proposals and sessionProject.');
   }
   const log = safeLogger(logger);
+  const channelBoards = createChannelBoardPort({ boards, proposals, logger });
 
   function teamProjectOf(sessionId) {
     let projectId;
@@ -62,18 +104,7 @@ function createBoardTurnPorts({ boards, proposals, sessionProject, logger = null
 
   function boardServiceFor(sessionId) {
     const projectId = teamProjectOf(sessionId);
-    if (!projectId) return null;
-    return {
-      list: async (args) => {
-        if (args?.projectId !== projectId) return { ok: false, reason: 'not_found' };
-        const listed = await boards.list({ projectId });
-        return listed?.ok === true ? { ok: true, boards: listed.boards } : { ok: false, reason: 'io' };
-      },
-      get: async (args) => {
-        const got = await boards.get({ projectId, boardId: args?.boardId });
-        return got?.ok === true ? { ok: true, board: got.board, readOnly: got.read_only === true } : { ok: false, reason: 'not_found' };
-      },
-    };
+    return projectId ? projectBoardService(boards, projectId) : null;
   }
 
   // The member who sent the newest user message of the conversation, when that message is stamped with this board.
@@ -107,6 +138,7 @@ function createBoardTurnPorts({ boards, proposals, sessionProject, logger = null
         },
       }),
       boardTurnsEnabled: true,
+      channelBoards,
     };
     Object.assign(backend, ports);
     return () => { for (const key of Object.keys(ports)) if (backend[key] === ports[key]) delete backend[key]; };
@@ -115,4 +147,4 @@ function createBoardTurnPorts({ boards, proposals, sessionProject, logger = null
   return Object.freeze({ admitChat, attach });
 }
 
-module.exports = { createBoardTurnPorts };
+module.exports = { createBoardTurnPorts, createChannelBoardPort, projectBoardService };

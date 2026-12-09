@@ -6,6 +6,7 @@ from typing import Any
 
 from sidecar.ai.config_models import is_cloud_engine_type
 from sidecar.ai.error_codes import CMP_TOOL_SUBAGENT_INVALID_PROMPT
+from sidecar.ai.tools.command_overlay import COMMAND_OVERLAY_KEY
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 
 MAX_CONTRACT_TEXT_LENGTH = 4000
@@ -13,7 +14,9 @@ MAX_CONTRACT_LIST_ITEMS = 20
 MAX_CONTRACT_LIST_ITEM_LENGTH = 1000
 # Parent-facing clip of each child's answer; lives here so the contract text
 # that tells the child its budget shares the number without importing delegate_contracts.
-MAX_DELEGATE_ANSWER_CHARS = 2_500
+# On a local engine: 2,500 made the parent re-read files the helper had already
+# found (2026-12-06); 8,000 is about 2,000 tokens a task.
+MAX_DELEGATE_ANSWER_CHARS = 8_000
 # The same clip on a cloud engine (delegate_answer_chars, row 184).
 CLOUD_DELEGATE_ANSWER_CHARS = 16_000
 MAX_DELEGATE_TASKS = 3
@@ -32,10 +35,8 @@ PARTIAL_ANSWER_PREFIX = "PARTIAL:"
 
 
 def output_char_limit(answer_chars: int) -> int:
-    """The local floor, or room for every task's whole answer plus its evidence."""
-    if answer_chars <= MAX_DELEGATE_ANSWER_CHARS:
-        return MAX_DELEGATE_OUTPUT_CHARS
-    return answer_chars * MAX_DELEGATE_TASKS + 4_000
+    """Room for every task's whole answer plus its evidence, never under the floor."""
+    return max(MAX_DELEGATE_OUTPUT_CHARS, answer_chars * MAX_DELEGATE_TASKS + 4_000)
 
 
 DELEGATE_MODE_READ = "read"
@@ -175,3 +176,14 @@ def write_contract_payload(*, mode: str, answer_chars: int) -> dict[str, Any]:
             f"finish, begin the answer with '{PARTIAL_ANSWER_PREFIX}' and name what is left."
         ),
     )
+
+
+def with_command_overlay(envelope: dict[str, Any], granted: Any) -> dict[str, Any]:
+    """Row 224 0.2b: a writing helper's command keeps its call's project environment.
+
+    ``granted`` is the parent's admission answer; its per-call overlay, when present, is
+    copied onto the helper's worktree envelope. Nothing else follows it.
+    """
+    if isinstance(granted, dict) and COMMAND_OVERLAY_KEY in granted:
+        envelope[COMMAND_OVERLAY_KEY] = granted[COMMAND_OVERLAY_KEY]
+    return envelope

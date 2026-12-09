@@ -1,0 +1,12 @@
+{
+  "description": "A category archive that is only lists of links to articles (about 60 entries grouped by year) with no main or article element and no main text; any selector should fall back to the whole page, and every entry must survive.",
+  "expect": "full",
+  "article": false,
+  "keep": [
+    "How to build a compost bin from reclaimed pallets",
+    "Hot composting in a cold climate",
+    "Choosing a wheelbarrow you will still like in a decade",
+    "Identifying garden spiders in September"
+  ],
+  "drop": []
+}

@@ -2,10 +2,10 @@
 
 // new-test-file: a shared conversation drawn by the Team tab (row 123 slice 3-10, picks_3-10.md "Shared conversation",
 // "The message box by state", "Approval card", "Always allowed"): open from a snapshot, a streamed turn coalesced per
-// frame, tool lines, a resync snapshot, close; author lines; the driver line through acquire, release, takeover and a
-// lease the host renews silently; a typed draft that survives every redraw; the box in each state for each role; take
-// over and stop in order; the approval card by role with receipts, a lost race and a withdrawal; the asker's outcome
-// line; caps at the edge and one past; hostile text; nothing left behind. A new surface.
+// frame, tool lines, a resync snapshot, close; author lines; a typed draft that survives every redraw; row 223: the box
+// (Enter posts, Ctrl+Enter and Ask Jenny ask), Stop for the prompter or an admin, Next up, typing and the GPU wait; the
+// approval card by role with receipts, a lost race and a withdrawal; the asker's outcome line; caps at the edge and one
+// past; hostile text; nothing left behind. A new surface.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -14,7 +14,6 @@ const { P1, S1, OTHER, DOT, MAYA, LENA, message, approval, snapshot, openProject
 const { heldAnswers, memberTeam } = require('./helpers/team-settings-harness');
 
 const { NAMES, MINUTE, mount, box, field, type } = require('./helpers/team-conversation-mount');
-const queues = require('../renderer/team/renderer-team-project-queue');
 
 test('open from the snapshot: #team rows through the markdown path, one Jenny row per turn, names as #team (Former member); close on dispose', async (t) => {
   const m = mount(t, { open: { ok: true, snapshot: snapshot({ has_more: true, messages: [
@@ -29,7 +28,7 @@ test('open from the snapshot: #team rows through the markdown path, one Jenny ro
   assert.equal(m.root.querySelectorAll('.team-day').length, 1, 'one day divider');
   assert.equal(m.q('.chat-timeline, .chat-sprite-layer, [data-live="true"], .reasoning-row-block'), null, 'no row 169 look');
   assert.equal(m.q('[data-project-action="earlier"]').textContent, 'Show earlier messages', 'the snapshot has more: the older page is one click away');
-  assert.match(m.q('.team-head__sub').textContent, /jenny-site · nobody is driving · you viewing/);
+  assert.equal(m.q('.team-head__sub').textContent, 'jenny-site', 'the project only, no driver words (row 223 C11)');
   m.restore();
   await flush();
   assert.deepEqual(m.sent('conversationClose'), [{ team_id: OTHER, session_id: S1 }]);
@@ -45,12 +44,12 @@ test('fix list M4c: closing before the open answered still sends the close, and 
   assert.equal(m.sent('conversationClose').length, 2, 'an open that landed after the close is closed too');
 });
 
-test('a streamed turn: one paint per frame, the tool on the chip (no line in the log); the reply stays until its snapshot lands; same-team pushes repaint nothing', async (t) => {
+test('a streamed turn: one paint per frame, the tool on the live line (no line in the log); the reply stays until its snapshot lands; same-team pushes repaint nothing', async (t) => {
   const m = mount(t);
   await flush();
   const logBefore = m.renders.log;
   const liveRow = () => m.q('[data-conv-region="live"] .team-msg');
-  const chip = () => liveRow().querySelector('.team-turn-chip__label').textContent;
+  const chip = () => liveRow().querySelector('.team-live-line__label').textContent;
   m.event('chat_stream', { stream_id: 'stream_1', event: { type: 'started' } });
   for (const piece of ['Hel', 'lo ', 'there']) m.event('chat_stream', { stream_id: 'stream_1', event: { type: 'delta', content: piece } });
   m.event('chat_stream', { stream_id: 'stream_1', event: { type: 'tool_use', call_id: 'c1', tool_name: 'edit_file' } });
@@ -76,7 +75,7 @@ test('a streamed turn: one paint per frame, the tool on the chip (no line in the
   m.event('chat_stream', { stream_id: 'stream_1', event: { type: 'complete' } });
   m.frame();
   assert.match(liveRow().textContent, /Hello there, done/, 'the reply stays at the end');
-  assert.equal(liveRow().querySelector('.team-turn-chip').dataset.state, 'done');
+  assert.deepEqual([liveRow().querySelector('.team-live-line'), /^Thought for \d+s$/.test(liveRow().querySelector('.team-turn-state').textContent)], [null, true], 'done: no live line, the finished words');
   m.conv.push({ kind: 'snapshot', session_id: S1, snapshot: snapshot({ messages: [message('m9', 'assistant', 'Hello there, done')] }) });
   assert.equal(liveRow(), null, 'the snapshot holds it now');
   assert.match(m.text('[data-conv-region="log"]'), /Hello there, done/);
@@ -98,7 +97,7 @@ test('the live reply: parsed again at most every 100 ms, at most 256 KB drawn; k
   m.event('chat_stream', { stream_id: 's', event: { type: 'delta', content: 'b' } });
   m.frame();
   assert.equal(m.renders.live, parsed, 'not again inside 100 ms');
-  assert.equal(m.timers.size, 2, 'the chip\'s next second and one timer that paints what came after');
+  assert.equal(m.timers.size, 2, 'the live line\'s next second and one timer that paints what came after');
   m.advance(100);
   m.frame();
   assert.equal(m.renders.live, parsed + 1);
@@ -122,51 +121,34 @@ test('the live reply: parsed again at most every 100 ms, at most 256 KB drawn; k
   assert.ok(cached >= 0);
 });
 
-test('fix list M1: a lease the host renews silently keeps its driver for a 3-minute turn; a vanished driver is cleared by the re-read', async (t) => {
-  let control = null;
-  const m = mount(t, { open: () => ({ ok: true, snapshot: snapshot({ active_turn: { stream_id: 'stream_7', status: 'running' }, control }) }) });
+test('row 223: where the running turn waits for a shared GPU stands on its live line, from the snapshot and live; nothing when null', async (t) => {
+  const m = mount(t, { open: { ok: true, snapshot: snapshot({ active_turn: { stream_id: 'stream_7', status: 'running' }, gpu_wait: { position: 2, member_id: DOT } }) } });
   await flush();
-  const sub = () => m.q('.team-head__sub').textContent;
-  // Maya takes the lease; the host renews it by heartbeat and publishes nothing.
-  control = { member_id: MAYA, expires_at: m.now() + MINUTE };
-  m.event('control_changed', { member_id: MAYA, expires_at: control.expires_at });
-  for (let minute = 1; minute <= 3; minute += 1) {
-    control = { member_id: MAYA, expires_at: m.now() + MINUTE + 30_000 };
-    m.advance(MINUTE);
-    await flush();
-    assert.match(sub(), /Maya is driving/, `minute ${minute}`);
-    assert.match(box(m), /Maya is driving and their turn is running\. You can take over when it ends\./, `minute ${minute}`);
-  }
-  const reads = m.sent('conversationOpen').length;
-  assert.ok(reads >= 2 && reads <= 1 + 3 * 2, `at most one read every 30 s while shown: ${reads}`);
-  // Maya's Jenny went away: the next re-read says nobody drives.
-  control = null;
-  m.advance(2 * MINUTE);
-  await flush();
-  assert.match(sub(), /nobody is driving/);
-  assert.equal(m.conv.resources().timer, false, 'no lease shown, no lease timer');
+  m.event('chat_stream', { stream_id: 'stream_7', event: { type: 'started' } });
+  m.frame();
+  const label = () => m.q('[data-conv-region="live"] .team-live-line__label').textContent;
+  assert.equal(label(), 'Queued #2 on Dot’s PC');
+  m.event('team_conv_gpu_wait', { position: 2, member_id: null });
+  assert.equal(label(), 'Queued #2');
+  m.event('team_conv_gpu_wait', { position: null, member_id: null });
+  assert.doesNotMatch(label(), /Queued/);
+  m.event('team_conv_queue_changed', { size: 0 });
+  assert.equal(m.sent('conversationOpen').length, 1, 'a queue change needs nothing here: main pushes the snapshot');
 });
 
-test('fix list M1: the driver who holds the lease keeps Stop for the whole turn; no expiry is invented; takeover and release', async (t) => {
-  const m = mount(t, { open: { ok: true, snapshot: snapshot({ active_turn: { stream_id: 'stream_7', status: 'running' } }) } });
+test('row 223 C8: another member typing shows #team\'s line above the box for 6 s, never the viewer; this member\'s typing goes at most once every 3 s', async (t) => {
+  const m = mount(t);
   await flush();
-  const sub = () => m.q('.team-head__sub').textContent;
-  m.conv.push({ kind: 'lease', session_id: S1, held: true });
-  assert.match(sub(), /You are driving/);
-  assert.equal(m.conv.resources().timer, false, 'a held lease has no clock');
-  m.advance(3 * MINUTE);
-  assert.match(sub(), /You are driving/);
-  assert.ok(m.q('[data-project-action="stop"]'), 'Stop, not Send, after three minutes');
-  m.event('control_changed', { member_id: MAYA, expires_at: m.now() + 30_000 });
-  assert.match(sub(), /Maya is driving/);
-  assert.match(box(m), /Maya took over\./, 'this member\'s lease ended by a takeover');
-  m.event('control_changed', { state: 'released' });
-  assert.match(sub(), /nobody is driving/);
-  type(m, 'x');
-  assert.doesNotMatch(box(m), /took over/, 'until they next act');
-  m.conv.push({ kind: 'lease', session_id: S1, held: true });
-  m.conv.push({ kind: 'lease', session_id: S1, held: false });
-  assert.match(sub(), /nobody is driving/, 'a lease this member lost');
+  const line = () => m.q('.team-composer-root > .team-typing[data-conv-box="typing"]');
+  assert.deepEqual([line().textContent, line().getAttribute('aria-live')], ['', 'polite'], 'its height is kept while empty');
+  m.event('team_conv_typing', { member_id: DOT, at: 1 });
+  assert.equal(line().textContent, '', 'never the viewer');
+  m.event('team_conv_typing', { member_id: MAYA, at: 1 });
+  assert.equal(line().textContent, '\u2068Maya\u2069 is typing');
+  m.advance(6_000);
+  assert.equal(line().textContent, '');
+  for (const [text, wait] of [['a', 0], ['ab', 0], ['abc', 2_000], ['abcd', 1_000]]) { m.advance(wait); type(m, text); }
+  assert.deepEqual(m.sent('conversationTyping'), Array(2).fill({ team_id: OTHER, project_id: P1, session_id: S1 }));
 });
 
 test('fix list M2: a typed draft keeps its node, value and selection through a stream frame, a viewers push and a projects push', async (t) => {
@@ -176,7 +158,6 @@ test('fix list M2: a typed draft keeps its node, value and selection through a s
   input.focus();
   type(m, 'Make the palette loader read once');
   input.setSelectionRange(5, 12);
-  m.conv.push({ kind: 'lease', session_id: S1, held: true });
   m.event('chat_stream', { stream_id: 's', event: { type: 'started' } });
   m.event('chat_stream', { stream_id: 's', event: { type: 'delta', content: 'Working' } });
   m.frame();
@@ -190,47 +171,52 @@ test('fix list M2: a typed draft keeps its node, value and selection through a s
   assert.equal(m.window.document.activeElement, input);
 });
 
-test('the box by state for a writer: nobody, someone running (disabled Take over), someone idle (Take over), an approval waits', async (t) => {
-  const m = mount(t, { role: 'writer' });
+test('row 223 C7: Enter posts to the team with a client id; Ctrl+Enter and Ask Jenny ask her; @Jenny relabels Send and Enter asks; a queued ask clears the box', async (t) => {
+  const m = mount(t, { answers: { conversationSend: { ok: true, queued: true, queue_id: 'q_' + '0'.repeat(26), position: 1 } } });
   await flush();
-  assert.match(box(m), /Sending makes you the driver/);
-  type(m, 'Make the change');
-  field(m).dispatchEvent(new m.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  const enter = (extra = {}) => field(m).dispatchEvent(new m.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...extra }));
+  assert.match(box(m), /Enter sends · Ctrl\+Enter asks Jenny/);
+  type(m, 'Lunch at noon');
+  enter();
   await flush();
-  assert.deepEqual(m.sent('conversationSend'), [{ team_id: OTHER, session_id: S1, prompt: 'Make the change' }]);
-  assert.equal(field(m).value, '', 'sent: the field is emptied');
-  m.event('control_changed', { member_id: MAYA, expires_at: 2_000_000 });
-  m.event('chat_stream', { stream_id: 'stream_1', event: { type: 'started' } });
-  m.frame();
-  assert.match(box(m), /Maya is driving and their turn is running\. You can take over when it ends\./);
-  const take = m.q('[data-project-action="takeover"]');
-  assert.equal(take.disabled, true);
-  assert.equal(take.getAttribute('title'), 'You can take over when Maya’s turn ends');
-  m.event('chat_stream', { stream_id: 'stream_1', event: { type: 'complete' } });
-  m.frame();
-  assert.match(box(m), /their turn is running/, 'until the snapshot after the end lands');
-  m.conv.push({ kind: 'snapshot', session_id: S1, snapshot: snapshot({ control: { member_id: MAYA, expires_at: 2_000_000 } }) });
-  assert.match(box(m), /^Maya is driving\.\s*Take over$/);
-  m.q('[data-project-action="takeover"]').click();
+  const [post] = m.sent('conversationMessagePost');
+  assert.deepEqual({ ...post, client_message_id: 'x' }, { team_id: OTHER, project_id: P1, session_id: S1, text: 'Lunch at noon', client_message_id: 'x' });
+  assert.match(post.client_message_id, /^[A-Za-z0-9_-]{8,64}$/);
+  assert.deepEqual([field(m).value, m.sent('conversationSend').length], ['', 0]);
+  type(m, 'Fix the footer');
+  enter({ ctrlKey: true });
   await flush();
-  assert.deepEqual(m.sent('conversationControl'), [{ team_id: OTHER, session_id: S1, action: 'takeover' }]);
-  m.conv.push({ kind: 'snapshot', session_id: S1, snapshot: snapshot({ pending_approvals: [approval()], control: { member_id: LENA, expires_at: 2_000_000 } }) });
-  assert.match(box(m), /Lena is driving\. You can answer the approval above\./);
+  assert.deepEqual(m.sent('conversationSend'), [{ team_id: OTHER, session_id: S1, prompt: 'Fix the footer' }]);
+  assert.equal(field(m).value, '', 'queued in Next up: the box clears');
+  type(m, 'And the header');
+  m.q('[data-project-action="ask"]').click();
+  await flush();
+  assert.equal(m.sent('conversationSend')[1].prompt, 'And the header');
+  type(m, '@Jenny check the logo');
+  assert.deepEqual([m.q('[data-project-action="send"]').textContent, m.q('[data-project-action="ask"]')], ['Ask Jenny', null]);
+  assert.match(box(m), /Enter asks Jenny/);
+  enter();
+  await flush();
+  assert.deepEqual([m.sent('conversationSend').length, m.sent('conversationMessagePost').length], [3, 1]);
+  assert.equal(m.sent('conversationSend')[2].prompt, '@Jenny check the logo');
 });
 
-test('the box for an admin and the team owner: Take over… asks, the confirm takes the focus, then takes over and stops in order; a reader\'s line', async (t) => {
-  for (const [role, teamRole] of [['admin', 'member'], ['writer', 'owner']]) {
-    const m = mount(t, { role, teamRole, open: { ok: true, snapshot: snapshot({ active_turn: { stream_id: 'stream_7', status: 'running' }, control: { member_id: MAYA, expires_at: 2_000_000 } }) } });
+test('row 223 C4: no Take over; the running turn\'s prompter and a project admin get Stop, another writer does not; a reader\'s line', async (t) => {
+  const turn = (who) => ({ ok: true, snapshot: snapshot({ messages: [message('u1', 'user', 'Go', { author: { kind: 'member', member_id: who } })], active_turn: { stream_id: 'stream_7', status: 'running', user_message_id: 'u1' } }) });
+  for (const [role, who, stop] of [['writer', DOT, true], ['writer', MAYA, false], ['admin', MAYA, true]]) {
+    const m = mount(t, { role, open: turn(who) });
     await flush();
-    assert.match(box(m), /Maya is driving and their turn is running\.\s*Take over…/, role + '/' + teamRole);
-    m.q('[data-project-action="takeover-ask"]').focus();
-    m.q('[data-project-action="takeover-ask"]').click();
-    assert.match(box(m), /Maya’s turn is still running\. Take over to stop it\? Maya is told that you took over\./);
-    assert.equal(m.window.document.activeElement, m.q('[data-project-action="takeover-cancel"]'), 'the focus moved into what replaced the button');
-    m.q('[data-project-action="takeover-stop"]').click();
-    await flush();
-    assert.deepEqual(m.calls.filter((c) => c.method === 'conversationControl' || c.method === 'conversationCancel').map((c) => [c.method, c.payload]),
-      [['conversationControl', { team_id: OTHER, session_id: S1, action: 'takeover' }], ['conversationCancel', { team_id: OTHER, session_id: S1, stream_id: 'stream_7' }]]);
+    m.event('chat_stream', { stream_id: 'stream_7', event: { type: 'started' } });
+    m.frame();
+    assert.equal(Boolean(m.q('[data-conv-region="live"] [data-project-action="stop"]')), stop, role + '/' + who);
+    assert.equal(m.q('[data-project-action^="takeover"]'), null);
+    assert.doesNotMatch(box(m) + m.q('.team-head__sub').textContent, /driving|Take over/);
+    assert.equal(m.q('[data-conv-box="composer"]').hidden, false, 'every writer keeps the box');
+    if (stop) {
+      m.q('[data-conv-region="live"] [data-project-action="stop"]').click();
+      await flush();
+      assert.deepEqual(m.sent('conversationCancel'), [{ team_id: OTHER, session_id: S1, stream_id: 'stream_7' }]);
+    }
     m.restore();
   }
   const r = mount(t, { role: 'reader' });
@@ -239,20 +225,33 @@ test('the box for an admin and the team owner: Take over… asks, the confirm ta
   assert.equal(r.q('[data-conv-box="composer"]').hidden, true, 'no field for a reader');
 });
 
-test('take over and stop: a refused stop says so and leaves the Stop button; the confirm closes when the turn ends', async (t) => {
-  const m = mount(t, { role: 'admin', answers: { conversationCancel: { ok: false, error: { reason: 'approval_not_viewing' } } },
-    open: { ok: true, snapshot: snapshot({ active_turn: { stream_id: 'stream_7', status: 'running' }, control: { member_id: MAYA, expires_at: 2_000_000 } }) } });
+test('row 223 C8: Next up draws snapshot.queue above the box: Edit your own ask in its line, Cancel your own (an admin any); hidden when empty', async (t) => {
+  const [Q1, Q2] = ['q_' + '1'.repeat(26), 'q_' + '2'.repeat(26)];
+  const queue = [{ queue_id: Q1, member_id: MAYA, prompt: 'Theirs', position: 1 }, { queue_id: Q2, member_id: DOT, prompt: 'Mine', position: 2 }];
+  const m = mount(t, { open: { ok: true, snapshot: snapshot({ queue }) } });
   await flush();
-  m.q('[data-project-action="takeover-ask"]').click();
-  m.q('[data-project-action="takeover-stop"]').click();
+  const tray = () => m.q('[data-conv-box="next"] .team-next');
+  assert.deepEqual([...tray().querySelectorAll('li')].map((li) => [...li.querySelectorAll('button')].map((b) => b.textContent)), [[], ['Edit', 'Cancel']]);
+  const editButton = () => tray().querySelector('[data-project-action="queue-edit"]');
+  editButton().click();
+  const edit = () => m.q('[data-queue-edit]');
+  assert.deepEqual([m.window.document.activeElement, edit().value], [edit(), 'Mine']);
+  edit().dispatchEvent(new m.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  assert.deepEqual([edit(), m.window.document.activeElement], [null, editButton()], 'Escape closes it; the focus goes back to Edit');
+  editButton().click();
+  edit().value = 'Mine, changed';
+  edit().dispatchEvent(new m.window.Event('input', { bubbles: true }));
+  m.q('[data-project-action="queue-edit-save"]').click();
   await flush();
-  assert.match(box(m), /Only someone who can write in this project and is viewing this conversation can answer\./, 'the landed sentence');
-  assert.ok(m.q('[data-project-action="stop"]'), 'the Stop button is still there');
-  m.event('control_changed', { member_id: MAYA, expires_at: 2_000_000 });
-  m.q('[data-project-action="takeover-ask"]').click();
-  m.event('chat_stream', { stream_id: 'stream_7', event: { type: 'complete' } });
-  m.frame();
-  assert.doesNotMatch(box(m), /Take over to stop it/, 'the turn ended: the confirm is gone');
+  assert.deepEqual(m.sent('conversationQueueEdit'), [{ team_id: OTHER, project_id: P1, session_id: S1, queue_id: Q2, prompt: 'Mine, changed' }]);
+  tray().querySelector('[data-project-action="queue-cancel"]').click();
+  await flush();
+  assert.deepEqual(m.sent('conversationQueueRemove'), [{ team_id: OTHER, project_id: P1, session_id: S1, queue_id: Q2 }]);
+  m.conv.push({ kind: 'snapshot', session_id: S1, snapshot: snapshot({ queue: [] }) });
+  assert.equal(tray(), null, 'hidden when nothing waits');
+  const admin = mount(t, { role: 'admin', open: { ok: true, snapshot: snapshot({ queue }) } });
+  await flush();
+  assert.deepEqual([...admin.q('.team-next').querySelectorAll('li')].map((li) => li.querySelectorAll('[data-project-action="queue-cancel"]').length), [1, 1]);
 });
 
 test('the approval card: the always button by project role (the team owner who is a writer asks), only for the two file tools, never in Plan mode; a reader has none', async (t) => {
@@ -276,7 +275,7 @@ test('the approval card: the always button by project role (the team owner who i
   }
   const r = mount(t, { role: 'reader', open: { ok: true, snapshot: snapshot({ pending_approvals: [approval({ summary: '‮' + 's'.repeat(900) })] }) } });
   await flush();
-  assert.equal(r.q('.tool-approval-block button'), null, 'a reader has no buttons');
+  assert.deepEqual([...r.root.querySelectorAll('.tool-approval-actions button')].map((b) => [b.disabled, b.title]), Array(2).fill([true, 'Only members who can write in this project can answer.']), 'a reader sees Allow and Deny greyed, with the reason (row 221)');
   const summary = r.q('.tool-approval-block').textContent;
   assert.ok(!summary.includes('‮') && !summary.includes('s'.repeat(601)), 'the summary is cut at 600 characters with no bidi control');
 });
@@ -287,7 +286,7 @@ test('answering: the payloads, a losing answer\'s sentence, receipts allowed, de
     answers: { conversationDecide: (p) => (fail ? { ok: false, error: { reason: 'approval_not_viewing' } }
       : { ok: true, revision: 'r2', always_result: p.always ? { ok: false, reason: 'team_rule_request_limit' } : undefined }) } });
   await flush();
-  m.q('.tool-approve-btn[data-approval-scope="once"]').click();
+  m.settle(); m.q('.tool-approve-btn[data-approval-scope="once"]').click();
   await flush();
   assert.match(m.q('.tool-approval-block').textContent, /Only someone who can write in this project and is viewing this conversation can answer\./, 'the losing answer\'s sentence');
   assert.equal(m.q('.tool-approve-btn[data-approval-scope="once"]').disabled, false, 'not stuck');
@@ -324,19 +323,16 @@ test('the asker\'s outcome line: allowed in a folder, declined with the reason; 
   assert.deepEqual(lines, ['Maya always allowed edit_file in jenny-site, in posts/ only.', 'Maya did not always allow edit_file: “Keep drafts reviewed until the launch.” Each edit still asks.']);
 });
 
-test('caps at the edge and one past: 400 messages, 32 tools, 32 receipts, 16 outcome lines, 32 viewers, 3 queued; dispose leaves nothing', async (t) => {
-  t.after(() => queues._reset());
+test('caps at the edge and one past: 400 messages, 32 tools, 32 receipts, 16 outcome lines, 8 in Next up; dispose leaves nothing', async (t) => {
   const many = (n) => Array.from({ length: n }, (_v, i) => message('m' + i, 'assistant', 'reply ' + i));
-  const edge = mount(t, { open: { ok: true, snapshot: snapshot({ messages: many(400) }) } });
+  const asks = (n) => Array.from({ length: n }, (_v, i) => ({ queue_id: 'q_' + String(i).padStart(26, '0'), member_id: MAYA, prompt: 'ask ' + i, position: i + 1 }));
+  const edge = mount(t, { open: { ok: true, snapshot: snapshot({ messages: many(400), queue: asks(9) }) } });
   await flush();
   assert.equal(edge.conv.resources().messages, 400);
   edge.event('chat_stream', { stream_id: 's', event: { type: 'started' } });
   edge.frame();
-  for (const text of ['one', 'two', 'three', 'four']) { type(edge, text); field(edge).dispatchEvent(new edge.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); }
-  assert.equal(edge.conv.resources().queued, 3, 'three wait');
-  assert.equal(field(edge).value, 'four', 'the fourth stays in the box');
-  assert.match(box(edge), /Up to 3 messages can wait\. Send or discard one first\./);
-  const chip = edge.q('[data-conv-region="live"] .team-turn-chip');
+  assert.equal(edge.root.querySelectorAll('.team-next li').length, 8, 'one past the host\'s eight: eight lines');
+  const chip = edge.q('[data-conv-region="live"] .team-steps__more');
   chip.click();
   assert.ok(edge.q('[id$="teamTurnPop"]'), 'the popover is open');
   edge.restore();
@@ -344,8 +340,6 @@ test('caps at the edge and one past: 400 messages, 32 tools, 32 receipts, 16 out
   assert.equal(edge.conv.resources().listeners, 0);
   chip.click();
   assert.equal(edge.q('[id$="teamTurnPop"]'), null, 'no listener answers a click');
-  assert.equal(edge.sent('conversationSend').length, 0, 'nothing queued was sent');
-  queues._reset();
   const outcomes = Array.from({ length: 17 }, (_v, i) => request({ request_seq: i + 1, asker_member_id: DOT, session_id: S1, state: 'allowed', answered_by: MAYA, outcome_tool: 'edit_file', rule_seq: i + 1 }));
   const m = mount(t, { answers: { projectRules: rulesAnswer({ requests: outcomes }) }, open: { ok: true, snapshot: snapshot({ messages: many(401), control: { member_id: MAYA, expires_at: 2_000_000 } }) } });
   await flush();
@@ -362,13 +356,14 @@ test('caps at the edge and one past: 400 messages, 32 tools, 32 receipts, 16 out
   await flush();
   assert.equal(m.conv.resources().outcomes, 16);
   m.conv.push({ kind: 'viewers', session_id: S1, viewers: Array.from({ length: 33 }, (_v, i) => 'member_v' + i) });
-  assert.equal((m.q('.team-head__sub').textContent.match(/Former member/g) || []).length, 32);
+  assert.equal(m.q('.team-head__sub').textContent, 'jenny-site', 'viewers are not named in the head (row 223 C11)');
   assert.ok(m.conv.resources().answered <= 64);
-  assert.equal(m.conv.resources().timer, true);
+  m.event('team_conv_typing', { member_id: MAYA, at: 1 });
+  assert.equal(m.conv.resources().timer, true, 'the typing line\'s clock');
   assert.equal(m.conv.resources().frame, true);
   m.restore();
   assert.deepEqual({ ...m.conv.resources(), messages: 0, tools: 0, receipts: 0, outcomes: 0, answered: 0 },
-    { timer: false, frame: false, listeners: 0, messages: 0, tools: 0, receipts: 0, outcomes: 0, answered: 0, cached: 0, queued: 0 });
+    { timer: false, frame: false, listeners: 0, messages: 0, tools: 0, receipts: 0, outcomes: 0, answered: 0, cached: 0, queued: 0, staged: 0 });
   assert.equal(m.timers.size, 0);
   assert.equal(m.frames.size, 0);
 });
@@ -379,25 +374,25 @@ test('hostile text at 500 characters: a project, a title, a tool, a member, a fo
   t.after(() => { delete NAMES.member_evil; });
   const m = mount(t, { projectName: evil('em'), answers: { projectRules: rulesAnswer({ requests: [request({ request_seq: 4, asker_member_id: DOT, session_id: S1, state: 'changed', answered_by: 'member_evil',
     outcome_tool: evil('u'), outcome_folder: evil('s'), rule_seq: 2 }), request({ request_seq: 5, asker_member_id: DOT, session_id: S1, state: 'declined', answered_by: MAYA, reason: evil('q') })] }) },
-  open: { ok: true, snapshot: snapshot({ session: { session_id: S1, title: evil('script'), revision: 'r', plan_mode: false }, pending_approvals: [approval({ prompter_member_id: 'member_evil', summary: evil('code') })],
+  open: { ok: true, snapshot: snapshot({ session: { session_id: S1, title: evil('script'), revision: 'r', plan_mode: false }, pending_approvals: [approval({ prompter_member_id: 'member_evil', summary: evil('kbd') })],
     messages: [message('m1', 'user', 'hi', { author: { kind: 'member', member_id: 'member_evil' } }), message('m2', 'assistant', 'ok', { model_used: evil('u') })] }) } });
   await flush();
   m.event('chat_stream', { stream_id: 's', event: { type: 'started' } });
   m.event('chat_stream', { stream_id: 's', event: { type: 'tool_use', call_id: 'c', tool_name: evil('i') } });
   m.frame();
   // The popover's sub line names whose turn it was and the model that answered.
-  m.q('.team-turn-chip[data-turn-id="after:m1"]').click();
+  m.q('.team-steps__more[data-turn-id="after:m1"]').click();
   assert.match(m.q('[id$="teamTurnPop"] .team-turn-pop__title span').textContent, /<b data-evil.*’s turn.*<u data-evil/);
   m.conv.push({ kind: 'viewers', session_id: S1, viewers: ['member_evil'] });
   for (const seq of [4, 5]) m.conv.push({ kind: 'rule_answered', session_id: S1, request_seq: seq, outcome: 'allowed' });
   await flush();
-  assert.equal(m.root.querySelector('[data-evil], [onclick], [onerror], img, script, em, u, s, q, i, code'), null, 'nothing parsed from the strings');
+  assert.equal(m.root.querySelector('[data-evil], [onclick], [onerror], img, script, em, u, s, q, i, kbd'), null, 'nothing parsed from the strings');
   assert.match(m.q('.team-head__name').textContent, /^<script data-evil/);
   const drawn = [...m.root.querySelectorAll('*')].filter((el) => !el.children.length && el.textContent.includes('‮')).map((el) => el.outerHTML.slice(0, 120));
   assert.deepEqual(drawn, [], 'no bidi control drawn');
-  // The approval answered: the running tool's name is the chip's label, as text.
+  // The approval answered: the running tool's name is the live line's label, as text.
   m.event('decision_changed', { stream_id: 's', approval_id: 'appr_1', approver_member_id: MAYA, prompter_member_id: 'member_evil', approved: true });
-  assert.match(m.q('[data-conv-region="live"] .team-turn-chip__label').textContent, /^<i data-evil/);
+  assert.match(m.q('[data-conv-region="live"] .team-live-line__label').textContent, /^<i data-evil/);
   assert.equal(m.root.querySelector('[data-evil], [onclick], [onerror], img, i'), null);
   assert.equal(globalThis.pwned, undefined);
 });
@@ -429,7 +424,7 @@ test('fix list M5: New conversation opens with the writer\'s box before any list
   assert.deepEqual(h.sent('conversationOpen').map((c) => c.payload), [{ team_id: OTHER, session_id: NEW }]);
   const composer = region(h).querySelector('[data-conv-box="composer"]');
   assert.equal(composer.hidden, false, 'the box, not the reader\'s line');
-  assert.match(region(h).querySelector('[data-conv-box="left"]').textContent, /Sending makes you the driver/);
+  assert.match(region(h).querySelector('[data-conv-box="left"]').textContent, /Enter sends · Ctrl\+Enter asks Jenny/);
   assert.match(region(h).querySelector('.team-conv__hero').textContent, /New conversation.*In jenny-site\./, 'an empty conversation says what it is');
 });
 
@@ -503,18 +498,16 @@ test('host shapes: { id, label } options answer by the picked option\'s id, repe
   assert.deepEqual(m.sent('conversationAnswer').map((p) => p.answers), [[{ question_id: 'pick', answer: 'b' }]]);
 });
 
-test('the pen is greyed with its reason for a reader and while another member drives', async (t) => {
+test('the pen is greyed with its reason for a reader; every writer may rename, whoever held the old seat (row 223 C11)', async (t) => {
   const r = mount(t, { role: 'reader' });
   await flush();
   const pen = (m) => m.q('[data-project-action="rename"]');
   assert.deepEqual([pen(r).disabled, pen(r).getAttribute('title')], [true, 'Only writers and admins can rename']);
   const m = mount(t, { open: { ok: true, snapshot: snapshot({ control: { member_id: MAYA, expires_at: 2_000_000 } }) } });
   await flush();
-  assert.deepEqual([pen(m).disabled, pen(m).getAttribute('title')], [true, 'Maya is driving. You can rename when their turn ends']);
+  assert.deepEqual([pen(m).disabled, pen(m).getAttribute('title')], [false, 'Rename this conversation']);
   pen(m).click();
-  assert.equal(m.q('[id$="teamConversationTitle"]'), null);
-  m.event('control_changed', { state: 'released' });
-  assert.equal(pen(m).disabled, false);
+  assert.ok(m.q('[id$="teamConversationTitle"]'), 'the title field opens');
 });
 
 // Owner report: a member could not message Jenny. With nobody sharing a GPU a turn cannot be placed, and the box said nothing.
@@ -538,19 +531,19 @@ test('no hint while the GPU list is unread, the team is not connected, or a GPU 
     const m = mount(t, options);
     await flush();
     assert.doesNotMatch(box(m), /Nobody is sharing/, JSON.stringify(options));
-    assert.match(box(m), options.teamState ? /Sends when reconnected/ : /Sending makes you the driver/, 'a team that is not online says when Send works (row 175 F7)');
+    assert.match(box(m), options.teamState ? /Sends when reconnected/ : /Enter sends · Ctrl\+Enter asks Jenny/, 'a team that is not online says when Send works (row 175 F7)');
     m.restore();
   }
 });
 
-test('no GPU shared: a project reader keeps only the read-only line; a team read-only member gets the sentence without the button', async (t) => {
+test('no GPU shared: a project reader and a team read-only member keep only the read-only line (row 223 C7)', async (t) => {
   const reader = mount(t, { role: 'reader', gpus: { nodes: [] } });
   await flush();
   assert.equal(box(reader), 'You can read this project. Only its writers and admins can send.');
   reader.restore();
   const watcher = mount(t, { teamRole: 'read_only', gpus: { nodes: [] } });
   await flush();
-  assert.equal(watcher.q('[data-conv-box="above"]').textContent.replace(/\s+/g, ' ').trim(), NOBODY);
+  assert.equal(box(watcher), 'You can read this project. Only its writers and admins can send.');
   assert.equal(watcher.q('[data-conv-box="above"] button'), null);
 });
 
@@ -574,27 +567,13 @@ test('in the tab: the hint opens Settings > Team, and a GPU appearing removes it
   assert.equal(h.sent('conversationOpen').length, 1);
 });
 
-test('row 171 review: Send again queues once; a queued send answered after the view went settles; leaving pauses the waiting rows', async (t) => {
-  t.after(() => queues._reset());
-  let answer = null;
+test('Send again asks Jenny with the failed turn\'s prompt; while her turn runs the host puts it in Next up and nothing waits in this view', async (t) => {
   const turns = [message('u1', 'user', 'Retry me', { author: { kind: 'member', member_id: DOT }, turn_id: 'tf' }), message('a1', 'assistant', '', { kind: undefined, turn_id: 'tf', status: 'runtime_error' })];
-  const m = mount(t, { open: { ok: true, snapshot: snapshot({ messages: turns }) }, answers: { conversationSend: () => new Promise((resolve) => { answer = resolve; }) } });
+  const m = mount(t, { open: { ok: true, snapshot: snapshot({ messages: turns }) }, answers: { conversationSend: { ok: true, queued: true, queue_id: 'q_' + '3'.repeat(26), position: 1 } } });
   await flush();
-  const ev = (type) => m.event('chat_stream', { stream_id: 's1', event: { type } });
-  const words = (v) => [...v.root.querySelectorAll('[data-conv-region="queued"] .team-queued')].map((el) => el.textContent);
-  ev('started');
-  for (let i = 0; i < 2; i += 1) m.q('[data-project-action="send-again"][data-turn-id="tf"]').click();
-  assert.deepEqual(words(m), ['Waits for Jenny’s turn to end'], 'queued once');
-  ev('complete');
-  m.conv.push({ kind: 'snapshot', session_id: S1, snapshot: snapshot({ messages: turns }) }); await flush();
-  assert.deepEqual(m.sent('conversationSend').map((x) => x.prompt), ['Retry me'], 'it went with the idle snapshot');
-  ev('started');
-  type(m, 'Later');
-  field(m).dispatchEvent(new m.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-  m.restore();
-  answer({ ok: true });
+  m.event('chat_stream', { stream_id: 's1', event: { type: 'started' } });
+  m.q('[data-project-action="send-again"][data-turn-id="tf"]').click();
   await flush();
-  const again = mount(t);
-  await flush();
-  assert.deepEqual(words(again), ['Not sent'], 'the posted one is gone; the waiting one reads Not sent, nothing sends unwatched');
+  assert.deepEqual(m.sent('conversationSend').map((x) => x.prompt), ['Retry me']);
+  assert.equal(m.q('[data-conv-region="queued"], .team-queued'), null, 'no local queue (row 223 C8)');
 });

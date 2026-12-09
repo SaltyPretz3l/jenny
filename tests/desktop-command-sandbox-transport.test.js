@@ -4,9 +4,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const path = require('node:path');
-const { DockerLauncher, OWNER, VERSION } = require('../services/execution/docker-launcher');
+const { DockerLauncher, workerPlatform, OWNER, VERSION } = require('../services/execution/docker-launcher');
 const { DockerWorkerTransport } = require('../services/execution/docker-worker-transport');
-const { encodeEnvelope, decodeEnvelope } = require('../services/execution/worker-protocol');
+const { encodeEnvelope, decodeEnvelope, decodeOutputChunks } = require('../services/execution/worker-protocol');
 
 const OWNER_ID = 'a'.repeat(32);
 const IMAGE_ID = 'sha256:' + 'b'.repeat(64);
@@ -133,6 +133,24 @@ test('Docker worker transport rejects forged and stale responses', async () => {
   await assert.rejects(stale.transport.request('status'), (error) => error.reason === 'worker_response_invalid');
 });
 
+test('Docker worker transport relays an output pull and validates its response', async () => {
+  const output = (request, changes = {}) => ({ schema_version: 1, request_id: request.request_id, ok: true,
+    job_id: request.job_id, next_seq: request.after_seq + 1, done: false,
+    chunks: [{ seq: request.after_seq + 1, stream: 'stdout', data_b64: Buffer.from('live').toString('base64') }], ...changes });
+  const fields = { incarnation: INCARNATION, job_id: JOB_ID, after_seq: 4 };
+  const good = transportFixture(async (request) => output(request));
+  const reply = await good.transport.request('output', fields);
+  assert.deepEqual(decodeOutputChunks(reply).map((chunk) => [chunk.seq, chunk.bytes.toString('utf8')]), [[5, 'live']]);
+  assert.deepEqual(good.calls.filter((call) => call[0] === 'request').length, 1);
+  for (const changes of [{ next_seq: 9 }, { job_id: INCARNATION }, { unknown: true }]) {
+    const bad = transportFixture(async (request) => output(request, changes));
+    await assert.rejects(bad.transport.request('output', fields), (error) => error.reason === 'worker_output_invalid');
+  }
+  const stale = transportFixture(async (request) => ({ schema_version: 1, request_id: request.request_id,
+    ok: false, error: 'stale_incarnation' }));
+  await assert.rejects(stale.transport.request('output', fields), (error) => error.reason === 'stale_incarnation');
+});
+
 test('Docker worker transport detects a previous result from the same container incarnation', async () => {
   const setup = transportFixture(async (request) => {
     if (request.operation === 'submit') return { schema_version: 1, request_id: request.request_id, ok: true, accepted: true };
@@ -165,6 +183,7 @@ test('Docker launcher uses fixed, non-shell container argv and rejects unsafe in
     },
   });
   launcher.endpoint = ENDPOINT;
+  launcher.target = workerPlatform('x86_64');
   t.after(() => calls.splice(0));
   const created = await launcher.create({ imageId: IMAGE_ID, snapshotDirectory });
   assert.equal(created, CONTAINER_ID);
@@ -187,6 +206,80 @@ test('Docker launcher uses fixed, non-shell container argv and rejects unsafe in
   await assert.rejects(launcher.create({ imageId: 'latest', snapshotDirectory }), /docker_create_arguments_invalid/u);
   await assert.rejects(launcher.create({ imageId: IMAGE_ID, snapshotDirectory: 'relative' }), /docker_create_arguments_invalid/u);
   await assert.rejects(launcher.create({ imageId: IMAGE_ID, snapshotDirectory: snapshotDirectory + ',evil' }), /docker_create_arguments_invalid/u);
+});
+
+const DIGEST = 'd'.repeat(64);
+
+// A fake daemon that answers the detect and build commands for one architecture and records the argv.
+function daemon({ architecture, imageArchitecture, calls }) {
+  return new DockerLauncher({ ownerId: OWNER_ID, platform: 'linux', env: { PATH: 'safe' },
+    spawnImpl: (_command, args) => {
+      calls.push(args);
+      const has = (...words) => words.every((word) => args.includes(word));
+      if (has('context', 'inspect')) return fakeChild({ stdout: JSON.stringify([{ Endpoints: { docker: { Host: ENDPOINT } } }]) });
+      if (has('info')) return fakeChild({ stdout: JSON.stringify({ OSType: 'linux', CgroupVersion: '2', Architecture: architecture }) });
+      if (has('image', 'ls')) return fakeChild({ stdout: '' });
+      if (has('image', 'inspect')) {
+        const byTag = args.at(-1).startsWith('jenny-command-worker:');
+        return fakeChild({ stdout: JSON.stringify([byTag ? { Id: IMAGE_ID } : {
+          Id: IMAGE_ID, Os: 'linux', Architecture: imageArchitecture,
+          Config: { Labels: { 'com.jenny.command.context': DIGEST } },
+        }]) });
+      }
+      if (has('container', 'create')) return fakeChild({ stdout: CONTAINER_ID + '\n' });
+      if (has('container', 'inspect')) return fakeChild({ stdout: JSON.stringify([inspectValue()]) });
+      return fakeChild({ stdout: '' });
+    } });
+}
+const platformOf = (args) => args[args.indexOf('--platform') + 1];
+
+test('workerPlatform maps the daemon architecture names and refuses the rest', () => {
+  assert.deepEqual(workerPlatform('x86_64'), { platform: 'linux/amd64', architecture: 'amd64' });
+  assert.deepEqual(workerPlatform('amd64'), { platform: 'linux/amd64', architecture: 'amd64' });
+  assert.deepEqual(workerPlatform('aarch64'), { platform: 'linux/arm64', architecture: 'arm64' });
+  assert.deepEqual(workerPlatform('arm64'), { platform: 'linux/arm64', architecture: 'arm64' });
+  for (const value of ['s390x', '', undefined, null, 'X86_64', 'linux/amd64']) assert.equal(workerPlatform(value), null);
+});
+
+test('an x64 daemon builds and creates for linux/amd64 and checks an amd64 image', async () => {
+  const calls = [];
+  const launcher = daemon({ architecture: 'x86_64', imageArchitecture: 'amd64', calls });
+  await launcher.detect();
+  assert.equal(await launcher.build('context', DIGEST), IMAGE_ID);
+  const build = calls.find((args) => args.includes('build'));
+  assert.deepEqual(build.slice(2, 7), ['build', '--platform', 'linux/amd64', '--label', 'com.jenny.command.context=' + DIGEST]);
+  await launcher.create({ imageId: IMAGE_ID, snapshotDirectory: path.resolve('snapshot') });
+  assert.equal(platformOf(calls.find((args) => args.includes('create'))), 'linux/amd64');
+});
+
+test('an arm64 daemon builds and creates for linux/arm64 and checks an arm64 image', async () => {
+  const calls = [];
+  const launcher = daemon({ architecture: 'aarch64', imageArchitecture: 'arm64', calls });
+  await launcher.detect();
+  assert.equal(await launcher.build('context', DIGEST), IMAGE_ID);
+  assert.equal(platformOf(calls.find((args) => args.includes('build'))), 'linux/arm64');
+  await launcher.create({ imageId: IMAGE_ID, snapshotDirectory: path.resolve('snapshot') });
+  assert.equal(platformOf(calls.find((args) => args.includes('create'))), 'linux/arm64');
+});
+
+test('a built image of the other architecture fails the identity check in both directions', async () => {
+  for (const [architecture, imageArchitecture] of [['aarch64', 'amd64'], ['x86_64', 'arm64']]) {
+    const launcher = daemon({ architecture, imageArchitecture, calls: [] });
+    await launcher.detect();
+    await assert.rejects(launcher.build('context', DIGEST), (error) => error.reason === 'image_identity_invalid');
+  }
+});
+
+test('an unmapped daemon architecture fails closed before any build or create is spawned', async () => {
+  for (const architecture of ['s390x', '', undefined]) {
+    const calls = [];
+    const launcher = daemon({ architecture, imageArchitecture: 'amd64', calls });
+    await assert.rejects(launcher.detect(), (error) => error.reason === 'platform_unsupported', String(architecture));
+    await assert.rejects(launcher.build('context', DIGEST), (error) => error.reason === 'platform_unsupported');
+    await assert.rejects(launcher.create({ imageId: IMAGE_ID, snapshotDirectory: path.resolve('snapshot') }),
+      (error) => error.reason === 'platform_unsupported');
+    assert.equal(calls.some((args) => args.includes('build') || args.includes('create')), false);
+  }
 });
 
 test('Docker launcher reports missing Docker without an alternate process path', async () => {
@@ -254,6 +347,7 @@ test('synced layout mounts the mirror volume and the outbox and never a /workspa
       return fakeChild({ stdout: '' });
     } });
   launcher.endpoint = ENDPOINT;
+  launcher.target = workerPlatform('x86_64');
   const mirror = { mirrorId: MIRROR_ID, volume: launcher.mirrorVolumeName(MIRROR_ID), outboxDirectory };
   assert.equal(await launcher.create({ imageId: IMAGE_ID, snapshotDirectory, mirror }), CONTAINER_ID);
   const create = calls.find((args) => args.includes('create'));

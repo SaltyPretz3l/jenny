@@ -13,6 +13,8 @@ const { registerIpcInvokeHandlers } = require('../ipc-contract');
 const {
   MAX_CONTEXT, MIN_CONTEXT, STRATA_DRAFTING, STRATA_KV_FORMATS, STRATA_SLOTS,
 } = require('../strata-settings');
+const { isRecord: isPlainObject } = require('../value-utils');
+const { coordinatorReason, engineActionFor, stopPayload } = require('./managed-engine-ipc');
 
 const REASON = /^[a-z0-9_]{1,100}$/u;
 const DETAIL = /^[a-z0-9_]{0,100}$/u;
@@ -27,7 +29,6 @@ const STATUS_FIELDS = Object.freeze(['state', 'phase', 'port', 'alias', 'display
   'identityRetained', 'changedAt']);
 
 const fail = (reason) => { throw Object.assign(new Error(reason), { reason }); };
-const isPlainObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
 // `head:tail` -> { reason: head, detail: tail }, each a bare code. A bad head is
 // the fallback; a bad tail (`strata_exited:SIGTERM`) is dropped, keeping the head.
@@ -108,6 +109,9 @@ function registerStrataIpc(ipcMain, { backendService, authorization, log = () =>
   const manager = () => backendService.options?.getStrataManager?.() || null;
   const config = () => backendService.configService;
 
+  // start / stop / restart run as one coordinated engine transition (managed-engine-ipc.js).
+  const engineAction = engineActionFor(backendService, 'strata', manager);
+
   function availability() {
     if (runtime()?.enabled !== true) return { eligible: false, reason: 'strata_flag_off' };
     if (!manager()) return { eligible: false, reason: 'strata_unavailable' };
@@ -124,11 +128,11 @@ function registerStrataIpc(ipcMain, { backendService, authorization, log = () =>
     try {
       const gate = availability();
       if (!gate.eligible) result = { ok: false, reason: gate.reason, detail: '' };
-      else result = await run(validate(payload));
+      else result = await run(validate(payload), payload);
       const raw = result?.detail ? `${result.reason}:${result.detail}` : result?.reason;
       result = result?.ok === false ? { ...result, ...splitReason(raw) } : { ...result, ok: true };
     } catch (error) {
-      result = failed(error?.reason);
+      result = failed(error?.reason ?? coordinatorReason(error));
     }
     return finish(method, result);
   };
@@ -155,9 +159,13 @@ function registerStrataIpc(ipcMain, { backendService, authorization, log = () =>
 
   return registerIpcInvokeHandlers(ipcMain, {
     'strata.getState': getState,
-    'strata.start': action('start', optionalSpec, async (spec) => statusResult(await manager().ensureRunning(spec))),
-    'strata.stop': action('stop', noPayload, async () => ({ ok: true, status: safeStatus(await manager().stop()) })),
-    'strata.restart': action('restart', optionalSpec, async (spec) => statusResult(await manager().restart(spec))),
+    'strata.start': action('start', optionalSpec, async (spec, payload) => statusResult(
+      await engineAction('start', payload, (target) => target.ensureRunning(spec)))),
+    'strata.stop': action('stop', stopPayload, async (_spec, payload) => ({
+      ok: true, status: safeStatus(await engineAction('stop', payload, (target) => target.stop())),
+    })),
+    'strata.restart': action('restart', optionalSpec, async (spec, payload) => statusResult(
+      await engineAction('restart', payload, (target) => target.restart(spec)))),
     'strata.updateSettings': action('update_settings', settingsPatch, (patch) => (
       { ok: true, settings: publicSettings(config().updateStrataSettings(patch)) })),
     'strata.reverify': action('reverify', noPayload, async () => {

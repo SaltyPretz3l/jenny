@@ -203,7 +203,8 @@
         model_staging_failed: [jt('settings.models.share.failedWrite', 'Jenny could not write to {root}. Check the folder, then try again.', { root: path || jt('settings.models.share.thatFolder', 'that folder') }), true],
         cancelled_by_sender: [jt('settings.models.share.failedStopped', '{sender} stopped sending. Dismiss removes what had arrived.', { sender: sender }), false],
         withdrawn: [jt('settings.models.share.failedStopped', '{sender} stopped sending. Dismiss removes what had arrived.', { sender: sender }), false],
-        // The offer ended without the sender choosing to (services/team/model-incoming.js OFFER_ENDS).
+        // The offer ended without the sender choosing to (services/team/model-incoming.js OFFER_ENDS), or with no word at all.
+        model_offer_ended: [jt('settings.models.share.endedUnknown', 'The offer from {sender} ended before this finished. Dismiss removes what had arrived.', { sender: sender }), false],
         expired: [jt('settings.models.share.endedExpired', 'The offer from {sender} ran out before this finished. Dismiss removes what had arrived.', { sender: sender }), false],
         member_gone: [jt('settings.models.share.endedGone', '{sender} is no longer in the team, so this stopped. Dismiss removes what had arrived.', { sender: sender }), false],
         role_changed: [jt('settings.models.share.endedRole', '{sender} can no longer share models, so this stopped. Dismiss removes what had arrived.', { sender: sender }), false],
@@ -211,7 +212,7 @@
         sharing_off: [jt('settings.models.share.endedSharingOff', 'Model sharing was turned off, so this stopped. Dismiss removes what had arrived.'), false],
         host_stopping: [jt('settings.models.share.endedHost', 'The team’s server stopped, so the offer ended. Dismiss removes what had arrived.'), false],
       }[t.reason] || [reasonText(t.reason), true];
-      o = { line: failed[0], tone: 'danger', acts: (failed[1] ? retry : '') + dismiss };
+      o = { line: failed[0], tone: 'danger', acts: (failed[1] && t.offer_gone !== true ? retry : '') + dismiss }; // an offer that has ended cannot be asked for again
     } else if (t.queued) {
       o = { line: QUEUED(), acts: cancel };
     } else if (t.state === 'verifying' || t.state === 'placing') {

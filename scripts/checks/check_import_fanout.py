@@ -16,7 +16,6 @@ EXEMPT = {
     (ROOT / "sidecar" / "ai" / "tools" / "registry.py").resolve(),
     (ROOT / "sidecar" / "ai" / "mcp" / "client.py").resolve(),
     (ROOT / "sidecar" / "ai" / "tools" / "policy.py").resolve(),
-    (ROOT / "sidecar" / "ai" / "tools" / "builtins" / "lsp" / "tools.py").resolve(),
     (ROOT / "sidecar" / "ai" / "tools" / "builtins" / "rich_files" / "pdf.py").resolve(),
     # read_file's rich-suffix dispatch leaf (W7a-S3): five of its seven imports
     # are function-level lazy imports of the optional-dependency inspect
@@ -206,24 +205,16 @@ CONCRETE_EDGE_BASELINE = {
     # Row 66 (2026-10-20): turn start resolves the count-source ladder
     # (context_count) and publishes its scale to the engine (15 -> 16).
     # Row 105 W2-G (2026-11-03): the budget preflight moved to chat_decision_preflight (16 -> 14).
-    (ROOT / "sidecar/ai/routing/chat_decision.py").resolve(): 14,
+    # Row 230 R1: the tool filter and the liveness probe left chat_decision (14 -> 13).
+    (ROOT / "sidecar/ai/routing/chat_decision.py").resolve(): 13,
     (ROOT / "sidecar/ai/routing/generation_runtime.py").resolve(): 15,
     (ROOT / "sidecar/ai/routing/generation_runtime_stream.py").resolve(): 12,
     (ROOT / "sidecar/ai/routing/route_policy_runtime.py").resolve(): 12,
     (ROOT / "sidecar/ai/routing/sub_agent_invocation.py").resolve(): 7,
-    # Row 66 (2026-10-20): the pressure probe judges on the same count-source
-    # ladder (context_count) as the preflight it hands its scale to (9 -> 10).
-    # Row 69 gate run 3 (2026-10-20): the pairing/preference rules moved out to
-    # tool_budget_pairs to keep the file under its line cap (10 -> 11).
-    (ROOT / "sidecar/ai/routing/tool_budget_filter.py").resolve(): 11,
-    # 2026-10-19 tool review: tool_resolution.contract_entry_for_call (C2 #1/#2,
-    # the bare-MCP-name and live-prompt descriptor lookups) and
-    # failure_taxonomy.classify with the failure's own retryable flag (C7-D), the
-    # one place a failure becomes an outcome (13 -> 15). Row 102 moved it to
-    # WIRING_CAPS (16). Row 105 W2-G (2026-11-03): the cycle-state helpers moved to
-    # tool_loop_call_state (13 -> 10).
-    (ROOT / "sidecar/ai/routing/tool_loop_calls.py").resolve(): 10,
-    (ROOT / "sidecar/ai/routing/tool_loop_finalize.py").resolve(): 8,
+    # tool_loop_calls.py left this table on 2026-12-06: dropping the duplicate
+    # parse-success count took it to the limit of 6.
+    # Row 207 (2026-12-05): the final-response phases moved to tool_loop_finalize_phases (8 -> 7).
+    (ROOT / "sidecar/ai/routing/tool_loop_finalize.py").resolve(): 7,
     (ROOT / "sidecar/ai/routing/tool_loop_recovery.py").resolve(): 7,
     (ROOT / "sidecar/ai/tools/assembly.py").resolve(): 9,
     # 2026-10-19 tool review (C7 #1/#10): the manifest's git commands take the

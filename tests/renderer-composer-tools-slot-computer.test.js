@@ -91,6 +91,12 @@ test('strict safety links to Tool settings, and a model off this computer has no
   assert.equal(row(cloud.slot, 'computer_use').dataset.blocked, 'true');
   assert.equal(cloud.sub().querySelector('.composer-tool-warn').textContent, 'Needs a model on this computer');
   assert.equal(cloud.sub().querySelector('[data-tool-fix]'), null);
+  // No window helper (a source checkout before `npm run build:computer-helper`): blocked, greyed, with the reason.
+  const missing = await computerSetup(t, { status: { ok: true, reason: 'not_installed' } });
+  await missing.tools.refreshComputer();
+  assert.equal(row(missing.slot, 'computer_use').dataset.blocked, 'true');
+  assert.equal(track(missing.slot, 'computer_use').getAttribute('aria-checked'), 'false');
+  assert.equal(missing.sub().querySelector('.composer-tool-warn').textContent, 'Window helper not installed');
 });
 
 test('off the Windows platform the row shows blocked even with no computer tool', async (t) => {

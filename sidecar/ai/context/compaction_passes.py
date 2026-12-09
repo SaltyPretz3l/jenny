@@ -106,6 +106,33 @@ def _split_newest_row(
     rows[-1:], counts[-1:] = pieces, piece_counts
 
 
+def fits_one_unaltered_pass(
+    summary_source: list[dict[str, Any]],
+    budget: TokenBudget,
+    backend: TokenizerBackend,
+    *,
+    build_request: Callable[[list[dict[str, Any]]], list[dict[str, str]]],
+) -> bool:
+    """True when ``summary_source`` goes into one request exactly as it is.
+
+    The shared-prefix summary sends the rows as live provider messages (row 230 O2), so
+    any stripping, splitting, omission, drop or second pass would break a tool call's
+    pairing (and the cached prefix it exists to reuse). Such a source goes straight to
+    the transcript form instead (row 230 audit G2-1).
+    """
+    if not summary_source:
+        return False
+    limit = _request_row_limit(budget, backend, build_request)
+    source = strip_summary_source(summary_source, limit, backend)
+    counts = list(source.token_counts)
+    return (
+        not source.stripped_messages
+        and len(counts) == len(summary_source)
+        and sum(counts) <= limit
+        and counts[-1] <= limit // 2
+    )
+
+
 def summarize_source_in_passes(  # noqa: PLR0913  # the three callables are the seam
     summary_source: list[dict[str, Any]],
     budget: TokenBudget,

@@ -1,0 +1,42 @@
+   Compiling demo v0.1.0 (/home/dev/proj)
+error[E0308]: mismatched types
+ --> src/main.rs:4:18
+  |
+4 |     let x: i32 = "a";
+  |            ---   ^^^ expected `i32`, found `&str`
+  |            |
+  |            expected due to this
+
+warning: unused variable: `y`
+  --> crates/core/src/lib.rs:10:9
+   |
+10 |     let y = 1;
+   |         ^ help: if this is intentional, prefix it with an underscore: `_y`
+   |
+   = note: `#[warn(unused_variables)]` on by default
+
+error[E0382]: borrow of moved value: `s`
+  --> src/lib.rs:20:5
+   |
+20 |     println!("{}", s);
+   |                    ^ value borrowed here after move
+   |
+note: consider changing this parameter type in function `take` to borrow instead
+  --> src/lib.rs:2:12
+   |
+ 2 | fn take(s: String) {}
+   |    ----    ^^^^^^ this parameter takes ownership of the value
+
+error[E0433]: failed to resolve: use of undeclared crate or module `dep`
+ --> /home/dev/.cargo/registry/src/index.crates.io-6f17d22bba15001f/dep-1.0.0/src/lib.rs:5:1
+error[E0425]: cannot find value `q` in this scope
+ --> node_modules/native/src/lib.rs:6:1
+error: expected one of `;` or `}`
+this line
+is
+filler
+ --> src/late.rs:1:1
+error: could not compile `demo` (bin "demo") due to 3 previous errors; 1 warning emitted
+warning: `demo` (lib) generated 1 warning
+error: aborting due to 3 previous errors
+For more information about this error, try `rustc --explain E0308`.

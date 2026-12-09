@@ -5,8 +5,8 @@ const assert = require('node:assert/strict');
 const {
   computeGutterDecorations,
   createIdeGutterDecorations,
-  splitLines,
 } = require('../renderer/features/renderer-ide-gutter-decorations');
+const { splitLines } = require('../renderer/features/renderer-ide-gutter-diff');
 
 test('computeGutterDecorations accepts the cached pre-split HEAD lines', () => {
   const head = 'one\r\ntwo\nthree\n';

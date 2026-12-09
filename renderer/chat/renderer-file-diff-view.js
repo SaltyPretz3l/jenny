@@ -125,13 +125,102 @@
       && hunk.lines.some((line) => String(line == null ? '' : line).charAt(0) === '+'));
   }
 
+  const unmodifiedText = (count) => jtn('chat.fileDiff.unchangedLines', count, { count }, '{count} unmodified line', '{count} unmodified lines');
+
+  // One number column, or (opt-in `lineNumbers: 'both'`, the Changes page) the old then the new number.
+  function gutterCells(both, oldText, newText, oneText, hidden) {
+    const aria = hidden ? ' aria-hidden="true"' : '';
+    return both
+      ? `<span class="diff-gutter diff-gutter-old"${aria}>${oldText}</span><span class="diff-gutter diff-gutter-new"${aria}>${newText}</span>`
+      : `<span class="diff-gutter"${aria}>${oneText}</span>`;
+  }
+
+  function gapLabelRow(both, count, escape) {
+    return `<div class="diff-gap" role="listitem">${gutterCells(both, '⋯', '', '⋯', true)}<span class="diff-gap-label">${escape(unmodifiedText(count))}</span></div>`;
+  }
+
+  // Opt-in `gaps`: the unmodified lines before hunk `index` (index === hunks.length: below the last one), new side
+  // `from..to` with the old side starting at `oldFrom`; null where there is nothing to draw or the length is unknown.
+  function gapAt(hunks, index, oldTotal, newTotal) {
+    const first = (start, count) => (count > 0 ? start : start + 1);
+    const prev = index > 0 ? hunks[index - 1] : null;
+    const next = index < hunks.length ? hunks[index] : null;
+    const from = prev ? first(Number(prev.newStart), Number(prev.newLines)) + Number(prev.newLines) : 1;
+    const oldFrom = prev ? first(Number(prev.oldStart), Number(prev.oldLines)) + Number(prev.oldLines) : 1;
+    const to = next ? first(Number(next.newStart), Number(next.newLines)) - 1 : newTotal;
+    const oldTo = next ? first(Number(next.oldStart), Number(next.oldLines)) - 1 : oldTotal;
+    const count = to - from + 1;
+    const oldCount = oldTo - oldFrom + 1;
+    if (to === null || oldTo === null || !Number.isInteger(count) || !Number.isInteger(oldCount) || (count <= 0 && oldCount <= 0)) return null;
+    return { from, to, oldFrom, count, oldCount, tail: !next, index };
+  }
+
+  // The rows of one gap: opened lines in place, a button for each run still closed (or its stale / failed row).
+  function gapRows(place, ctx) {
+    if (!place) return '';
+    if (!ctx.known || place.count !== place.oldCount) return place.oldCount > 0 ? gapLabelRow(ctx.both, place.oldCount, ctx.escape) : '';
+    const out = [];
+    const hole = (from, to) => {
+      const key = `${from}-${to}`;
+      const state = Object.prototype.hasOwnProperty.call(ctx.states, key) ? ctx.states[key] : '';
+      const dataset = { 'changes-gap': key, 'changes-gap-at': String(place.index) };
+      if (place.tail) dataset['changes-gap-tail'] = '';
+      let label = '';
+      let control;
+      if (state === 'file_changed') {
+        label = jt('chat.changesDetail.gapFileChanged', 'This file changed.');
+        control = ctx.button({ plain: true, className: 'diff-gap-button', label: jt('chat.changesDetail.gapRefresh', 'Refresh'), dataset: { 'changes-gap-refresh': '', 'changes-gap-at': String(place.index) } });
+      } else if (state === 'failed') {
+        label = jt('chat.changesDetail.gapFailed', 'Couldn’t read these lines.');
+        control = ctx.button({ plain: true, className: 'diff-gap-button', label: jt('chat.changesDetail.gapRetry', 'Try again'), dataset });
+      } else {
+        control = ctx.button({ plain: true, className: 'diff-gap-button', label: unmodifiedText(to - from + 1), dataset, disabled: state === 'busy' });
+        // The primitive has no aria-busy option: it goes on the one opening tag the primitive wrote.
+        if (state === 'busy') control = control.replace(' type="button"', ' type="button" aria-busy="true"');
+      }
+      out.push(`<div class="diff-gap diff-gap--open" role="listitem">${gutterCells(ctx.both, '⋯', '', '⋯', true)}`
+        + (label ? `<span class="diff-gap-label">${ctx.escape(label)}</span>` : '') + `${control}</div>`);
+    };
+    const delta = place.oldFrom - place.from;
+    let line = place.from;
+    for (const range of ctx.opened) {
+      const start = Math.max(range.start, line);
+      const end = Math.min(range.start + range.lines.length - 1, place.to);
+      if (start > end) continue;
+      if (start > line) hole(line, start - 1);
+      const rows = [];
+      for (let number = start; number <= end; number += 1) {
+        const oldNumber = String(number + delta);
+        rows.push(`<div class="diff-line diff-line-context" role="listitem" data-old-line="${oldNumber}" data-new-line="${number}" data-opened-line>${gutterCells(ctx.both, oldNumber, String(number), String(number))}<span class="diff-marker"> </span><span class="diff-content" data-code-highlight-line data-language-id="${ctx.escape(ctx.languageId)}">${renderTokens(String(range.lines[number - range.start] ?? ''), ctx.languageId, ctx.highlight, ctx.escape, ctx.allowHighlight)}</span></div>`);
+      }
+      out.push(`<div class="diff-hunk diff-hunk--opened">${rows.join('')}</div>`);
+      line = end + 1;
+    }
+    if (line <= place.to) hole(line, place.to);
+    return out.join('');
+  }
+
   function buildFileDiffBodyMarkup(options) {
     const settings = options || {};
     const escape = typeof settings.escapeHtml === 'function' ? settings.escapeHtml : fallbackEscape;
     const languageId = String(settings.languageId || '');
     const hunks = Array.isArray(settings.hunks) ? settings.hunks : [];
-    const totalLines = hunks.reduce((sum, hunk) => sum + (Array.isArray(hunk?.lines) ? hunk.lines.length : 0), 0);
-    const allowHighlight = totalLines <= 400;
+    const both = settings.lineNumbers === 'both';
+    const gaps = settings.gaps && typeof settings.gaps === 'object' && typeof settings.gaps.actionButton === 'function' ? settings.gaps : null;
+    const opened = gaps && Array.isArray(gaps.opened)
+      ? gaps.opened.filter((range) => range && Number.isSafeInteger(range.start) && range.start > 0 && Array.isArray(range.lines)).sort((a, b) => a.start - b.start)
+      : [];
+    // Changed lines keep their highlighting however many unmodified lines are opened; opened lines lose theirs first.
+    const hunkLines = hunks.reduce((sum, hunk) => sum + (Array.isArray(hunk?.lines) ? hunk.lines.length : 0), 0);
+    const allowHighlight = hunkLines <= 400;
+    const allowOpenedHighlight = hunkLines + opened.reduce((sum, range) => sum + range.lines.length, 0) <= 400;
+    const count = (value) => (Number.isSafeInteger(value) && value >= 0 ? value : null);
+    const oldTotal = gaps ? count(gaps.oldLineCount) : null;
+    const newTotal = gaps ? count(gaps.newLineCount) : null;
+    const gapCtx = gaps ? {
+      both, escape, languageId, highlight: settings.highlight, allowHighlight: allowOpenedHighlight, opened, button: gaps.actionButton,
+      known: oldTotal !== null && newTotal !== null, states: gaps.states && typeof gaps.states === 'object' ? gaps.states : {},
+    } : null;
     // Opt-in comments under new-side lines (row 64 review findings): trusted markup from the caller.
     // One the hunks do not reach is listed before the first hunk in its `unplacedHtml` form.
     const annotations = (Array.isArray(settings.annotations) ? settings.annotations : [])
@@ -144,12 +233,14 @@
     const placed = new Set();
     const groups = [];
     hunks.forEach((hunk, hunkIndex) => {
-      if (hunkIndex > 0) {
+      if (gapCtx) {
+        groups.push(gapRows(gapAt(hunks, hunkIndex, oldTotal, newTotal), gapCtx));
+      } else if (hunkIndex > 0) {
         const previous = hunks[hunkIndex - 1];
         const hidden = Number(hunk?.oldStart) - (Number(previous?.oldStart) + Number(previous?.oldLines));
         groups.push(Number.isInteger(hidden) && hidden > 0 && Number(previous?.oldLines) > 0
-          ? `<div class="diff-gap" role="listitem"><span class="diff-gutter" aria-hidden="true">⋯</span><span class="diff-gap-label">${escape(jtn('chat.fileDiff.unchangedLines', hidden, { count: hidden }, '{count} unchanged line', '{count} unchanged lines'))}</span></div>`
-          : '<div class="diff-gap" role="listitem" aria-hidden="true"><span class="diff-gutter">⋯</span></div>');
+          ? gapLabelRow(both, hidden, escape)
+          : `<div class="diff-gap" role="listitem" aria-hidden="true">${gutterCells(both, '⋯', '', '⋯', false)}</div>`);
       }
       let oldLine = Number(hunk?.oldStart) || 0;
       let newLine = Number(hunk?.newStart) || 0;
@@ -163,6 +254,7 @@
         const content = text === '' ? '' : text.slice(1);
         let lineClass = 'diff-line-meta';
         let gutter;
+        let oldText = '';
         let markerText;
         let aria = '';
         let lineAttrs;
@@ -172,21 +264,23 @@
           lineAttrs = ` data-new-line="${gutter}"`;
           aria = ` aria-label="${escape(jt('chat.fileDiff.addedLine', 'Added line {line}: {content}', { line: gutter, content: content.slice(0, 240) }))}"`;
         } else if (marker === '-') {
-          lineClass = 'diff-line-remove'; gutter = String(oldLine++); markerText = '−';
+          lineClass = 'diff-line-remove'; gutter = String(oldLine++); markerText = '−'; oldText = gutter;
           lineAttrs = ` data-old-line="${gutter}"`;
           aria = ` aria-label="${escape(jt('chat.fileDiff.removedLine', 'Removed line {line}: {content}', { line: gutter, content: content.slice(0, 240) }))}"`;
         } else if (marker === ' ') {
           lineAttrs = ` data-old-line="${oldLine}" data-new-line="${newLine}"`;
+          oldText = String(oldLine);
           lineClass = 'diff-line-context'; gutter = String(newLine++); oldLine += 1; markerText = ' ';
         } else {
-          rows.push(`<div class="diff-line ${lineClass}" role="listitem"><span class="diff-gutter"></span><span class="diff-marker"></span><span class="diff-content">${escape(text)}</span></div>`);
+          rows.push(`<div class="diff-line ${lineClass}" role="listitem">${gutterCells(both, '', '', '')}<span class="diff-marker"></span><span class="diff-content">${escape(text)}</span></div>`);
           continue;
         }
+        const newText = marker === '-' ? '' : gutter;
         const atLine = annotationsByLine.get(newSideLine);
         const lineAnnotations = atLine ? atLine.filter((item) => !placed.has(item)) : NO_ANNOTATIONS;
         const severity = lineAnnotations.length && /^(high|medium|low)$/.test(lineAnnotations[0].severity) ? lineAnnotations[0].severity : 'medium';
         const severityAttr = lineAnnotations.length ? ` data-review-severity="${severity}"` : '';
-        rows.push(`<div class="diff-line ${lineClass}" role="listitem"${lineAttrs}${aria}${severityAttr}><span class="diff-gutter">${escape(gutter)}</span><span class="diff-marker">${markerText}</span><span class="diff-content" data-code-highlight-line data-language-id="${escape(languageId)}">${renderTokens(content, languageId, settings.highlight, escape, allowHighlight, wordMarks.get(lineIndex))}</span></div>`);
+        rows.push(`<div class="diff-line ${lineClass}" role="listitem"${lineAttrs}${aria}${severityAttr}>${gutterCells(both, escape(oldText), escape(newText), escape(gutter))}<span class="diff-marker">${markerText}</span><span class="diff-content" data-code-highlight-line data-language-id="${escape(languageId)}">${renderTokens(content, languageId, settings.highlight, escape, allowHighlight, wordMarks.get(lineIndex))}</span></div>`);
         for (const item of lineAnnotations) {
           placed.add(item);
           rows.push(`<div class="diff-annotation" role="listitem">${item.html}</div>`);
@@ -194,6 +288,7 @@
       }
       groups.push(`<div class="diff-hunk">${rows.join('')}</div>`);
     });
+    if (gapCtx && hunks.length) groups.push(gapRows(gapAt(hunks, hunks.length, oldTotal, newTotal), gapCtx));
     const unplaced = annotations.filter((item) => !placed.has(item))
       .map((item) => `<div class="diff-annotation diff-annotation--unplaced" role="listitem">${typeof item.unplacedHtml === 'string' ? item.unplacedHtml : item.html}</div>`);
     return unplaced.join('') + groups.join('');

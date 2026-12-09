@@ -105,7 +105,7 @@ test('Modified and the default meta follow the owner semantics', () => {
   assert.equal(descriptors.isSettingModified(auto, 0.7), true, 'an override present means modified');
   assert.equal(descriptors.describeSettingDefaultValue(auto), 'Auto');
   assert.equal(descriptors.getSettingDescriptor('advancedTuningField-maxBudgetUsd'), null);
-  assert.equal(descriptors.describeSettingDefaultValue(descriptors.getSettingDescriptor('advancedTuningField-maxToolsPerTurn')), '200');
+  assert.equal(descriptors.describeSettingDefaultValue(descriptors.getSettingDescriptor('advancedTuningField-maxToolsPerTurn')), '500');
   assert.equal(descriptors.describeSettingDefaultValue(descriptors.getSettingDescriptor('safetyModeSelect')), 'Normal', 'enum defaults show the option label');
   assert.equal(descriptors.describeSettingDefaultValue(descriptors.getSettingDescriptor('notificationsSoundToggle')), '', 'booleans carry no meta');
   const limit = descriptors.getSettingDescriptor('runtime_limit_local_runnable_turns');
@@ -177,7 +177,7 @@ test('row defaults name off states, choices and scaled units without the prefix'
   assert.equal(descriptors.getSettingDescriptorByControlId('unattendedGuardToggle'), null);
   assert.equal('toggleControlId' in guard, false);
   assert.equal('enableValue' in guard, false);
-  assert.equal(descriptors.getSettingDescriptor('contextHistoryScopeSelect').control, 'select');
+  assert.equal(descriptors.getSettingDescriptor('contextHistoryScopeSelect'), null, 'the History scope row is retired');
   const scaled = descriptors.defineSettingDescriptor({ id: 'defaultScaled', sectionId: 'tools', kind: 'integer', default: 3600, adapterId: 'test', key: 'time', presentation: { scale: 60, unit: 'min' }, copy: { label: 'Time' } });
   assert.equal(descriptors.describeSettingDefaultValue(scaled), '60 min');
   const ranged = descriptors.defineSettingDescriptor({ id: 'rangeScaled', sectionId: 'tools', kind: 'integer', default: 3600, adapterId: 'test', key: 'range', validation: { min: 60, max: 7200 }, presentation: { scale: 60, unit: 'min' }, copy: { label: 'Range' } });
@@ -263,4 +263,30 @@ test('the terminal start folder preference has a workspaceIde descriptor that se
   assert.equal(descriptors.validateSettingValue(descriptor, '').ok, true, 'empty means the Downloads folder');
   assert.equal(descriptors.validateSettingValue(descriptor, 'x'.repeat(513)).ok, false);
   assert.ok(fieldCopy.listSettingsSearchEntries().some((entry) => entry.id === descriptor.controlId && entry.keywords.includes('downloads')));
+});
+
+test('each language server program has a workspaceIde descriptor that search reaches by its server name', () => {
+  const rows = [['editorLspProgramCppField', 'lspProgramCpp', 'clangd'], ['editorLspProgramPythonField', 'lspProgramPython', 'pyright'],
+    ['editorLspProgramTypescriptField', 'lspProgramTypescript', 'tsserver'], ['editorLspProgramRustField', 'lspProgramRust', 'rust-analyzer']];
+  rows.forEach(([id, key, keyword]) => {
+    const descriptor = descriptors.getSettingDescriptor(id);
+    assert.deepEqual([descriptor.adapterId, descriptor.key, descriptor.sectionId, descriptor.default], ['workspaceIde', key, 'editor', '']);
+    assert.equal(descriptors.validateSettingValue(descriptor, '').ok, true, 'empty means find it automatically');
+    assert.equal(descriptors.validateSettingValue(descriptor, 'x'.repeat(1024)).ok, true);
+    assert.equal(descriptors.validateSettingValue(descriptor, 'x'.repeat(1025)).ok, false);
+    assert.ok(fieldCopy.listSettingsSearchEntries().some((entry) => entry.id === id && entry.keywords.includes(keyword) && entry.keywords.includes('language server')));
+  });
+});
+
+test('each debug adapter program has a workspaceIde descriptor that search reaches by its adapter name', () => {
+  const rows = [['editorDebugAdapterPythonField', 'debugAdapterPython', 'debugpy'], ['editorDebugAdapterLldbField', 'debugAdapterLldb', 'lldb-dap'],
+    ['editorDebugAdapterGdbField', 'debugAdapterGdb', 'gdb']];
+  rows.forEach(([id, key, keyword]) => {
+    const descriptor = descriptors.getSettingDescriptor(id);
+    assert.deepEqual([descriptor.adapterId, descriptor.key, descriptor.sectionId, descriptor.default], ['workspaceIde', key, 'editor', '']);
+    assert.equal(descriptors.validateSettingValue(descriptor, '').ok, true, 'empty means find it automatically');
+    assert.equal(descriptors.validateSettingValue(descriptor, 'x'.repeat(1024)).ok, true);
+    assert.equal(descriptors.validateSettingValue(descriptor, 'x'.repeat(1025)).ok, false);
+    assert.ok(fieldCopy.listSettingsSearchEntries().some((entry) => entry.id === id && entry.keywords.includes(keyword) && entry.keywords.includes('debugger')));
+  });
 });

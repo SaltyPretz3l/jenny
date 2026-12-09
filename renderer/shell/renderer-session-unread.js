@@ -101,7 +101,7 @@
    * Row 94: sessions.onChanged says an agent changed other chats (rename, pin, archive, move, model, mode).
    * A burst coalesces into one refresh(sessionIds); at most one runs at a time and events that land during
    * it earn one follow-up. A failed refresh is swallowed: the next push or summary refresh catches up.
-   * @param {object} options {bridge, refresh(sessionIds, {projectsChanged}), setTimeout?, clearTimeout?}
+   * @param {object} options {bridge, refresh(sessionIds, {projectsChanged, messageSessionIds}), setTimeout?, clearTimeout?}
    * @returns {function} dispose
    */
   function bindSessionsChangedSync(options) {
@@ -111,6 +111,8 @@
     const setTimer = typeof o.setTimeout === 'function' ? o.setTimeout : function (fn, ms) { return setTimeout(fn, ms); };
     const clearTimer = typeof o.clearTimeout === 'function' ? o.clearTimeout : function (handle) { clearTimeout(handle); };
     const pending = new Set();
+    // Chats whose stored rows changed (a turn started outside this window stored its prompt).
+    const messageChanged = new Set();
     let projectsChanged = false;
     let timer = null;
     let running = false;
@@ -122,8 +124,9 @@
         timer = null;
         if (disposed) return;
         const ids = Array.from(pending);
-        const flags = { projectsChanged: projectsChanged };
+        const flags = { projectsChanged: projectsChanged, messageSessionIds: Array.from(messageChanged) };
         pending.clear();
+        messageChanged.clear();
         projectsChanged = false;
         running = true;
         Promise.resolve().then(function () { return o.refresh(ids, flags); }).catch(function () { /* the next push catches up */ }).then(function () {
@@ -136,6 +139,9 @@
     const unsubscribe = bridge.onChanged(function (event) {
       const ids = event && Array.isArray(event.session_ids) ? event.session_ids : [];
       ids.forEach(function (id) { if (typeof id === 'string' && id && pending.size < 200) pending.add(id); });
+      if (event && event.messages_changed === true) {
+        ids.forEach(function (id) { if (typeof id === 'string' && id && messageChanged.size < 200) messageChanged.add(id); });
+      }
       if (event && event.projects_changed === true) projectsChanged = true;
       schedule();
     });
@@ -145,6 +151,7 @@
       if (timer !== null) clearTimer(timer);
       timer = null;
       pending.clear();
+      messageChanged.clear();
       if (typeof unsubscribe === 'function') { try { unsubscribe(); } catch (_error) { /* best effort */ } }
     };
   }

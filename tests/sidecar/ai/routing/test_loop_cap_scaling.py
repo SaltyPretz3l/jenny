@@ -380,10 +380,11 @@ def test_slow_model_is_not_told_to_wind_down_at_the_base_cap() -> None:
             if isinstance(message, dict)
         )
 
-    # 75% of the base cap (step 22) passes without the wrap-up nudge; it lands
-    # at 75% of the extended cap (step 90) instead.
+    # The base cap's threshold (step 22) passes without the wrap-up nudge; it lands
+    # at the extended cap's threshold (120 - 20 = step 100) instead.
     assert not wind_down_injected_at(29)
-    assert wind_down_injected_at(90)
+    assert not wind_down_injected_at(90)
+    assert wind_down_injected_at(100)
 
 
 # --- Fable B2 review P1: a paused extended turn must still resume ---------------

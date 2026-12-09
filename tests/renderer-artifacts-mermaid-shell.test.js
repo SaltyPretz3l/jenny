@@ -268,6 +268,8 @@ test('generated Mermaid artifacts render preview-first in the split review rail 
 
 test('Monaco failures fall back once per window without repeated renderer global errors', async () => {
   const app = await loadRendererApp({
+    // Row 204 (D10): a generated artifact opens Chat's drawer only through the opt-in Auto-open artifacts.
+    appearance: { artifactAutoOpen: true },
     artifactReviewPreferences: { enabled: true, collapsed: false, width: 420 },
     shell: {
       artifacts: {
@@ -375,17 +377,17 @@ test('Monaco failures fall back once per window without repeated renderer global
     // artifact, attempting Monaco once. Collapse and reopen the panel to force
     // a second editor render; the once-per-window latch must not retry.
     await waitForUi(window, 60);
+    // Row 204: the drawer no longer shows the saved panel at boot, so the first attempt can come after the AMD stub
+    // above is installed (it fails) or at boot (the harness loader resolves false). Either way it is the only one.
+    const firstAttemptCalls = requireCalls;
+    assert.ok(firstAttemptCalls <= 1, 'at most one AMD attempt for the first editor render');
     doc.getElementById('artifactReviewCollapseButton').click();
     await waitForUi(window, 30);
     doc.getElementById('artifactSplitViewToggle').click();
     await waitForUi(window, 60);
 
-    // The AMD require is no longer the observable proxy for "attempted once":
-    // this harness stubs scriptLoaderUtils.ensureScript to resolve false, so
-    // ensureMonacoEditorApi short-circuits at 'loader_unavailable' and never
-    // reaches amdRequire('vs/editor/editor.main'). Assert the once-per-window
-    // latch itself, which is what this test is actually named for.
-    assert.equal(requireCalls, 0, 'the loader stub short-circuits before the AMD require');
+    // Assert the once-per-window latch itself, which is what this test is named for.
+    assert.equal(requireCalls, firstAttemptCalls, 'the second editor render does not retry the AMD require');
     const monacoState = window.__jennyMonacoSharedState;
     assert.ok(monacoState, 'the shared Monaco state is installed on the window');
     assert.equal(monacoState.failed, true, 'the failure latches on the shared per-window state');
@@ -406,6 +408,8 @@ test('Monaco failures fall back once per window without repeated renderer global
 test('split view opens generated artifacts in the chat rail and transcript studio actions reuse it', async () => {
   const saves = [];
   const app = await loadRendererApp({
+    // Row 204 (D10): a generated artifact opens Chat's drawer only through the opt-in Auto-open artifacts.
+    appearance: { artifactAutoOpen: true },
     artifactReviewPreferences: { enabled: true, collapsed: false, width: 420 },
     shell: {
       artifacts: {
@@ -589,6 +593,8 @@ test('split view opens generated artifacts in the chat rail and transcript studi
 
 test('split review rail routes Mermaid previews through the layout-deferred direct renderer', async () => {
   const app = await loadRendererApp({
+    // Row 204 (D10): a generated artifact opens Chat's drawer only through the opt-in Auto-open artifacts.
+    appearance: { artifactAutoOpen: true },
     artifactReviewPreferences: { enabled: true, collapsed: false, width: 420 },
     shell: {
       artifacts: {

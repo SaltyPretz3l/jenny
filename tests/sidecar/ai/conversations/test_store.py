@@ -37,7 +37,9 @@ def test_schema_is_created_and_reopened(tmp_path: Path) -> None:
     reopened = ConversationStore(path)
     try:
         state = reopened.index_state()
-        assert state["sessions"] == [{"session_id": "s1", "fingerprint": "fp-1"}]
+        assert state["sessions"] == [
+            {"session_id": "s1", "fingerprint": "fp-1", "project_id": "project_general"}
+        ]
         assert (state["count"], state["message_count"], state["vector_count"]) == (1, 2, 0)
         with reopened._lock:
             mode = reopened._connection.execute("PRAGMA journal_mode").fetchone()[0]
@@ -88,7 +90,9 @@ def test_replace_swaps_rows_and_keeps_fts_in_step(tmp_path: Path) -> None:
         assert _fts_rowids(db, "zebra") == []
         assert len(_fts_rowids(db, "giraffe")) == 1
         state = db.index_state()
-        assert state["sessions"] == [{"session_id": "s1", "fingerprint": "fp-2"}]
+        assert state["sessions"] == [
+            {"session_id": "s1", "fingerprint": "fp-2", "project_id": "project_general"}
+        ]
         assert (state["message_count"], state["vector_count"]) == (2, 0)  # vectors cascade
     finally:
         db.close()
@@ -105,7 +109,9 @@ def test_failed_replace_leaves_the_old_rows(tmp_path: Path) -> None:
         with pytest.raises(sqlite3.IntegrityError):
             db.replace_session(broken)
 
-        assert db.index_state()["sessions"] == [{"session_id": "s1", "fingerprint": "fp-1"}]
+        assert db.index_state()["sessions"] == [
+            {"session_id": "s1", "fingerprint": "fp-1", "project_id": "project_general"}
+        ]
         assert len(_fts_rowids(db, "original")) == 1
         assert _fts_rowids(db, "first") == []
     finally:

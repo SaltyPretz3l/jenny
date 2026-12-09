@@ -21,6 +21,7 @@ const { t } = require('../i18n-main');
 const { quietRemainingMs } = require('../primary-digest');
 const { normalizeNotificationSettings } = require('../shell-config-notifications-schema');
 const { createTrustedSenderAuthorizer } = require('./ipc-sender-authorization');
+const { isRecord: isPlainObject } = require('../value-utils');
 
 const EMITTED_CATEGORIES = Object.freeze(['replies', 'failures', 'permissions', 'questions', 'jenny', 'team', 'teamProject']);
 const FIELD_LIMITS = Object.freeze({ key: 120, sessionId: 80, title: 120, body: 240, preview: 240, conversation: 120, sender: 80 });
@@ -38,10 +39,6 @@ const MAX_SUPPRESSION_LOG_KEYS = 64;
 // let a name reorder the rest of a toast's line.
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g;
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 function clipField(value, limit) {
   if (typeof value !== 'string') return null;

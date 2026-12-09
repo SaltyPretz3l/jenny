@@ -1,0 +1,80 @@
+/* styles/chat-thinking-steps.css: the Thinking view's step rows (row 206 follow-up,
+   owner picks D1 A and D2 A, 2026-12-05). Imported after chat-machinery.css, whose
+   one-liner grammar it narrows for this view.
+
+   A step reads like a run line: name, file, words, then the chevron; the time shows
+   on hover. A link never sits inside the button, so the file chip stays a sibling of
+   the toggle: the header is a grid and the toggle a subgrid spanning every column.
+   The whole row stays one focusable, hoverable button, its parts land in named
+   columns, and the chip and its menu button take the columns after the name, above
+   the toggle. Percent caps from the flex grammar are reset here: in a content-sized
+   track they resolve against the track itself and would clip at rest.
+
+   Row 221 C7: every other view now lays a file step out the same way (name, file, words,
+   status cluster at the far end) from chat-tool-block-v2.css. This sheet is that grid with
+   the cluster next to the words, plus the view-only choices (time on hover, muted nested
+   name, the pulled-back start edge, the settled pencil hidden). */
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-call-row--minimal .tool-call-row-header {
+  display: grid;
+  /* The name keeps its width (up to its cap) so the file and words give way first. */
+  grid-template-columns:
+    [dot] auto [icon] auto [name] minmax(min-content, auto) [file] minmax(0, max-content) [more] auto
+    [words] minmax(0, max-content) [fail] auto [meta] auto minmax(0, 1fr);
+  column-gap: 0;
+}
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-call-row--minimal .tool-call-row-toggle {
+  grid-row: 1;
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  column-gap: 0;
+}
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-call-row--minimal .tool-call-row-header:hover > .tool-call-row-toggle {
+  background: var(--tl-row-hover);
+  color: var(--text-primary);
+}
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-call-row--minimal .tool-call-main { display: contents; }
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-call-row--minimal .tool-call-row-toggle > .status-dot { grid-column: dot; margin-inline-end: var(--space-3); }
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-call-row--minimal .tool-call-file-icon { grid-column: icon; margin-inline-end: var(--space-2); }
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-call-row--minimal .tool-call-name { grid-column: name; max-width: 16em; }
+/* Search steps (Glob, Grep) add the folder they searched as a chip; it takes the same column. */
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-call-row--minimal .tool-path-chip {
+  grid-row: 1;
+  grid-column: file;
+  position: relative;
+  z-index: 1;
+  justify-self: start;
+  max-width: 100%;
+  margin-inline-start: var(--space-3);
+}
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-call-row--minimal .chat-path-more { grid-row: 1; grid-column: more; }
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-call-row--minimal .tool-call-row-summary { grid-column: words; max-width: none; margin-inline-start: var(--space-3); }
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-call-row--minimal .tool-call-row-summary:empty { margin-inline-start: 0; }
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-call-row--minimal .tool-call-failure-summary { grid-column: fail; margin-inline-start: var(--space-3); }
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-call-row--minimal .tool-call-status-cluster { grid-column: meta; margin-inline-start: var(--space-3); }
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-call-row--minimal .tool-call-status-cluster > .tool-call-status { order: 1; }
+/* A settled step's time waits for hover or focus, as on run lines; a running one keeps its
+   clock. Opacity, not visibility, so a screen reader still reads the time. */
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-call-row--minimal:not([data-tool-status="running"], [data-tool-status="executing"]) .tool-result-duration { opacity: 0; }
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-call-row--minimal .tool-call-row-header:is(:hover, :focus-within) .tool-result-duration { opacity: 1; }
+
+/* A step inside an opened run is no louder than the run line above it (owner pick
+   D2 A): the name takes the run line's muted tone until hovered. A failed step keeps
+   its full name beside the error text. */
+.chat-timeline[data-transcript-view="thinking"] .chat-row[data-ledger-nested="true"] .tool-call-row--minimal:not([data-is-error="true"]) .tool-call-row-header:not(:hover) .tool-call-name { color: var(--text-muted); }
+/* The words of every row of the record sit on that row's edge, at every level: the
+   toggle's own start padding stays for the hover wash and the margin pulls it back
+   (row 206 rule 4 at the top level, and the same edge for the rows of an open heading or
+   run, so a step, a thought and a note one level in start on one line). */
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-call-row--minimal .tool-call-row-toggle,
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .reasoning-row-header {
+  margin-inline-start: calc(-1 * var(--space-3));
+}
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .reasoning-row-header {
+  width: calc(100% + var(--space-3));
+}
+/* A settled file step drops its pencil in the record: the name already says Edit or
+   Write, and the glyph pushed its words off the edge every other row starts on. */
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-call-file-settled .tool-call-file-icon {
+  display: none;
+}

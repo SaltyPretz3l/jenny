@@ -161,9 +161,14 @@ test('Thinking gives a settled turn one folded steps heading that click, Enter a
   const headings = [...timeline.querySelectorAll('.chat-row[data-row-kind="work_ledger"]')];
   assert.equal(headings.length, 1, 'one heading for the turn');
   const [heading] = headings;
-  assert.equal(heading.parentElement.firstElementChild, heading, 'the heading is the first row of the list');
-  assert.equal(heading.querySelector('.work-ledger-lead').textContent, '3 steps');
-  assert.equal(heading.querySelector('.tool-run-summary').textContent.replace(/\s+/g, ' ').trim(), '3 steps · Read 3 files');
+  // Row 206 C37 (D17 A): the turn opens with a note and no thinking, so the heading follows that note.
+  const opening = heading.parentElement.firstElementChild;
+  assert.equal(opening.getAttribute('data-row-kind'), 'assistant_text', 'the opening note is the first row of the list');
+  assert.equal(opening.nextElementSibling, heading, 'the heading is the row after the opening note');
+  assert.equal(heading.querySelector('.work-ledger-lead'), null, 'the heading has no step counter');
+  assert.equal(heading.hasAttribute('data-ledger-step'), false);
+  assert.equal(heading.getAttribute('data-ledger-drawn'), 'true');
+  assert.equal(heading.querySelector('.tool-run-summary').textContent, 'Read 3 files');
   const steps = () => [...timeline.querySelectorAll('.chat-row[data-ledger-member="step"]')];
   assert.equal(steps().length, 3);
   assert.ok(steps().every((row) => !row.hasAttribute('data-ledger-show')), 'a finished turn starts folded');

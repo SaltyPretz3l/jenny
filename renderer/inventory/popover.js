@@ -105,6 +105,7 @@
    * @param {HTMLElement} popEl - The .inv-popover element
    * @param {Object} [opts]
    * @param {HTMLElement} [opts.trigger] - Trigger element to sync aria-expanded on
+   * @param {HTMLElement} [opts.opener] - Another control that opened it; a click on it is not a click away
    * @param {boolean} [opts.focus=true] - Move focus to the first focusable child
    */
   function open(popEl, opts) {
@@ -112,6 +113,7 @@
     var o = opts || {};
     popEl.hidden = false;
     popEl.__invPopoverTrigger = o.trigger || null;
+    popEl.__invPopoverOpener = o.opener || null;
     syncTrigger(o.trigger, true);
     if (o.focus !== false) {
       var target = popEl.querySelector(FOCUSABLE_SELECTOR);
@@ -132,6 +134,7 @@
     var trigger = popEl.__invPopoverTrigger || null;
     popEl.hidden = true;
     popEl.__invPopoverTrigger = null;
+    popEl.__invPopoverOpener = null;
     syncTrigger(trigger, false);
     if (o.restoreFocus === true && trigger && typeof trigger.focus === 'function') {
       trigger.focus();
@@ -175,6 +178,9 @@
         if (popEl.contains(event.target)) continue;
         var trigger = popEl.__invPopoverTrigger;
         if (trigger && trigger.contains(event.target)) continue;
+        // A second control that opened it (opts.opener): its own click is still on the way here, and is not a click away.
+        var opener = popEl.__invPopoverOpener;
+        if (opener && opener.contains(event.target)) continue;
         close(popEl);
       }
     });

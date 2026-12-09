@@ -46,6 +46,7 @@
   const WORKING_TREE_SCRIPTS = Object.freeze([
     Object.freeze(['renderer/chat/renderer-unified-diff-parse.js', 'rendererUnifiedDiffParse']),
     Object.freeze(['renderer/features/renderer-changes-scope-data.js', 'rendererChangesScopeData']),
+    Object.freeze(['renderer/features/renderer-changes-chat-lines.js', 'rendererChangesChatLines']),
     Object.freeze(['renderer/features/renderer-changes-working-tree-render.js', 'rendererChangesWorkingTreeRender']),
     Object.freeze(['renderer/features/renderer-changes-working-tree.js', 'rendererChangesWorkingTree']),
   ]);
@@ -59,6 +60,28 @@
   ]);
 
   const SCOPES = new Set(['change', 'turn', 'file', 'session', 'suggested']);
+
+  // The Changes page's two view preferences sit under its More (row 206). "Hide the pictures" (row 122; not the
+  // feature flag) is a per-device flag: the root attribute hides the picture slots in CSS; stored as '1' while set,
+  // and it still works for the session without storage. Wrap long lines is the side panel's own diff wrap (below).
+  const PICTURES_HIDDEN_KEY = 'jenny.changesPictures.hidden.v1';
+  const PICTURES_HIDDEN_ATTR = 'data-change-pictures-hidden';
+
+  function picturesPreference(doc) {
+    const storage = () => doc.defaultView.localStorage;
+    const rootEl = doc.documentElement;
+    return {
+      on: () => Boolean(rootEl?.hasAttribute(PICTURES_HIDDEN_ATTR)),
+      load() {
+        try { if (storage().getItem(PICTURES_HIDDEN_KEY) === '1') rootEl?.setAttribute(PICTURES_HIDDEN_ATTR, 'true'); } catch (_error) { /* no storage: the default */ }
+      },
+      set(on) {
+        if (on) rootEl?.setAttribute(PICTURES_HIDDEN_ATTR, 'true');
+        else rootEl?.removeAttribute(PICTURES_HIDDEN_ATTR);
+        try { if (on) storage().setItem(PICTURES_HIDDEN_KEY, '1'); else storage().removeItem(PICTURES_HIDDEN_KEY); } catch (_error) { /* a view preference: it works without storage */ }
+      },
+    };
+  }
 
   // Loads [src, global] pairs in order; false at the first script that did not arrive.
   async function loadScriptList(list, { ensureScript, windowRef, log } = {}) {
@@ -172,7 +195,9 @@
     let ownerSessionId = '';
     let workingTree = null;
     let pageEl = null;
+    let picturesHidden = null;
     let workingTreeEl = null;
+    const panelWrapped = () => !artifactReviewPanel?.classList?.contains('artifact-panel-nowrap');
     let pageActions = null;
     let pictures = null;
     let pendingFocus = false;
@@ -216,6 +241,19 @@
       }
     }
 
+    // This chat's unmodified lines (row 206 C39): the module probes the file and draws them, or asks for the greyed labels.
+    let chatLines = null;
+    function ledgerDiffBody(change) {
+      const factory = globalThis.rendererChangesChatLines?.createChatLines;
+      chatLines = chatLines || (typeof factory === 'function' ? factory({
+        getBridge: getChatWorkspace, getSessionId: () => normalizeId(getActiveSessionId()), escapeHtml, actionButton: globalThis.inventoryActionButton,
+        fileDiffView: globalThis.rendererFileDiffView, codeHighlight: globalThis.rendererCodeHighlight, log: appendClientLog, onChange: () => view?.render?.(),
+      }) : null);
+      const result = chatLines?.renderBody(change, view?.getHistory?.());
+      return result?.html || renderDiffBody(change, result || undefined);
+    }
+    const onHostClick = (event) => { chatLines?.handleClick(event.target); };
+
     function createView(module) {
       if (!module || typeof module.createChangesView !== 'function') return null;
       const getTurnTime = typeof module.createTurnTimeLookup === 'function' && typeof getSessionMessages === 'function'
@@ -228,7 +266,7 @@
         getWorkspaceId: () => normalizeId(getWorkspaceId()) || 'default',
         buildLedger: buildJennyChangeLedgerFromTurnViewModels,
         getTurnTime,
-        renderDiffBody,
+        renderDiffBody: typeof renderDiffBody === 'function' ? ledgerDiffBody : null,
         openInWorkspace,
         getUndoController,
         onBackToChat: () => closeCodeReview(),
@@ -298,23 +336,23 @@
      * The session rail's Changes row: the read-only working-tree page for `ownerSessionId` (the panel
      * owner, never the active session). `opener` gets focus back when the panel closes.
      */
-    function openWorkingTree({ ownerSessionId: owner, opener, reviewFindings } = {}) {
+    function openWorkingTree({ ownerSessionId: owner, opener, reviewFindings, focus, scope } = {}) { // focus: false leaves the keyboard where it is
       const id = normalizeId(owner);
       // The page module loads lazily through ensureView() below; a load failure falls back to the ledger (applyScope).
       if (!id) return false;
       if (typeof claimOwner === 'function') claimOwner(id);
       ownerSessionId = id;
-      pageScope = 'working_tree';
       pendingReveal = null;
       const withFindings = Boolean(reviewFindings && typeof reviewFindings === 'object');
+      pageScope = scope === 'this_chat' && !withFindings ? 'this_chat' : 'working_tree'; // findings are shown on the working tree
       // A plain open clears comments left by an earlier Show in diff (their lines may have moved since).
       pendingFindings = withFindings ? reviewFindings : {};
       // The page scrolls to the focused finding's comment instead of focusing the scope switch.
-      pendingFocus = !withFindings;
+      pendingFocus = !withFindings && focus !== false;
       if (opener && opener.isConnected && typeof opener.focus === 'function') previousFocusEl = opener;
       else capturePreviousFocus();
       if (typeof openArtifactRail === 'function') {
-        openArtifactRail('code_review');
+        openArtifactRail('code_review', focus === false ? { focus: false, userAsked: true } : undefined);
       } else {
         setMode('code_review');
         syncArtifactReviewLayout();
@@ -351,15 +389,18 @@
       if (!hostEl || !panel.contains(hostEl)) {
         const doc = panel.ownerDocument;
         if (workingTree) workingTree.unmount();
+        hostEl?.removeEventListener('click', onHostClick);
         pageActions?.dispose();
         pictures?.dispose();
         pictures = null;
         pageEl?.remove();
         pageEl = doc.createElement('div');
         pageEl.className = 'changes-detail-page';
+        if (!picturesHidden) { picturesHidden = picturesPreference(doc); picturesHidden.load(); }
         workingTreeEl = doc.createElement('div');
         hostEl = doc.createElement('div');
         hostEl.className = 'changes-view-host';
+        hostEl.addEventListener('click', onHostClick);
         pageEl.append(workingTreeEl, hostEl);
         panel.appendChild(pageEl);
         pageActions = getPageActionsModule()?.createChangesPageActions({
@@ -417,6 +458,14 @@
         }) || null,
         log: appendClientLog,
         escapeHtml,
+        // More: Wrap long lines, and Pictures while the feature flag is on (null leaves its row out). Wrap is the
+        // panel's own diff wrap (wrapped by default, saved with the panel's preferences): its header button, which
+        // this page hides, is still the one writer, so the tick and the saved choice cannot disagree.
+        getViewOptions: () => ({ wrap: panelWrapped(), pictures: state.features?.featureFlags?.change_pictures === false ? null : picturesHidden?.on() !== true }),
+        setViewOption: (name, on) => {
+          if (name === 'pictures') picturesHidden?.set(!on);
+          else if (name === 'wrap' && panelWrapped() !== on) artifactReviewPanel?.querySelector?.('[data-artifact-panel-wrap]')?.click();
+        },
       });
       return workingTree;
     }
@@ -447,7 +496,7 @@
       else view?.mount(hostEl);
       if (pendingFocus && pageScope === 'working_tree') {
         pendingFocus = false;
-        workingTreeEl.querySelector('.inv-segmented-option[aria-checked="true"]')?.focus?.({ preventScroll: true });
+        workingTreeEl.querySelector('[data-changes-scope-menu]')?.focus?.({ preventScroll: true });
       }
     }
 
@@ -512,6 +561,9 @@
       pageActions = null;
       pictures?.dispose();
       pictures = null;
+      hostEl?.removeEventListener('click', onHostClick);
+      chatLines?.reset();
+      chatLines = null;
       hostEl = null;
       pageEl = null;
       workingTreeEl = null;

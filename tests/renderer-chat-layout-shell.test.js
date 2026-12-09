@@ -404,7 +404,8 @@ test('renderer places transcript utilities in the height-free chat overlay', asy
 
   assert.equal(jumpLatest.dataset.visible, 'true', 'scrolling up brings the control in');
   assert.equal(jumpLatest.dataset.jumpState, 'latest');
-  assert.equal(jumpLatest.getAttribute('data-tooltip'), 'Return to latest');
+  // Row 206: the turn sent above is still running, so the control names it (spec 3.2, the jump button).
+  assert.equal(jumpLatest.getAttribute('data-tooltip'), 'Latest · Jenny is working');
   assert.equal(jumpLatest.querySelector('svg')?.tagName.toLowerCase(), 'svg', 'the control keeps the shared line-icon SVG');
   assert.equal(jumpLatest.hasAttribute('inert'), false, 'the visible control is in the focus order');
   assert.equal(jumpTools.classList.contains('hidden'), false);

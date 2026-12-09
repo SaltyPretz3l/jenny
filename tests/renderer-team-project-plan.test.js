@@ -10,6 +10,8 @@ const { S1, OTHER, DOT, MAYA, LENA, message, snapshot, approval, flush } = requi
 const { mount, field } = require('./helpers/team-conversation-mount');
 const ipc = require('../services/team/ipc-methods');
 const msgRow = require('../renderer/team/renderer-team-message-row');
+const { JSDOM } = require('jsdom');
+const { createPlan } = require('../renderer/team/renderer-team-project-plan');
 
 const IDS = { team_id: OTHER, session_id: S1 };
 const DECIDE = { ...IDS, stream_id: 'stream_1', approval_id: 'appr_plan', decision_revision: 'rev_1', approved: true };
@@ -68,13 +70,13 @@ test('plan row: a reader sees the plan and no buttons, only that a writer decide
   assert.equal(text(planRow(m).querySelector('.tool-approval-who')), 'Maya’s turn made this plan. A writer in this project decides it.');
 });
 
-test('plan row: a writer who is not driving keeps the buttons, and the box says who drives, with Take over', async (t) => {
+test('plan row: a writer keeps the buttons and the box whoever held the old seat; no driver sentence, no Take over (row 223 C4)', async (t) => {
   const m = mount(t, { open: planned({ control: LENA_DRIVES }) });
   await flush();
   assert.deepEqual(buttons(m), ['Keep planning', 'Looks good, not yet', 'Build it']);
-  const locked = m.q('[data-conv-box="locked"]');
-  assert.equal(text(locked), 'Lena is driving. You can decide the plan above.Take over');
-  assert.ok(locked.querySelector('[data-project-action="takeover"]:not([disabled])'));
+  assert.equal(text(m.q('[data-conv-box="locked"]')), '');
+  assert.equal(m.q('[data-conv-box="composer"]').hidden, false);
+  assert.equal(m.q('[data-project-action="takeover"]'), null);
 });
 
 test('plan row: host text is escaped; a plan the host sent no plan_document for stands as the approval\'s own summary', async (t) => {
@@ -138,7 +140,7 @@ test('the Plan chip: beside Tools; a writer turns it on by click and off by Shif
   const m = mount(t, { open: saved('accepted', {}, { plan_mode: false }) });
   await flush();
   const left = [...m.q('[data-conv-box="left"]').children].map((el) => [...el.classList].find((c) => /^team-conv-ctl--/.test(c)) || '').filter(Boolean);
-  assert.deepEqual(left, ['team-conv-ctl--tools', 'team-conv-ctl--plan', 'team-conv-ctl--model']);
+  assert.deepEqual(left, ['team-conv-ctl--tools', 'team-conv-ctl--plan', 'team-conv-ctl--board', 'team-conv-ctl--model']); // row 223 Phase 7: the Board chip after Plan
   assert.deepEqual([chip(m).getAttribute('aria-pressed'), chip(m).hasAttribute('aria-disabled'), text(chip(m))], ['false', false, 'Plan']);
   assert.equal(field(m).placeholder, 'Message “Palette loader cleanup”');
   click(m, chip(m));
@@ -155,13 +157,12 @@ test('the Plan chip: beside Tools; a writer turns it on by click and off by Shif
   assert.equal(chip(m).getAttribute('aria-pressed'), 'false');
 });
 
-test('the Plan chip: greyed, never hidden, with its reason: a reader, somebody else driving, a turn running, a plan waiting', async (t) => {
+test('the Plan chip: greyed, never hidden, with its reason: a reader, a turn running, a plan waiting; never for a driver', async (t) => {
   const reasons = async (opts, open) => { const m = mount(t, { ...opts, open }); await flush(); return { m, title: chip(m).title, off: chip(m).getAttribute('aria-disabled') }; };
   const reader = await reasons({ role: 'reader' }, saved('accepted'));
   assert.deepEqual([reader.off, reader.title.endsWith('Only writers and admins can change plan mode.')], ['true', true]);
   const other = await reasons({}, saved('accepted', {}, {}, { control: LENA_DRIVES }));
-  assert.ok(other.title.endsWith('Lena is driving. You can change plan mode when you drive.'));
-  assert.equal(other.off, 'true');
+  assert.deepEqual([other.off === 'true', other.title.includes('driving')], [false, false], 'the old seat greys nothing');
   const going = await reasons({}, { ok: true, snapshot: snapshot({ session: session(), active_turn: running }) });
   assert.ok(going.title.endsWith('Changes apply from the next turn.'));
   const plan = await reasons({}, planned());
@@ -169,7 +170,7 @@ test('the Plan chip: greyed, never hidden, with its reason: a reader, somebody e
   click(plan.m, chip(plan.m));
   assert.equal(plan.m.sent('conversationPreferences').length, 0, 'a greyed chip changes nothing');
   assert.ok(plan.m.q('[data-conv-box="left"] [id$="teamConvPlanChip"]'), 'in the box');
-  assert.ok(other.m.q('[data-conv-box="left"] [id$="teamConvPlanChip"]'), 'kept in the locked box too');
+  assert.ok(other.m.q('[data-conv-box="left"] [id$="teamConvPlanChip"]'), 'in the box too');
 });
 
 test('an accepted plan folds into the local receipt with who and when, and keeps Build it while plan mode is on', async (t) => {
@@ -215,27 +216,26 @@ test('a built plan reads "Approved by"; its receipt keeps no Build it', async (t
   assert.equal(button(m, 'plan-build-accepted'), null);
 });
 
-test('Build it on an accepted plan by a writer who is not driving: take over, plan mode off, then the turn as that writer', async (t) => {
-  const answers = { conversationControl: { ok: true }, conversationPreferences: { ok: true }, conversationSend: { ok: true } };
+test('Build it on an accepted plan by any writer: plan mode off, then the turn as that writer; no seat to take (row 223 C4)', async (t) => {
+  const answers = { conversationPreferences: { ok: true }, conversationSend: { ok: true } };
   const m = mount(t, { open: saved('accepted', {}, {}, { control: LENA_DRIVES }), answers });
   await flush();
-  assert.equal(text(m.q('.team-plan-act .tool-approval-who')), 'Build it starts a turn as you and makes you the driver.');
+  assert.equal(m.q('.team-plan-act .tool-approval-who'), null, 'no driver words');
   click(m, button(m, 'plan-build-accepted'));
   await flush();
-  assert.deepEqual(m.calls.map((c) => c.method).filter((x) => /^conversation(Control|Preferences|Send)$/.test(x)), ['conversationControl', 'conversationPreferences', 'conversationSend']);
-  assert.deepEqual(m.sent('conversationControl'), [{ ...IDS, action: 'takeover' }]);
+  assert.deepEqual(m.calls.map((c) => c.method).filter((x) => /^conversation(Control|Preferences|Send)$/.test(x)), ['conversationPreferences', 'conversationSend']);
   assert.deepEqual(m.sent('conversationPreferences'), [{ ...IDS, plan_mode: false }]);
   assert.deepEqual(m.sent('conversationSend'), [{ ...IDS, prompt: 'Build the accepted plan.' }]);
   assert.equal(chip(m).getAttribute('aria-pressed'), 'false');
 });
 
-test('Build it stops where the host refuses the take-over: no plan-mode change, no turn', async (t) => {
+test('Build it stops where the host refuses plan mode off: no turn', async (t) => {
   const refused = { ok: false, error: { code: 'CMP-TEAM-0001', reason: 'busy' } };
-  const m = mount(t, { open: saved('accepted', {}, {}, { control: LENA_DRIVES }), answers: { conversationControl: refused } });
+  const m = mount(t, { open: saved('accepted'), answers: { conversationPreferences: refused } });
   await flush();
   click(m, button(m, 'plan-build-accepted'));
   await flush();
-  assert.deepEqual([m.sent('conversationPreferences').length, m.sent('conversationSend').length], [0, 0]);
+  assert.deepEqual([m.sent('conversationPreferences').length, m.sent('conversationSend').length], [1, 0]);
 });
 
 test('another member\'s decision: no generic receipt; the plan then reads as the host saved it', async (t) => {
@@ -251,7 +251,7 @@ test('another member\'s decision: no generic receipt; the plan then reads as the
 test('in Jenny\'s work the plan is a one-line receipt: waiting for a decision, no buttons', async (t) => {
   const m = mount(t, { open: planned() });
   await flush();
-  click(m, m.q('.team-turn-chip'));
+  click(m, m.q('.team-steps__more'));
   await flush();
   const pop = m.q('[id$="teamTurnPop"]');
   assert.ok(pop);
@@ -331,4 +331,24 @@ test('C16: Build it is greyed with the reason while the connection is down or th
   await flush();
   assert.equal(button(none, 'plan-build-accepted').disabled, true, 'nobody shares a GPU');
   assert.equal(button(none, 'plan-build-accepted').title, 'No shared GPU can answer now. Build it when one is online.');
+});
+
+// Row 223 closeout (L74 item 8): a decided approval's thread is reached from its row, not only from the Thread list.
+test("a decided plan row carries the foot of its approval's own thread as well as the plan's; a waiting one and one without the option do not", () => {
+  const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>');
+  const doc = dom.window.document;
+  const build = (over = {}, state = 'accepted') => {
+    const messages = [ask('u1', 'Plan it', 'turn_1'), planMessage({ state, decided_by: MAYA, decided_at: at(60) })];
+    const plan = createPlan({ doc, root: doc.getElementById('root'), snapshot: () => snapshot({ session: session(), messages, pending_approvals: state === 'pending' ? [waiting()] : [] }),
+      messages: () => messages, role: () => 'writer', nameOf: () => 'Maya', timeText: () => '10:32', time: () => 10, me: () => DOT, running: () => false, redraw() {}, change: async () => ({ ok: true }),
+      threadFoot: (id) => '<i data-foot="plan:' + id + '"></i>', ...over });
+    return plan.footHtml({ kind: 'turn', id: 'turn_1', messages });
+  };
+  const approvalFoot = (id) => '<i data-foot="approval:' + id + '"></i>';
+  const decided = build({ approvalFoot });
+  assert.ok(decided.includes('data-foot="plan:plan_1"') && decided.includes('data-foot="approval:appr_plan"'), 'both threads are reachable from the decided row: ' + decided);
+  assert.ok(!build({}).includes('approval:'), 'without the option, as before');
+  assert.ok(!build({ approvalFoot }, 'pending').includes('approval:'), 'a plan still waiting keeps its own foot only');
+  assert.ok(!createPlan({ doc, root: doc.getElementById('root'), snapshot: () => snapshot({ session: session(), messages: [] }), messages: () => [], role: () => 'writer', nameOf: () => '', timeText: () => '', time: () => 0, me: () => DOT,
+    running: () => false, redraw() {}, change: async () => ({ ok: true }), approvalFoot }).popHtml({ kind: 'turn', id: 't', messages: [] }).includes('approval:'), 'the work panel has no feet');
 });

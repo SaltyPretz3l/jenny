@@ -3,8 +3,15 @@ const assert = require('node:assert/strict');
 
 const { appendReasoningRow, createHarness, setLiveThinkingState } = require('./helpers/thinking-pipeline-harness');
 
+// Row 206 C6: a settled turn is hidden at rest, so a case about where the sprite sits runs a live turn.
+function goLive(h) {
+  h.setLifecycle('session-1', 'streaming');
+  h.multiStream.streams.set('session-1', 'stream-1');
+}
+
 test('layout notifications remeasure the anchor and stop after disposal', async () => {
   const h = createHarness({ messages: [{ id: 'a1', role: 'assistant', content: 'Done', status: 'complete' }] });
+  goLive(h);
   const target = h.dom.window.document.querySelector('[data-message-id="a1"]');
   h.pipeline.updateAssistantSpritePosition();
   h.scheduler.flushAll();
@@ -32,10 +39,11 @@ test('layout notifications remeasure the anchor and stop after disposal', async 
 
 test('session changes clear visible identity immediately and fence queued old geometry', () => {
   const h = createHarness({ messages: [{ id: 'a1', role: 'assistant', content: 'Done', status: 'complete' }], cancelFrames: false });
+  goLive(h);
   h.pipeline.updateAssistantSpritePosition();
   h.scheduler.flushAll();
   h.pipeline.updateAssistantSpritePosition();
-  assert.notEqual(h.sprite.style.transform, '', 'precondition: the settled sprite sits at its row');
+  assert.notEqual(h.sprite.style.transform, '', 'precondition: the live sprite sits at its row');
   h.state.currentSessionId = 'session-2';
   h.scheduler.flushAll();
   assert.equal(h.layer.classList.contains('visible'), false);
@@ -60,6 +68,7 @@ for (const status of ['error', 'cancelled', 'complete']) {
       { id: 'tool1', role: 'assistant', kind: 'tool_use', status },
     ] });
     if (status !== 'complete') setLiveThinkingState(h);
+    else h.setLifecycle('session-1', 'streaming'); // live by lifecycle alone, with no registered stream: the outcome stays complete
     h.pipeline.updateAssistantSpritePosition();
     h.scheduler.flushAll();
     assert.equal(h.spriteRuntime.targetMessageId, 'a1');
@@ -152,15 +161,15 @@ test('live reasoning status without an active message id selects the last stream
   harness.pipeline.dispose();
 });
 
-test('settled sprite is a persistent static anchor and unchanged renders are idempotent', () => {
+test('a settled sprite is hidden at rest and unchanged renders are idempotent', () => {
   const harness = createHarness({
     messages: [{ id: 'a1', role: 'assistant', status: 'complete', content: 'Done' }],
   });
 
   harness.pipeline.updateAssistantSpritePosition();
   harness.scheduler.flushNext();
-  assert.equal(harness.layer.classList.contains('visible'), true);
-  assert.equal(harness.sprite.dataset.spriteState, 'complete');
+  assert.equal(harness.layer.classList.contains('visible'), false);
+  assert.equal(harness.layer.dataset.suppressionReason, 'rest');
   const observer = new harness.dom.window.MutationObserver(() => {});
   observer.observe(harness.sprite, { attributes: true, subtree: true, childList: true });
 
@@ -168,13 +177,15 @@ test('settled sprite is a persistent static anchor and unchanged renders are ide
   harness.scheduler.flushNext();
   harness.pipeline.updateAssistantSpritePosition();
   harness.scheduler.flushNext();
-  assert.equal(observer.takeRecords().length, 0, 'an unchanged passive state does not touch the sprite DOM');
+  assert.equal(observer.takeRecords().length, 0, 'an unchanged rest does not touch the sprite DOM');
+  assert.equal(harness.layer.dataset.suppressionReason, 'rest');
   harness.pipeline.dispose();
 });
 
 test('sprite maps live, error, and canonical terminal metadata to distinct view states', () => {
   const message = { id: 'a1', role: 'assistant', status: 'streaming', content: 'Working' };
   const harness = createHarness({ messages: [message] });
+  goLive(harness);
 
   harness.pipeline.updateAssistantSpritePosition();
   harness.scheduler.flushNext();
@@ -249,6 +260,7 @@ test('multistep tool phases retain the latest prose anchor until new prose arriv
   ];
   const messages = turnMessages.slice();
   const harness = createHarness({ messages });
+  goLive(harness);
   messages.splice(2);
   harness.state.activeStreamSessionId = 'session-1';
   harness.state.activeStreamId = 'stream-1';
@@ -412,6 +424,7 @@ test('sprite placement is clamped to the rail layer bounds', () => {
     content: `Message ${index + 1}`,
   }));
   const harness = createHarness({ messages });
+  goLive(harness);
 
   harness.pipeline.updateAssistantSpritePosition();
   harness.scheduler.flushNext();
@@ -441,6 +454,7 @@ test('malformed array entries are ignored while later valid messages still ancho
   const harness = createHarness({
     messages: [null, { id: 'a1', role: 'assistant', status: 'complete', content: 'Done' }],
   });
+  goLive(harness);
 
   assert.doesNotThrow(() => harness.pipeline.updateAssistantSpritePosition());
   harness.scheduler.flushNext();
@@ -473,6 +487,7 @@ test('missing targets recover on a later mount without polling', async () => {
   const harness = createHarness({
     messages: [{ id: 'a1', role: 'assistant', status: 'complete', content: 'Done' }],
   });
+  goLive(harness);
   const target = harness.dom.window.document.querySelector('[data-message-id="a1"]');
   const parent = target.parentNode;
   target.remove();

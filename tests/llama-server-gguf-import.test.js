@@ -44,6 +44,7 @@ function service(root, options = {}) {
     resolveBundledRuntime: () => options.runtime || '',
     ...(options.chooseRuntimeForArchitecture ? { chooseRuntimeForArchitecture: options.chooseRuntimeForArchitecture } : {}),
     ...(options.runtimeDownloadOffer ? { runtimeDownloadOffer: options.runtimeDownloadOffer } : {}),
+    ...(options.bundledReads ? { bundledReads: options.bundledReads } : {}),
     fsImpl: options.fsImpl || fs,
     platform: process.platform,
   });
@@ -393,6 +394,11 @@ test('row 142 S3: a bundled no with no trusted reader carries the download offer
   assert.deepEqual(planned.downloadBuild, { build: 12098, sizeBytes: 592000000 });
   assert.equal('autoBuild' in planned, false);
   // A model the bundled build reads, or one an installed build already serves, never asks.
+  // Row 205 S1b: the bundled build carries the name, but the catalog says it reads from a later build.
+  const floored = service(root, { architecture: 'lfm2', runtime, bundledReads: () => 'no', runtimeDownloadOffer: () => ({ build: 12098, sizeBytes: 592000000 }) });
+  floored.recordModelPick(file);
+  assert.deepEqual(floored.plan(file).downloadBuild, { build: 12098, sizeBytes: 592000000 });
+
   const lfm2 = service(root, { architecture: 'lfm2', runtime, runtimeDownloadOffer });
   lfm2.recordModelPick(file);
   assert.equal('downloadBuild' in lfm2.plan(file), false);
@@ -440,4 +446,104 @@ test('a plan folds the shards of a file in a folder into its size and need', (t)
   const planned = imports.plan(main);
   assert.equal(planned.sizeBytes, 3 * 1048576, 'both shards');
   assert.equal(planned.fit.needMb, Math.round(3 * 1.12 + 600));
+});
+
+// Row 205 F9: a later shard that is only an embedding table stays in system memory, so it is not asked of the card.
+test('a plan leaves an embedding-only second shard out of the need but keeps it in the size', (t) => {
+  const root = tempRoot(t);
+  const u32 = (value) => { const bytes = Buffer.alloc(4); bytes.writeUInt32LE(value); return bytes; };
+  const u64 = (value) => { const bytes = Buffer.alloc(8); bytes.writeBigUInt64LE(BigInt(value)); return bytes; };
+  const shard = (tensor, total) => {
+    const head = Buffer.concat([
+      Buffer.from('GGUF'), u32(3), u64(1), u64(0),
+      u64(Buffer.byteLength(tensor)), Buffer.from(tensor), u32(1), u64(8), u32(0), u64(0),
+    ]);
+    return Buffer.concat([head, Buffer.alloc(total - head.length)]);
+  };
+  const planFor = (folder, secondShardTensor) => {
+    const dir = path.join(root, folder);
+    fs.mkdirSync(dir, { recursive: true });
+    const main = path.join(dir, 'Big-Q4_K_M-00001-of-00002.gguf');
+    fs.writeFileSync(main, shard('blk.0.attn_q.weight', 4 * 1048576));
+    fs.writeFileSync(path.join(dir, 'Big-Q4_K_M-00002-of-00002.gguf'), shard(secondShardTensor, 3 * 1048576));
+    const imports = service(root);
+    imports.recordModelPick(main);
+    return imports.plan(main);
+  };
+  const embedding = planFor('Embedding', 'per_layer_token_embd.weight');
+  const ordinary = planFor('Ordinary', 'blk.1.attn_q.weight');
+
+  assert.equal(embedding.sizeBytes, 7 * 1048576, 'both files');
+  assert.equal(ordinary.sizeBytes, 7 * 1048576);
+  assert.equal(embedding.fit.needMb, Math.round(4 * 1.12 + 600));
+  assert.equal(ordinary.fit.needMb, Math.round(7 * 1.12 + 600));
+  assert.ok(embedding.fit.needMb < ordinary.fit.needMb);
+});
+
+// Row 205 C8: a model the scan found is added by its scan tag; main resolves the path from its own scan.
+const scanned = (dir, mainGguf, extra = {}) => ({ tag: path.basename(dir), dir, mainGguf, source: 'root', ...extra });
+
+test('a scanned file in a folder is added by its tag with no dialog pick and nothing moved', async (t) => {
+  const root = tempRoot(t);
+  const library = path.join(root, 'gguf');
+  const file = write(path.join(library, 'Qwen3-14B'), 'Qwen3-14B-Q4_K_M.gguf', 100);
+  const imports = service(root, { roots: [library] });
+  const result = await imports.addScanned('Qwen3-14B', async () => [scanned(path.dirname(file), 'Qwen3-14B-Q4_K_M.gguf')]);
+  assert.equal(result.ok, true);
+  assert.equal(result.inside, true);
+  assert.equal(result.modelPath, file);
+  assert.equal(result.dir, path.dirname(file));
+  assert.deepEqual(result.moved, []);
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), ['Qwen3-14B-Q4_K_M.gguf'], 'the file is not copied a second time');
+});
+
+test('a scanned file outside the folders is refused and left where it is', async (t) => {
+  const root = tempRoot(t);
+  const file = write(path.join(root, 'Downloads'), 'LFM3-Omni-2B-F16.gguf');
+  const imports = service(root);
+  const result = await imports.addScanned('Downloads', async () => [scanned(path.dirname(file), 'LFM3-Omni-2B-F16.gguf', { source: 'persisted' })]);
+  assert.deepEqual(result, { ok: false, reason: 'not_local_file' });
+  assert.equal(fs.existsSync(file), true);
+});
+
+test('an add by tag refuses a bad tag, an unknown tag and an entry that is not a local GGUF file', async (t) => {
+  const root = tempRoot(t);
+  const library = path.join(root, 'gguf');
+  const file = write(path.join(library, 'M'), 'M-Q4_K_M.gguf');
+  const imports = service(root, { roots: [library] });
+  let scans = 0;
+  const entries = async () => {
+    scans += 1;
+    return [
+      scanned(path.dirname(file), 'M-Q4_K_M.gguf'),
+      { tag: 'llama3:8b', dir: path.join(root, 'blobs'), mainGguf: `sha256-${'a'.repeat(64)}`, source: 'ollama' },
+      scanned(path.dirname(file), 'M-Q4_K_M.gguf', { tag: 'blob-backed', ollamaBlob: true }),
+      scanned(path.dirname(file), '', { tag: 'empty' }),
+      scanned(path.dirname(file), '../M/M-Q4_K_M.gguf', { tag: 'climbing' }),
+    ];
+  };
+  for (const tag of ['', '   ', 7, null, 'x'.repeat(300), 'a\nb']) {
+    assert.deepEqual(await imports.addScanned(tag, entries), { ok: false, reason: 'invalid_tag' }, String(tag));
+  }
+  assert.equal(scans, 0, 'a bad tag never scans');
+  assert.deepEqual(await imports.addScanned('nope', entries), { ok: false, reason: 'not_found' });
+  for (const tag of ['llama3:8b', 'blob-backed', 'empty', 'climbing']) {
+    assert.deepEqual(await imports.addScanned(tag, entries), { ok: false, reason: 'not_local_file' }, tag);
+  }
+});
+
+test('an add by tag refuses a scanned name that is a link to a file elsewhere', async (t) => {
+  const root = tempRoot(t);
+  const library = path.join(root, 'gguf');
+  const outside = write(path.join(root, 'elsewhere'), 'Secret-Q4_K_M.gguf');
+  fs.mkdirSync(path.join(library, 'M'), { recursive: true });
+  try {
+    fs.symlinkSync(outside, path.join(library, 'M', 'M-Q4_K_M.gguf'), 'file');
+  } catch (error) {
+    t.diagnostic(`link not created: ${error.code}`);
+    return;
+  }
+  const imports = service(root, { roots: [library] });
+  const result = await imports.addScanned('M', async () => [scanned(path.join(library, 'M'), 'M-Q4_K_M.gguf')]);
+  assert.deepEqual(result, { ok: false, reason: 'not_local_file' });
 });

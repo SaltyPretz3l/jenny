@@ -4,12 +4,30 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from sidecar.ai.tools.workspace_mutation_journal_contract import workspace_identity
+from sidecar.ai.tools.workspace_mutation_journal_contract import (
+    WorkspaceIdentity,
+    workspace_identity,
+)
 from sidecar.ai.tools.workspace_mutation_journal_store import WorkspaceMutationJournalStore
 from sidecar.ai.tools.workspace_mutation_live_owner import recovery_ownership
+from sidecar.ai.tools.workspace_restore import WorkspaceRestoreError
 from sidecar.protocol import API_VERSION
 
 _MAX_ID_CHARS = 160
+
+
+def bound_workspace_identity(root: str) -> WorkspaceIdentity:
+    """The bound root's identity; a deleted folder is an expected, typed refusal.
+
+    Old work can name a scratch folder the owner has since removed. That is not
+    a recovery fault, so it must not reach the logged-exception path.
+    """
+    try:
+        return workspace_identity(root)
+    except (FileNotFoundError, NotADirectoryError) as error:
+        raise WorkspaceRestoreError(
+            "workspace_root_missing", "The workspace folder no longer exists."
+        ) from error
 
 
 def reconcile_mutation_preparations(params: Any, config: Any) -> dict[str, Any]:
@@ -30,7 +48,7 @@ def reconcile_mutation_preparations(params: Any, config: Any) -> dict[str, Any]:
     if (not isinstance(root, str) or not isinstance(state_root, str)
             or not Path(root).is_absolute() or not Path(state_root).is_absolute()):
         raise ValueError("mutation_preparation_owner_unavailable")
-    identity = workspace_identity(root)
+    identity = bound_workspace_identity(root)
     if identity.device_id != params["device_id"] or identity.file_id != params["inode"]:
         raise ValueError("mutation_preparation_workspace_changed")
     store = WorkspaceMutationJournalStore(Path(state_root) / "workspace-recovery")

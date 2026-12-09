@@ -321,6 +321,7 @@
         getApprovalCardState: function readApprovalCardState(ref) {
           return globalThis.rendererApprovalBlock?.resolveApprovalCardState?.(state, ref) || null;
         },
+        isApprovalDocked: () => globalThis.rendererChatApprovalCardBindings?.ensureDockFor?.(chatTimeline) === true, // row 206 C11: this pane's dock
       })
       : null;
     const {

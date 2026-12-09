@@ -95,6 +95,25 @@ def adoptable(
     return transport
 
 
+def is_reusable(client: MCPClient, servers: tuple[MCPServerConfig, ...]) -> bool:
+    """Whether a whole live client can keep serving ``servers`` without a reconnect.
+
+    True only when exactly those servers are connected, none failed at setup, and
+    no transport has terminated or been handed to a later generation. Anything
+    else is rebuilt, so a configure still retries what was down.
+    """
+    with client._transport_registry_lock:
+        return (
+            not client._failures
+            and set(client._connected) == {server.name for server in servers}
+            and all(
+                client._reuse.owns(transport)
+                and getattr(transport, "is_terminated", False) is not True
+                for transport in client._transports.values()
+            )
+        )
+
+
 def connect_servers(
     client: MCPClient, servers: tuple[MCPServerConfig, ...], *, reuse_from: MCPClient | None
 ) -> None:

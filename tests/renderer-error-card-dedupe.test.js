@@ -250,3 +250,90 @@ test('regression guard: a single-error turn still renders exactly one card, retr
   const actionIds = [...actionsRowMatch[1].matchAll(/data-inv-error-action="([a-z_-]+)"/g)].map((m) => m[1]);
   assert.deepEqual(actionIds, ['retry', 'open_logs'], 'retry is primary (first), View in logs is second');
 });
+
+/* ── Out of credit (row 166 P2, C16): Open Console leads, CMP-CLOUD-1003 is unchanged ── */
+
+function actionIdsOf(html) {
+  const row = html.match(/<div class="chat-error-card-actions">([\s\S]*?)<\/div>\s*<\/div>\s*$/);
+  assert.ok(row, 'actions row present');
+  return [...row[1].matchAll(/data-inv-error-action="([a-z_-]+)"/g)].map((m) => m[1]);
+}
+
+const OUT_OF_CREDIT_MESSAGE = "Anthropic refused this message because the account's credit has run out. Nothing was sent to another model.";
+const OUT_OF_CREDIT_HINT = "Add credit on the Console's billing page, then retry.";
+
+test('CMP-CLOUD-1005 with backend recovery fields: Open Console leads and is primary, Retry sits in Details, copy is fixed', () => {
+  const html = errorRecoveryUtils.renderTimelineErrorCard({
+    id: 'msg_credit_1',
+    session_id: 'sess_1',
+    stream_error: 'provider request failed: billing_error',
+    error_code: 'CMP-CLOUD-1005',
+    retryable: false,
+    recovery_class: 'credit_balance_low',
+    recovery_title: 'Out of API credit',
+    recovery_hint: OUT_OF_CREDIT_HINT,
+    next_action: 'open_console',
+    recovery_actions: [
+      { id: 'open_console', label: 'Open Console' },
+      { id: 'retry_turn', label: 'Retry' },
+      { id: 'open_logs', label: 'View in logs' },
+    ],
+  });
+
+  assert.deepEqual(actionIdsOf(html), ['open_console', 'open_logs'], 'Open Console first, View in logs once');
+  assert.match(html, /class="inv-error-action inv-error-action--primary"[^>]*data-inv-error-action="open_console"|data-inv-error-action="open_console"[^>]*class="inv-error-action inv-error-action--primary"/);
+  const details = html.match(/<details class="chat-error-card-details">([\s\S]*)<\/details>/);
+  assert.ok(details, 'details disclosure present');
+  assert.match(details[1], /data-inv-error-action="retry_turn"/, 'Retry is kept, demoted into Details');
+  assert.ok(!details[1].includes('data-inv-error-action="open_logs"'), 'View in logs is not duplicated in Details');
+  assert.match(html, /chat-error-card-title">Out of API credit</);
+  assert.ok(html.includes(escapeHtml(OUT_OF_CREDIT_MESSAGE)), 'the card says what happened');
+  assert.ok(html.includes(escapeHtml(OUT_OF_CREDIT_HINT)));
+  assert.ok(!html.includes('billing_error'), 'provider text is not echoed into the card');
+  assert.match(html, /data-error-class="credit_balance_low"/);
+});
+
+test('CMP-CLOUD-1005 without backend recovery fields: the local fallback gives the same class, copy and Open Console first', () => {
+  const html = errorRecoveryUtils.renderTimelineErrorCard({
+    id: 'msg_credit_2',
+    session_id: 'sess_1',
+    stream_error: 'provider request failed: billing_error',
+    error_code: 'CMP-CLOUD-1005',
+  });
+
+  assert.deepEqual(actionIdsOf(html), ['open_console', 'open_logs']);
+  assert.match(html, /chat-error-card-title">Out of API credit</);
+  assert.ok(html.includes(escapeHtml(OUT_OF_CREDIT_MESSAGE)));
+  assert.ok(html.includes(escapeHtml(OUT_OF_CREDIT_HINT)));
+  assert.match(html, /data-error-class="credit_balance_low"/);
+  const details = html.match(/<details class="chat-error-card-details">([\s\S]*)<\/details>/);
+  assert.match(details[1], /data-inv-error-action="retry"/, 'a re-send stays available, after Open Console');
+  assert.equal(errorRecoveryUtils.isRetryable('CMP-CLOUD-1005', 'provider request failed: billing_error'), false);
+});
+
+test('CMP-CLOUD-1003 is unchanged: connection class, Retry first, no Open Console', () => {
+  const html = errorRecoveryUtils.renderTimelineErrorCard({
+    id: 'msg_http_1',
+    session_id: 'sess_1',
+    stream_error: 'provider request failed with status 500',
+    error_code: 'CMP-CLOUD-1003',
+  });
+  assert.deepEqual(actionIdsOf(html), ['retry', 'open_logs']);
+  assert.match(html, /data-error-class="transport"/);
+  assert.match(html, /chat-error-card-title">Connection issue</);
+  assert.ok(!html.includes('open_console'));
+  assert.ok(!html.includes('credit'));
+});
+
+test('the Open Console action opens the Console billing page through window.open, with no new IPC', async () => {
+  const { createShellRecoveryActions } = require('../renderer/shell/renderer-shell-recovery-actions');
+  const opened = [];
+  const actions = createShellRecoveryActions({
+    state: {},
+    windowRef: { open: (...args) => { opened.push(args); } },
+  });
+
+  await actions.handleErrorRecoveryAction({ action: 'open_console' });
+
+  assert.deepEqual(opened, [['https://console.anthropic.com/settings/billing', '_blank', 'noopener,noreferrer']]);
+});

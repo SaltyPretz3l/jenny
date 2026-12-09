@@ -98,6 +98,8 @@
     var rootsWrite = Promise.resolve();
     // One Add GGUF model… at a time: a click while one runs is ignored.
     var adding = false;
+    // Where an add's outcome is said: the row's own span, or (a found row's add, row 205) the host's status line.
+    var speak = null;
     // The row's live region, made once and moved into every render, so each
     // message is written, and announced, once.
     var statusNode = null;
@@ -311,7 +313,7 @@
 
     // An "Add GGUF model…" outcome, beside its button (as Add folder… reports).
     function announce(message) {
-      if (!disposed) showOwnStatus(message);
+      if (!disposed) (speak || showOwnStatus)(message);
       return null;
     }
 
@@ -485,6 +487,34 @@
       });
     }
 
+    // Row 205 C8: Load or Tune on a found row adds its file first, by its scan tag, with no dialog. Main
+    // resolves the tag from its own scan; the model is then saved as a picked file inside a GGUF folder is
+    // (writeModel), reporting on the host's status line. Resolves the saved tag, or '' when nothing was added.
+    function addFound(scanTag) {
+      var llamaServer = windowRef.jennyShell && windowRef.jennyShell.llamaServer;
+      var engineUtils = resolveEngineUtils();
+      var addFailed = jt('models.library.folders.addFailed', 'Could not add the model.');
+      if (disposed || adding) return Promise.resolve('');
+      if (!llamaServer || typeof llamaServer.addScannedGguf !== 'function' || !engineUtils) return Promise.resolve(report(addFailed) || '');
+      adding = true;
+      speak = report;
+      return Promise.resolve().then(function () {
+        return llamaServer.addScannedGguf({ tag: String(scanTag || '') });
+      }).then(function (result) {
+        var modelPath = result && result.ok === true && typeof result.modelPath === 'string' ? result.modelPath : '';
+        if (disposed || !modelPath) return announce(addFailed);
+        return writeModel(modelPath, '', engineUtils).then(function (outcome) {
+          return outcome === 'added' ? sources.libraryTagFromPath(firstShardPath(modelPath)) : '';
+        });
+      }).catch(function () {
+        return announce(addFailed);
+      }).then(function (tag) {
+        adding = false;
+        speak = null;
+        return tag || '';
+      });
+    }
+
     // ⋯ ▸ "Remove from library" drops the model's managed entry and nothing
     // else: the file stays on disk (never models.delete), and main clears a
     // lastUsedTag that named the entry. Only a library GGUF's tag qualifies.
@@ -557,7 +587,7 @@
       boundHost = null;
     }
 
-    return { render: render, bind: bind, dispose: dispose, removeLibraryModel: removeLibraryModel, addModel: addModel };
+    return { render: render, bind: bind, dispose: dispose, removeLibraryModel: removeLibraryModel, addModel: addModel, addFound: addFound };
   }
 
   return { createModelLibraryFoldersController: createModelLibraryFoldersController };

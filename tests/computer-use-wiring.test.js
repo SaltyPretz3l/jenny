@@ -13,8 +13,9 @@ const { requestToolPreferences } = require('../services/backend/backend-service-
 const { createLazyComputerUse, readJennyIdentity } = require('../services/main/computer-use-composition');
 const { MID_TOOL_CONSENT_TOOLS } = require('../services/tools/mid-tool-consent');
 
-function backend({ flag = true, safetyMode = 'normal', sandbox = false, engine = 'ollama' } = {}) {
+function backend({ flag = true, safetyMode = 'normal', sandbox = false, engine = 'ollama', helper = true } = {}) {
   return {
+    computerHelperInstalled: () => helper,
     featureFlags: { tools_computer_use_enabled: flag },
     currentEngineType: engine,
     configService: {
@@ -34,6 +35,9 @@ test('the turn gate hides computer outside normal safety, with the sandbox on, o
   assert.equal(computerHidden(backend({ engine: 'chatgpt' }), { engine: false }), false, 'the engine is checked after the model resolves');
   const throwing = { featureFlags: { tools_computer_use_enabled: true }, configService: { getState() { throw new Error('x'); }, getChatUiState: () => ({ safetyMode: 'normal' }) } };
   assert.equal(computerHidden(throwing), true, 'an unreadable sandbox state fails closed');
+  assert.equal(computerHidden(backend({ helper: false })), true, 'no window helper: every real step would fail');
+  assert.equal(computerHidden(backend({ helper: false }), { engine: false }), true);
+  assert.equal(computerHidden({ ...backend(), computerHelperInstalled() { throw new Error('x'); } }), true, 'an unreadable helper check fails closed');
 });
 
 test('both passes only add computer to disabled_tools', () => {

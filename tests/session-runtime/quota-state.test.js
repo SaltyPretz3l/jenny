@@ -33,6 +33,20 @@ test('quota progress preserves original charges and permits exactly a demonstrat
   assert.throws(() => assertQuotaCoverage(before, calls.slice(2), []), /quota_state/);
 });
 
+test('the quota policy validates at the raised ceilings and refuses one past the session cap', () => {
+  const atCeiling = quotaState(calls);
+  atCeiling.policy = { web_per_turn: 500, code_per_turn: 500, session_calls: 100000, cooldown_ms: 30000 };
+  assert.doesNotThrow(() => normalizeQuotaState(atCeiling));
+  for (const mutate of [
+    state => { state.policy.session_calls = 100001; },
+    state => { state.policy.web_per_turn = 501; },
+    state => { state.policy.code_per_turn = 501; },
+  ]) {
+    const invalid = structuredClone(atCeiling); mutate(invalid);
+    assert.throws(() => normalizeQuotaState(invalid), /quota_state/);
+  }
+});
+
 test('unexpired cooldowns cannot be shortened or lost except by the matching failed-web refund', () => {
   const before = quotaState(calls);
   before.cooldowns.entries = [{ name: 'web_search', expires_at_ms: 130000, reason: 'web_per_turn' }];

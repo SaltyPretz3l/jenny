@@ -304,6 +304,36 @@
       });
     }
 
+    // The Chat Memory dialog's Edit: open on the scope tab that lists the memory (once a fresh read has run, an unlisted
+    // memory leaves the default tab) and give its row the focus.
+    function applyApprovedTarget(memories) {
+      const target = state.memoryManager.approvedTarget;
+      if (!target || target.applied) return;
+      const memory = memories.find((row) => row.id === target.id);
+      if (!memory) {
+        if (target.listFresh) state.memoryManager.approvedTarget = null;
+        return;
+      }
+      const scope = pageViewUtils.memoryScope(memory);
+      const index = memories.filter((row) => pageViewUtils.memoryScope(row) === scope).indexOf(memory);
+      state.memoryManager.scopeTab = scope;
+      state.memoryManager.scopeTabChosen = true;
+      state.memoryManager.approvedVisibleLimit = Math.max(Number(state.memoryManager.approvedVisibleLimit) || 0, MAX_RENDERED_MEMORIES, index + 1);
+      target.applied = true;
+    }
+
+    function focusApprovedTarget(dom) {
+      const target = state.memoryManager.approvedTarget;
+      if (!target?.applied || target.focused || !dom.memorySection?.classList.contains('settings-section-active')) return;
+      const row = dom.approvedMemoryList?.querySelector?.(`[data-memory-id="${target.id}"]`);
+      const control = row?.querySelector?.('.memory-more') || row;
+      if (!control || typeof control.focus !== 'function') return;
+      target.focused = true;
+      if (!control.matches?.('button')) control.tabIndex = -1;
+      try { control.focus({ preventScroll: true }); } catch (_error) { control.focus(); }
+      row.scrollIntoView?.({ block: 'center' });
+    }
+
     // Proposals show while "Ask before Jenny saves" is on, and after it is
     // turned off for as long as some still wait.
     function renderPending(dom, pendingAll) {
@@ -371,6 +401,7 @@
       renderControls(dom);
       const memories = Array.isArray(state.memoryManager.memories) ? state.memoryManager.memories : [];
       const projects = Array.isArray(state.memoryManager.projects) ? state.memoryManager.projects : [];
+      applyApprovedTarget(memories);
       // Until the user picks a tab, open on General or else the first scope with rows.
       if (!state.memoryManager.scopeTabChosen) {
         const general = pageViewUtils.GENERAL_PROJECT_ID;
@@ -400,6 +431,7 @@
       renderFolds(dom, scope, scopeRows, scopeRows.length > 0 || forgottenScopes.includes(scope));
       restoreControlFocus(dom, focusSnapshot);
       applyPendingFocus(dom);
+      focusApprovedTarget(dom);
     }
 
     return { renderMemoryPage };

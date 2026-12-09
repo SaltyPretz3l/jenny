@@ -4,12 +4,14 @@ const path = require('node:path');
 
 const {
   TOLERANCE_MB,
+  checkManagedLoad,
   checkOllamaLoad,
   createVramLoadPreflight,
   estimateLlamaServerMb,
   estimateNinferMb,
   estimateStrataMb,
   liveRunOf,
+  ownServersCreditMb,
   refusalMessageForStatus,
   withVramPreflight,
 } = require('../services/backend/vram-load-preflight');
@@ -320,6 +322,85 @@ test('an Ollama load needs its reported weights and gets its resident models as 
   assert.deepEqual(await checkOllamaLoad({}, 'gemma4:12b'), { ok: true, reason: 'no_preflight' });
 });
 
+test('an Ollama load starts its card sample, tag list and resident list together, not one after another', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  const gates = new Map();
+  const inFlight = [];
+  const gate = (name) => {
+    let release;
+    gates.set(name, new Promise((resolve) => { release = resolve; }));
+    return () => release();
+  };
+  const releases = { tags: gate('tags'), ps: gate('ps'), card: gate('card') };
+  globalThis.fetch = async (url) => {
+    const name = String(url).endsWith('/api/tags') ? 'tags' : 'ps';
+    inFlight.push(name);
+    await gates.get(name);
+    return { ok: true, json: async () => (name === 'tags'
+      ? { models: [{ name: 'gemma4:12b', size: 9000 * MIB }] } : { models: [{ name: 'old:latest', size_vram: 12000 * MIB }] }) };
+  };
+  const instance = createVramLoadPreflight({
+    probeVram: async () => { inFlight.push('card'); await gates.get('card'); return vramSample(30000); },
+    listHolders: async () => [],
+    isEnabled: () => true,
+    sleep: async () => {},
+    now: () => 0,
+  });
+  const service = { ollamaManager: { _host: '127.0.0.1', _port: 11500 }, vramLoadPreflight: instance };
+
+  const checking = checkOllamaLoad(service, 'gemma4:12b');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual([...inFlight].sort(), ['card', 'ps', 'tags'], 'all three reads are in flight before any resolves');
+
+  releases.tags(); releases.ps(); releases.card();
+  const verdict = await checking;
+  assert.deepEqual([verdict.ok, verdict.reason], [true, 'credited'], 'the resident models still count as free');
+  assert.equal(inFlight.filter((name) => name === 'card').length, 1, 'the check reuses the sample it was handed');
+});
+
+test('a managed load is refused while another program holds the card, before anything is stopped', async () => {
+  const { instance } = preflight({ samples: [vramSample(30000)], holders: [holder(8000, 'blender.exe', 28000)] });
+  const verdict = await checkManagedLoad({ vramLoadPreflight: instance }, { engine: 'llama-server', model: 'ornith:9b', requiredMb: 20000 });
+  assert.equal(verdict.ok, false);
+  assert.equal(verdict.reason, 'vram_in_use');
+  assert.deepEqual(verdict.holders.map((entry) => entry.name), ['blender.exe']);
+  assert.deepEqual(await checkManagedLoad({}, { engine: 'ninfer', requiredMb: 20000 }), { ok: true, reason: 'no_preflight' });
+});
+
+test('a managed load counts the servers it replaces as free: reclaimPids by pid or by parent chain', async () => {
+  const server = holder(7000, 'llama-server.exe', 28000);
+  const child = holder(7001, 'worker.exe', 28000, [{ pid: 7000, name: 'llama-server.exe' }]);
+  for (const [holders, reclaimPids] of [[[server], [7000]], [[child], [undefined, 7000]]]) {
+    const { instance } = preflight({ samples: [vramSample(30000)], holders });
+    const verdict = await checkManagedLoad({ vramLoadPreflight: instance }, { engine: 'ninfer', model: 'm', requiredMb: 20000, reclaimPids });
+    assert.deepEqual([verdict.ok, verdict.reason], [true, 'reclaimable']);
+  }
+  const { instance } = preflight({ samples: [vramSample(30000)], holders: [server] });
+  const other = await checkManagedLoad({ vramLoadPreflight: instance }, { engine: 'ninfer', model: 'm', requiredMb: 20000, reclaimPids: [9999] });
+  assert.equal(other.ok, false, 'a server that is not the one being replaced stays a holder');
+});
+
+test('a managed load takes the resident Ollama memory as free only when it evicts Ollama', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  const urls = [];
+  globalThis.fetch = async (url) => {
+    urls.push(String(url));
+    return { ok: true, json: async () => ({ models: [{ name: 'old:latest', size_vram: 25000 * MIB }] }) };
+  };
+  const service = (instance) => ({ ollamaManager: { _host: '127.0.0.1', _port: 11500 }, vramLoadPreflight: instance });
+  const refused = preflight({ samples: [vramSample(30000)] });
+  const without = await checkManagedLoad(service(refused.instance), { engine: 'llama-server', model: 'm', requiredMb: 20000 });
+  assert.equal(without.ok, false);
+  assert.deepEqual(urls, [], 'Ollama is not asked when the chat is not on it');
+
+  const admitted = preflight({ samples: [vramSample(30000)] });
+  const credited = await checkManagedLoad(service(admitted.instance), { engine: 'llama-server', model: 'm', requiredMb: 20000, evictsOllama: true });
+  assert.deepEqual([credited.ok, credited.reason], [true, 'credited']);
+  assert.deepEqual(urls, ['http://127.0.0.1:11500/api/ps']);
+});
+
 test('holder parsers keep names and parent chains and drop small or malformed rows', () => {
   const windows = parseWindowsHolders(JSON.stringify([
     { pid: 25432, mb: 23496, chain: [{ pid: 25432, name: 'llama-server.exe' }] },
@@ -398,4 +479,83 @@ test('G1: memory a program holds on another card is neither named nor credited o
   assert.equal(refused.freeMb, 32607 - 25000 + 600, 'its 600 MB on this card is credited');
   const admitted = await preflight({ samples: [vramSample(25000)], holders }).instance.check({ engine: 'ollama', requiredMb: 9000, reclaimPids: [900] });
   assert.deepEqual(admitted, { ok: true, reason: 'reclaimable' });
+});
+
+test('own-server credit: a switch between managed models that do not fit side by side never scans processes', async () => {
+  let scans = 0;
+  const { instance, logs } = preflight({ samples: [vramSample(30000)], onHolders: () => { scans += 1; } });
+  const verdict = await checkManagedLoad({ vramLoadPreflight: instance }, {
+    engine: 'llama-server', model: 'm', requiredMb: 20000, reclaimPids: [7000], ownCreditMb: async () => 28000,
+  });
+  assert.deepEqual([verdict.ok, verdict.reason], [true, 'credited']);
+  assert.equal(scans, 0);
+  assert.equal(logs[0].payload.creditMb, 28000);
+  // A card another program fills is still scanned and refused with the holders named.
+  const foreign = preflight({ samples: [vramSample(31000)], holders: [holder(8000, 'blender.exe', 20000)] });
+  const refused = await checkManagedLoad({ vramLoadPreflight: foreign.instance }, {
+    engine: 'llama-server', model: 'm', requiredMb: 20000, reclaimPids: [7000], ownCreditMb: async () => 8000,
+  });
+  assert.equal(refused.ok, false);
+  assert.deepEqual(refused.holders.map((entry) => entry.name), ['blender.exe']);
+});
+
+test('own-server credit adds to the Ollama resident credit and is read only when the card is short', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ models: [{ name: 'old:latest', size_vram: 10000 * MIB }] }) });
+  const service = (instance) => ({ vramLoadPreflight: instance });
+  const both = preflight({ samples: [vramSample(30000)], onHolders: () => assert.fail('holders listed') });
+  const verdict = await checkManagedLoad(service(both.instance), {
+    engine: 'llama-server', model: 'm', requiredMb: 20000, evictsOllama: true, ownCreditMb: async () => 8000,
+  });
+  assert.deepEqual([verdict.ok, verdict.reason], [true, 'credited']);
+  const fits = preflight({ samples: [vramSample(1000)] });
+  assert.equal((await checkManagedLoad(service(fits.instance), {
+    engine: 'ninfer', model: 'm', requiredMb: 20000, ownCreditMb: () => assert.fail('credit read for a load that fits'),
+  })).reason, 'fits');
+});
+
+test('own-server credit: live servers this load stops, estimated from their status; anything unknown is 0', async () => {
+  const sizes = { 'G:/m/a.gguf': 8000 * MIB, 'G:/m/a-mm.gguf': 500 * MIB, 'G:/art/n.bin': 20000 * MIB };
+  const fsImpl = fakeFs(sizes);
+  const status = (patch) => ({ getStatus: () => ({ state: 'ready', reused: false, ...patch }) });
+  const llama = status({ modelPath: 'G:/m/a.gguf', mmproj: 'G:/m/a-mm.gguf' });
+  const service = { ninferRuntime: { artifacts: { resolveArtifactPath: async (id) => (id === 'art' ? { ok: true, path: 'G:/art/n.bin' } : { ok: false }) } } };
+  const ninfer = status({ artifactId: 'art', contextSize: 1024, vision: false, mtp: false });
+  const llamaMb = estimateLlamaServerMb({ modelPath: 'G:/m/a.gguf', projectorPath: 'G:/m/a-mm.gguf' }, fsImpl);
+  const ninferMb = estimateNinferMb({ artifactPath: 'G:/art/n.bin', contextSize: 1024 }, fsImpl);
+  assert.equal(await ownServersCreditMb(service, { llama }, fsImpl)(), llamaMb);
+  assert.equal(await ownServersCreditMb(service, { llama, ninfer }, fsImpl)(), llamaMb + ninferMb);
+  assert.equal(await ownServersCreditMb(service, { llama: status({ state: 'starting', modelPath: 'G:/m/a.gguf' }) }, fsImpl)() > 0, true);
+  for (const quiet of [status({ state: 'stopped', modelPath: 'G:/m/a.gguf' }), status({ reused: true, modelPath: 'G:/m/a.gguf' }),
+    status({ modelPath: '' }), status({ modelPath: 'G:/m/missing.gguf' }), { getStatus: () => { throw new Error('boom'); } }, null, false]) {
+    assert.equal(await ownServersCreditMb(service, { llama: quiet }, fsImpl)(), 0);
+  }
+  assert.equal(await ownServersCreditMb(service, { ninfer: status({ artifactId: 'gone' }) }, fsImpl)(), 0, 'an artifact that cannot be located');
+  assert.equal(await ownServersCreditMb({}, { ninfer }, fsImpl)(), 0, 'no artifact resolver');
+});
+
+test('a card sample handed to the wrapped start is the check sample: the card is not probed again', async () => {
+  let probes = 0;
+  const instance = createVramLoadPreflight({
+    probeVram: async () => { probes += 1; return vramSample(1000); },
+    listHolders: async () => [],
+    sleep: async () => {},
+    settleTimeoutMs: 0,
+    isEnabled: () => true,
+  });
+  const received = [];
+  const wrapped = withVramPreflight({ startLlamaServer: async (options) => { received.push(options); return { pid: 1 }; } }, {
+    startKey: 'startLlamaServer', engine: 'llama-server', estimate: () => 20000, pidFileName: 'none.pid', getPreflight: () => instance,
+  });
+  await wrapped.startLlamaServer({ port: 0, adopt: false, cardSample: { index: 0, usedMb: 2000, totalMb: 32607 } });
+  assert.equal(probes, 0, 'the manager already sampled the card for this launch');
+  assert.equal('cardSample' in received[0], false, 'the sample is the check\'s, not the server\'s');
+  // The sample is what the check judged by: a card that sample shows full is refused without a second probe.
+  await assert.rejects(wrapped.startLlamaServer({ port: 0, adopt: false, cardSample: { index: 0, usedMb: 31000, totalMb: 32607 } }), /vram_in_use/);
+  assert.equal(probes, 0, 'the refusal came from the handed sample');
+  await wrapped.startLlamaServer({ port: 0, adopt: false });
+  assert.equal(probes, 1, 'without a sample the check takes its own');
+  await wrapped.startLlamaServer({ port: 0, adopt: false, cardSample: 'garbage' });
+  assert.equal(probes, 2, 'a malformed sample is ignored');
 });

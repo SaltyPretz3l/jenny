@@ -2,23 +2,21 @@
 
 Hoists the closure-heavy ``run_tool_loop`` orchestrator into a class:
 ``__init__`` performs the state initialization, ``execute`` runs the
-iteration loop, and the per-phase tool-call / final-response branches live
-in sibling mixins (``tool_loop_calls``, ``tool_loop_finalize``); the bound
-finish/settle/grant helpers live in ``tool_loop_run_lifecycle``. The public
+iteration loop as a sequence of ``_run_*`` steps (``tool_loop_run_steps``),
+and the per-phase tool-call / final-response branches live in sibling mixins
+(``tool_loop_calls``, ``tool_loop_finalize``); the bound finish/settle/grant
+helpers live in ``tool_loop_run_lifecycle``. The public
 ``run_tool_loop`` in ``tool_loop`` remains a thin delegator over this class.
 
 Hub routing: names the hub module imports at module level are referenced via a function-local
 ``import sidecar.ai.routing.tool_loop as _tl_hub`` so this file stays within the per-module
-import-fanout budget (the three mixins and the hub are the only ``sidecar.ai.*`` module-level
+import-fanout budget (the four mixins and the hub are the only ``sidecar.ai.*`` module-level
 dependencies; ``router``, ``iteration_limits`` and ``tool_quotas`` stay function-local).
 """
 
 from __future__ import annotations
 
-import logging
 import time
-from dataclasses import replace
-from types import SimpleNamespace
 from typing import Any
 
 from sidecar.ai.routing.tool_loop_calls import _ToolCallPhasesMixin
@@ -27,11 +25,12 @@ from sidecar.ai.routing.tool_loop_run_lifecycle import (
     _CLOUD_PROVIDER_ENGINE_TYPES,
     _RunLifecycleMixin,
 )
+from sidecar.ai.routing.tool_loop_run_steps import _RunStepsMixin, _Step
 
-logger = logging.getLogger("sidecar.ai.routing.tool_loop")
 
-
-class _ToolLoopRun(_ToolCallPhasesMixin, _FinalResponseMixin, _RunLifecycleMixin):
+class _ToolLoopRun(
+    _ToolCallPhasesMixin, _FinalResponseMixin, _RunLifecycleMixin, _RunStepsMixin
+):
     """Owns the mutable state that ``run_tool_loop`` previously kept in
     nonlocals and cross-phase locals; ``execute`` drives the iteration loop.
     """
@@ -107,7 +106,6 @@ class _ToolLoopRun(_ToolCallPhasesMixin, _FinalResponseMixin, _RunLifecycleMixin
         self.session_id = session_id
         self._jenny_change_set_id = str(initial_change_set_id or "").strip()
         self.latest_user_content = latest_user_content
-        _tl_hub.heuristic_fires.emit_continuation_relevance(self)
         self.reasoning_effort = reasoning_effort
         self.prompt_cache_enabled = prompt_cache_enabled
         self.cache_source_key = cache_source_key
@@ -179,7 +177,6 @@ class _ToolLoopRun(_ToolCallPhasesMixin, _FinalResponseMixin, _RunLifecycleMixin
         self.current_tool_signatures: tuple[str, ...] | None = None
         # The plain message estimate the composer meter shows (tool_loop_compaction).
         self.meter_estimate_tokens = 0
-        self.micro_first_passes = 0
         self.missing_status_counter = _tl_hub.tool_loop_cycle_recovery.MissingStatusCounter()
 
         self.max_iterations = runtime.max_iterations
@@ -219,382 +216,52 @@ class _ToolLoopRun(_ToolCallPhasesMixin, _FinalResponseMixin, _RunLifecycleMixin
 
     # -- Main loop --------------------------------------------------------
 
-    def execute(self) -> Any:  # noqa: C901, PLR0911, PLR0912, PLR0915
+    def execute(self) -> Any:
         import sidecar.ai.routing.tool_loop as _tl_hub
 
         _mcl = _tl_hub.mutation_change_set_lifecycle
         try:
-            from sidecar.ai.routing.iteration_limits import (
-                append_sub_agent_finalization_message,
-                append_wind_down_system_message,
-                is_sub_agent_final_iteration,
-                should_emit_wind_down,
-                sub_agent_report_response_format,
-                wind_down_enabled,
-            )
-
-            runtime = self.runtime
-            kernel = self.kernel
-
+            self._run_compact_resumed_leg()
             # A while loop, not `for ... in range(...)`: range() materializes the
             # bound once, so the verification gate's carve-out grant (which raises
             # self.max_iterations mid-run) would silently have no effect. Behaviour is
             # identical to the range form whenever max_iterations does not change.
-            # F26: a resumed leg starts with the approved tools' results appended,
-            # so it runs the post-tool compaction check before its first call.
-            if self.budget_tracker is not None and self.iteration_base > 0:
-                _tl_hub.tool_loop_compaction.compact_tool_loop_context(
-                    self, num_tools=self.budget_tracker.num_tools,
-                )
             _local_iteration = 0
             while _local_iteration < self.max_iterations or self._extend_loop_cap():
                 _local_iteration += 1
-                _iteration = self.iteration_base + _local_iteration
-                runtime.current_iteration = _iteration
-                runtime.phase_events_enabled = _tl_hub.is_feature_flag_enabled(
-                    kernel._config.feature_flags or {}, _tl_hub.FEATURE_PHASE_EVENTS
+                iteration = self.iteration_base + _local_iteration
+                self._run_begin_iteration(iteration)
+                last_error_output = self._run_last_error_output()
+                step = self._run_preflight_stop(iteration, last_error_output)
+                if step is not _Step.PROCEED:
+                    return step
+                self._run_prepare_iteration_context(iteration)
+                sub_final, tool_payload, response_format, accepted_plan = (
+                    self._run_plan_generation(iteration)
                 )
-                runtime.raise_if_cancelled()
-                if wind_down_enabled(kernel._config) and should_emit_wind_down(
-                    iteration=_iteration,
-                    # A slow model that will earn more steps is not told to
-                    # wrap up at 75% of the base cap.
-                    max_iterations=self.iteration_total + self.loop_cap.pending_extension(),
-                    already_emitted=self.wind_down_injected,
-                ):
-                    append_wind_down_system_message(self.working_messages)
-                    _tl_hub.heuristic_fires.emit_heuristic_fire(
-                        runtime, "wind_down_row",
-                    )
-                    self.wind_down_injected = True
-                    _tl_hub.log_event(
-                        logger,
-                        logging.INFO,
-                        component="ai.router",
-                        event="ai.router.iteration_wind_down_injected",
-                        message="Injected iteration wind-down system message.",
-                        status="active",
-                        data={"iteration": _iteration, "max_iterations": self.iteration_total},
-                        request_id=self.request_id,
-                        session_id=self.session_id,
-                    )
-                # Plan Mode near its working-time or step limit: submit the plan now.
-                plan_deadline_row = _tl_hub.plan_presentation.deadline_nudge_row(self, _iteration)
-                if plan_deadline_row is not None:
-                    self.working_messages.append(plan_deadline_row)
-                self._drain_pending_mail(_iteration)
-                _tl_hub.background_job_notices.drain_job_notices(self, _iteration)
-                # -- Emit iteration-start *before* model call -----------------
-                runtime.emit(
-                    _tl_hub.IterationStartEvent(
-                        iteration=_iteration,
-                        max_iterations=self.iteration_total,
-                    )
-                )
-                if runtime.streaming:
-                    self.streamed_event_types.add("chat.thinking")
-
-                # -- Stop-policy check ----------------------------------------
-                last_error_output: str | None = None
-                if self.outcomes:
-                    last_outcome = self.outcomes[-1]
-                    if not last_outcome.success:
-                        last_error_output = last_outcome.output
-
-                stop_reason = self.stop_controller.evaluate(
-                    self._build_loop_state(
-                        _iteration,
-                        phase="preflight",
-                        last_error_output=last_error_output,
-                    )
-                )
-                if (
-                    stop_reason is not None
-                    and stop_reason.decision == _tl_hub.StopDecision.DEGRADE
-                    and stop_reason.user_hint
-                    and not self.cycle_hint_attempted
-                ):
-                    # Recoverable cycle detection: pause tools, inject the
-                    # summarize-and-stop hint, and let this iteration generate a
-                    # graceful final answer instead of killing the turn with the
-                    # raw guardrail message.
-                    self._apply_cycle_hint(
-                        stop_reason,
-                        _iteration,
-                        reset_visible_text=False,
-                    )
-                    stop_reason = None
-                if stop_reason is not None and stop_reason.decision == _tl_hub.StopDecision.STOP:
-                    return self._finish(
-                        _tl_hub._build_stopped_tool_loop_result(
-                            runtime=runtime,
-                            kernel=kernel,
-                            stop_reason=stop_reason,
-                            streamed_event_types=self.streamed_event_types,
-                            outcomes=self.outcomes,
-                            usage_totals=self.usage_totals,
-                        ),
-                        reason="stop_policy",
-                    )
-                _tl_hub.user_steers.drain_user_steers(self, _iteration)
-
-                _tl_hub.log_event(
-                    logger,
-                    logging.DEBUG,
-                    component="ai.router",
-                    event="ai.router.loop_iteration",
-                    message=f"Agent loop iteration {_iteration}/{self.iteration_total}",
-                    status="start",
-                    data={"iteration": _iteration, "max_iterations": self.iteration_total},
-                )
-
-                if not self.current_info_context_injected and not self.outcomes:
-                    context_message = _tl_hub._current_info_unavailability_context(
-                        latest_user_content=self.latest_user_content,
-                        tool_statuses=self.tool_statuses,
-                    )
-                    if context_message:
-                        self.current_info_context_injected = True
-                        self.working_messages.append({"role": "system", "content": context_message})
-                        _tl_hub.heuristic_fires.emit_heuristic_fire(
-                            runtime, "current_info_context_row",
-                        )
-
-                sub_agent_final_iteration = is_sub_agent_final_iteration(
-                    iteration=_iteration,
-                    max_iterations=self.iteration_total,
-                    request_context=self.request_context,
-                ) or self.sub_agent_report_finalization_requested
-                generation_tool_payload = _tl_hub.plan_presentation.gated_generation_payload(
-                    self,
-                    _tl_hub.write_progress.gated_generation_payload(
-                        self, self._cycle_recovery_generation_payload()
-                    ),
-                )
-                generation_response_format = self.pending_retry_response_format
-                # Accepted-not-built plan: the one remaining generation gets no tools.
-                accepted_plan_reply = bool(
-                    getattr(self.request_context, "final_toolless_reply", False)
-                )
-                if accepted_plan_reply:
-                    generation_tool_payload = []
-                if sub_agent_final_iteration:
-                    append_sub_agent_finalization_message(
-                        self.working_messages,
-                        self.request_context,
-                    )
-                    generation_tool_payload = []
-                    generation_response_format = sub_agent_report_response_format(
-                        self.request_context
-                    )
-                    _tl_hub.log_event(
-                        logger,
-                        logging.INFO,
-                        component="ai.router",
-                        event="ai.router.subagent_finalization_injected",
-                        message="Reserved final sub-agent iteration for report synthesis.",
-                        status="active",
-                        data={"iteration": _iteration, "max_iterations": self.iteration_total},
-                        request_id=self.request_id,
-                        session_id=self.session_id,
-                    )
-
-                generation_clock = getattr(runtime, "clock", time.monotonic)
-                generation_started = generation_clock()
-                recover = _tl_hub.tool_loop_compaction.generate_with_overflow_recovery
-                try:
-                    result, streamed_generation_types = recover(
-                        self, kernel._generate_step, _tl_hub.build_generation_messages,
-                        latest_user_content=self.latest_user_content,
-                        reasoning_effort=self.reasoning_effort,
-                        prompt_cache_enabled=self.prompt_cache_enabled,
-                        source_key=self.cache_source_key, system_prompt=self.system_prompt,
-                        tool_schemas=generation_tool_payload,
-                        cache_break_detector=self.cache_break_detector, runtime=runtime,
-                        response_format=generation_response_format,
-                    )
-                except _tl_hub.TerminalChatStateError:
-                    raise
-                except Exception as error:
-                    if not (
-                        sub_agent_final_iteration
-                        and self.sub_agent_budget_finalization_requested
-                    ):
-                        raise
-                    _tl_hub.log_event(
-                        logger,
-                        logging.WARNING,
-                        component="ai.router",
-                        event="ai.router.subagent_budget_finalization_failed",
-                        message="Constrained sub-agent budget finalization failed.",
-                        status="failed",
-                        data={"exception_type": type(error).__name__},
-                        request_id=self.request_id,
-                        session_id=self.session_id,
-                    )
-                    return self._finish_invalid_sub_agent_report(
-                        SimpleNamespace(content="")
-                    )
-                self.loop_cap.record_generation(generation_clock() - generation_started)
-                self.pending_retry_response_format = None
-                self.streamed_event_types.update(streamed_generation_types)
-                self.usage_totals = _tl_hub._merge_generation_usage(self.usage_totals, result.usage)
-                _tl_hub.tool_loop_compaction.note_request_measurement(
-                    self, result.usage, tool_payload=generation_tool_payload
-                )
-                runtime.report_generation_usage(self.usage_totals, result.usage)
-                try:
-                    runtime.raise_if_cancelled()
-                except _tl_hub.TerminalChatStateError:
-                    self._settle_unfinished_tool_results("cancelled_after_generation")
-                    raise
-                self.completed_generations += 1
-
-                if sub_agent_final_iteration and result.tool_calls:
-                    _tl_hub.log_event(
-                        logger,
-                        logging.WARNING,
-                        component="ai.router",
-                        event="ai.router.subagent_finalization_tool_calls_suppressed",
-                        message=(
-                            "Suppressed tool calls returned during the reserved child report "
-                            "iteration."
-                        ),
-                        status="degraded",
-                        data={
-                            "iteration": _iteration,
-                            "max_iterations": self.iteration_total,
-                            "tool_call_count": len(result.tool_calls),
-                        },
-                        request_id=self.request_id,
-                        session_id=self.session_id,
-                    )
-                    result = replace(result, tool_calls=())
-
-                if (
-                    getattr(result, "degraded_tool_transport", False)
-                    and not self.degraded_transport_notified
-                ):
-                    self.degraded_transport_notified = True
-                    _tl_hub.tool_loop_recovery.emit_degradation_status(
-                        self,
-                        text=(
-                            "The model server rejected native tool calling for this "
-                            "request; falling back to text-only output."
-                        ),
-                        event="ai.router.tool_transport_degraded",
-                        data={"iteration": _iteration},
-                    )
-
-                if str(getattr(result, "finish_reason", "") or "") == "timeout":
-                    # Engine stall: generation_runtime already emitted the
-                    # CMP_LOOP_ENGINE_STALLED StopEvent and a synthetic timeout
-                    # sentence. Terminate the turn instead of promoting that
-                    # sentence to assistant content -- another iteration would just
-                    # stall again until the Electron idle watchdog kills the stream
-                    # with a misleading transport error.
-                    self._raise_engine_stall()
-
-                post_generation_stop_reason = self.stop_controller.evaluate(
-                    self._build_loop_state(
-                        _iteration,
-                        phase="post_generation",
-                        last_error_output=last_error_output,
-                    )
-                )
-                if (
-                    post_generation_stop_reason is not None
-                    and post_generation_stop_reason.decision == _tl_hub.StopDecision.STOP
-                ):
-                    if post_generation_stop_reason.user_hint and not self.cycle_hint_attempted:
-                        self._apply_cycle_hint(
-                            post_generation_stop_reason,
-                            _iteration,
-                            reset_visible_text=True,
-                        )
-                        continue
-                    # Stop-policy cancellation happens before normal dispatch; emit
-                    # paired cancellation events so backend pending-tool state remains
-                    # terminal.
-                    return self._finish(
-                        _tl_hub._build_stopped_tool_loop_result(
-                            runtime=runtime,
-                            kernel=kernel,
-                            stop_reason=post_generation_stop_reason,
-                            streamed_event_types=self.streamed_event_types,
-                            outcomes=self.outcomes,
-                            usage_totals=self.usage_totals,
-                            pending_tool_calls=tuple(result.tool_calls or ()),
-                            generated_response_text=str(result.content or ""),
-                        ),
-                        reason="post_generation_stop",
-                    )
-
-                if accepted_plan_reply:
-                    return self._finish_accepted_plan_reply(result, _iteration)
-
-                if not sub_agent_final_iteration:
-                    result = _tl_hub.tool_loop_text_tool_calls.recover_text_tool_calls(self, result)
-                if not result.tool_calls:
-                    report_disposition = self._sub_agent_report_disposition(
-                        result,
-                        _iteration,
-                        already_finalizing=sub_agent_final_iteration,
-                    )
-                    if report_disposition == "retry":
-                        continue
-                    if report_disposition == "invalid_final":
-                        return self._finish_invalid_sub_agent_report(result)
-                    if report_disposition == "valid":
-                        return self._finish_valid_sub_agent_report(result)
-
-                finish_reason = str(
-                    getattr(result, "finish_reason", "") or ""
-                ).strip().lower()
-                if not result.inband_tool_call_parse_failed:
-                    outcome = self._finish_empty_generation(result)
-                    if outcome is not None:
-                        return outcome
-
-                # A batch parsed from a stream that ended early or in error is not
-                # a verdict to act on; the finalize fence turns it into a retry.
-                if result.tool_calls and finish_reason not in ("incomplete", "error"):
-                    outcome = self._handle_tool_calls(result, _iteration, last_error_output)
-                    if outcome is not None:
-                        return outcome
+                step, result = self._run_generate(sub_final, tool_payload, response_format)
+                if step is not _Step.PROCEED:
+                    return step
+                result = self._run_check_generation(iteration, sub_final, result)
+                step = self._run_post_generation_stop(iteration, result, last_error_output)
+                if step is _Step.CONTINUE:
                     continue
-
-                # Plan Mode prose plan: ask once for an exit_plan_mode call instead.
-                if _tl_hub.plan_presentation.final_prose_nudge(self, result, _iteration):
+                if step is not _Step.PROCEED:
+                    return step
+                step, result = self._run_screen_result(
+                    iteration, result, sub_final, accepted_plan
+                )
+                if step is _Step.CONTINUE:
                     continue
-                # Propose mode prose with no suggestion recorded: ask once for the calls.
-                if _tl_hub.propose_presentation.final_propose_nudge(self, result, _iteration):
-                    continue
-                # A promise of work with nothing done: ask once to do it or name the blocker.
-                if _tl_hub.promise_nudge.final_promise_nudge(self, result, _iteration):
-                    continue
-                outcome = self._handle_final_response(result, _iteration)
-                if outcome is not None:
-                    return outcome
-                continue
+                if step is not _Step.PROCEED:
+                    return step
+                step = self._run_dispatch_result(result, iteration, last_error_output)
+                if step is not _Step.CONTINUE:
+                    return step
 
             return _tl_hub.tool_loop_recovery.max_iterations_summary(self)
         except Exception as error:
-            from sidecar.ai.routing.tool_resource_deferral import ToolLoopSuspended
-
-            # Cancellation and provider failures escape without _finish; settle
-            # the journal here so the change set is never stranded in_progress.
-            try:
-                _mcl.finish_run_change_set(
-                    self,
-                    approval_paused=isinstance(error, ToolLoopSuspended),
-                    reason=f"exception:{type(error).__name__}",
-                )
-            except Exception as settle_error:  # noqa: BLE001 - preserve original error.
-                logger.warning(
-                    "workspace_change_set_exception_settlement_failed",
-                    extra={"reason": type(settle_error).__name__},
-                )
+            self._run_settle_failed_run(_mcl, error)
             raise
         finally:
             _mcl.release_run_context(self)

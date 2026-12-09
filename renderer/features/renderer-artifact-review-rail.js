@@ -49,6 +49,10 @@
     const runStartedAt = Number(getRunStartedAt?.()) || Date.now();
     let stateLoaded = false;
     let autoOpenController = null;
+    // Row 204 (D10): true while a user-asked open (or Auto-open's presentation) runs, so every layout pass inside it,
+    // nested renders included, may open Chat's drawer; anything else stays a badge.
+    let askedOpen = false;
+    function withAsk(asked, run) { const was = askedOpen; askedOpen = was || asked; try { return run(); } finally { askedOpen = was; } }
     let bound = false;
     // Session id last seen by beginRender: a switch invalidates the file-preview
     // rail (it was opened from another conversation).
@@ -157,7 +161,7 @@
       const visible = isArtifactReviewVisible();
       sidePanel?.syncOwnerLine?.(artifactReviewPanel, mode);
       syncSplitViewToggle(visible, mode);
-      if (host) host.present({ visible, mode, panel: artifactReviewPanel, chatView, explicit: options.animate === true });
+      if (host) host.present({ visible, mode, panel: artifactReviewPanel, chatView, explicit: options.animate === true, userAsked: askedOpen, waiting: !visible && getArtifactReviewState().enabled === true });
       else park(); // no room stack on screen: nothing shows the panel
       updateComposerSafeOffset?.();
       if (options.refreshChatChrome) renderAll?.();
@@ -202,7 +206,8 @@
     // An explicit artifact open (every verb since the studio left, W1-5):
     // artifact mode, open, this chat's Close forgotten. Eligibility requires
     // a room that serves the mode, so opens elsewhere switch to chat first.
-    function enableForArtifactOpen(sessionId) {
+    function enableForArtifactOpen(sessionId) { withAsk(true, () => enableNow(sessionId)); }
+    function enableNow(sessionId) {
       const prefs = getArtifactReviewState();
       prefs.mode = 'artifact';
       prefs.enabled = true;
@@ -215,7 +220,9 @@
     // Shared open path for the non-artifact rail modes: everything an artifact
     // open does EXCEPT selecting an artifact. Callers (the file preview owner
     // today) hand it a mode; eligibility still requires a room that serves it.
-    function openArtifactRail(mode, options) {
+    // An automatic open (focus: false, no userAsked) stays a badge in Chat.
+    function openArtifactRail(mode, options) { return withAsk(options?.focus !== false || options?.userAsked === true, () => openRailNow(mode, options)); }
+    function openRailNow(mode, options) {
       rememberReviewFocus();
       if (sidePanel) { sidePanel.claim(); lastRenderedSessionId = String(sidePanel.getSessionId() || '').trim(); } // a claim is not a session switch
       const sessionId = getActiveSessionIdForReview();
@@ -232,7 +239,9 @@
     }
 
     // The Subagent Monitor's close puts back the mode and open state it displaced.
-    function restoreArtifactReviewPrefs(patch) {
+    // A restore over a panel on screen (the monitor it displaced was open) keeps it on screen in Chat's drawer.
+    function restoreArtifactReviewPrefs(patch) { withAsk(isArtifactReviewVisible() && patch?.enabled === true, () => restoreNow(patch)); }
+    function restoreNow(patch) {
       const prefs = getArtifactReviewState();
       Object.assign(prefs, { mode: normalizeArtifactReviewMode(patch?.mode), enabled: patch?.enabled === true });
       saveArtifactReviewPreferences();
@@ -242,7 +251,8 @@
 
     // Explicit artifact open: clears this chat's dismissal, selects an artifact if none is.
     // options.focus === false: an open no click asked for here (a workbench tab, a saved layout) leaves focus alone.
-    function openArtifactsMode(options) {
+    function openArtifactsMode(options) { withAsk(options?.focus !== false || options?.userAsked === true, () => openArtifactsNow(options)); }
+    function openArtifactsNow(options) {
       sidePanel?.claim();
       const sessionId = getActiveSessionIdForReview();
       const prefs = getArtifactReviewState();
@@ -292,7 +302,8 @@
         onAutoOpened: (sessionId) => sidePanel?.claim(sessionId),
         getAutoOpenedSessionIds: () => (Array.isArray(state.artifacts.autoOpenedSessionIds) ? state.artifacts.autoOpenedSessionIds : []),
         setAutoOpenedSessionIds: (ids) => { state.artifacts.autoOpenedSessionIds = Array.isArray(ids) ? ids : []; },
-        selectNewestArtifact: () => selectNewestArtifact(getAutoOpenSessionId()),
+        // Called only once auto-open has decided to present, and its selection renders at once: beginRender scopes the flag.
+        selectNewestArtifact: () => { askedOpen = true; return selectNewestArtifact(getAutoOpenSessionId()); },
         appendClientLog: (...args) => appendClientLog?.(...args),
       });
       return autoOpenController;
@@ -333,8 +344,10 @@
       // artifact event), so the per-render pass is the only trigger point.
       // Runs BEFORE layout sync so an auto-open takes effect this pass.
       const wasEnabled = state.ui?.artifactReview?.enabled === true;
-      ensureArtifactReviewAutoOpen()?.maybeAutoOpen();
-      syncArtifactReviewLayout({ animate: !sessionSwitched && !wasEnabled && state.ui?.artifactReview?.enabled === true });
+      withAsk(false, () => {
+        ensureArtifactReviewAutoOpen()?.maybeAutoOpen();
+        syncArtifactReviewLayout({ animate: !sessionSwitched && !wasEnabled && state.ui?.artifactReview?.enabled === true });
+      });
       return isArtifactReviewVisible();
     }
 

@@ -559,3 +559,28 @@ test('malformed or arbitrary-binary image responses fail closed before document 
   );
   assert.equal(operations.getDocumentToken('payload.bin'), null);
 });
+
+test('a definition preview read is capped, skips the shared queue and refuses a truncated or other-root answer', async () => {
+  const held = deferred();
+  const heldCalled = deferred();
+  const calls = [];
+  const api = {
+    async readText(payload) {
+      calls.push(payload);
+      if (payload.path === 'src/held.js') { heldCalled.resolve(); return held.promise; }
+      if (payload.path === 'src/big.js') return { ...readResult(payload.path), truncated: true };
+      if (payload.path === 'src/other.js') return { ...readResult(payload.path), rootId: 'root-b', generation: 5 };
+      return readResult(payload.path);
+    },
+  };
+  const operations = createIdeFileOperations({ getWorkspaceFsApi: () => api, platform: 'linux' });
+  await openDocument(operations, 'src/open.js'); // the root context is now root-a, generation 4
+  const queued = operations.readForMutation('src/held.js');
+  await heldCalled.promise;
+  assert.equal(await operations.readForDefinitionPreview('src/util.js'), 'content:src/util.js', 'not behind the held queued read');
+  assert.deepEqual(calls.at(-1), { path: 'src/util.js', intent: 'preview', maxBytes: 1_000_000 });
+  assert.equal(await operations.readForDefinitionPreview('src/big.js'), null);
+  assert.equal(await operations.readForDefinitionPreview('src/other.js'), null);
+  held.resolve(readResult('src/held.js'));
+  await queued;
+});

@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const childProcess = require('node:child_process');
 const { systemPowerShellPath } = require('../artifact-open-with');
 const { sanitizeSpawnEnv } = require('../backend/sanitize-spawn-env');
+const { readAdapterMemory } = require('./adapter-memory');
 const CAP = 256 * 1024;
 const bytes = value => value == null ? null : Number.isSafeInteger(value) && value >= 0 ? value : NaN;
 const creation = value => {
@@ -12,6 +13,8 @@ const creation = value => {
   if (typeof value === 'string' && Number.isFinite(Date.parse(value))) return String(BigInt(Date.parse(value)) * 10000n + 621355968000000000n);
   return null;
 };
+// The adapter as published: its raw byte fields plus the one used / total reading both services share.
+const withMemory = adapter => ({ ...adapter, memory: readAdapterMemory(adapter) });
 // CIM CreationDate (main's identity) has microsecond precision; GetProcessTimes has 100 ns.
 const sameCreation = (a, b) => {
   const x = creation(a); const y = creation(b);
@@ -76,7 +79,7 @@ function project(raw, devices, identity) {
     || Object.entries(deviceMatches[0]).some(([key, value]) => key.endsWith('_bytes') && value === null)
     || managed.shared_bytes == null || managed.dedicated_bytes == null;
   return { state: partial ? 'partial' : 'fresh', reason: truncated ? 'coverage_truncated' : partial ? 'coverage_partial' : null,
-    adapter: { ...deviceMatches[0], luid: adapter.luid, physical_index: adapter.physical_index, shared_used_bytes },
+    adapter: withMemory({ ...deviceMatches[0], luid: adapter.luid, physical_index: adapter.physical_index, shared_used_bytes }),
     managed_process: processRow(managed), external_processes: external.slice(0, 8),
     other_process_count: Math.max(0, external.length - 8), truncated: truncated || external.length > 8 };
 }
@@ -156,7 +159,7 @@ function createGpuCollector({ platform = process.platform, spawn = childProcess.
       try {
         const devices = await framebuffer();
         return { ...unavailable('process_classification_unavailable'), adapter: devices.length === 1
-          ? { ...devices[0], luid: null, physical_index: null, shared_used_bytes: null } : null };
+          ? withMemory({ ...devices[0], luid: null, physical_index: null, shared_used_bytes: null }) : null };
       } catch (_error) { return unavailable('framebuffer_unavailable'); }
     }
     if (!await ensureReady()) return unavailable(failure);

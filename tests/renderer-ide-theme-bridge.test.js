@@ -146,6 +146,12 @@ test('buildJennyMonacoTheme maps resolved slots and detects light palettes', () 
   assert.equal(dark.colors['editorCursor.foreground'], '#29c0ff');
   assert.equal(dark.colors['diffEditor.insertedTextBackground'], '#d8fff033');
   assert.equal(dark.colors['diffEditor.removedTextBackground'], '#ff9ea733');
+  const marks = buildJennyMonacoTheme({ gitAdded: parseCssColor('#2fbf71'), gitModified: parseCssColor('#e5a50a'), gitDeleted: parseCssColor('#e5484d') });
+  assert.deepEqual(
+    ['added', 'modified', 'deleted'].map((kind) => marks.colors[`editorGutter.${kind}Background`]),
+    ['#2fbf71', '#e5a50a', '#e5484d'],
+    'git change marks for the scrollbar and minimap'
+  );
   // Unresolved slots are skipped so Monaco inherits the base theme value.
   assert.equal('editorWidget.background' in dark.colors, false);
   assert.equal('editorLineNumber.foreground' in dark.colors, false);

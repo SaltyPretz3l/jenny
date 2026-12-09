@@ -23,20 +23,36 @@
  *   query still there; a not-connected refusal that lands while the team is
  *   connected offers Try again instead); any other refusal with its reason and
  *   Try again. Presence and typing changes do not redraw the list.
- * - Keys: Down from the field to the first result, Up and Down between
- *   results, Up from the first back to the field, Enter or a click jumps (the
- *   result keeps `aria-current`), Esc in the field or on a result clears.
+ * - "Jump to" (row 221, list spec D4 A): when the tab gives `names()` (the rows of
+ *   the left column, `{ name, html }`), the names that hold what is typed are
+ *   matched on this PC on every input, at once, and drawn above the message
+ *   results with a "Messages" heading below them (renderer-team-search-jump.js).
+ *   Nothing about them goes to the host. A row is the list's own button: its
+ *   click bubbles to the tab, which opens the page; the search does nothing with it.
+ * - Keys: Down from the field to the first row of "Jump to", else of the
+ *   results; Up and Down between rows of both groups as one list, Up from the
+ *   first back to the field, Enter or a click jumps (the result keeps
+ *   `aria-current`; Enter on a "Jump to" row clicks it), Esc in the field or on
+ *   a row clears.
  *   Clearing (Esc or X) brings the lists back as they were and the focus to
  *   where it was before the search began, else to the field.
+ * - Row 223 Phase 7 (C11, spec 3.3): outside a direct conversation the box asks the host's `search` (limit 20, `kinds` only
+ *   for a kind other than All, `before` for Load more): channel messages, Project Chat messages, decisions, the brief and
+ *   file names, newest first, files after the dated rows. The kinds control (All | Messages | Chats | Decisions | Files)
+ *   shows with results (or a chosen kind) and asks that kind from the first page; "Results" and the count head the rows;
+ *   a note under them (and one more when the host ran out of time). A host that answers `unsupported_operation` (or no
+ *   results list) is asked no more this session: today's `chatSearch` flow serves, with no kinds control. A direct
+ *   conversation always keeps `chatSearch`. Choosing a row hands `onJump` the channel message's match, or the plain
+ *   intent of another kind (renderer-team-search-rows.js); the tab's frame routes the intents.
  * Host text is untrusted: names, excerpts, channel names and the query go
  * through `escapeHtml`; errors are said by translated reason only. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./renderer-team-message-row'), require('./renderer-team-chat-writes'));
+    module.exports = factory(require('./renderer-team-chat-writes'), require('./renderer-team-search-jump'), require('./renderer-team-search-rows'));
     return;
   }
-  root.rendererTeamSearch = factory(root.rendererTeamMessageRow, root.rendererTeamChatWrites);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (rows, chatWrites) {
+  root.rendererTeamSearch = factory(root.rendererTeamChatWrites, root.rendererTeamSearchJump, root.rendererTeamSearchRows);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (chatWrites, jump, searchRows) {
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
@@ -56,8 +72,6 @@
 
   // The query as a case-insensitive pattern, built once per answer.
   const patternOf = (query) => new RegExp(String(query).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
-  // What a match must be to be drawn (the host is untrusted).
-  const isMatch = (m) => Boolean(m && typeof m === 'object' && typeof m.message_id === 'string' && typeof m.channel_id === 'string' && Number.isSafeInteger(m.seq));
 
   // The excerpt escaped, every match of `pattern` in a <mark> (matched on the raw text, so an escaped entity is never split).
   function markQuery(text, pattern) {
@@ -73,13 +87,15 @@
 
   // `root`: the search region; `lists`: the slot it replaces; `panel`: the column that scrolls. `ctx()` is the
   // frame's context; `call` the frame's bridge call (adds the team id); `hostWords()` the tab's words for the
-  // connection; `onJump(match)` jumps; `onState()` when the field starts or stops holding a search.
-  function createSearch({ root, lists, panel, ctx, call, hostWords, onJump, onState }) {
+  // connection; `onJump(target)` jumps (a channel message's match, or the plain intent of another kind); `onState()` when
+  // the field starts or stops holding a search; `names()` (optional) the left column's rows as `{ name, html }` for
+  // "Jump to"; `teamId` the team the intents name.
+  function createSearch({ root, lists, panel, ctx, call, hostWords, onJump, onState, names, teamId }) {
     const doc = root.ownerDocument;
-    root.innerHTML = textField({ className: 'search-shell rail-search-field team-search', placeholder: jt('team.search.label', 'Search messages'),
-      ariaLabel: jt('team.search.label', 'Search messages'), spellcheck: false })
+    const placeholder = jt('team.search.placeholderAll', 'Search names and messages');
+    root.innerHTML = textField({ className: 'search-shell rail-search-field team-search', placeholder, ariaLabel: placeholder, spellcheck: false })
       + '<div class="team-results" role="region" aria-label="' + escapeHtml(jt('team.search.results', 'Search results')) + '">'
-      + '<div class="team-results__rows"></div><p class="team-results__note" aria-live="polite"></p><div class="team-results__foot"></div></div>';
+      + '<div class="team-results__goto"></div><div class="team-results__rows"></div><p class="team-results__note" aria-live="polite"></p><div class="team-results__foot"></div></div>';
     const input = root.querySelector('.inv-text-field-control');
     input.setAttribute('autocomplete', 'off');
     input.maxLength = MAX_QUERY;
@@ -89,6 +105,7 @@
     const clearButton = root.querySelector('.team-search__clear');
     const region = root.querySelector('.team-results');
     const rowsBox = root.querySelector('.team-results__rows');
+    const gotoBox = root.querySelector('.team-results__goto');
     const noteBox = root.querySelector('.team-results__note');
     const foot = root.querySelector('.team-results__foot');
     clearButton.hidden = true;
@@ -96,9 +113,11 @@
 
     let gen = 0; // bumped by a clear, a reset and dispose: an answer from before is not drawn
     let wanted = ''; // the latest query asked for
-    let flight = null; // { gen, query, cursor }: the call out now; a clear does not forget it (the host allows one)
+    let flight = null; // { gen, query, cursor, kind }: the call out now; a clear does not forget it (the host allows one)
     let queued = null; // the one waiting for it
-    let found = null; // { query, pattern, matches, next, capped, direct }
+    let found = null; // { query, pattern, matches (items of renderer-team-search-rows.js), next, capped, direct, unified, partial, kind }
+    let filter = 'all'; // the kinds control: all | messages | chats | decisions | files
+    let unified = true; // the host answers `search`; false for the rest of this team's session once it says it cannot
     let status = 'idle'; // idle | searching | rate | offline | error
     let error = null;
     let lastFailed = null; // { cursor }: what Try again asks with `wanted`
@@ -111,23 +130,15 @@
     let wasDirect = Boolean(ctx().direct);
     let disposed = false;
     let drawnRows = '';
+    let drawnGoto = '';
 
     const active = () => !region.hidden;
     const resultRows = () => [...rowsBox.querySelectorAll('.team-result')];
+    const gotoRows = () => [...gotoBox.querySelectorAll('button:not(:disabled)')]; // a greyed row is read, never a stop for the arrows
 
     function stopTimers() { clearTimeout(wait); clearTimeout(retry); wait = null; retry = null; }
 
-    function rowHtml(match, c) {
-      const where = [];
-      if (match.channel_id !== c.channelId) where.push(c.channelTitleOf(match.channel_id));
-      if (match.root_id) where.push(jt('team.search.inThread', 'in a thread'));
-      const when = [rows.dayLabel(rows.dayKey(match.created_at)), rows.timeText(match.created_at)].filter(Boolean).join(' ');
-      return inv().actionButton({ plain: true, className: 'team-row--link team-result', tabIndex: -1, title: jt('team.link.go', 'Go to this message'), dataset: { 'message-id': match.message_id },
-        trustedHtml: '<span class="team-result__top"><span class="team-result__who" dir="auto">' + escapeHtml(c.author(match.author).name) + '</span>'
-          + '<time class="team-result__when">' + escapeHtml(when) + '</time>'
-          + (where.length ? '<span class="team-result__where" dir="auto">' + escapeHtml(where.join(' · ')) + '</span>' : '') + '</span>'
-          + '<span class="team-result__text" dir="auto">' + markQuery(match.excerpt, found.pattern) + '</span>' });
-    }
+    const rowHtml = (item, c) => searchRows.rowHtml(item, { c, mark: (text) => markQuery(text, found.pattern) });
 
     function noteHtml() {
       const strong = (head, rest) => '<b>' + escapeHtml(head) + '</b>' + (rest ? ' ' + escapeHtml(rest) : '');
@@ -136,6 +147,12 @@
       if (status === 'offline') return strong(jt('team.search.offline', 'Search needs the host.'), hostWords());
       if (status === 'error') return escapeHtml(chatWrites.failText({ error }));
       if (!found) return '';
+      if (found.unified) { // what was searched or found in one sentence, one more when the host ran out of time
+        const head = !found.matches.length ? strong(jt('team.search.noneAll', 'Nothing in channels, Project Chats, decisions or file names matches "{query}".', { query: found.query }))
+          : escapeHtml(found.capped ? jt('team.search.capped', 'The first 200 matches are shown. Narrow the search to find the rest.')
+            : jt('team.search.footer', 'Newest first. Searched the projects and channels you can read.'));
+        return head + (found.partial ? ' ' + escapeHtml(jt('team.search.partial', 'Showing what was found so far. Narrow the search to see more.')) : '');
+      }
       if (!found.matches.length) {
         if (found.direct) return strong(jt('team.search.noneDirect', 'No messages match "{query}" in this conversation.', { query: found.query }), jt('team.search.noneHelpDirect', 'Deleted messages are left out.'));
         return strong(jt('team.search.none', 'No messages match "{query}".', { query: found.query }),
@@ -153,26 +170,53 @@
       return '';
     }
 
+    // The names that hold what is typed, as the group's markup ('' for none). Matched here, on every draw; the list
+    // is asked for its names only while there is text.
+    function gotoHtml() {
+      if (typeof names !== 'function' || !input.value.trim()) return '';
+      try { return jump.groupHtml(jump.match(input.value, names())); } catch { return ''; }
+    }
+    // Brings "Jump to" to what is typed, keeping the focused row; answers its markup.
+    function drawGoto() {
+      const group = gotoHtml();
+      if (group === drawnGoto) return group;
+      const at = gotoRows().indexOf(doc.activeElement);
+      gotoBox.innerHTML = group;
+      drawnGoto = group;
+      const again = at >= 0 && gotoRows();
+      if (again && again.length) again[Math.min(at, again.length - 1)].focus();
+      return group;
+    }
+
     // Brings the list to the state; the rows are rewritten only when they changed, keeping the focused result.
     function draw() {
       if (disposed) return;
       const c = ctx();
       const list = found ? found.matches : [];
+      const group = drawGoto();
       const scope = found && found.direct ? ' <span class="team-results__scope">' + escapeHtml(jt('team.search.scope', 'In this conversation')) + '</span>' : '';
-      const count = found ? '<h3 class="team-panel__label"><span>' + escapeHtml(jt('team.search.heading', 'Messages')) + scope + '</span><span>'
-        + escapeHtml(String(list.length) + (found.next && !found.capped ? '+' : '')) + '</span></h3>' : '';
-      const html = count + list.map((match) => rowHtml(match, c)).join('');
+      const total = found ? escapeHtml(String(list.length) + (found.next && !found.capped ? '+' : '')) : '';
+      // With the group above, "Messages" heads the host's part even before it answers.
+      let count = found ? '<h3 class="team-panel__label"><span>' + escapeHtml(jt('team.search.heading', 'Messages')) + scope + '</span><span>' + total + '</span></h3>' : (group ? jump.messagesHeadHtml() : '');
+      if (found && found.unified) { // spec 3.3: the kinds control while there are results (or a kind is chosen, so another can be), then "Results" and the count
+        count = (list.length || filter !== 'all' ? searchRows.kindsHtml(filter) : '')
+          + (list.length ? '<h3 class="team-panel__label"><span>' + escapeHtml(jt('team.search.resultsHead', 'Results')) + '</span><span>' + total + '</span></h3>' : '');
+      }
+      const html = count + list.map((item) => rowHtml(item, c)).join('');
       if (html !== drawnRows) {
-        const focusedId = doc.activeElement && doc.activeElement.classList && doc.activeElement.classList.contains('team-result') ? doc.activeElement.dataset.messageId : '';
+        const at = doc.activeElement && rowsBox.contains(doc.activeElement) ? doc.activeElement : null;
+        const focusedKey = at && at.dataset.resultKey;
+        const focusedKind = at && !focusedKey && at.closest('.team-results__kinds') ? at.dataset.value : '';
         rowsBox.innerHTML = html;
         drawnRows = html;
-        const again = focusedId && resultRows().find((el) => el.dataset.messageId === focusedId);
+        const again = focusedKey ? resultRows().find((el) => el.dataset.resultKey === focusedKey)
+          : focusedKind && [...rowsBox.querySelectorAll('.team-results__kinds [data-value]')].find((el) => el.dataset.value === focusedKind);
         if (again) again.focus();
       }
       const all = resultRows();
-      const tabStop = all.find((el) => el.dataset.messageId === current) || all[0];
+      const tabStop = all.find((el) => el.dataset.resultKey === current) || all[0];
       for (const row of all) {
-        if (row.dataset.messageId === current) row.setAttribute('aria-current', 'true'); else row.removeAttribute('aria-current');
+        if (row.dataset.resultKey === current) row.setAttribute('aria-current', 'true'); else row.removeAttribute('aria-current');
         row.tabIndex = row === tabStop ? 0 : -1; // one tab stop
       }
       const note = noteHtml();
@@ -203,31 +247,53 @@
       if (!cursor) error = null;
       if (!ctx().online) { status = 'offline'; draw(); return; }
       status = 'searching';
-      if (flight) { queued = { query, cursor }; draw(); return; }
-      send(query, cursor);
+      if (flight) { queued = { query, cursor, kind: filter }; draw(); return; }
+      send(query, cursor, filter);
       draw();
     }
 
-    async function send(query, cursor) {
-      const mine = { gen, query, cursor };
+    // The items held and the ones just answered, no row twice; the files (no date) after the dated rows.
+    function merged(held, fresh) {
+      const seen = new Set(held.map((m) => m.key));
+      const all = held.concat(fresh.filter((m) => m && !seen.has(m.key) && seen.add(m.key)));
+      return all.filter((m) => m.kind !== 'file').concat(all.filter((m) => m.kind === 'file'));
+    }
+
+    // Outside a direct conversation the host's `search` (kinds, paging by `before`); a host that cannot answer it, or a
+    // direct conversation, gets today's `chatSearch` (the cursor of the one is no cursor of the other).
+    async function send(query, cursor, kind) {
+      const mine = { gen, query, cursor, kind };
       flight = mine;
       const direct = Boolean(ctx().direct);
-      const scope = direct ? { channel_id: ctx().channelId } : {};
-      const answer = await call('chatSearch', { query, limit: PAGE, ...scope, ...(cursor ? { cursor } : {}) });
+      let answer = null;
+      let page = cursor;
+      let asked = !direct && unified;
+      if (asked) {
+        answer = await call('search', { query, limit: PAGE, ...(kind === 'all' ? {} : { kinds: [kind] }), ...(cursor ? { before: cursor } : {}) });
+        if (disposed) return;
+        if (answer && ((answer.ok && !Array.isArray(answer.results)) || (!answer.ok && answer.error && answer.error.reason === 'unsupported_operation'))) { unified = false; asked = false; page = null; }
+      }
+      if (!asked) {
+        kind = 'all';
+        filter = 'all';
+        answer = await call('chatSearch', { query, limit: PAGE, ...(direct ? { channel_id: ctx().channelId } : {}), ...(page ? { cursor: page } : {}) });
+      }
       if (disposed) return;
       flight = null;
       const latest = mine.gen === gen;
       const next = queued;
       queued = null;
       // The ask that waited goes now, unless it repeats this one: then this answer serves it.
-      if (next && !(latest && next.query === query && next.cursor === cursor)) { send(next.query, next.cursor); return; }
-      if (!latest || query !== wanted) return;
-      if (answer && answer.ok && Array.isArray(answer.matches)) {
-        const held = cursor && found && found.query === query ? found.matches : [];
-        const seen = new Set(held.map((m) => m.message_id));
-        const matches = held.concat(answer.matches.filter((m) => isMatch(m) && !seen.has(m.message_id) && seen.add(m.message_id)));
-        const capped = matches.length >= MAX_MATCHES && (matches.length > MAX_MATCHES || Boolean(answer.next_cursor));
-        found = { query, pattern: patternOf(query), matches: matches.slice(0, MAX_MATCHES), next: answer.next_cursor || null, capped, direct };
+      if (next && !(latest && next.query === query && next.cursor === cursor && next.kind === mine.kind)) { send(next.query, next.cursor, next.kind); return; }
+      if (!latest || query !== wanted || kind !== filter) return;
+      const list = answer && answer.ok ? (asked ? answer.results : answer.matches) : null;
+      if (Array.isArray(list)) {
+        const held = page && found && found.query === query && found.kind === kind ? found.matches : [];
+        const matches = merged(held, list.map(asked ? searchRows.fromResult : searchRows.fromMatch));
+        const after = asked ? (answer.more && answer.next_before) || null : answer.next_cursor || null;
+        const capped = matches.length >= MAX_MATCHES && (matches.length > MAX_MATCHES || Boolean(after));
+        found = { query, pattern: patternOf(query), matches: matches.slice(0, MAX_MATCHES), next: after, capped, direct, unified: asked, kind,
+          partial: asked && (Boolean(answer.partial) || Boolean(held.length && found.partial)) };
         status = 'idle';
       } else {
         const reason = answer && answer.error ? answer.error.reason : '';
@@ -247,6 +313,7 @@
       const query = input.value.trim();
       if (!query) { drop(); return; }
       setActive(true);
+      if (found) drawGoto(); else draw(); // the names that match show at once; results already held are not built again
       wait = setTimeout(() => { wait = null; ask(query); }, WAIT_MS);
     }
 
@@ -258,11 +325,14 @@
       queued = null;
       found = null;
       wanted = '';
+      filter = 'all';
       status = 'idle';
       error = null;
       current = '';
       drawnRows = '';
       rowsBox.innerHTML = '';
+      drawnGoto = '';
+      gotoBox.innerHTML = '';
       draw();
       setActive(false);
     }
@@ -275,12 +345,21 @@
       if (back && back.isConnected && !root.contains(back) && typeof back.focus === 'function') back.focus(); else input.focus();
     }
 
+    // A channel message jumps as it always did (its match); the others hand the tab a plain intent (renderer-team-search-rows.js).
     function choose(row) {
-      const match = found && found.matches.find((m) => m.message_id === row.dataset.messageId);
-      if (!match) return;
-      current = match.message_id;
+      const item = found && found.matches.find((m) => m.key === row.dataset.resultKey);
+      if (!item) return;
+      current = item.key;
       draw();
-      onJump(match);
+      onJump(searchRows.intentOf(item, teamId || ctx().teamId) || item.data);
+    }
+
+    // The kinds control: a kind asks the host for that kind alone, from the first page.
+    function onKinds(event) {
+      const value = event.detail && event.detail.value;
+      if (!searchRows.KINDS.includes(value) || value === filter || !wanted) return;
+      filter = value;
+      ask(wanted, { force: true });
     }
 
     function onClick(event) {
@@ -294,25 +373,26 @@
     }
 
     function onKeydown(event) {
-      const result = event.target && event.target.classList && event.target.classList.contains('team-result') ? event.target : null;
-      if (event.target !== input && !result) return;
+      const list = [...gotoRows(), ...resultRows()]; // "Jump to" first, then the messages: one list
+      const row = list.includes(event.target) ? event.target : null;
+      const result = row && row.classList.contains('team-result') ? row : null;
+      if (event.target !== input && !row) return;
       if (event.key === 'Escape') {
-        if (!chatWrites.isCloseKey(event) || (!result && !input.value)) return;
+        if (!chatWrites.isCloseKey(event) || (!row && !input.value)) return;
         event.preventDefault();
         clear();
         return;
       }
       if (event.altKey || event.ctrlKey || event.metaKey) return;
-      const list = resultRows();
       if (event.key === 'ArrowDown') {
-        const next = result ? list[list.indexOf(result) + 1] : list[0];
+        const next = row ? list[list.indexOf(row) + 1] : list[0];
         if (next) { event.preventDefault(); next.focus(); }
-      } else if (event.key === 'ArrowUp' && result) {
+      } else if (event.key === 'ArrowUp' && row) {
         event.preventDefault();
-        (list[list.indexOf(result) - 1] || input).focus();
-      } else if (result && chatWrites.isPlainEnter(event)) {
+        (list[list.indexOf(row) - 1] || input).focus();
+      } else if (row && chatWrites.isPlainEnter(event)) {
         event.preventDefault();
-        choose(result);
+        if (result) choose(result); else row.click(); // a "Jump to" row is the tab's own button: its click bubbles to the tab
       }
     }
 
@@ -326,6 +406,7 @@
     input.addEventListener('focus', onFocus);
     root.addEventListener('click', onClick);
     root.addEventListener('keydown', onKeydown);
+    root.addEventListener('inv-segmented-change', onKinds);
 
     return {
       active,
@@ -339,8 +420,8 @@
       focusTarget: () => input,
       // A match held in the results, as a message reads (for a chip's words).
       messageOf(id) {
-        const match = found && found.matches.find((m) => m.message_id === id);
-        return match ? { id, author: match.author, created_at: match.created_at, text: match.excerpt, deleted: null } : null;
+        const item = found && found.matches.find((m) => m.kind === 'message' && m.data.message_id === id);
+        return item ? { id, author: item.data.author, created_at: item.data.created_at, text: item.data.excerpt, deleted: null } : null;
       },
       // A chat change for this frame's team: `cleared` resets; connected again asks an offline search once.
       update(change) {
@@ -367,6 +448,7 @@
         input.removeEventListener('focus', onFocus);
         root.removeEventListener('click', onClick);
         root.removeEventListener('keydown', onKeydown);
+        root.removeEventListener('inv-segmented-change', onKinds);
       },
     };
   }

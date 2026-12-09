@@ -38,6 +38,8 @@
   const MODE = 'subagents';
   const RUNS_MODE = 'background_tasks';
   const RUNS_BACK = '[data-subagent-runs-back]';
+  const PANEL_BACK = '[data-subagent-panel-back]';
+  const ORIGINS = ['runs', 'chat', 'session'];
   const PANEL_ID = 'artifactReviewPanel';
   const OPEN_FILE_EVENT = 'ide:open-file-at-line';
   const globalRef = typeof globalThis !== 'undefined' ? globalThis : {};
@@ -46,6 +48,10 @@
 
   function normalizePage(value) {
     return value === 'detail' ? 'detail' : 'tree';
+  }
+
+  function normalizeOrigin(value) {
+    return ORIGINS.includes(value) ? value : 'chat';
   }
 
 
@@ -163,6 +169,7 @@
         sessionId: String(args.sessionId || '').trim(),
         key: String(args.key || '').trim(),
         page: normalizePage(args.page),
+        origin: normalizeOrigin(args.origin), // 'runs' keeps the Runs back header; any other origin gets Back
         prior,
       });
       const mode = openArtifactRail(MODE);
@@ -213,7 +220,8 @@
       const host = surface.previewContent;
       if (!host) return;
       const page = normalizePage(record.page);
-      const html = `<div class="subagent-monitor-shell" data-subagent-page="${page}">${parts.runsHeader || parts.header || ''}${parts.body || ''}${parts.footer || ''}</div>`;
+      const header = record.origin === 'runs' ? parts.runsHeader : parts.backHeader;
+      const html = `<div class="subagent-monitor-shell" data-subagent-page="${page}">${header || parts.header || ''}${parts.body || ''}${parts.footer || ''}</div>`;
       const shell = host.querySelector(':scope > .subagent-monitor-shell');
       if (html === lastMarkup && shell) return;
       const enteredDetail = page === 'detail' && shell?.getAttribute('data-subagent-page') !== 'detail';
@@ -223,7 +231,7 @@
       });
       else host.innerHTML = html;
       lastMarkup = html;
-      if (enteredDetail) host.querySelector(RUNS_BACK)?.focus?.({ preventScroll: true }); // the row that was clicked is gone: land on Back
+      if (enteredDetail) host.querySelector(`${RUNS_BACK}, ${PANEL_BACK}`)?.focus?.({ preventScroll: true }); // the row that was clicked is gone: land on Back
 
     }
 
@@ -315,6 +323,11 @@
         backToRuns(back.getAttribute('data-subagent-runs-back'));
         return;
       }
+      if (event.target.closest?.(PANEL_BACK)) { // Back: the view the panel showed before, or closed when there was none
+        event.preventDefault();
+        activeHandle.close();
+        return;
+      }
       const link = event.target.closest?.('[data-chat-path-open]');
       if (link) {
         event.preventDefault();
@@ -379,16 +392,18 @@
     return api;
   }
 
-  // Row 195: a helper's row in Runs opens that helper's page. The pane's own monitor owns the open, so this presses
-  // the helper's card in the chat that runs it (its controller listens for exactly that), then picks the helper.
-  function openHelperRun({ doc, panes, panel, sessionId, key, childKey }) {
-    const paneId = String(Math.max(0, (Array.isArray(panes) ? panes : []).findIndex((entry) => entry?.sessionId === sessionId)));
-    const cards = [...(doc?.querySelectorAll?.('[data-subagent-open]') || [])].filter((card) => card.getAttribute('data-subagent-open') === String(key));
-    const card = cards.find((entry) => String(entry.closest?.('.chat-pane[data-pane-id]')?.dataset?.paneId || '0') === paneId) || cards[0];
-    if (!card) return false;
-    card.click();
-    const row = childKey ? [...(panel()?.querySelectorAll?.('[data-subagent-select]') || [])].find((entry) => entry.getAttribute('data-subagent-select') === String(childKey)) : null;
-    row?.click?.();
+  // Row 195 / 206 C32: a helper's row in Runs opens that helper's page by id, through the monitor of the pane that
+  // shows the chat (the pane's own controller builds the page from its messages), whether or not the helper's card
+  // is drawn in the chat. Only the panes showing that chat are asked (pane 0 when none does, as before); false when
+  // none of their monitors has that delegation.
+  function openHelperRun({ doc, panes, sessionId, key, childKey }) {
+    const monitors = doc?.defaultView?.rendererSubagentMonitors;
+    if (typeof monitors?.get !== 'function') return false;
+    const showing = (Array.isArray(panes) ? panes : []).map((entry, index) => (entry?.sessionId === sessionId ? index : -1)).filter((index) => index >= 0);
+    const ordered = (showing.length ? showing : [0]).map((paneId) => monitors.get(paneId));
+    const controller = ordered.find((entry) => entry?.open?.(String(key || ''), null, { origin: 'runs' }) === true);
+    if (!controller) return false;
+    if (childKey) controller.select(String(childKey));
     return true;
   }
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from sidecar.ai.context.messages import EMPTY_ASSISTANT_CONTENT_PLACEHOLDER
 from sidecar.ai.engines.chatgpt_subscription_request import build_input_items
+from sidecar.ai.engines.media_input import AudioClip
 from sidecar.ai.engines.vision_input import VisionImage
 
 
@@ -263,3 +264,12 @@ def test_build_input_items_reasoning_precedes_call_after_placeholder_omission() 
         },
     ]
     assert items[call_index - 1] is reasoning_item
+
+
+def test_build_input_items_ignores_the_audio_key() -> None:
+    clip = AudioClip(duration_ms=1000, data=b"RIFF-clip")
+    row = {"role": "user", "content": "transcribe"}
+
+    assert build_input_items(
+        prompt="", system="", messages=[{**row, "audio": [clip]}]
+    ) == build_input_items(prompt="", system="", messages=[row])

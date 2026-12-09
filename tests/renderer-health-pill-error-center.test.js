@@ -80,8 +80,10 @@ test('recent-errors section renders at most five entries with code badge + relat
   assert.match(html, /Recent errors/);
   assert.match(html, /CMP-AI-0000/);
   assert.match(html, /2m ago/);
-  assert.doesNotMatch(html, /data-health-pill-action="clear-errors"/, 'Clear belongs in the popover action row');
-  assert.doesNotMatch(html, /<button/, 'the errors section contains no controls');
+  const head = new JSDOM('<body>' + html + '</body>').window.document.querySelector('.workbench-health-popover-errors-head');
+  assert.deepEqual([...head.querySelectorAll('button')].map((node) => [node.dataset.healthPillAction, node.textContent]), [['clear-errors', 'Clear errors']], 'Clear errors sits in the section head');
+  assert.equal(head.querySelector('.workbench-health-popover-errors-title').nextElementSibling, head.querySelector('button'), 'after the title');
+  assert.equal(html.match(/<button/g).length, 1, 'and it is the only control');
 });
 
 test('formatRelativeTime buckets', () => {
@@ -124,7 +126,7 @@ test('Clear real-click empties the section and Open Logs nav stays intact', asyn
   const clearButton = popover.querySelector('[data-health-pill-action="clear-errors"]');
   assert.ok(clearButton, 'Clear errors button present');
   assert.equal(clearButton.textContent.trim(), 'Clear errors');
-  assert.ok(clearButton.closest('.workbench-health-popover-actions'), 'Clear errors belongs to the action row');
+  assert.ok(clearButton.closest('.workbench-health-popover-errors-head'), 'Clear errors belongs to the errors section head');
 
   clearButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   assert.deepEqual(store.list(), [], 'store cleared');

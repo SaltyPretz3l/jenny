@@ -14,6 +14,7 @@ test('onLoopsReleased fires when a morph settles and when the form is reset, nev
   const { morph, clock } = createRig({ onLoopsReleased: () => { released += 1; } });
   assert.equal(released, 0);
   morph.setActivity('think');
+  clock.advance(1000);
   assert.equal(released, 0, 'loops stay frozen while the morph eases');
   clock.advance(400);
   assert.equal(released, 1, 'the settled form hands its loops back to CSS');
@@ -83,6 +84,7 @@ test('a change mid-loop freezes the frame inline, eases it home, then clears the
   }));
 
   rig.morph.setActivity('compose');
+  rig.clock.advance(1000);
   assert.deepEqual(frozen, [{
     activity: 'compose',
     wTransform: 'matrix(1, 0, 0, 1, 3, 4)',
@@ -114,6 +116,7 @@ test('the engine reads durations and ease from the custom properties on the root
   rig.props['--sprite-morph-duration'] = '0.2s';
   rig.props['--sprite-morph-ease'] = 'ease-out';
   rig.morph.setActivity('compose');
+  rig.clock.advance(1000);
   assert.ok(rig.w.style.transition.includes('transform 200ms ease-out'));
   rig.close();
 });
@@ -124,6 +127,7 @@ test('leaving tool spins the orbit forward to 360 degrees from its current angle
   rig.computed.set(rig.w, { transform: 'matrix(0, 1, -1, 0, 0, 0)', opacity: '1' });
   const frozen = rig.watchReflow(() => [rig.w.style.transform, rig.w.style.transition]);
   rig.morph.setActivity('compose');
+  rig.clock.advance(1000);
   assert.deepEqual(frozen, [['rotate(90deg)', 'none']]);
   assert.equal(rig.w.style.transform, 'rotate(360deg)');
   assert.ok(rig.w.style.transition.includes('504ms'), 'the spin eases 1.8x the morph duration');
@@ -136,6 +140,7 @@ test('leaving tool spins the orbit forward to 360 degrees from its current angle
   rig.computed.set(rig.w, { transform: 'matrix(0, -1, 1, 0, 0, 0)', opacity: '1' });
   const negative = rig.watchReflow(() => rig.w.style.transform);
   rig.morph.setActivity('search');
+  rig.clock.advance(1000);
   assert.deepEqual(negative, ['rotate(270deg)'], 'the angle is normalized into [0, 360)');
   rig.close();
 });
@@ -161,60 +166,9 @@ test('urgent states settle within 140 ms, set data-morph-urgent, and cap the spi
   assert.ok(rig.root.hasAttribute('data-morph-urgent'));
   rig.clock.advance(400);
   rig.morph.setActivity('compose');
+  rig.clock.advance(1000);
   assert.equal(rig.root.hasAttribute('data-morph-urgent'), false);
   assert.ok(rig.w.style.transition.includes('280ms'));
-  rig.close();
-});
-
-test('leaving think for a composing form needs 200 ms of persistence; a newer change cancels', () => {
-  const rig = createRig();
-  settledIn(rig, 'think');
-  rig.morph.setActivity('compose');
-  assert.equal(activity(rig), 'think');
-  rig.clock.advance(199);
-  assert.equal(activity(rig), 'think');
-  rig.clock.advance(2);
-  assert.equal(activity(rig), 'compose');
-
-  settledIn(rig, 'think');
-  rig.morph.setActivity('compose');
-  rig.clock.advance(100);
-  rig.morph.setActivity('think');
-  rig.clock.advance(600);
-  assert.equal(activity(rig), 'think', 'a flicker back to think cancels the pending change');
-
-  rig.morph.setActivity('compose');
-  rig.clock.advance(100);
-  rig.morph.setActivity('compose');
-  rig.clock.advance(101);
-  assert.equal(activity(rig), 'compose', 'repeating the pending activity does not restart its window');
-
-  settledIn(rig, 'think');
-  rig.morph.setActivity('compose');
-  rig.clock.advance(150);
-  rig.morph.setActivity('check');
-  rig.clock.advance(150);
-  assert.equal(activity(rig), 'think');
-  rig.clock.advance(60);
-  assert.equal(activity(rig), 'check', 'the latest transient wins after its own 200 ms');
-  rig.close();
-});
-
-test('approve, stopped, error, wait, stuck, done and the other forms are never delayed', () => {
-  for (const name of ['approve', 'stopped', 'error', 'wait', 'stuck', 'done', 'write', 'compact', 'rest']) {
-    const rig = createRig();
-    settledIn(rig, 'think');
-    rig.morph.setActivity(name);
-    assert.equal(activity(rig), name, `${name} is immediate`);
-    rig.close();
-  }
-  const rig = createRig();
-  settledIn(rig, 'think');
-  rig.morph.setActivity('compose');
-  rig.clock.advance(50);
-  rig.morph.setActivity('approve');
-  rig.clock.advance(1000);
-  assert.equal(activity(rig), 'approve', 'an urgent change cancels the pending transient');
   rig.close();
 });
 
@@ -308,6 +262,7 @@ test('a reduced-motion change re-applies the static pose with no engine animatio
 test('while reduced, morphs use the urgent duration and done shows the full check, holds, then rests', () => {
   const rig = createRig({ reduced: true, drawing: true });
   rig.morph.setActivity('compose');
+  rig.clock.advance(1000);
   assert.ok(rig.w.style.transition.includes('transform 140ms'));
   rig.clock.advance(165);
   rig.morph.setActivity('done');
@@ -387,9 +342,9 @@ test('callbacks from a stale generation do nothing, even if a timer could not be
   const rig = createRig({ drawing: true, clearWorks: false });
   rig.morph.setActivity('done');
   rig.clock.advance(100);
-  rig.morph.setActivity('tool');
+  rig.morph.setActivity('error');
   rig.clock.advance(1000);
-  assert.equal(activity(rig), 'tool');
+  assert.equal(activity(rig), 'error');
   assert.equal(rig.animations.length, 0, 'the stale settle never started the draw');
 
   rig.morph.setActivity('done');
@@ -439,6 +394,7 @@ test('reset goes straight to rest and drops a done in flight', () => {
   rig.clock.advance(2000);
   assert.equal(activity(rig), 'rest', 'the old hold never fires');
   rig.morph.setActivity('think');
+  rig.clock.advance(1001);
   assert.equal(activity(rig), 'think', 'rest is no longer held');
   rig.close();
 });
@@ -448,11 +404,13 @@ test('review fixes: tool -> search spins into the magnifier pose; approve ring e
   settledIn(rig, 'tool');
   rig.computed.set(rig.w, { transform: 'matrix(0, 1, -1, 0, 0, 0)', opacity: '1', pose: 'matrix(0.99, -0.1, 0.1, 0.99, -2.5, 0)' });
   rig.morph.setActivity('search');
+  rig.clock.advance(1000);
   assert.equal(rig.w.style.transform, 'rotate(360deg) matrix(0.99, -0.1, 0.1, 0.99, -2.5, 0)');
   settledIn(rig, 'approve');
   rig.computed.set(rig.r, { transform: 'matrix(1, 0, 0, 1, 0, 0)', opacity: '0.9', width: '8px', height: '8px', 'border-radius': '50%' });
   const atFlip = rig.watchReflow(() => [rig.r.style.transition, rig.r.style.width]);
   rig.morph.setActivity('stuck');
+  rig.clock.advance(1000);
   assert.deepEqual(atFlip[0], ['none', '8px'], 'the ring holds its size through the attribute flip');
   assert.equal(rig.r.style.width, '', 'easing hands the size back to the new form');
   assert.ok(['width', 'height', 'border-radius'].every((name) => rig.r.style.transition.includes(`${name} 280ms`)));

@@ -33,7 +33,10 @@
   const PATH_MAX = 1024;
   // eslint-disable-next-line no-control-regex -- a control character never names a project file.
   const CONTROL = /[\u0000-\u001f\u007f]/;
-  const COPIED_MS = 1800;
+  const COPIED_MS = 1800; // the least a toast stays
+  const TOAST_CHAR_MS = 60; // read-time allowance for each character past a short word or two
+  const TOAST_SHORT_CHARS = 24;
+  const TOAST_MAX_MS = 8000;
   const CHEV = '<svg class="team-ftree__chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>';
 
   function inv() { return globalThis.inventory || {}; }
@@ -95,9 +98,13 @@
 
   // ------------------------------------------------------------ copy and the toast
 
-  const toasts = new WeakMap(); // host element -> { el, timer }
+  const toasts = new WeakMap(); // host element -> { el, timer, over, focus }
 
-  /** One quiet toast in `host` (the Team view's own `.team-copied` toast), replacing the one there. */
+  /** How long a toast with this text stays: the minimum, plus a reading allowance past a short word or two, capped. */
+  const toastMs = (text) => Math.min(TOAST_MAX_MS, COPIED_MS + TOAST_CHAR_MS * Math.max(0, String(text).length - TOAST_SHORT_CHARS));
+
+  /** One quiet toast in `host` (the Team view's own `.team-copied` toast), replacing the one there. It stays while the pointer is
+   *  over it or it has the focus, and leaves the minimum time after both are gone. */
   function say(host, text) {
     if (!host || !host.ownerDocument) return;
     const held = toasts.get(host);
@@ -106,7 +113,14 @@
     el.className = 'team-copied';
     el.innerHTML = '<div class="inv-toast" role="status" aria-live="polite"><div class="inv-toast__body"><div class="inv-toast__message">' + escapeHtml(text) + '</div></div></div>';
     host.appendChild(el);
-    const mine = { el, timer: setTimeout(() => { el.remove(); if (toasts.get(host) === mine) toasts.delete(host); }, COPIED_MS) };
+    const mine = { el, timer: null, over: false, focus: false };
+    const arm = (ms) => { clearTimeout(mine.timer); mine.timer = setTimeout(() => { el.remove(); if (toasts.get(host) === mine) toasts.delete(host); }, ms); };
+    const hold = (key, on) => { mine[key] = on; if (on) clearTimeout(mine.timer); else if (!mine.over && !mine.focus) arm(COPIED_MS); };
+    el.addEventListener('mouseenter', () => hold('over', true));
+    el.addEventListener('mouseleave', () => hold('over', false));
+    el.addEventListener('focusin', () => hold('focus', true));
+    el.addEventListener('focusout', () => hold('focus', false));
+    arm(toastMs(text));
     toasts.set(host, mine);
   }
 
@@ -384,6 +398,11 @@
       select,
       focusRow,
       focusSelected: () => focusRow(s.selected) || focusRow(s.focus),
+      /** Whether a loaded entry (file or folder) has this path, compared without case. */
+      has(path) {
+        const low = String(path).toLowerCase();
+        return s.entries.some((entry) => entry && String(entry.path).toLowerCase() === low);
+      },
       counts: () => ({ status: s.status, loaded: s.entries.length, total: s.total, complete: s.next === null }),
       snapshot: () => ({ status: s.status, entries: s.entries.slice(), next: s.next, total: s.total, capped: s.capped, error: s.error,
         expanded: [...s.expanded], selected: s.selected }),
@@ -394,9 +413,9 @@
   // ------------------------------------------------------------ the open entry
 
   /** The `team:file-preview` detail for a project's files (null when the ids or the path are not well formed). */
-  function detailFor({ teamId, projectId, path = '', projectName = '' } = {}) {
+  function detailFor({ teamId, projectId, path = '', projectName = '', line = null } = {}) {
     if (typeof teamId !== 'string' || !teamId || !PROJECT_ID.test(String(projectId)) || (path !== '' && !isPath(path))) return null;
-    return { kind: KIND, teamId, projectId, path, projectName: String(projectName || '').slice(0, 200) };
+    return { kind: KIND, teamId, projectId, path, projectName: String(projectName || '').slice(0, 200), ...(path && Number.isSafeInteger(line) && line >= 1 ? { line } : {}) }; // `line`: open the file there
   }
 
   /** Asks the Team view to show a project's files (and `path` in them) in its preview column; false when nothing was sent. */
@@ -408,5 +427,6 @@
     return true;
   }
 
-  return { KIND, PAGE, createExplorer, detailFor, open, foldTree, soFar, visibleRows, isPath, nameOf, parentOf, copyText, say };
+  // PAGE and PATH_MAX are the host's list page (VIEW_LIMITS.pageSize) and path length; exported for the parity test.
+  return { KIND, PAGE, PATH_MAX, createExplorer, detailFor, open, foldTree, soFar, visibleRows, isPath, nameOf, parentOf, copyText, say, toastMs };
 });

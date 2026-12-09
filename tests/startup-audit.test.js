@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createStartupAudit } = require('../services/main/startup-audit');
+const { createStartupAudit, describeMainEntry } = require('../services/main/startup-audit');
 
 // ---------------------------------------------------------------------------
 // DISABLED mode (no env flag)
@@ -186,6 +186,32 @@ test('emitMainEntryMark: no-op when the audit is disabled', (t) => {
   });
   audit.emitMainEntryMark({ mainModuleEntryAt: 1500, appStartupStartedAt: 1900 });
   assert.equal(logs.length, 0);
+});
+
+test('describeMainEntry: reports the require cost, the launcher gap and the process gap without the audit flag', () => {
+  const facts = describeMainEntry({
+    mainModuleEntryAt: 1500,
+    appStartupStartedAt: 1900,
+    env: { JENNY_LAUNCHER_STARTED_AT_MS: '1000' },
+    processRef: { getCreationTime: () => 1380.4 },
+  });
+  assert.deepEqual(facts, { moduleLoadMs: 400, launcherToMainMs: 500, processToMainMs: 120 });
+});
+
+test('describeMainEntry: leaves out what the runtime cannot say and never goes negative', () => {
+  const noFacts = { env: {}, processRef: {} };
+  assert.deepEqual(describeMainEntry({ mainModuleEntryAt: 1500, appStartupStartedAt: 1900, ...noFacts }), { moduleLoadMs: 400 });
+  assert.deepEqual(describeMainEntry({ mainModuleEntryAt: 1500, appStartupStartedAt: 0, ...noFacts }), { moduleLoadMs: 0 });
+  assert.deepEqual(describeMainEntry({ appStartupStartedAt: 1900, ...noFacts }), {});
+  assert.deepEqual(describeMainEntry({
+    mainModuleEntryAt: 1500,
+    appStartupStartedAt: 1900,
+    env: { JENNY_LAUNCHER_STARTED_AT_MS: '9000' },
+    processRef: { getCreationTime: () => { throw new Error('no creation time'); } },
+  }), { moduleLoadMs: 400, launcherToMainMs: 0 });
+  assert.deepEqual(describeMainEntry({
+    mainModuleEntryAt: 1500, appStartupStartedAt: 1900, env: { JENNY_LAUNCHER_STARTED_AT_MS: 'soon' }, processRef: { getCreationTime: () => null },
+  }), { moduleLoadMs: 400 });
 });
 
 test('early main marks retain their captured timestamps until logging is ready', () => {

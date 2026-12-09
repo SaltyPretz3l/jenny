@@ -1,0 +1,20 @@
+{
+  "description": "Forum thread of seven posts (one question, six replies, each with author and date) in one div; the sidebar lists similar threads and members online, and a reply form and newsletter box follow the posts. Reply text is content.",
+  "expect": "main",
+  "article": true,
+  "keep": [
+    "The sump pump in our basement died last night with about two inches of water already in the pit.",
+    "Replace the check valve while you have everything apart.",
+    "drill a 1/8 inch weep hole in the discharge pipe a few inches above the pump",
+    "If you buy a submersible, get one with a vertical float switch.",
+    "The storm arrived on Thursday night as promised and the pump ran every four minutes for two hours without a hiccup."
+  ],
+  "drop": [
+    "We and our partners store cookies on your device to show personalised ads and to improve the forum.",
+    "Similar threads",
+    "Check valve chattering after pump stops",
+    "Join 80,000 readers and get one good repair guide every Friday morning.",
+    "Forum software by Threadwork. Copyright 2026 HomeFix Corner Community Interest Company. All posts are the opinions of their authors.",
+    "Materials calculator"
+  ]
+}

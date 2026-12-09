@@ -136,6 +136,8 @@
     // Where the timeline sat when the reader anchor was last captured or
     // restored; null while no anchor is held.
     var readerAnchorTop = null;
+    // Width and content height at the anchor's capture or restore; null: none held.
+    var readerAnchorShape = null;
     var lastScrollTop = finiteNumber(scrollContainer && scrollContainer.scrollTop, 0);
     var lastSnapshot = null;
     var detachListeners = [];
@@ -366,13 +368,30 @@
       if (disposed || !anchorRegistry || !scrollContainer) return false;
       var current = snapshot || readSnapshot(now(win));
       if (current.nearBottom || followState.get() !== false) {
-        anchorRegistry.clear('reader');
-        readerAnchorTop = null;
+        clearReaderAnchor();
         return false;
       }
       var captured = anchorRegistry.capture('reader', scrollContainer, timelineContainer || scrollContainer);
       readerAnchorTop = captured ? finiteNumber(scrollContainer.scrollTop, 0) : null;
+      readerAnchorShape = captured ? readContainerShape() : null;
       return captured;
+    }
+
+    function clearReaderAnchor() {
+      anchorRegistry?.clear?.('reader');
+      readerAnchorTop = null;
+      readerAnchorShape = null;
+    }
+
+    function readContainerShape() {
+      return finiteNumber(scrollContainer && scrollContainer.clientWidth, 0) + 'x'
+        + finiteNumber(scrollContainer && scrollContainer.scrollHeight, 0);
+    }
+
+    // A reflow (a side panel, late layout) can reach this frame before any restore:
+    // restore first, never re-anchor on it (2026-12-06).
+    function restoreAnchorAfterReflow() {
+      if (readerAnchorShape !== null && readContainerShape() !== readerAnchorShape) restoreReaderAnchor();
     }
 
     // The anchor is re-read once per coordinator frame, but a restore can run
@@ -451,7 +470,10 @@
       }
       var topBefore = scrollContainer.scrollTop;
       var outcome = anchorRegistry.restore('reader', scrollContainer, timelineContainer || scrollContainer);
-      if (readerAnchorTop !== null) readerAnchorTop = finiteNumber(scrollContainer.scrollTop, 0);
+      if (readerAnchorTop !== null) {
+        readerAnchorTop = finiteNumber(scrollContainer.scrollTop, 0);
+        readerAnchorShape = readContainerShape();
+      }
       // The registry skips a write when the anchor did not move; a marker for
       // that no-op would excuse the next genuine unattributed jump.
       if (!['skipped', 'unavailable', 'missing'].includes(outcome) && scrollContainer.scrollTop !== topBefore) {
@@ -468,6 +490,7 @@
       // Content mutations (the terminal render, the next user row) run frames
       // even while the viewport sits still: re-open the per-turn WARN latch.
       if (!readStreamingState()) writeRateLoggedThisTurn = false;
+      restoreAnchorAfterReflow();
       var startedAt = now(win);
       var followLatestAtFrameStart = followState.get() !== false;
       var frameContentGeneration = contentGeneration;
@@ -534,6 +557,9 @@
               delta: delta,
               scrollHeight: snapshot.scrollHeight,
               clientHeight: snapshot.clientHeight,
+              // The frame before: says whether the content or the viewport changed (a clamp).
+              fromScrollHeight: lastSnapshot ? lastSnapshot.scrollHeight : null,
+              fromClientHeight: lastSnapshot ? lastSnapshot.clientHeight : null,
               streaming: readStreamingState(),
             },
           };
@@ -552,7 +578,7 @@
         logRateLimited('chat.scroll_consumer_failed', { consumer: 'jump_controls' });
       }
 
-      if (snapshot.nearBottom) { anchorRegistry?.clear?.('reader'); readerAnchorTop = null; }
+      if (snapshot.nearBottom) clearReaderAnchor();
       else captureReaderAnchor(snapshot);
       pendingUserIntent = false;
       var duration = Math.max(0, now(win) - startedAt);
@@ -752,7 +778,7 @@
       userIntentUntil = 0;
       if (settings.smooth === true && settings.followLatest !== true) armSmoothNavigation();
       else clearSmoothNavigation();
-      if (settings.followLatest === true) { anchorRegistry?.clear?.('reader'); readerAnchorTop = null; }
+      if (settings.followLatest === true) clearReaderAnchor();
       else captureReaderAnchor();
     }
 

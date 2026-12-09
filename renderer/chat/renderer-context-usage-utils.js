@@ -22,7 +22,8 @@
 
   var store = model.createContextUsageStore();
   var lastRingUsage = new Map();
-  var RING_WARNING_THRESHOLD = 0.8;
+  // Row 206: amber from 75% and red from 95% of the window, for the ring and the Session column alike.
+  var CONTEXT_WARNING_RATIO = 0.75;
   var RING_DANGER_THRESHOLD = 0.95;
   var RING_RADIUS = 8;
   var RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
@@ -193,11 +194,12 @@
     return stored;
   }
 
+  // Classified on the whole percent the label shows, so "75%" is always amber and "95%" always red.
   function classifyContextSeverity(ratio) {
-    var normalized = Number(ratio);
+    var normalized = Math.round(Number(ratio) * 100) / 100;
     if (!Number.isFinite(normalized)) return '';
     if (normalized >= RING_DANGER_THRESHOLD) return 'danger';
-    if (normalized >= RING_WARNING_THRESHOLD) return 'warning';
+    if (normalized >= CONTEXT_WARNING_RATIO) return 'warning';
     return '';
   }
 
@@ -227,9 +229,11 @@
       sourceLabel: sourceLabel(String(data.usageSource || '')),
       targetType: target.type,
       targetExact: target.exact === true,
-      // The full window, when the target is the auto-compact threshold: the
+      // The full window, when the target is the auto-compact threshold (no window known): the
       // detail text names both so "x of 38k" is not read as the window.
       contextLimit: model.normalizePositiveInteger(data.contextLimit),
+      compactAt: model.normalizePositiveInteger(data.compactThresholdTokens), // the bar's mark
+      sampledAt: data.preview?.sampled_at || '',
       preview: data.preview || null,
       live: isLiveTurnRecord(data, opts),
     };
@@ -287,50 +291,95 @@
       + html.slice(closeStart);
   }
 
-  /* The details popover: the Session summary's headline and breakdown (shared markup), from the
-   * next-send estimate when it is the reading, else from the reading alone (no categories). */
-  function detailsProjection(summary) {
+  /* The glance (row 230 C6): where the Session column cannot be shown (a docked pane), the ring opens three lines, the
+   * percent with "about 288k / 400k", the bar with its tick, and "Compacts at {amount}" beside Compact now. It reads what the
+   * ring already has: the next-send estimate when it is the reading, else the reading alone (no categories). 100% is the
+   * window; the auto-compact point is the bar's mark. */
+  function glanceProjection(summary) {
     if (summary.preview && !summary.live) return preview.project(summary.preview);
     var capacity = summary.contextLimit > summary.limit ? summary.contextLimit : summary.limit;
     return {
       used: summary.used,
       capacity: capacity,
-      compactAt: summary.targetType === 'auto_compact' && capacity > summary.limit ? summary.limit : null,
-      target: summary.limit,
-      breakdown: null,
+      compactAt: summary.compactAt > 0 && summary.compactAt < capacity ? summary.compactAt : null,
+      detail: null,
+      draft: 0,
+      estimated: summary.source !== 'provider',
+      sampledAt: summary.sampledAt,
     };
   }
 
-  function detailsBodyHtml(summary) {
-    var projection = detailsProjection(summary);
-    var title = summary.targetType === 'auto_compact'
-      ? jt('chat.contextUsage.untilAutoCompact', 'until auto-compact')
-      : jt('chat.contextUsage.ofContextWindow', 'of the context window');
-    return '<div class="inv-context-details-head"><span class="inv-context-details-percent">'
-      + escapeHtml(summary.percentLabel) + '</span><span class="inv-context-details-title">' + escapeHtml(title) + '</span></div>'
-      + '<p class="inv-context-details-line">' + escapeHtml(preview.describeLine(projection)) + '</p>'
-      + preview.breakdownHtml(projection)
-      + '<p class="inv-context-details-scope" data-next-turn-context-summary hidden></p>';
+  function formatUsd(value) {
+    var amount = Number(value);
+    return '$' + (isFinite(amount) && amount > 0 ? amount : 0).toFixed(2);
   }
 
-  function detailsNote(sessionId, summary) {
-    if (summary.live) return jt('chat.contextUsage.liveNote', 'This reply so far. The breakdown updates when it ends.');
-    if (summary.source !== 'next_send') {
-      return jt('chat.contextUsage.readingNote', 'Reading: {source}.', { source: summary.sourceLabel });
+  // A figure from list prices is always an estimate: "about $1.84", never a bare amount.
+  function aboutUsd(value) {
+    var amount = Number(value);
+    if (isFinite(amount) && amount > 0 && amount < 0.005) {
+      return jt('chat.contextUsage.spendUnderCent', 'less than {amount}', { amount: '$0.01' });
     }
-    var note = jt('chat.contextUsage.nextSendNote', 'Next send, estimated.');
-    var last = store.getUsage(sessionId);
-    if (last && last.phase === 'terminal' && last.usageSource !== 'compaction' && model.normalizePositiveInteger(last.usedTokens) > 0) {
-      note += ' ' + (last.usageSource === 'provider'
-        ? jt('chat.contextUsage.lastReplyMeasured', 'Last reply measured {count}.', { count: formatTokenCount(last.usedTokens) })
-        : jt('chat.contextUsage.lastReplyEstimated', 'Last reply estimated {count}.', { count: formatTokenCount(last.usedTokens) }));
+    return jt('chat.contextUsage.spendAbout', 'about {amount}', { amount: formatUsd(amount) });
+  }
+
+  /* Row 166 P2 (D4 A), drawn by the Session column (row 230): this chat's estimated spend, and the credit left on the active
+   * model's instance when one is set (amber at or under the warning level, and at $0.00). Nothing for a chat with no
+   * estimated turn. spend = { estimatedUsd, windowLimited }; credit = { label, estimateUsd, low }. */
+  function spendBlockHtml(spend, credit) {
+    var estimated = spend && Number(spend.estimatedUsd);
+    if (!(estimated > 0)) return '';
+    var amount = aboutUsd(estimated);
+    var first = spend.windowLimited === true
+      ? jt('chat.contextUsage.spendChatWindow', 'This chat, last 30 days: {amount}', { amount: amount })
+      : jt('chat.contextUsage.spendChat', 'This chat so far: {amount}', { amount: amount });
+    var title = jt('chat.contextUsage.spendEstimateNote', 'Estimates from list prices, not your invoice.');
+    var note = '';
+    if (credit && Number.isFinite(Number(credit.estimateUsd))) {
+      // The plain figure (display spec 3 item 8): the note under it says these are estimates.
+      var left = formatUsd(credit.estimateUsd);
+      var provider = String(credit.label || '');
+      var low = credit.low === true || Number(credit.estimateUsd) <= 0;
+      note = '<span class="session-context-spend-note"><span class="session-context-credit' + (low ? ' session-context-credit--low' : '') + '">'
+        + escapeHtml(jt('chat.contextUsage.creditLeft', '{amount} credit left on {provider}.', { amount: left, provider: provider }))
+        + '</span> ' + escapeHtml(title) + '</span>';
     }
-    return note;
+    return '<div class="session-context-spend"><span class="session-context-spend-value"'
+      + (note ? '' : ' title="' + escapeHtml(title) + '"') + '>' + escapeHtml(first) + '</span>' + note + '</div>';
+  }
+
+  function glanceBodyHtml(summary, opts, actionButton) {
+    var projection = glanceProjection(summary);
+    var at = preview.formatTokens(projection.compactAt);
+    var compact = opts.manualCompactionEnabled === true
+      ? actionButton({
+        id: 'context-meter-compact',
+        label: opts.compactionActivity?.pending ? jt('chat.contextUsage.compacting', 'Compacting…') : jt('chat.contextUsage.compactNow', 'Compact now'),
+        variant: 'secondary',
+        disabled: opts.compactionActivity?.pending === true,
+        title: jt('chat.contextUsage.compactTitle', 'Compact the conversation now to free context'),
+      })
+      : '';
+    return '<div class="inv-context-details-head"><span class="inv-context-details-percent">'
+      + escapeHtml(summary.percentLabel) + '</span><span class="inv-context-details-title">' + escapeHtml(preview.describeLine(projection)) + '</span></div>'
+      + preview.barHtml(projection)
+      // The compaction outcome is told by the inline row, the divider or a toast.
+      + '<div class="inv-context-details-actions">'
+      + (at ? '<span class="inv-context-details-note">' + escapeHtml(jt('chat.contextUsage.compactsAt', 'Compacts at {amount}', { amount: at })) + '</span>' : '')
+      + compact + '</div>';
+  }
+
+  function formatRingAriaLabel(summary) {
+    var displayText = formatTokenCount(summary.used)
+      + ' / ' + formatTokenCount(summary.limit)
+      + ' ' + summary.sourceLabel
+      + ' · ' + summary.percentLabel;
+    return jt('chat.contextUsage.ariaLabel', 'Context usage: {usage}', { usage: displayText });
   }
 
   function renderContextUsage(sessionId, options) {
     var opts = options || {};
-    var summary = describeContextUsage(sessionId, opts);
+    var summary = opts._precomputedSummary || describeContextUsage(sessionId, opts);
     if (!summary) return '';
     var inventory = typeof globalThis !== 'undefined' ? globalThis.inventory : null;
     var chip = inventory && inventory.chip;
@@ -338,10 +387,6 @@
     var actionButton = inventory && inventory.actionButton;
     if (!chip) return '';
 
-    var displayText = formatTokenCount(summary.used)
-      + ' / ' + formatTokenCount(summary.limit)
-      + ' ' + summary.sourceLabel
-      + ' · ' + summary.percentLabel;
     var key = String(sessionId || '').trim();
     var previous = lastRingUsage.get(key);
     var usageChanged = key && previous !== summary.used;
@@ -364,7 +409,7 @@
       id: 'composer-context-ring',
       domId: 'composerContextRing',
       iconHtml: svg,
-      ariaLabel: jt('chat.contextUsage.ariaLabel', 'Context usage: {usage}', { usage: displayText }),
+      ariaLabel: formatRingAriaLabel(summary),
       title: buildDetailText(summary),
       hasPopup: Boolean(popover && actionButton),
       ariaControls: popover && actionButton ? 'composerContextDetailsPopover' : '',
@@ -378,26 +423,151 @@
         id: 'composer-context-details',
         domId: 'composerContextDetailsPopover',
         ariaLabel: jt('chat.contextUsage.detailsAriaLabel', 'Context details'),
-        className: 'inv-context-details-popover',
-        trustedHtml: detailsBodyHtml(summary)
-          + '<div class="inv-context-details-actions"><span class="inv-context-details-note">'
-          + escapeHtml(detailsNote(sessionId, summary)) + '</span>'
-          + (opts.manualCompactionEnabled === true
-            ? actionButton({
-              id: 'context-meter-compact',
-              label: opts.compactionActivity?.pending ? jt('chat.contextUsage.compacting', 'Compacting…') : jt('chat.contextUsage.compactNow', 'Compact now'),
-              variant: 'secondary',
-              disabled: opts.compactionActivity?.pending === true,
-              title: jt('chat.contextUsage.compactTitle', 'Compact the conversation now to free context'),
-            })
-            : '')
-          // The compaction outcome is told by the inline row, the divider or a toast.
-          + '</div>',
+        className: 'inv-context-details-popover inv-context-glance',
+        trustedHtml: glanceBodyHtml(summary, opts, actionButton),
       }) : '')
       + '</div>';
   }
 
+  /* In-place ring DOM patcher (used by renderer-shell-context-ring.js):
+   * mounts the chip/SVG/popover shell once and updates only changed attributes
+   * on subsequent renders, avoiding innerHTML teardown, tooltip anchor loss,
+   * pulse double-repaints, and hidden-popover rebuilds on every keystroke or
+   * tool event. Visual arc/bar ratio is quantized to 0.5% steps (200 steps on
+   * an 18px circle) so sub-pixel token ticks do not repaint the SVG. */
+  function quantizeVisualRatio(ratio) {
+    var value = Number(ratio);
+    if (!Number.isFinite(value) || value <= 0) return 0;
+    if (value >= 1) return 1;
+    return Math.round(value * 200) / 200;
+  }
+
+  function applyChipTooltip(chipEl, detailText, tooltipApi) {
+    if (chipEl.hasAttribute('data-tooltip')) {
+      if (chipEl.getAttribute('data-tooltip') !== detailText) {
+        chipEl.setAttribute('data-tooltip', detailText);
+        if (tooltipApi && typeof tooltipApi.refresh === 'function') tooltipApi.refresh(chipEl);
+      }
+      return;
+    }
+    if (chipEl.getAttribute('title') !== detailText) chipEl.setAttribute('title', detailText);
+  }
+
+  function syncPulseClasses(chipEl, svgEl, summary, key, lastPulseState) {
+    var pulseKey = key ? (key + ':' + summary.percent + ':' + summary.severity) : '';
+    var changed = Boolean(pulseKey && lastPulseState.key !== pulseKey);
+    if (pulseKey) lastPulseState.key = pulseKey;
+    if (!changed) return;
+    var wantDanger = summary.severity === 'danger';
+    var wantWarn = summary.severity === 'warning';
+    chipEl.classList.toggle('inv-context-ring--pulse', wantDanger);
+    chipEl.classList.toggle('inv-context-ring--warn-pulse', wantWarn);
+    if ((wantDanger || wantWarn) && svgEl && !svgEl.__invRingAnimBound) {
+      svgEl.__invRingAnimBound = true;
+      svgEl.addEventListener('animationend', function clearRingPulse() {
+        chipEl.classList.remove('inv-context-ring--pulse', 'inv-context-ring--warn-pulse');
+      });
+    }
+  }
+
+  function patchContextUsageDom(slot, sessionId, summary, options) {
+    if (!slot) return false;
+    var opts = options || {};
+    var inventory = typeof globalThis !== 'undefined' ? globalThis.inventory : null;
+    var chip = inventory && inventory.chip;
+    var popover = inventory && inventory.popover;
+    var actionButton = inventory && inventory.actionButton;
+    if (!summary || !chip) {
+      if (slot.innerHTML !== '') slot.innerHTML = '';
+      slot.dataset.ringRendered = '1';
+      slot.__contextRingState = null;
+      return true;
+    }
+
+    var key = String(sessionId || '').trim();
+    var wantPopover = Boolean(popover && actionButton);
+    var chipEl = slot.dataset.ringRendered === '1' ? slot.querySelector('#composerContextRing') : null;
+    var popoverEl = chipEl ? slot.querySelector('#composerContextDetailsPopover') : null;
+    var shellMatches = Boolean(chipEl) && (Boolean(popoverEl) === wantPopover);
+    var visualRatio = quantizeVisualRatio(summary.ratio);
+    var arcDash = (visualRatio * RING_CIRCUMFERENCE).toFixed(2) + ' ' + RING_CIRCUMFERENCE.toFixed(2);
+    var ratioCss = formatUsageRatio(visualRatio);
+    var ariaLabel = formatRingAriaLabel(summary);
+    var detailText = buildDetailText(summary);
+
+    if (!shellMatches) {
+      var initialHtml = renderContextUsage(sessionId, Object.assign({}, opts, { _precomputedSummary: summary })) || '';
+      slot.innerHTML = initialHtml;
+      slot.dataset.ringRendered = '1';
+      chipEl = slot.querySelector('#composerContextRing');
+      popoverEl = slot.querySelector('#composerContextDetailsPopover');
+      if (chipEl) {
+        var mountedArc = chipEl.querySelector('.inv-context-ring-arc');
+        if (mountedArc) mountedArc.setAttribute('stroke-dasharray', arcDash);
+        chipEl.style.setProperty('--usage-ratio', ratioCss);
+      }
+      var mountedSvg = chipEl && chipEl.querySelector('.inv-context-ring-svg');
+      if (mountedSvg && !mountedSvg.__invRingAnimBound) {
+        mountedSvg.__invRingAnimBound = true;
+        mountedSvg.addEventListener('animationend', function clearInitialPulse() {
+          chipEl.classList.remove('inv-context-ring--pulse', 'inv-context-ring--warn-pulse');
+        });
+      }
+      slot.__contextRingState = {
+        pulse: { key: key ? (key + ':' + summary.percent + ':' + summary.severity) : '' },
+        glanceHtml: popoverEl ? popoverEl.innerHTML : '',
+      };
+      if (popoverEl) {
+        popoverEl.__syncContextGlance = function noopInitialSync() {};
+      }
+      return true;
+    }
+
+    var state = slot.__contextRingState || { pulse: { key: '' }, glanceHtml: '' };
+    slot.__contextRingState = state;
+    if (key) lastRingUsage.set(key, summary.used);
+
+    var arcEl = chipEl.querySelector('.inv-context-ring-arc');
+    if (arcEl && arcEl.getAttribute('stroke-dasharray') !== arcDash) {
+      arcEl.setAttribute('stroke-dasharray', arcDash);
+    }
+    if (chipEl.style.getPropertyValue('--usage-ratio') !== ratioCss) {
+      chipEl.style.setProperty('--usage-ratio', ratioCss);
+    }
+    var percentEl = chipEl.querySelector('.inv-context-ring-percent');
+    if (percentEl && percentEl.textContent !== summary.percentLabel) {
+      percentEl.textContent = summary.percentLabel;
+    }
+    chipEl.classList.toggle('inv-context-ring--warning', summary.severity === 'warning');
+    chipEl.classList.toggle('inv-context-ring--danger', summary.severity === 'danger');
+    syncPulseClasses(chipEl, chipEl.querySelector('.inv-context-ring-svg'), summary, key, state.pulse);
+    if (chipEl.getAttribute('aria-label') !== ariaLabel) chipEl.setAttribute('aria-label', ariaLabel);
+    applyChipTooltip(chipEl, detailText, inventory && inventory.tooltip);
+
+    if (popoverEl) {
+      var glanceOpts = Object.assign({}, opts);
+      var syncGlance = function syncGlanceBody() {
+        var nextGlance = glanceBodyHtml(summary, glanceOpts, actionButton);
+        if (state.glanceHtml !== nextGlance) {
+          popoverEl.innerHTML = nextGlance;
+          state.glanceHtml = nextGlance;
+          return true;
+        }
+        return false;
+      };
+      popoverEl.__syncContextGlance = syncGlance;
+      if (popoverEl.hidden === false && opts.freezeOpenGlance !== true) {
+        if (syncGlance() && typeof opts.onOpenGlanceUpdated === 'function') {
+          opts.onOpenGlanceUpdated(popoverEl, chipEl);
+        }
+      }
+    }
+    return true;
+  }
+
   return {
+    CONTEXT_WARNING_RATIO: CONTEXT_WARNING_RATIO,
+    classifyContextSeverity: classifyContextSeverity,
     updateUsage: updateUsage,
     updateCompactionUsage: updateCompactionUsage,
     getUsage: getUsage,
@@ -406,6 +576,8 @@
     pruneUsage: pruneUsage,
     invalidateEstimate: store.invalidateEstimate,
     renderContextUsage: renderContextUsage,
+    patchContextUsageDom: patchContextUsageDom,
+    spendBlockHtml: spendBlockHtml,
     describeContextUsage: describeContextUsage,
     resolveContextTarget: model.resolveContextTarget,
     isAuthoritativeUsageSource: isAuthoritativeUsageSource,
@@ -413,7 +585,6 @@
     formatTokenCount: formatTokenCount,
     estimateTextTokens: model.estimateTextTokens,
     estimateContextMessagesTokens: model.estimateContextMessagesTokens,
-    selectContextEstimateMessages: model.selectContextEstimateMessages,
     buildMessageTokenMeta: model.buildMessageTokenMeta,
     formatMessageTokenMeta: formatMessageTokenMeta,
     formatMessageTokenMetaShort: formatMessageTokenMetaShort,

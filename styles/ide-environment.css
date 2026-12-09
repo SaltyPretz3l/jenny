@@ -1,0 +1,54 @@
+/* styles/ide-environment.css - row 224 slice A4: the Workspace IDE's project-environment
+ * status item and its card. The card reuses the chip popover (ide-statusbar-quickpick.css)
+ * and adds a wider body and the variable names list. Loaded via @import in styles.css. */
+
+/* The status item: a status dot, then the text. */
+.ide-statusbar-env {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* The feature is switched off: kept visible, greyed, with its reason as the title. */
+.ide-statusbar-env--off {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.ide-env-card {
+  inline-size: 340px;
+  padding: 10px 12px;
+  gap: 8px;
+}
+
+.ide-env-card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: var(--font-size-body);
+}
+
+.ide-env-card .ide-chip-note {
+  margin: 0;
+}
+
+.ide-env-names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-family: var(--font-family-mono, ui-monospace, Consolas, monospace);
+  font-size: var(--font-size-caption);
+  color: var(--text-secondary, var(--text-primary));
+}
+
+/* More than twelve names scroll instead of growing the card. */
+.ide-env-names--scroll {
+  max-block-size: 8em;
+  overflow-y: auto;
+}
+
+/* A name an agent command would not get (credential-shaped or code-steering). */
+.ide-env-name--held {
+  color: var(--text-muted);
+  text-decoration: underline dotted;
+}

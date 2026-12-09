@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator
@@ -15,12 +14,6 @@ from sidecar.ai.memory.unavailable import (
 )
 from sidecar.ai.routing import iteration_limits as _iteration_limits
 from sidecar.ai.routing.tool_observation import ToolObservationStore
-from sidecar.ai.tools.builtins.lsp.server_detection import (
-    LSPLanguage,
-    LSPServerCommand,
-    LSPUnavailableResult,
-    detect_language_servers,
-)
 from sidecar.ai.tools.workspace_manifest import (
     get_workspace_manifest_cache,
     summarize_workspace_manifest,
@@ -75,12 +68,6 @@ DEFAULT_RECENT_HISTORY_LIMIT = 5
 VALID_MEMORY_PROVENANCE = frozenset(
     {"user_approved", "automatic", "source_removed", "unknown_legacy"}
 )
-LSP_STATUS_LANGUAGES: tuple[LSPLanguage, ...] = ("python", "typescript")
-_WINDOWS_PATH_RE = re.compile(
-    r"(?<![\w\\])(?:[A-Za-z]:\\|\\\\)[^\\:\r\n<>|?*]+(?:\\[^\\:\r\n<>|?*]+)*"
-)
-_POSIX_PATH_RE = re.compile(r"(?<!\w)/(?:[^/\r\n:]+/)+[^/\r\n:]+")
-_MAX_LSP_REASON_CHARS = 200
 _LEGACY_TOOL_RUN_POSITION_WINDOW = 32
 
 
@@ -154,75 +141,6 @@ def _active_model_capabilities_payload(engine: Any) -> dict[str, bool]:
 
 def _active_app_profile_payload(runtime_config: RuntimeConfig) -> dict[str, Any] | None:
     return _shared_active_app_profile_payload(runtime_config)
-
-
-def _config_string(config: RuntimeConfig, key: str) -> str | None:
-    value = getattr(config, key, None)
-    if not isinstance(value, str):
-        return None
-    token = value.strip()
-    return token if token else None
-
-
-def _build_lsp_status_payload(config: RuntimeConfig) -> dict[str, Any]:
-    detected = detect_language_servers(
-        configured_typescript_command=_config_string(config, "tools_lsp_command_typescript"),
-        configured_python_command=_config_string(config, "tools_lsp_command_python"),
-    )
-    languages = []
-    for language in LSP_STATUS_LANGUAGES:
-        result = detected.get(language)
-        languages.append(_lsp_language_status(language=language, result=result))
-    return {
-        "enabled": config.tools_lsp_enabled is True,
-        "languages": languages,
-    }
-
-
-def _lsp_language_status(
-    *,
-    language: str,
-    result: LSPServerCommand | LSPUnavailableResult | None,
-) -> dict[str, Any]:
-    if isinstance(result, LSPServerCommand):
-        return {
-            "language": language,
-            "status": "ready",
-            "command_present": True,
-            "configured_command_present": result.source == "configured",
-            "source": result.source,
-            "reason": None,
-        }
-    if isinstance(result, LSPUnavailableResult):
-        return {
-            "language": language,
-            "status": "unavailable",
-            "command_present": False,
-            "configured_command_present": bool(result.configured_command),
-            "source": None,
-            "reason": _sanitize_lsp_unavailable_reason(result),
-        }
-    return {
-        "language": language,
-        "status": "unavailable",
-        "command_present": False,
-        "configured_command_present": False,
-        "source": None,
-        "reason": "No language server is available for this language",
-    }
-
-
-def _sanitize_lsp_unavailable_reason(result: LSPUnavailableResult) -> str:
-    if result.configured_command:
-        return "configured language-server command was not found"
-    reason = str(result.reason or "").strip()
-    if not reason:
-        return "No language server is available for this language"
-    redacted = _WINDOWS_PATH_RE.sub("<path>", reason)
-    redacted = _POSIX_PATH_RE.sub("<path>", redacted)
-    if len(redacted) > _MAX_LSP_REASON_CHARS:
-        return f"{redacted[:_MAX_LSP_REASON_CHARS].rstrip()}..."
-    return redacted
 
 
 class HarnessSnapshotBuilder:
@@ -792,7 +710,6 @@ class HarnessSnapshotBuilder:
                 ),
             ).to_payload(),
             "resource_monitor": sample_resource_monitor_snapshot(),
-            "lsp": _build_lsp_status_payload(self._config),
         }
         latest_turn = (
             self._turn_diagnostics.snapshot() if self._turn_diagnostics is not None else None

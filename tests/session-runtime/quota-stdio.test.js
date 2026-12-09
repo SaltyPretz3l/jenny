@@ -53,7 +53,7 @@ for (const kind of ['approval', 'user_questions']) for (const mixed of [false, t
     assert.equal(sent.ok, true); workId = sent.work_id;
     const first = await checkpointAt(kind);
     assert.equal(first.schema_version, 7);
-    assert.deepEqual(first.quota_state.policy, { web_per_turn: 2, code_per_turn: 16, session_calls: mixed ? 7 : 5, cooldown_ms: 30000 });
+    assert.deepEqual(first.quota_state.policy, { web_per_turn: 2, code_per_turn: 50, session_calls: mixed ? 7 : 5, cooldown_ms: 30000 });
     assert.equal(first.quota_state.admissions.length, mixed ? 5 : 3);
     assert.equal(first.quota_state.admissions.filter(row => row.web_refunded).length, 1);
     assert.equal(first.completed_effect_refs.length, mixed ? 5 : 3);

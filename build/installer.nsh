@@ -113,20 +113,21 @@
 !ifdef BUILD_UNINSTALLER
   Var JennyRemovalMode
   Var JennyCleanupIncomplete
+  Var JennyProfileDir
 !endif
 
 !macro RemoveJennyProfileChild name
   !define JennyRemove_ID "JennyRemove_${__LINE__}"
-  IfFileExists "$APPDATA\jenny\${name}" 0 ${JennyRemove_ID}_done
-  System::Call 'kernel32::GetFileAttributesW(t "$APPDATA\jenny\${name}") i .r0'
+  IfFileExists "$JennyProfileDir\${name}" 0 ${JennyRemove_ID}_done
+  System::Call 'kernel32::GetFileAttributesW(t "$JennyProfileDir\${name}") i .r0'
   IntOp $1 $0 & 0x400
   StrCmp $1 "0" ${JennyRemove_ID}_remove
   StrCpy $JennyCleanupIncomplete "1"
   Goto ${JennyRemove_ID}_done
   ${JennyRemove_ID}_remove:
-  RMDir /r "$APPDATA\jenny\${name}"
-  Delete "$APPDATA\jenny\${name}"
-  IfFileExists "$APPDATA\jenny\${name}" 0 +2
+  RMDir /r "$JennyProfileDir\${name}"
+  Delete "$JennyProfileDir\${name}"
+  IfFileExists "$JennyProfileDir\${name}" 0 +2
   StrCpy $JennyCleanupIncomplete "1"
   ${JennyRemove_ID}_done:
   !undef JennyRemove_ID
@@ -245,15 +246,38 @@
   !insertmacro RemoveJennyOpenWith
   StrCmp $JennyRemovalMode "cleanup" 0 done
   StrCpy $JennyCleanupIncomplete "0"
+  ; The profile may live off the system drive: the user variable JENNY_PROFILE_DIR
+  ; then names it, and $APPDATA\jenny holds only the marker profile-moved.json.
+  ; Variable set: clean that folder. Variable unset but the marker present: the
+  ; profile moved and this uninstaller cannot tell where, so it removes nothing.
+  ; Neither: the default profile under $APPDATA\jenny.
+  ReadRegStr $JennyProfileDir HKCU "Environment" "JENNY_PROFILE_DIR"
+  StrCmp $JennyProfileDir "" jenny_profile_default
+  ; Fail closed unless the variable names a folder on a drive (X:\ and more):
+  ; a relative or bare-drive value would aim the removals below elsewhere.
+  StrCpy $2 $JennyProfileDir 2 1
+  StrCmp $2 ":\" 0 jenny_profile_unsafe
+  StrLen $3 $JennyProfileDir
+  IntCmp $3 3 jenny_profile_unsafe jenny_profile_unsafe jenny_profile_known
+  jenny_profile_unsafe:
+  MessageBox MB_OK|MB_ICONEXCLAMATION "Jenny left its profile in place because JENNY_PROFILE_DIR ($JennyProfileDir) is not a folder on a drive. Nothing was removed." /SD IDOK
+  SetErrorLevel 24
+  Goto done
+  jenny_profile_default:
+  StrCpy $JennyProfileDir "$APPDATA\jenny"
+  IfFileExists "$APPDATA\jenny\profile-moved.json" 0 jenny_profile_known
+  MessageBox MB_OK|MB_ICONINFORMATION "Jenny's profile moved to another folder, so it was left in place. Delete that folder yourself if you no longer want the data." /SD IDOK
+  Goto done
+  jenny_profile_known:
   ; A junction or symlink at the profile root would redirect every deletion
   ; below into its target. GetFileAttributesW returns -1 when the attributes
   ; cannot be read, and -1 & 0x400 is non-zero, so an unreadable root fails
   ; closed through the same test.
-  IfFileExists "$APPDATA\jenny" 0 jenny_root_clear
-  System::Call 'kernel32::GetFileAttributesW(t "$APPDATA\jenny") i .r0'
+  IfFileExists "$JennyProfileDir" 0 jenny_root_clear
+  System::Call 'kernel32::GetFileAttributesW(t "$JennyProfileDir") i .r0'
   IntOp $1 $0 & 0x400
   StrCmp $1 "0" jenny_root_clear
-  MessageBox MB_OK|MB_ICONEXCLAMATION "Jenny left $APPDATA\jenny in place because the profile folder is a link or could not be inspected. Nothing inside it was removed."
+  MessageBox MB_OK|MB_ICONEXCLAMATION "Jenny left $JennyProfileDir in place because the profile folder is a link or could not be inspected. Nothing inside it was removed."
   SetErrorLevel 24
   Goto done
   jenny_root_clear:
@@ -296,6 +320,7 @@
   !insertmacro RemoveJennyProfileChild "image-models.json.part"
   !insertmacro RemoveJennyProfileChild "IndexedDB"
   !insertmacro RemoveJennyProfileChild "knowledge.json"
+  !insertmacro RemoveJennyProfileChild "llama-server-fit-cache.json"
   !insertmacro RemoveJennyProfileChild "llama-server.pid"
   !insertmacro RemoveJennyProfileChild "Local State"
   !insertmacro RemoveJennyProfileChild "Local Storage"
@@ -368,12 +393,12 @@
   !insertmacro RemoveJennyProfileChild "workspace-active-use.json"
   !insertmacro RemoveJennyProfileChild "workspace-recovery"
   StrCmp $JennyCleanupIncomplete "1" incomplete
-  RMDir "$APPDATA\jenny"
-  IfFileExists "$APPDATA\jenny\*.*" 0 done
-  MessageBox MB_OK|MB_ICONINFORMATION "Jenny retained models, runtimes, or unrecognized profile items under $APPDATA\jenny for your review."
+  RMDir "$JennyProfileDir"
+  IfFileExists "$JennyProfileDir\*.*" 0 done
+  MessageBox MB_OK|MB_ICONINFORMATION "Jenny retained models, runtimes, or unrecognized profile items under $JennyProfileDir for your review."
   Goto done
   incomplete:
-  MessageBox MB_OK|MB_ICONEXCLAMATION "Jenny could not remove one or more known profile items under $APPDATA\jenny. Close programs using those files and retry cleanup manually."
+  MessageBox MB_OK|MB_ICONEXCLAMATION "Jenny could not remove one or more known profile items under $JennyProfileDir. Close programs using those files and retry cleanup manually."
   SetErrorLevel 24
   done:
 !macroend

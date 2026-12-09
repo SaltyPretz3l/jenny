@@ -82,8 +82,15 @@ def _start_automation_worker(  # noqa: PLR0911
     budget_ms = _normalize_runtime_budget_ms(snapshot.get("runtime_budget_ms"))
     normalized_snapshot = dict(snapshot)
     normalized_snapshot["runtime_budget_ms"] = budget_ms
+    worker_config = dict(raw_config) if isinstance(raw_config, dict) else {}
+    # Row 206 C26 (D16 A): the auto-compact ratios come from the running sidecar's
+    # one live map, never the raw copy, so a ratio set since initialize reaches a
+    # worker started now. A worker already running keeps the ratio it started with.
+    worker_config["token_budget_auto_compact_ratio_by_model"] = dict(
+        getattr(config, "token_budget_auto_compact_ratio_by_model", None) or {}
+    )
     payload = {
-        "config": dict(raw_config) if isinstance(raw_config, dict) else {},
+        "config": worker_config,
         "task_name": AUTOMATION_RUN_TASK_NAME,
         "run_id": run_id,
         "started_at": bounded_text(params.get("started_at"), 200),

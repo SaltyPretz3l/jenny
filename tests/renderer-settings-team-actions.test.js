@@ -134,6 +134,37 @@ test('Join sends the invite and names once, clears the field, and the invite rea
   assert.equal(h.stored.some((line) => line.includes(CODE)), false);
 });
 
+test('a failed join keeps the typed names across leaving the page, and stores no invite (row 217 F3)', async (t) => {
+  const h = harness({ host: NONE, teams: [], answers: { join: () => ({ ok: false, error: { code: 'CMP-TEAM-0004', reason: 'team_device_key_unavailable' } }) } });
+  t.after(h.restore);
+  await flush();
+  h.type('#teamYourName', ' Olive '); h.type('#teamPcName', 'Desk');
+  h.type('#teamInviteCode', CODE);
+  h.click('[data-team-action="join"]');
+  await flush();
+  assert.equal(h.sent('join').length, 1, 'the join was sent');
+  h.section.leaveTeamSection();
+  h.section.showTeamSection({ container: h.container });
+  await flush();
+  assert.equal(h.q('#teamYourName').value, 'Olive');
+  assert.equal(h.q('#teamPcName').value, 'Desk');
+  assert.equal(h.stored.some((line) => line.includes(CODE)), false);
+  assert.deepEqual(h.stored.filter((line) => line.startsWith('jenny.team.keptNames=')), ['jenny.team.keptNames={"displayName":"Olive","label":"Desk"}']);
+});
+
+test('names typed but never sent are not kept, and a damaged kept value reads as empty (row 217 F3)', async (t) => {
+  const h = harness({ host: NONE, teams: [] });
+  t.after(h.restore);
+  await flush();
+  h.type('#teamYourName', 'Olive'); h.type('#teamPcName', 'Desk');
+  h.section.leaveTeamSection();
+  h.window.localStorage.setItem('jenny.team.keptNames', '{"displayName":7,"label":"' + 'x'.repeat(41) + '"}');
+  h.section.showTeamSection({ container: h.container });
+  await flush();
+  assert.equal(h.q('#teamYourName').value, '');
+  assert.equal(h.q('#teamPcName').value, '');
+});
+
 test('rename, invite create then reveal, a second invite drops the first code, and revoke', async (t) => {
   let n = 0;
   const h = harness({ teams: ownerTeams, answers: {

@@ -17,7 +17,14 @@
 //     always with an audience, and the ephemeral `team_chat_typing` (2a-3b);
 //   - search (team-chat-search.js) and the presence report (team-presence.js);
 //   - the four channel operations and their rules (team-chat-channel-ops.js, row 173);
-//   - the store's yielding first load, awaited before a channel is read.
+//   - the store's yielding first load, awaited before a channel is read;
+//   - row 223 Phase 3: a post whose text holds `<@jenny>` is admitted by the @Jenny coordinator
+//     (server/team/channel-jenny.js, `jenny()`) before it is stored, and starts the reply once it is; `hostPost` is
+//     the host's own post (a Jenny reply, a milestone pulse row), stored and announced like a member's;
+//   - row 226: `team.chat.jenny_prefs`, a channel's own Jenny settings, changed by whoever may ask Jenny there (the
+//     coordinator's `mayAsk`, which also asks the project row on a project channel) to a model offered now;
+//     `team.chat.brief_get`, `.brief_set` and `.brief_run`, a channel's daily brief, handed to the brief port the
+//     coordinator carries (`jenny().brief`, server/team/channel-briefs.js), which decides who may (`mayManage`).
 //
 // Chat never uses the shared receipt store or the admin limiter: the chat
 // store keeps its own idempotency entries. The team commands stamp the request
@@ -30,7 +37,7 @@ const { createRateLimiter } = require('../../server/team/rate-limit');
 const { safeLogger } = require('../../server/team/safe-logger');
 const { CHANNEL_OPERATIONS, createChannelOps } = require('./team-chat-channel-ops');
 const { boundEdits, boundPage, fitOne, overviewChannels, overviewMembers, pageBudget } = require('./team-chat-pages');
-const { LIMITS, dmChannelId } = require('./team-chat-schema');
+const { LIMITS, channelKind, dmChannelId } = require('./team-chat-schema');
 const { createTeamChatSearch } = require('./team-chat-search');
 const { followsFor, threadMarkOf } = require('./team-chat-thread-marks');
 
@@ -51,20 +58,21 @@ const OVERVIEW_LIMIT = Object.freeze({ limit: 20, windowMs: 10_000, maxKeys: KEY
 const TYPING_LIMIT = Object.freeze({ limit: 1, windowMs: 3_000, maxKeys: KEYS });
 const PRESENCE_LIMIT = Object.freeze({ limit: 30, windowMs: 60_000, maxKeys: KEYS });
 const OTHER_MUTATIONS = ['team.chat.edit', 'team.chat.delete', 'team.chat.mark_read', 'team.chat.set_notify',
-  'team.chat.follow', 'team.chat.dm_open', ...CHANNEL_OPERATIONS];
+  'team.chat.follow', 'team.chat.dm_open', 'team.chat.catch_up', 'team.chat.catch_up_cancel', 'team.chat.jenny_prefs',
+  'team.chat.brief_get', 'team.chat.brief_set', 'team.chat.brief_run', ...CHANNEL_OPERATIONS];
 // Reactions and pins are the most frequent writes: their own table, so a burst never blocks a read mark or an edit.
 const MARKS = ['team.chat.react', 'team.chat.pin'];
 // Post and edit grow a record, and so do adding a reaction and pinning; removing one and delete shrink it and are never gated.
-const DISK_GATED = new Set(['team.chat.post', 'team.chat.edit', 'team.chat.channel_create']);
+const DISK_GATED = new Set(['team.chat.post', 'team.chat.edit', 'team.chat.channel_create', 'team.chat.psub_create']);
 const GATED_WHEN_ADDING = new Set(MARKS);
 const PUBLISHING = new Set(['team.chat.post', 'team.chat.edit', 'team.chat.delete', 'team.chat.typing',
-  'team.chat.react', 'team.chat.pin', 'team.chat.mark_read', 'team.chat.dm_open', ...CHANNEL_OPERATIONS]);
+  'team.chat.react', 'team.chat.pin', 'team.chat.mark_read', 'team.chat.dm_open', 'team.chat.jenny_prefs', ...CHANNEL_OPERATIONS]);
 // Operations that read a channel's messages before the store's own write
 // waits for its load: the yielding first load runs before them. Post waits
 // inside the store (the recorded limit: it lands); typing, search and the
 // overview load what they read themselves and check again after (review round two, R07-F04).
 const LOADS = new Set(['team.chat.history', 'team.chat.sync', 'team.chat.thread', 'team.chat.edit',
-  'team.chat.delete', 'team.chat.react', 'team.chat.pin', 'team.chat.edits', 'team.chat.pins']);
+  'team.chat.delete', 'team.chat.react', 'team.chat.pin', 'team.chat.edits', 'team.chat.pins', 'team.chat.catch_up']);
 // Writes whose store call waits for the channel's load before it writes read.json: follow always, a read mark when
 // the store says it will (a thread's mark, or a channel mark that moves). Their load runs here first, so the
 // check after it comes before the write.
@@ -74,13 +82,18 @@ const waitsForLoad = (store, operation, params, memberId) => LOADS.has(operation
 
 // Mention tokens in the wire text, in order and unique: member ids only when
 // they are in the channel audience, `jenny` and `channel` always, at most 16.
+// `jenny` keeps its slot wherever it stands: it is what asks Jenny, so the cap drops another token instead.
 function extractMentions(text, audience) {
   const mentions = [];
   if (typeof text !== 'string') return mentions;
-  for (const match of text.matchAll(MENTION_TOKEN)) {
-    if (mentions.length >= LIMITS.MENTIONS_MAX) break;
-    const token = match[1];
+  const tokens = Array.from(text.matchAll(MENTION_TOKEN), (match) => match[1]);
+  let room = LIMITS.MENTIONS_MAX - (tokens.includes('jenny') ? 1 : 0);
+  for (const token of tokens) {
     if (mentions.includes(token) || (token.startsWith('member_') && !audience.has(token))) continue;
+    if (token !== 'jenny') {
+      if (room === 0) continue;
+      room -= 1;
+    }
     mentions.push(token);
   }
   return mentions;
@@ -112,6 +125,7 @@ function handles(operation) {
 function createTeamChatCommands({
   store, directory, audience, logger = null, limits = {}, clock = Date.now, unavailable = () => null,
   presence = null, roster = null, search: { clock: searchClock = clock, ...searchBounds } = {}, audit = null,
+  jenny = () => null, roleOf = () => null, hostPublish = () => {}, refAccess = null,
 } = {}) {
   if (!directory || typeof directory.liveActor !== 'function') throw new TypeError('Team chat commands need a directory.');
   if (typeof audience !== 'function') throw new TypeError('Team chat commands need a channel audience.');
@@ -200,15 +214,60 @@ function createTeamChatCommands({
   };
 
   const MUTATIONS = {
-    'team.chat.post': async ({ params, key, publish }) => {
+    // Row 223 Phase 4: Catch me up on a thread or the latest messages, private and never stored (channel-jenny.js `recap`).
+    'team.chat.catch_up': ({ params, live }) => jenny()?.recap?.({ live, deviceId: live.device_id, channelId: params.channel_id,
+      rootId: params.root_id ?? null }) ?? hostFailure('unavailable', 'team_jenny_unavailable'),
+    // The asker ends their own recap; with no coordinator there is nothing running to end.
+    'team.chat.catch_up_cancel': ({ params, live }) => jenny()?.cancelRecap?.({ live, catchUpId: params.catch_up_id, channelId: params.channel_id })
+      ?? { ok: true, cancelled: false },
+    // Row 226: a channel's own Jenny settings. A change is announced to the channel's audience as `team_chat_channel`
+    // `jenny` with the new settings and its log entry; the same values change nothing and announce nothing.
+    'team.chat.jenny_prefs': async ({ params, live, publish }) => {
+      const port = jenny();
+      if (typeof port?.mayAsk !== 'function') return hostFailure('unavailable', 'team_jenny_unavailable');
       const channelId = params.channel_id;
-      const posted = await store.post({ ...key, channelId, text: params.text,
-        mentions: extractMentions(params.text, audience(channelId)),
+      const refused = port.mayAsk(live.device_id, channelId);
+      if (refused) return refused;
+      const { model } = params;
+      if (typeof model === 'string' && port.offers?.(model) !== true) return hostFailure('invalid', 'conversation_model_not_offered');
+      const set = await store.setJenny({ channelId, actorId: live.member_id, model, effort: params.reasoning_effort,
+        readFiles: params.read_files });
+      if (!set.ok) return set;
+      if (set.changed) {
+        publish('team_chat_channel', { channel_id: channelId, reason: 'jenny', channel_rev: set.rev, jenny: set.jenny, entry: set.entry },
+          { audience: audience(channelId), bucket: chatBucket(channelId) });
+        const changed = Object.keys(set.entry).filter((name) => name !== 'by' && name !== 'at').join(',');
+        const kind = channelKind(channelId); // the kind and the changed keys only: no id, name or model
+        log('INFO', 'team_chat.jenny_prefs', { channel_kind: kind, changed });
+      }
+      return { ok: true, rev: set.rev, jenny: set.jenny };
+    },
+    // Row 226: a channel's daily brief, each through the brief port's own rights check; no port answers unavailable.
+    'team.chat.brief_get': ({ params, live }) => briefPort()?.get({ live, deviceId: live.device_id, channelId: params.channel_id }) ?? briefUnavailable(),
+    'team.chat.brief_set': async ({ params, live }) => {
+      const port = briefPort();
+      if (!port) return briefUnavailable();
+      const { channel_id: channelId, ...settings } = params;
+      return port.set({ live, deviceId: live.device_id, channelId, params: settings });
+    },
+    'team.chat.brief_run': ({ params, live }) => briefPort()?.run({ live, deviceId: live.device_id, channelId: params.channel_id }) ?? briefUnavailable(),
+    'team.chat.post': async ({ params, live, key, publish }) => {
+      const channelId = params.channel_id;
+      // Row 223 Phase 7: every linked thing is one the poster can read now (server/team/ref-access.js); else nothing is stored.
+      const unreadable = params.refs?.length ? (refAccess ? refAccess(live.device_id, params.refs) : hostFailure('forbidden', 'team_chat_ref_invalid')) : null;
+      if (unreadable) return unreadable;
+      const mentions = extractMentions(params.text, audience(channelId));
+      // Row 223 Phase 3: @Jenny is admitted before the message is stored; a refusal stores nothing.
+      const asked = mentions.includes('jenny') ? admitJenny(live, channelId, params.thread_root_id) : null;
+      if (asked?.failure) return asked.failure;
+      const posted = await store.post({ ...key, channelId, text: params.text, mentions,
         ...(params.refs === undefined ? {} : { refs: params.refs }),
         ...(params.thread_root_id === undefined ? {} : { threadRootId: params.thread_root_id }),
         ...(params.attachment_ids === undefined ? {} : { attachmentIds: params.attachment_ids }) });
+      if (!posted.ok || posted.replayed === true) asked?.port.cancel(asked.ticket);
       if (!posted.ok) return failedWithPrunes(publish, audience, posted);
       if (posted.replayed !== true) announce(publish, channelId, posted, posted.message_id, { withRoot: true });
+      if (asked && posted.replayed !== true) asked.port.start(asked.ticket, posted.message_id);
       return { ok: true, message_id: posted.message_id, seq: posted.seq, rev: posted.rev };
     },
     // Only the author edits, and only a member's own message (not a Jenny reply).
@@ -290,8 +349,8 @@ function createTeamChatCommands({
       }
       return { ok: true, channel_id: opened.channel_id };
     },
-    // Row 173: create, update, archive and delete a channel.
-    ...createChannelOps({ store, audience, audit }),
+    // Row 173: create, update, archive and delete a channel; row 223 Phase 3: a project's sub-channel.
+    ...createChannelOps({ store, audience, audit, roleOf }),
     // Ephemeral: never stored or replayed. After the header check (no segment
     // read), an early repeat from the device answers ok, publishes nothing
     // and reads nothing. The thread root is checked like any other id and
@@ -326,6 +385,46 @@ function createTeamChatCommands({
       return { ok: true };
     },
   };
+
+  const briefPort = () => {
+    const port = jenny()?.brief;
+    return port && typeof port.get === 'function' && typeof port.set === 'function' && typeof port.run === 'function' ? port : null;
+  };
+  const briefUnavailable = () => hostFailure('unavailable', 'team_brief_unavailable');
+
+  // Row 223 Phase 3: the coordinator's admission for a post that asks Jenny: { port, ticket }, or { failure }. The thread
+  // a reply goes in is its root (a reply's id names its thread's root), read from the loaded index when it can be.
+  function admitJenny(live, channelId, threadId) {
+    const port = jenny();
+    if (!port) return { failure: hostFailure('unavailable', 'team_jenny_unavailable') };
+    let threadRootId = null;
+    if (threadId !== undefined) {
+      const found = store.rootIdOf(channelId, threadId);
+      threadRootId = found?.ok === true ? found.root_id : threadId;
+    }
+    const admitted = port.admit({ live, deviceId: live.device_id, channelId, threadRootId });
+    return admitted.failure ? { failure: admitted.failure } : { port, ticket: admitted.ticket };
+  }
+
+  // Row 223 Phase 3: the host's own post (channel-jenny.js, milestone-pulse.js): a Jenny reply or a pulse row, through
+  // the store's idempotent post (the caller's request id), announced like a member's. Never throws. Row 226: a daily
+  // brief's quiet line carries `briefNote` (channel-briefs.js).
+  async function hostPost({ channelId, actorId, deviceId = 'device_host', requestId, text, threadRootId = null,
+    authorKind, refs, servedBy, scopeNote, pulse, briefNote }) {
+    try {
+      const down = unavailable() || (store ? null : hostFailure('persistence', 'team_chat_store_failed'));
+      if (down) return down;
+      const posted = await store.post({ actorId, deviceId, requestId, channelId, text, mentions: [], authorKind,
+        ...(refs === undefined ? {} : { refs }), ...(threadRootId === null ? {} : { threadRootId }),
+        ...(servedBy === undefined ? {} : { servedBy }), ...(scopeNote === undefined ? {} : { scopeNote }),
+        ...(pulse === undefined ? {} : { pulse }), ...(briefNote === undefined ? {} : { briefNote }) });
+      if (!posted.ok) return failedWithPrunes(hostPublish, audience, posted);
+      if (posted.replayed !== true) announce(hostPublish, channelId, posted, posted.message_id, { withRoot: true });
+      return { ok: true, message_id: posted.message_id, seq: posted.seq, rev: posted.rev };
+    } catch (_error) {
+      return hostFailure('unavailable', 'team_unavailable', '', true);
+    }
+  }
 
   // Opening a conversation that is already stored writes nothing, so a full disk does not refuse it. The id comes
   // from the asker and the named members alone, and the asker is one of its participants.
@@ -421,7 +520,7 @@ function createTeamChatCommands({
     while (inFlight.size > 0) await Promise.allSettled([...inFlight]);
   }
 
-  return Object.freeze({ dispatch, drain, handles });
+  return Object.freeze({ dispatch, drain, handles, hostPost });
 }
 
 module.exports = { createTeamChatCommands, extractMentions, publishPruned };

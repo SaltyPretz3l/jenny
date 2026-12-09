@@ -423,13 +423,31 @@
       when: () => has(d.problemsPanel, 'previousProblem'),
       run: () => d.problemsPanel.previousProblem(),
     });
+    // Row 224 B5: the active target first; with none, the package.json build script or a picker.
     add({
       id: 'ide:run-build-task',
       label: jt('ide.paletteCommands.runBuildTask', 'Tasks: Run Build Task'),
-      description: jt('ide.paletteCommands.runBuildTaskDescription', 'Run the build script from package.json, or pick a script'),
+      description: jt('ide.paletteCommands.runBuildTaskTargetDescription', 'Build the active target; with none, run the build script from package.json or pick a script'),
       keys: ['ctrl+shift+b'],
-      when: () => has(d.runScripts, 'runBuildTask'),
-      run: () => d.runScripts.runBuildTask(),
+      when: () => has(d.runScripts, 'runBuildTask') || has(d.targets, 'buildActive'),
+      run: async () => {
+        if (has(d.targets, 'buildActive') && (await d.targets.buildActive()) === true) return undefined;
+        return has(d.runScripts, 'runBuildTask') ? d.runScripts.runBuildTask() : undefined;
+      },
+    });
+    add({
+      id: 'ide:run-active-target',
+      label: jt('ide.paletteCommands.runActiveTarget', 'Targets: Run Active Target'),
+      description: jt('ide.paletteCommands.runActiveTargetDescription', 'Build what the active target needs, then start it'),
+      when: () => has(d.targets, 'startActive'),
+      run: () => d.targets.startActive(),
+    });
+    add({
+      id: 'ide:pick-target',
+      label: jt('ide.paletteCommands.pickTarget', 'Targets: Pick Target'),
+      description: jt('ide.paletteCommands.pickTargetDescription', 'Choose the build, run or test target for this project'),
+      when: () => has(d.targets, 'openPicker'),
+      run: () => d.targets.openPicker(),
     });
     add({
       id: 'ide:run-active-file',

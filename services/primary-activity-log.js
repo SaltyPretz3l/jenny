@@ -17,6 +17,7 @@
 
 const { ruleIdFromConsent } = require('./chat-messaging-contract');
 const { RULE_HISTORY_KINDS, isRuleId } = require('./shell-config-primary-chat');
+const { isRecord } = require('./value-utils');
 
 // Row 87: the rule behind a rule-authorized send, or null.
 const ruleIdOf = (auth) => { const id = ruleIdFromConsent(auth.consent_event_id); return isRuleId(id) ? id : null; };
@@ -37,7 +38,6 @@ const HISTORY_KINDS = new Set(['paused', 'resumed', 'reset', 'forgot']);
 const SCHEDULE_HISTORY_KINDS = new Set(['schedule_created', 'schedule_updated', 'schedule_enabled', 'schedule_disabled',
   'schedule_cancelled', 'schedule_skipped', 'schedule_missed', 'schedule_held', 'schedule_run_anyway']);
 
-const isRecord = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const isText = (value) => typeof value === 'string' && value.length > 0;
 const asArray = (value) => (Array.isArray(value) ? value : []);
 

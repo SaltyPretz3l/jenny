@@ -23,6 +23,12 @@ function setup({ capture = { ok: true, data_url: SHOT, width: 400, height: 660 }
     frames: [], timers: new Map(), stage, image, menu, doc, listeners: [],
   };
   stage.getBoundingClientRect = () => ({ ...ctx.rect, width: ctx.rect.right - ctx.rect.left, height: ctx.rect.bottom - ctx.rect.top });
+  // The view sits in the content box: a test sets `ctx.border` for a stage with a border. JSDOM lays nothing out.
+  ctx.border = 0;
+  for (const [name, read] of [['clientLeft', () => ctx.border], ['clientTop', () => ctx.border],
+    ['clientWidth', () => ctx.rect.right - ctx.rect.left - 2 * ctx.border], ['clientHeight', () => ctx.rect.bottom - ctx.rect.top - 2 * ctx.border]]) {
+    Object.defineProperty(stage, name, { get: read, configurable: true });
+  }
   doc.elementFromPoint = (x, y) => {
     ctx.hits += 1;
     ctx.points = [...(ctx.points || []), [x, y]];
@@ -38,6 +44,12 @@ function setup({ capture = { ok: true, data_url: SHOT, width: 400, height: 660 }
   const windowRef = {
     document: doc, innerWidth: 1400, innerHeight: 900,
     MutationObserver: dom.window.MutationObserver,
+    // The stage's size is watched: a test fires `ctx.sized.fn()` after changing `ctx.rect`.
+    ResizeObserver: function ResizeObserver(fn) {
+      ctx.sized = { fn, nodes: new Set() };
+      this.observe = (node) => ctx.sized.nodes.add(node);
+      this.disconnect = () => ctx.sized.nodes.clear();
+    },
     addEventListener: (type, fn) => ctx.listeners.push([type, fn]),
     removeEventListener: (type, fn) => { ctx.listeners = ctx.listeners.filter((entry) => entry[0] !== type || entry[1] !== fn); },
     requestAnimationFrame: (fn) => { ctx.frames.push(fn); return ctx.frames.length; },
@@ -263,4 +275,40 @@ test('typing costs no hit tests, and a key that can open something does', async 
     await ctx.flush();
     assert.ok(ctx.hits > 0, init.key);
   }
+});
+
+// Quiet Chat room (row 206, C17): Maximize lays the detail pane over the chat, up to the rail; Restore puts it back.
+test('a maximized detail pane, then a restored one: the view follows the stage\'s rectangle both ways', async () => {
+  const ctx = await placed();
+  assert.ok(ctx.sized.nodes.has(ctx.stage), 'the stage is watched for its size');
+  ctx.calls.length = 0;
+  ctx.rect = { left: 232, top: 40.2, right: 1362, bottom: 700.2 };
+  ctx.sized.fn();
+  await ctx.flush();
+  ctx.rect = { left: 600.4, top: 40.2, right: 1000.4, bottom: 700.2 };
+  ctx.sized.fn();
+  await ctx.flush();
+  assert.deepEqual(ctx.calls, [
+    ['setBounds', { session_id: 's1', bounds: { x: 232, y: 40, width: 1130, height: 660 } }],
+    ['setBounds', { session_id: 's1', bounds: { x: 600, y: 40, width: 400, height: 660 } }],
+  ]);
+  ctx.placement.dispose();
+  assert.equal(ctx.sized.nodes.size, 0, 'nothing is watched once the view is gone');
+});
+
+test('the view sits inside the stage border, so the frame is never covered', async () => {
+  const ctx = setup();
+  ctx.rect = { left: 100, top: 50, right: 504, bottom: 354 };
+  ctx.border = 2;
+  ctx.placement.request();
+  await ctx.flush();
+  assert.deepEqual(ctx.named('show'), [['show', { session_id: 's1', bounds: { x: 102, y: 52, width: 400, height: 300 } }]]);
+});
+
+test('a stage with no measured content box falls back to its whole box', async () => {
+  const ctx = setup();
+  for (const name of ['clientLeft', 'clientTop', 'clientWidth', 'clientHeight']) Object.defineProperty(ctx.stage, name, { value: undefined });
+  ctx.placement.request();
+  await ctx.flush();
+  assert.deepEqual(ctx.named('show')[0][1].bounds, { x: 600, y: 40, width: 400, height: 660 });
 });

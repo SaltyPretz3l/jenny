@@ -93,6 +93,8 @@ async function launchOnLinux({ stderrLines = [], exits = true, readinessTimeoutM
   const realKill = process.kill;
   process.kill = (pid, signal) => {
     kills.push([pid, signal]);
+    // The kill ends the child; its exit event follows (stop and launch wait for it).
+    if (pid === child.pid) setImmediate(() => child.emit('exit', 1, null));
     throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH', syscall: 'kill' });
   };
   try {
@@ -195,6 +197,8 @@ test('an accelerated launch that times out and falls back keeps the retry reapab
         isProcessAliveImpl: () => false,
         spawnImpl: () => {
           const child = new FakeChildProcess(46011 + children.length);
+          // The retry ends when stopped; the drafted attempt's exit stays late on purpose.
+          if (children.length > 0) child.kill = () => setImmediate(() => child.emit('exit', 0, null));
           children.push(child);
           // The drafted (MTP) attempt never serves; the unaccelerated retry does.
           script.serving = children.length === 2;
@@ -272,10 +276,15 @@ test('every other per-launch clear leaves a record that names another launch', a
   // The readiness timeout's force kill. The timeout is logged right before the
   // kill, so another launch's record lands after this launch wrote its own.
   const timeoutDir = makeUserDataDir('jenny-pidfile-timeout-kill-');
+  const timeoutChild = new FakeChildProcess(46021);
   await assert.rejects(startLlamaServer(launchOptions(timeoutDir, {
     port: await getClosedPort(),
     readinessTimeoutMs: 30,
-    spawnImpl: () => new FakeChildProcess(46021),
+    spawnImpl: () => timeoutChild,
+    spawnSyncImpl: () => {
+      setImmediate(() => timeoutChild.emit('exit', 1, null));
+      return { status: 0 };
+    },
     logger: (_level, event) => {
       if (event === 'llama.server.readiness_timeout') {
         assert.equal(recordedPid(timeoutDir), 46021, 'precondition: this launch wrote its record');
@@ -316,12 +325,15 @@ test('stop()\'s graceful wait clears only its own record', async () => {
   const baseUrl = await listen(server);
   const child = new FakeChildProcess(46071);
   let killed = false;
-  child.kill = () => { killed = true; };
+  child.kill = () => {
+    killed = true;
+    setImmediate(() => child.emit('exit', 0, null));
+  };
   try {
     const handle = await startLlamaServer(launchOptions(userDataPath, {
       port: Number(new URL(baseUrl).port),
       spawnImpl: () => child,
-      // Alive until the graceful kill; its 'exit' never arrives.
+      // Alive until the graceful kill; the exit event follows the kill.
       isProcessAliveImpl: () => !killed,
     }));
     assert.equal(recordedPid(userDataPath), 46071);
@@ -505,4 +517,47 @@ test('a named pid file is resolved and reaped beside the chat server\'s, never i
     pid: FOREIGN_RECORD.pid,
   });
   assert.equal(recordedPid(userDataPath), 0, 'the default still reaps the chat record');
+});
+
+test('stop waits for the exit event even when the liveness probe flips false right after kill', async () => {
+  const userDataPath = makeUserDataDir('jenny-llama-stop-exit-event-');
+  let killed = false;
+  const child = new FakeChildProcess(41007);
+  child.kill = () => {
+    killed = true;
+    setTimeout(() => child.emit('exit', 0, null), 50);
+  };
+  let probeCount = 0;
+  const server = http.createServer((_request, response) => {
+    response.setHeader('content-type', 'application/json');
+    probeCount += 1;
+    response.end(JSON.stringify(probeCount === 1 ? { ok: true } : { object: 'list', data: [{ id: 'qwen3:0.5b' }] }));
+  });
+  const baseUrl = await listen(server);
+  try {
+    const handle = await lifecycle.startLlamaServer({
+      modelTag: 'qwen3:0.5b',
+      binaryPath: path.join(userDataPath, 'llama-server.exe'),
+      modelPath: path.join(userDataPath, 'model.gguf'),
+      userDataPath,
+      port: Number(new URL(baseUrl).port),
+      readinessTimeoutMs: 1000,
+      readinessPollIntervalMs: 1,
+      platform: 'win32',
+      spawnImpl: () => child,
+      spawnSyncImpl: () => ({ status: 0 }),
+      // The Windows shape: the pid reads as gone right after TerminateProcess.
+      isProcessAliveImpl: () => !killed,
+      logger: () => {},
+    });
+    let resolved = false;
+    const stopped = handle.stop({ timeoutMs: 2000 }).then((result) => { resolved = true; return result; });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    assert.equal(killed, true);
+    assert.equal(resolved, false, 'stop() must not resolve before the child emits exit');
+    assert.deepEqual(await stopped, { confirmed: true });
+    assert.equal(fs.existsSync(path.join(userDataPath, lifecycle.PID_FILENAME)), false);
+  } finally {
+    await closeServer(server);
+  }
 });

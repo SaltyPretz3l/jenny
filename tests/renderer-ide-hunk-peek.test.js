@@ -14,7 +14,7 @@ const { promisify } = require('node:util');
 const { JSDOM } = require('jsdom');
 
 const { createIdeHunkPeek, blockAtLine, lineSpliceEdit, buildStagePatch } = require('../renderer/features/renderer-ide-hunk-peek');
-const { diffChangeBlocks, headLineFor, splitLines } = require('../renderer/features/renderer-ide-gutter-decorations');
+const { diffChangeBlocks, headLineFor, splitLines } = require('../renderer/features/renderer-ide-gutter-diff');
 const { validateSingleFilePatch } = require('../services/workspace-git-service-extras');
 const { WorkspaceGitService } = require('../services/workspace-git-service');
 const { cleanupTrackedResources, createTrackedTempDir } = require('./helpers/resource-cleanup');
@@ -173,12 +173,12 @@ describe('buildStagePatch', () => {
   });
 });
 
-function peekHarness({ head = 'a\nb\nc\nd\ne\n', buffer = 'a\nB\nc\nd\nE\n', index, applyResult = { ok: true }, duringIndexRead = null } = {}) {
+function peekHarness({ head = 'a\nb\nc\nd\ne\n', buffer = 'a\nB\nc\nd\nE\n', index, applyResult = { ok: true }, duringIndexRead = null, untracked = false, dirty = false } = {}) {
   const dom = new JSDOM('<!doctype html><body><div id="stage"></div></body>');
   const doc = dom.window.document;
   const stage = doc.getElementById('stage');
   const model = textModel(buffer);
-  const calls = { reveal: [], toasts: [], index: [], apply: [], refresh: 0, focus: 0 };
+  const calls = { reveal: [], toasts: [], index: [], apply: [], stage: [], refresh: 0, focus: 0 };
   const root = { epoch: 1 };
   const editorNode = doc.createElement('div');
   stage.appendChild(editorNode);
@@ -194,12 +194,13 @@ function peekHarness({ head = 'a\nb\nc\nd\ne\n', buffer = 'a\nB\nc\nd\nE\n', ind
     getModel: () => model,
     editorFor: () => editor,
     revealPosition: (p, line) => calls.reveal.push(line),
+    isDirty: () => dirty,
   };
-  const headLines = splitLines(head);
+  const headLines = untracked ? [] : splitLines(head);
   const peek = createIdeHunkPeek({
     editorHost,
     getDom: () => ({ ideEditorStage: stage }),
-    getChangeBlocks: () => ({ blocks: diffChangeBlocks(headLines, model.getValue()) }),
+    getChangeBlocks: () => ({ untracked, blocks: diffChangeBlocks(headLines, model.getValue()) }),
     gitClient: {
       getFileAtIndex: async (payload) => {
         calls.index.push(payload);
@@ -207,14 +208,98 @@ function peekHarness({ head = 'a\nb\nc\nd\ne\n', buffer = 'a\nB\nc\nd\nE\n', ind
         return index || { ok: true, found: true, content: head };
       },
       applyPatch: async (payload) => { calls.apply.push(payload); return applyResult; },
+      stage: async (payload) => { calls.stage.push(payload); return { ok: true }; },
     },
     refreshGit: async () => { calls.refresh += 1; },
     showToastMessage: (message) => calls.toasts.push(message),
     getRootEpoch: () => root.epoch,
   });
   const click = (action) => stage.querySelector(`[data-ide-hunk-peek-action="${action}"]`).click();
-  return { peek, stage, model, calls, click, doc };
+  return { peek, stage, model, calls, click, doc, editor, editorNode };
 }
+
+const actionsOf = (stage) => [...stage.querySelectorAll('[data-ide-hunk-peek-action]')].map((el) => el.dataset.ideHunkPeekAction);
+
+test('an untracked file offers Stage File and no Revert; Stage File stages the saved file', async () => {
+  const h = peekHarness({ untracked: true, buffer: 'one\n\ntwo' });
+  assert.equal(h.peek.openAt('src/a.txt', 2), true);
+  assert.deepEqual(actionsOf(h.stage), ['stage-file', 'previous', 'next', 'close']);
+  assert.match(h.stage.textContent, /Change 1 of 1/);
+  assert.match(h.stage.textContent, /This file is new/);
+  assert.equal(h.peek.revert(), false, 'never empties the new buffer');
+  assert.equal(h.model.getValue(), 'one\n\ntwo');
+  h.click('stage-file');
+  await settle();
+  assert.deepEqual(h.calls.stage, [{ paths: ['src/a.txt'] }]);
+  assert.equal(h.calls.index.length, 0);
+  assert.deepEqual(h.calls.toasts, ['File staged.']);
+  assert.equal(h.calls.refresh, 1);
+});
+
+test('Stage Change and Stage File refuse a buffer with unsaved edits', async () => {
+  const tracked = peekHarness({ dirty: true });
+  tracked.peek.openAt('src/a.txt', 2);
+  assert.equal(await tracked.peek.stage(), false);
+  assert.deepEqual(tracked.calls.toasts, ['Save this file before staging changes.']);
+  assert.equal(tracked.calls.index.length + tracked.calls.apply.length, 0, 'nothing read or applied');
+  const fresh = peekHarness({ dirty: true, untracked: true });
+  fresh.peek.openAt('src/a.txt', 1);
+  assert.equal(await fresh.peek.stageFile(), false);
+  assert.equal(fresh.calls.stage.length, 0);
+  assert.deepEqual(fresh.calls.toasts, ['Save this file before staging changes.']);
+});
+
+test('clicking the bar of the open change closes the peek; another change reopens it', () => {
+  const h = peekHarness();
+  assert.equal(h.peek.toggleAt('src/a.txt', 2), true);
+  assert.equal(h.peek.toggleAt('src/a.txt', 2), false);
+  assert.equal(h.peek.isOpen(), false);
+  h.peek.toggleAt('src/a.txt', 2);
+  assert.equal(h.peek.toggleAt('src/a.txt', 5), true);
+  assert.match(h.stage.textContent, /Change 2 of 2/);
+});
+
+test('Next steps through deletions clamped to the same line', () => {
+  const h = peekHarness({ head: 'a\nb\n', buffer: 'b' });
+  h.peek.openAt('src/a.txt', 1);
+  assert.match(h.stage.textContent, /Change 1 of 2/);
+  h.click('next');
+  assert.match(h.stage.textContent, /Change 2 of 2/);
+  h.click('next');
+  assert.match(h.stage.textContent, /Change 1 of 2/);
+});
+
+test('the peek stays inside its stage: under the clicked line, flipped above, or clamped', () => {
+  const h = peekHarness({ buffer: 'A\nB\nC\nD\nE\n' }); // one 5-line block
+  const view = h.doc.defaultView;
+  let popHeight = 100;
+  Object.defineProperty(view.HTMLElement.prototype, 'offsetHeight', { configurable: true, get() { return this.dataset?.invPopover ? popHeight : 0; } });
+  h.stage.getBoundingClientRect = () => ({ top: 0, left: 0, height: 300 });
+  let lineTop = 40;
+  h.editor.getScrolledVisiblePosition = ({ lineNumber }) => ({ top: lineTop + ((lineNumber - 1) * 20), height: 20 });
+  const top = () => h.stage.querySelector('[data-inv-popover="ide-hunk-peek"]').style.getPropertyValue('inset-block-start');
+  h.peek.openAt('src/a.txt', 1);
+  assert.equal(top(), '60px', 'under the clicked line, not the block end');
+  h.peek.openAt('src/a.txt', 5);
+  assert.equal(top(), '140px');
+  lineTop = 220; // line 1 near the bottom edge: flip above it
+  h.peek.openAt('src/a.txt', 1);
+  assert.equal(top(), '120px');
+  popHeight = 290; // taller than the room either side: clamp inside
+  h.peek.openAt('src/a.txt', 1);
+  assert.equal(top(), '8px');
+});
+
+test('a peek opened from a split group mounts in that group\'s stage', () => {
+  const h = peekHarness();
+  const groupStage = h.doc.createElement('div');
+  groupStage.className = 'ide-group-stage';
+  h.doc.body.appendChild(groupStage);
+  groupStage.appendChild(h.editorNode);
+  h.peek.openAt('src/a.txt', 2);
+  assert.ok(groupStage.querySelector('[data-inv-popover="ide-hunk-peek"]'));
+  assert.equal(h.stage.querySelector('[data-inv-popover="ide-hunk-peek"]'), null);
+});
 
 test('opening at a change bar shows HEAD lines, the position and the actions', () => {
   const { peek, stage } = peekHarness();

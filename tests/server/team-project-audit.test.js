@@ -52,6 +52,10 @@ const VALID = Object.freeze({
     kind: 'files_copied_in', project_id: P1, session_id: null, actor_member_id: null,
     prompter_member_id: null, tool_name: null, decision: null, detail: { files: 2, bytes: 10 },
   },
+  // Row 223 Phase 4: the brain kinds (the actor and the brain's new revision only).
+  ...Object.fromEntries(['brain_brief_changed', 'brain_decision_added', 'brain_decision_changed', 'brain_decision_archived',
+    'brain_decision_restored', 'brain_decision_deleted'].map((kind) => [kind, { kind, project_id: P1, session_id: null,
+    actor_member_id: ACTOR, prompter_member_id: null, tool_name: null, decision: null, detail: { rev: 2 } }])),
 });
 
 // The six board kinds (schema 3) have their own file: team-project-audit-boards.test.js.
@@ -89,8 +93,8 @@ const dead = () => { throw Object.assign(new Error('disk gone'), { code: 'EIO' }
 // ------------------------------------------------------------- kinds and keys
 
 test('the kind list is closed and every kind has a key rule', () => {
-  assert.deepEqual([...PROJECT_AUDIT_ENTRY_KINDS].sort(), [...KINDS, ...BOARD_KINDS].sort());
-  assert.deepEqual(Object.keys(PROJECT_AUDIT_KIND_RULES).sort(), [...KINDS, ...BOARD_KINDS].sort());
+  assert.deepEqual([...PROJECT_AUDIT_ENTRY_KINDS].sort(), [...KINDS, ...BOARD_KINDS, 'review_policy_changed', 'approval_target_changed', 'file_reverted', 'file_edited_inline', 'conversation_resolved', 'conversation_reopened'].sort());
+  assert.deepEqual(Object.keys(PROJECT_AUDIT_KIND_RULES).sort(), [...KINDS, ...BOARD_KINDS, 'review_policy_changed', 'approval_target_changed', 'file_reverted', 'file_edited_inline', 'conversation_resolved', 'conversation_reopened'].sort());
   assert.equal(PROJECT_AUDIT_FILE, 'team-project-audit.json');
   assert.equal(PROJECT_AUDIT_LIMITS.MAX_ENTRIES, 10_000);
   assert.equal(PROJECT_AUDIT_LIMITS.MAX_BYTES, 4 * 1024 * 1024);

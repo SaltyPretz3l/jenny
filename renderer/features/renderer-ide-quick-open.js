@@ -11,10 +11,12 @@
  * (renderer-ide-picker-overlay); the shared workspace-inventory module owns the
  * listAllFiles cache, while this module supplies fuzzy scoring and row shape.
  *
- * Three extras ride the same chrome: a trailing ":N" / ":N:C" on the Quick Open
+ * Four extras ride the same chrome: a trailing ":N" / ":N:C" on the Quick Open
  * query reveals that line on accept (bare ":N" jumps within the open file); a
- * leading "@" switches the list to the active file's TS/JS symbols and jumps
- * to the selected symbol; and a sibling Ctrl+E "recently-edited"
+ * leading "@" switches the list to the active file's symbols (the file's language
+ * server when it is ready, else the TS/JS worker) and jumps to the selected
+ * symbol; a leading "#" searches workspace/symbol on every ready language server
+ * (row 224 C13; with no bridge it stays an ordinary file search); and a sibling Ctrl+E "recently-edited"
  * picker lists the open files in runtime activation order (most-recent first)
  * via the getRecentFiles source.
  *
@@ -79,6 +81,10 @@
     // flattenNavigationTree/rankSymbols are Monaco-free) - the @-mode source.
     const symbolNav = resolveModule('rendererIdeSymbolNav', './renderer-ide-symbol-nav');
 
+    // The pure language-server symbol conversions, read lazily (the script may load after this one).
+    const lspSymbols = () => resolveModule('rendererIdeLspSymbols', './renderer-ide-lsp-symbols');
+    const setTimeoutFn = typeof deps?.setTimeoutFn === 'function' ? deps.setTimeoutFn : (typeof setTimeout === 'function' ? setTimeout : () => null);
+    const clearTimeoutFn = typeof deps?.clearTimeoutFn === 'function' ? deps.clearTimeoutFn : (typeof clearTimeout === 'function' ? clearTimeout : noop);
     const now = typeof deps?.now === 'function' ? deps.now : () => Date.now();
     const workspaceInventory = deps?.workspaceInventory
       || workspaceInventoryUtils.createWorkspaceInventory({
@@ -102,6 +108,20 @@
     let activeSymbols = null;
     let symbolsForPath = '';
     let symbolsFetching = false;
+    let symbolsFromServer = false; // the active symbols came from the file's language server (its empty text names no TS/JS)
+
+    // "#" mode (project-wide symbols from every ready language server) lives in renderer-ide-quick-open-symbols.js,
+    // built on first use (the script may load after this one); null while that module is absent.
+    let hashSearchInstance = null;
+    const quickOpenSymbols = () => resolveModule('rendererIdeQuickOpenSymbols', './renderer-ide-quick-open-symbols');
+    function hashSearch() {
+      const factory = quickOpenSymbols().createQuickOpenSymbolSearch;
+      if (!hashSearchInstance && typeof factory === 'function') {
+        hashSearchInstance = factory({ lspSymbols, status, refresh: refreshIfOpen, setTimeoutFn, clearTimeoutFn });
+      }
+      return hashSearchInstance;
+    }
+    const isHashQuery = (query) => Boolean(hashSearch()?.isHashQuery(query));
 
     // Split a trailing ":42" or ":42:5" off the query. pathPart is what the file
     // matcher sees; a missing colon-number leaves line null (plain path search).
@@ -121,6 +141,7 @@
     function refreshIfOpen() { if (picker?.isOpen()) picker.refresh(); }
 
     function resetWorkspaceView() {
+      hashSearchInstance?.cancel();
       workspaceEpoch += 1;
       workspaceResult = null;
       activeSymbols = null;
@@ -178,34 +199,15 @@
         : '';
     }
 
-    // NOTE: this duplicates ~12 lines from symbol-nav.js navTreeForModel
-    // (renderer-ide-symbol-nav.js:271-291), and the offset->position enrich loop
-    // in fetchActiveSymbols similarly mirrors symbolsForModel (:457-491). The live
-    // symbolNav INSTANCE and those two methods are not exported, and calling the
-    // instance would force a controller wire - so we reconstruct the worker call
-    // inline to stay controller-free. A later refactor could promote both to
-    // shared pure exports on window.rendererIdeSymbolNav (that change edits
-    // symbol-nav, still NOT the controller).
-    async function navigationTreeFor(monaco, model) {
-      if (!monaco || !model || (model.isDisposed && model.isDisposed())) {
-        return null;
-      }
-      const namespace = monaco.languages && monaco.languages.typescript;
-      if (!namespace) {
-        return null;
-      }
-      const lang = model.getLanguageId ? model.getLanguageId() : '';
-      const getWorker = lang === 'javascript'
-        ? (namespace.getJavaScriptWorker && await namespace.getJavaScriptWorker())
-        : (namespace.getTypeScriptWorker && await namespace.getTypeScriptWorker());
-      if (typeof getWorker !== 'function') {
-        return null;
-      }
-      const client = await getWorker(model.uri);
-      if (!client || typeof client.getNavigationTree !== 'function') {
-        return null;
-      }
-      return client.getNavigationTree(model.uri.toString());
+    // The active file's symbols from its language server when that server is ready (row 224 C13):
+    // rows, 'stale' when the editor moved on meanwhile, or null (no ready server, or the request
+    // failed) so the caller keeps today's source.
+    async function fetchServerSymbols(path, lang, epoch) {
+      const helper = lspSymbols();
+      if (!path || !helper.readyLanguageFor || !helper.readyLanguageFor(lang)) return null;
+      const answer = await helper.requestDocumentSymbols(path, lang);
+      if (epoch !== workspaceEpoch || activeEditorPath() !== path) return 'stale';
+      return answer ? quickOpenSymbols().serverSymbolRows(helper, answer, path) : null;
     }
 
     // Fetch the active file's symbols into activeSymbols. Mirrors symbol-nav's
@@ -222,6 +224,14 @@
         const lang = reader && typeof reader.getActiveLanguageId === 'function'
           ? String(reader.getActiveLanguageId() || '')
           : '';
+        const served = await fetchServerSymbols(path, lang, epoch);
+        if (served === 'stale') return;
+        symbolsFromServer = Boolean(served);
+        if (served) {
+          activeSymbols = served;
+          symbolsForPath = path;
+          return;
+        }
         const monaco = globalRef.monaco || null;
         if (!path || (lang !== 'typescript' && lang !== 'javascript') || !monaco) {
           activeSymbols = [];
@@ -241,7 +251,7 @@
         }
         let enriched = [];
         try {
-          const tree = await navigationTreeFor(monaco, model);
+          const tree = await quickOpenSymbols().navigationTreeFor(monaco, model);
           // Stale guard (mirror symbol-nav.js:396-401): if the active file
           // changed while the worker call was in flight, discard - don't
           // overwrite the new file's symbols. The next @-keystroke re-kicks
@@ -249,25 +259,7 @@
           if (epoch !== workspaceEpoch || activeEditorPath() !== path) {
             return;
           }
-          const flat = tree && typeof symbolNav.flattenNavigationTree === 'function'
-            ? symbolNav.flattenNavigationTree(tree, true, '', [])
-            : [];
-          enriched = flat.map((sym) => {
-            let position = { lineNumber: 1, column: 1 };
-            try {
-              position = model.getPositionAt(sym.offset) || position;
-            } catch (_error) {
-              /* keep the 1:1 fallback */
-            }
-            return {
-              name: sym.name,
-              kind: sym.kind,
-              container: sym.container,
-              path,
-              lineNumber: position.lineNumber,
-              column: position.column,
-            };
-          });
+          enriched = quickOpenSymbols().treeSymbolRows(tree, model, path, symbolNav);
         } catch (error) {
           if (epoch !== workspaceEpoch) return;
           enriched = [];
@@ -298,6 +290,10 @@
     }
 
     function computeMatches(query) {
+      if (isHashQuery(query)) {
+        lastParsed = { line: null, column: 1, pathPart: '' };
+        return hashSearch().matches(query);
+      }
       // @-mode runs BEFORE parseLineSuffix so "@foo" is a symbol search, not a
       // path search for "@foo". Simplest semantics for "@foo:42": the ":42" just
       // rides along in the symbol query (won't match) - we don't combine @ + :line.
@@ -392,41 +388,18 @@
         + '</div>';
     }
 
-    // A ranked symbol row (from rankSymbols) vs a file row (from the path
-    // matcher): only the symbol row carries a name + 1-based line/column, so the
-    // overlay's single buildRowMarkup hook can tell them apart and the same
-    // click handler can read the line/col off the row dataset.
-    function isSymbolRow(match) {
-      return Boolean(match)
-        && typeof match.lineNumber === 'number'
-        && typeof match.name === 'string';
-    }
-
-    // One @-mode symbol row. Carries the SAME data-ide-quick-open-path the file
-    // rows use (so the overlay's rowSelector still matches clicks) plus the
-    // symbol's 1-based line/col on the dataset, mirroring symbol-nav's row shape.
-    // The leading kind chip reuses the Ctrl+T `.ide-symbol-open-kind` style.
-    function buildSymbolRowMarkup(row, index, selected) {
-      const highlight = typeof paletteUtils.highlightRanges === 'function'
-        ? paletteUtils.highlightRanges(row.name, row.ranges, escapeHtml)
-        : escapeHtml(row.name);
-      const detail = row.container ? `${row.container} · ${row.path}` : row.path;
-      return `<div class="ide-picker-row ide-quick-open-row ide-quick-open-symbol-row${selected ? ' ide-picker-row--selected ide-quick-open-row--selected' : ''}"`
-        + ` role="option" aria-selected="${selected ? 'true' : 'false'}"`
-        + ` data-ide-quick-open-path="${escapeHtml(row.path)}"`
-        + ` data-ide-quick-open-line="${escapeHtml(String(row.lineNumber))}"`
-        + ` data-ide-quick-open-col="${escapeHtml(String(row.column))}"`
-        + ` title="${escapeHtml(`${row.name} - ${row.path}:${row.lineNumber}`)}">`
-        + `<span class="ide-symbol-open-kind">${escapeHtml(row.kindLabel || '')}</span>`
-        + `<span class="ide-picker-name ide-quick-open-name">${highlight}</span>`
-        + `<span class="ide-picker-path ide-quick-open-symbol-detail">${escapeHtml(detail)}</span>`
-        + '</div>';
-    }
+    // Only a symbol row carries a name + 1-based line/column, so the overlay's single row hook
+    // tells it from a file row (renderer-ide-quick-open-symbols.js owns the symbol row markup).
+    function isSymbolRow(match) { return Boolean(match) && typeof match.lineNumber === 'number' && typeof match.name === 'string'; }
 
     // The overlay's single row hook dispatches by row kind (file vs symbol).
     function buildRowMarkup(match, index, selected) {
       return isSymbolRow(match)
-        ? buildSymbolRowMarkup(match, index, selected)
+        ? quickOpenSymbols().symbolRowMarkup(match, selected, {
+          escapeHtml,
+          highlightRanges: paletteUtils.highlightRanges,
+          rowClass: `ide-picker-row ide-quick-open-row ide-quick-open-symbol-row${selected ? ' ide-picker-row--selected ide-quick-open-row--selected' : ''}`,
+        })
         : buildResultRowMarkup(match, index, selected);
     }
 
@@ -472,26 +445,33 @@
         // Drop the symbol cache on each open so re-opening re-fetches fresh
         // symbols (file contents drift between opens); the file-list cache is
         // separate and stays warm across opens (invalidated by the controller).
-        resetOnOpen: () => { activeSymbols = null; symbolsForPath = ''; },
+        resetOnOpen: () => { activeSymbols = null; symbolsForPath = ''; hashSearchInstance?.cancel(); },
         loadItems: ensureFiles,
         computeMatches,
         buildRowMarkup,
-        isLoading: (query) => (isSymbolQuery(query)
+        isLoading: (query) => (isHashQuery(query)
+          ? hashSearch().isLoading(query)
+          : isSymbolQuery(query)
           // @-mode: loading until the active path's symbols have resolved (the
           // path gate is satisfied) - so non-TS/JS files show their empty status
           // immediately instead of spinning forever.
           ? (symbolsFetching || symbolsForPath !== activeEditorPath())
           : workspaceResult === null),
-        renderLoadingStatus: (query) => status(isSymbolQuery(query)
-          ? jt('ide.quickOpen.indexingSymbols', 'Indexing symbols…')
-          : jt('ide.quickOpen.indexingWorkspace', 'Indexing workspace files…')),
+        renderLoadingStatus: (query) => (isHashQuery(query)
+          ? hashSearch().loadingStatus()
+          : status(isSymbolQuery(query)
+            ? jt('ide.quickOpen.indexingSymbols', 'Indexing symbols…')
+            : jt('ide.quickOpen.indexingWorkspace', 'Indexing workspace files…'))),
         renderEmptyStatus: (query) => {
+          if (isHashQuery(query)) return hashSearch().emptyStatus();
           if (isSymbolQuery(query)) {
             // A non-empty post-"@" query over a populated cache means "no match";
             // anything else (empty query, non-TS/JS, no symbols) is "no symbols".
             return status(query.slice(1) && activeSymbols && activeSymbols.length
               ? jt('ide.quickOpen.noMatchingSymbols', 'No matching symbols in this file.')
-              : jt('ide.quickOpen.noSymbols', 'No symbols - open a TS/JS file.'));
+              : symbolsFromServer
+                ? jt('ide.quickOpen.noSymbolsInFile', 'No symbols in this file.')
+                : jt('ide.quickOpen.noSymbols', 'No symbols - open a TS/JS file.'));
           }
           if (workspaceResult?.failed) {
             return status(jt('ide.quickOpen.workspaceFilesLoadFailed', 'Could not load workspace files - reopen Quick Open to retry.'));
@@ -500,9 +480,12 @@
             ? status(jt('ide.quickOpen.pressEnterGoToLine', 'Press Enter to go to line {line} in the current file.', { line: lastParsed.line }))
             : status(jt('ide.quickOpen.noMatchingFiles', 'No matching files.'));
         },
-        renderTrailingStatus: (matches, query) => (workspaceResult?.truncated && !isSymbolQuery(query)
-          ? status(jt('ide.quickOpen.fileListTruncated', 'File list truncated - narrow your search.'))
-          : ''),
+        renderTrailingStatus: (matches, query) => {
+          if (isHashQuery(query)) return hashSearch().trailingStatus();
+          return workspaceResult?.truncated && !isSymbolQuery(query)
+            ? status(jt('ide.quickOpen.fileListTruncated', 'File list truncated - narrow your search.'))
+            : '';
+        },
         onSubmit: (match, { close }) => {
           // A symbol row (only produced in @-mode) jumps to its line/col. Keying
           // off the row kind - not a mode flag - means @-mode with no match just
@@ -537,7 +520,10 @@
           openMatchAtLine(row.dataset.ideQuickOpenPath || '');
           close();
         },
-        onClosed,
+        onClosed: () => {
+          hashSearchInstance?.cancel();
+          onClosed();
+        },
       },
     }) || null;
 

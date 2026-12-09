@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from sidecar.runtime.chat_models import continuation_identity_from_params
 from sidecar.runtime.continuation_codec import MAX_CONTINUATION_BODY_BYTES
+from sidecar.runtime.continuation_codec_fields import MAX_CANONICAL_EVENTS_BYTES
 from sidecar.runtime.continuation_context import ContinuationContext
 from sidecar.runtime.execution_context import ExecutionContext, execution_context_from_params
 
@@ -30,7 +31,7 @@ _KEYS = frozenset(
 )
 
 
-def _bytes(value: Any, name: str) -> bytes:
+def _bytes(value: Any, name: str, maximum: int = MAX_CONTINUATION_BODY_BYTES) -> bytes:
     if not isinstance(value, str) or not value:
         raise ValueError(f"{_FIELD}.{name} must be canonical base64")
     try:
@@ -39,7 +40,7 @@ def _bytes(value: Any, name: str) -> bytes:
         raise ValueError(f"{_FIELD}.{name} must be canonical base64") from error
     if (
         base64.b64encode(decoded).decode("ascii") != value
-        or not _MIN_BYTES <= len(decoded) <= MAX_CONTINUATION_BODY_BYTES
+        or not _MIN_BYTES <= len(decoded) <= maximum
     ):
         raise ValueError(f"{_FIELD}.{name} must be bounded canonical base64")
     return decoded
@@ -89,7 +90,9 @@ def runtime_continuation_resume_from_params(  # noqa: PLR0913
             frozen_input_bytes=_bytes(value["frozen_input_bytes"], "frozen_input_bytes"),
             frozen_input_sha256=value["frozen_input_sha256"],
             canonical_events_bytes=(
-                _bytes(value["canonical_events_bytes"], "canonical_events_bytes")
+                # The whole saved turn's events: bounded like the outcomes decoder, not 1 MiB.
+                _bytes(value["canonical_events_bytes"], "canonical_events_bytes",
+                       MAX_CANONICAL_EVENTS_BYTES)
                 if "canonical_events_bytes" in value
                 else None
             ),

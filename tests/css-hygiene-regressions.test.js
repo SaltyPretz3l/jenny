@@ -68,6 +68,7 @@ test('timeline typography and bubble radius use the --tl-* token contract', () =
     'styles/chat-machinery.css',
     'styles/chat-plan-document.css',
     'styles/chat-tools.css',
+    'styles/chat-approval-card.css',
     'styles/chat-tool-block-v2.css',
     'styles/chat-thread.css',
   ]) {

@@ -301,3 +301,72 @@ test('a settled scripted or move row keeps Review changes in the trace row', () 
   });
   assert.doesNotMatch(noTurn, /data-jenny-code-review/);
 });
+
+/* Row 221 C7 (owner pick D3 A): in the minimal tool row the file name stands beside the verb,
+ * in every transcript view. The headless harness loads no stylesheet, so the markup is proven
+ * from the real builder and the layout from the sheets' rules; the rendered row is an owner gate. */
+test('the minimal tool row puts the path after the verb in every view (row 221 C7)', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { JSDOM } = require('jsdom');
+
+  const markup = utils.buildToolCallRowMarkup(
+    buildCallRow('completed', { tool_name: 'write_file', input_json: '{"path":"Cargo.toml"}' }),
+    [],
+    { pairedToolResultRow: buildResultRow({ tool_name: 'write_file', metadata: { diff: { additions: 3, deletions: 0 } } }) }
+  );
+  const header = new JSDOM(`<body>${markup}</body>`).window.document.querySelector('.tool-call-row--minimal > .tool-call-row-header');
+  assert.ok(header, 'a minimal tool row with a header');
+  const [toggle, chip] = header.children;
+  assert.ok(toggle.classList.contains('tool-call-row-toggle'), 'the toggle comes first');
+  assert.ok(chip.classList.contains('tool-path-chip'), 'the file link is the toggle\'s next sibling, never inside it');
+  assert.equal(chip.textContent, 'Cargo.toml');
+  assert.equal(toggle.querySelector('.tool-path-chip'), null, 'a link never sits inside the button');
+  const parts = [...toggle.querySelectorAll('.tool-call-name, .tool-call-status-cluster')];
+  assert.deepEqual(parts.map((part) => part.className), ['tool-call-name', 'tool-call-status-cluster'],
+    'the toggle holds the verb before the status cluster');
+  assert.equal(toggle.querySelector('.tool-call-status-cluster .tool-call-disclosure') !== null, true, 'the caret closes the cluster');
+
+  // Layout: the sheets read as rules. `rules(css)` returns every { selector, body } pair.
+  const sheet = (file) => fs.readFileSync(path.join(__dirname, '..', 'styles', file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules = (css) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .map((match) => ({ selector: match[1].trim().replace(/\s+/g, ' '), body: match[2].replace(/\s+/g, ' ').trim() }));
+  const THINKING = '.chat-timeline[data-transcript-view="thinking"] .turn-row-list';
+  const ownGrid = /display: grid;[\s\S]*grid-template-columns:\s*\[dot\][\s\S]*\[file\][\s\S]*\[more\][\s\S]*\[words\]/;
+
+  // Outside the thinking view (no view prefix): the header is a grid with the path column between the verb and the words.
+  const base = rules(sheet('chat-tool-block-v2.css')).filter((rule) => !rule.selector.includes('data-transcript-view'));
+  const baseRule = (tail) => {
+    const hits = base.filter((rule) => rule.selector.startsWith('.tool-call-row--minimal .tool-call-row-header:has(') && !rule.selector.includes(':hover') && rule.selector.endsWith(tail));
+    assert.equal(hits.length, 1, `one view-free rule for ${tail}`);
+    return hits[0].body;
+  };
+  const headerBody = base.find((rule) => /^\.tool-call-row--minimal \.tool-call-row-header:has\(.+\)$/.test(rule.selector))?.body || '';
+  assert.match(headerBody, ownGrid, 'the header is a named grid in every view');
+  const columns = headerBody.match(/grid-template-columns:([^;]+);/)[1];
+  assert.ok(columns.indexOf('[name]') < columns.indexOf('[file]') && columns.indexOf('[file]') < columns.indexOf('[words]'), 'file column sits between the verb and the words');
+  assert.ok(columns.indexOf('[words]') < columns.indexOf('1fr') && columns.indexOf('1fr') < columns.indexOf('[meta]'), 'the slack comes before the status cluster, which ends the row');
+  assert.match(baseRule('> .tool-call-row-toggle'), /grid-column: 1 \/ -1;[\s\S]*grid-template-columns: subgrid;/, 'the toggle keeps its own box and spans every column');
+  // Any direct child past the toggle and the path menu button (the file link, or a bare span a surface leaves in its place).
+  assert.match(baseRule('> :not(.tool-call-row-toggle, .chat-path-more)'), /grid-row: 1;[\s\S]*grid-column: file;[\s\S]*z-index: 1;[\s\S]*max-width: 100%;/);
+  assert.match(baseRule('.chat-path-more'), /grid-row: 1;[\s\S]*grid-column: more;/);
+  assert.match(baseRule('.tool-call-name'), /grid-column: name;/);
+  assert.match(baseRule('.tool-call-row-summary'), /grid-column: words;[\s\S]*max-width: none;/);
+  assert.match(baseRule('.tool-call-status-cluster'), /grid-column: meta;/);
+  assert.match(baseRule('.tool-call-main'), /display: contents;/);
+  assert.doesNotMatch(baseRule('> .tool-call-row-toggle'), /display: contents/, 'the hover wash and the focus ring need the toggle\'s box');
+
+  // The thinking view keeps its own placements, its hover time and its settled-icon rule.
+  const thinking = rules(sheet('chat-thinking-steps.css')).filter((rule) => rule.selector.startsWith(THINKING));
+  const thinkingBody = (tail) => thinking.find((rule) => rule.selector.endsWith(tail))?.body || '';
+  assert.match(thinkingBody('.tool-call-row-header'), ownGrid);
+  assert.match(thinkingBody('.tool-call-row-header'), /\[meta\] auto minmax\(0, 1fr\)/, 'the status cluster still follows the words there');
+  assert.match(thinkingBody('.tool-path-chip'), /grid-column: file;[\s\S]*max-width: 100%;/);
+  assert.match(thinkingBody('.chat-path-more'), /grid-column: more;/);
+  assert.match(thinkingBody('.tool-call-name'), /grid-column: name;[\s\S]*max-width: 16em;/);
+  assert.match(thinkingBody('.tool-call-row-summary'), /grid-column: words;/);
+  assert.match(thinkingBody('.tool-call-status-cluster'), /grid-column: meta;/);
+  assert.match(thinkingBody('.tool-result-duration'), /opacity: 0;/);
+  assert.match(thinkingBody('.tool-call-file-settled .tool-call-file-icon'), /display: none;/);
+  assert.match(thinkingBody('.tool-call-file-icon'), /grid-column: icon;/);
+});

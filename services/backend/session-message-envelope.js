@@ -7,6 +7,7 @@
 // is dropped, never coerced to user/assistant text.
 
 const { canonicalJson, isUuid, sha256Hex } = require('./chat-proposal-records');
+const { isPlainObject } = require('../value-utils');
 
 const MAX_BODY_BYTES = 16384;
 const MAX_REPORT_BODY_BYTES = 8192;
@@ -29,11 +30,6 @@ const ERROR_CODE_RE = /^CMP-[A-Z]+-\d{4}$/;
 const CONTROL_RE = new RegExp(`[${[
   [0x00, 0x08], [0x0b, 0x0c], [0x0e, 0x1f], [0x7f, 0x7f],
 ].map(([lo, hi]) => `\\u${lo.toString(16).padStart(4, '0')}-\\u${hi.toString(16).padStart(4, '0')}`).join('')}]`, 'u');
-
-function isPlainObject(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  return [Object.prototype, null].includes(Object.getPrototypeOf(value));
-}
 
 const isIso = (value) => typeof value === 'string' && ISO_RE.test(value) && !Number.isNaN(Date.parse(value));
 const isId = (value) => typeof value === 'string' && value.length > 0 && value.length <= ID_MAX_CHARS;

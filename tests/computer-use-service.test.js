@@ -201,7 +201,9 @@ test('open: not_found, a match without a program file refused before any card, a
   const finder = makeFinder({ store: [{ name: 'Store App', program: null, source: 'store' }], game: [{ name: 'game', program: GAME, source: 'list' }] });
   const s = setup({ finder, decline: ['open'] });
   const missing = await s.run({ action: 'open', name: 'nothing' });
-  assert.deepEqual([missing.status, missing.message], ['not_found', 'No program by that name was found.']);
+  assert.equal(missing.status, 'not_found');
+  assert.match(missing.message, /^No program by that name was found\. open takes a program name, not a file path/);
+  assert.match(missing.message, /Your programs/, 'it names where the owner adds one');
   const store = await s.run({ action: 'open', name: 'store' });
   assert.deepEqual([store.status, store.message], ['refused', 'That program can be focused once it is open, but not started from here.']);
   assert.equal(s.asks.length, 0);

@@ -27,7 +27,8 @@ const schedulesOff = (context) => {
 const validInput = (input) => plainInput(input, KEYS) && ACTIONS.includes(input.action)
   && typeof input.purpose === 'string' && input.purpose.length >= 1 && input.purpose.length <= PURPOSE_CHARS;
 
-const result = (value) => jsonToolResult(NAME, 'Scheduled checks: change', value, { reminder_id: value.check?.reminder_id });
+// Row 215: the stored name rides in the metadata for the transcript row's header (the user approved it on the card).
+const result = (value) => jsonToolResult(NAME, 'Scheduled checks: change', value, { reminder_id: value.check?.reminder_id, label: value.check?.label });
 const refused = (reason, extra = {}) => result({ ok: false, reason, ...extra });
 
 module.exports = {

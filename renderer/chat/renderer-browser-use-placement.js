@@ -25,11 +25,16 @@
   const OPENING_KEYS = new Set(['Enter', 'Escape', 'Tab', ' ', 'ContextMenu']);
   const GONE_REASONS = new Set(['no_page', 'not_shown']);
 
+  // The content box: the stage has a border for the action-cue frame, and the view sits inside it.
   function measure(stage) {
     const rect = stage.getBoundingClientRect();
-    const width = Math.round(rect.width);
-    const height = Math.round(rect.height);
-    return width > 0 && height > 0 ? { x: Math.round(rect.left), y: Math.round(rect.top), width, height } : null;
+    const boxed = typeof stage.clientWidth === 'number' && typeof stage.clientHeight === 'number';
+    const width = Math.round(boxed ? stage.clientWidth : rect.width);
+    const height = Math.round(boxed ? stage.clientHeight : rect.height);
+    const inset = (edge) => (boxed && typeof edge === 'number' ? edge : 0);
+    return width > 0 && height > 0
+      ? { x: Math.round(rect.left + inset(stage.clientLeft)), y: Math.round(rect.top + inset(stage.clientTop)), width, height }
+      : null;
   }
 
   // Typing in the composer must not cost a grid of hit tests per keystroke.

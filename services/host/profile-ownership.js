@@ -279,11 +279,30 @@ function claimCliProfile(userDataPath) {
   return claimProfileOwner(userDataPath, 'cli');
 }
 
-function acquireProfile({ userDataPath, pythonExecutable }) {
+// The lock helper's interpreter must be an absolute path to an executable file (not a folder). Whether the
+// helper then works is the spawn's answer.
+function lockPythonUsable(pythonExecutable) {
+  if (typeof pythonExecutable !== 'string' || !path.isAbsolute(pythonExecutable)) return false;
+  try {
+    fs.accessSync(pythonExecutable, fs.constants.X_OK);
+    return fs.statSync(pythonExecutable).isFile();
+  } catch { return false; }
+}
+
+// `pythonMissingReason` is opt-in (the team host and its maintenance commands pass one): a caller that names no
+// reason keeps the unchecked spawn. `platform` and `spawn` are test seams for the Linux-only lock.
+function acquireProfile({
+  userDataPath, pythonExecutable, pythonMissingReason, platform = process.platform, spawn = spawnSync,
+}) {
   // Refuse existing desktop data before chmod, mkdir, or lock-file creation.
   readHostedProfile(userDataPath);
-  if (process.platform !== 'linux') {
+  if (platform !== 'linux') {
     throw Object.assign(new Error('Hosted profile locking requires Linux.'), { code: HOST_ERROR_CODES.UNAVAILABLE });
+  }
+  // Before the profile or the lock file is touched; the message and the reason name no path.
+  if (pythonMissingReason && !lockPythonUsable(pythonExecutable)) {
+    throw Object.assign(new Error('Profile lock Python is missing.'),
+      { code: HOST_ERROR_CODES.UNAVAILABLE, reason: pythonMissingReason });
   }
   const directory = claimProfileOwner(userDataPath, 'server');
   if (!fs.statSync(directory).isDirectory()) throw new Error('invalid_profile_directory');
@@ -294,7 +313,7 @@ function acquireProfile({ userDataPath, pythonExecutable }) {
   try {
     if (!fs.fstatSync(fd).isFile() || fs.fstatSync(fd).nlink !== 1) throw new Error('invalid_profile_lock');
     const challenge = randomBytes(32).toString('hex');
-    const result = spawnSync(pythonExecutable, [path.join(__dirname, 'profile_lock.py'), challenge], {
+    const result = spawn(pythonExecutable, [path.join(__dirname, 'profile_lock.py'), challenge], {
       stdio: ['ignore', 'pipe', 'pipe', fd], timeout: 10_000, maxBuffer: 1024, windowsHide: true,
     });
     if (result.status === 2) {
@@ -363,9 +382,10 @@ async function acquireWindowsProfile({ userDataPath, onLost }) {
 // Same contract as `acquireProfile`, resolved asynchronously so Windows can
 // take its named-pipe lock. `acquireProfile` stays synchronous and Linux-only
 // for the commands that call it (`server/cli.js`, `server/setup.js`).
-async function acquireProfileAsync({ userDataPath, pythonExecutable, onLost = () => {} }) {
+async function acquireProfileAsync({ userDataPath, pythonExecutable, pythonMissingReason, onLost = () => {} }) {
   if (process.platform === 'win32') return acquireWindowsProfile({ userDataPath, onLost });
-  return acquireProfile({ userDataPath, pythonExecutable });
+  return acquireProfile({ userDataPath, pythonExecutable, pythonMissingReason });
 }
 
-module.exports = { acquireProfile, acquireProfileAsync, assertDesktopProfile, claimCliProfile, claimDesktopProfile, claimProfileOwner };
+module.exports = { acquireProfile, acquireProfileAsync, assertDesktopProfile, claimCliProfile, claimDesktopProfile, claimProfileOwner,
+  lockPythonUsable };

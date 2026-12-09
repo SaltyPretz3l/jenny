@@ -257,8 +257,11 @@ test('a revoked team at the limit of four teams can still be replaced', async (t
 });
 
 // Fails within `ms` instead of hanging the file when a step is never reached.
+// The guard timer is cleared once the race settles, so it never holds the process open after the last test.
 function within(promise, ms = 3000) {
-  return Promise.race([promise, new Promise((_, reject) => { setTimeout(() => reject(new Error('never reached')), ms); })]);
+  let timer;
+  const guard = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('never reached')), ms); });
+  return Promise.race([promise, guard]).finally(() => clearTimeout(timer));
 }
 
 // A manager factory whose next stop of a revoked manager waits on `release()` or rejects (`fail`).

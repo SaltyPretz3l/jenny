@@ -30,7 +30,7 @@ const { ENTRIES_MAX } = require('../../server/team/boards/board-host-index');
 const ids = require('../boards/board-ids');
 const { createBoardClient } = require('./board-client');
 const { importBoard } = require('./board-import');
-const { BOARD_OPERATIONS } = require('./board-ipc');
+const { BOARD_OPERATIONS, isCardId } = require('./board-ipc');
 const { addPicture, readPicture } = require('./board-pictures');
 const { createBoardPresenceClient } = require('./board-presence-client');
 const { decisionAnswer, historyAnswer, proposalsAnswer, revertAnswer } = require('./board-proposal-answers');
@@ -87,6 +87,9 @@ const ANSWERS = Object.freeze({
   boardProposalReject: decisionAnswer,
   boardRevert: revertAnswer,
   boardHistory: historyAnswer,
+  // Row 223 Phase 7: Pin to board answers the board's new rev and the card made, nothing else.
+  boardCardAdd: (answer) => (Number.isSafeInteger(answer.rev) && answer.rev >= 1 && isCardId(answer.card_id)
+    ? { ok: true, rev: answer.rev, card_id: answer.card_id } : invalidAnswer()),
 });
 const PRESENCE_EVENTS = new Set(['team_board_viewers', 'team_board_cursor', 'team_board_lock']);
 function rows(answer, deleted) {

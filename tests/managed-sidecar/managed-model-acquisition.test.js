@@ -333,7 +333,7 @@ test('same-model callers targeting different engines do not join one initializat
   assert.equal(service.currentEngineType, 'ollama');
 });
 
-test('conflicting loadModel rejection does not mutate the admitted flight identity', async () => {
+test('a refused loadModel does not mutate the admitted flight identity', async () => {
   let resolveInitialize;
   const service = createService(() => new Promise((resolve) => { resolveInitialize = resolve; }));
   service._initializeManagedSidecar = (options) => initializeManagedSidecarWithTimeout(service, {
@@ -343,11 +343,14 @@ test('conflicting loadModel rejection does not mutate the admitted flight identi
   service.refreshStatusSnapshot = async () => service.currentStatus;
 
   const admitted = loadModel(service, 'ornith:9b');
-  await Promise.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  // A privileged workload takes the GPU: the next load is refused at admission, before the queue.
+  service.exclusiveGpuCoordinator = { getState: () => ({ state: 'leased' }) };
   await assert.rejects(
     loadModel(service, 'Qwen/Qwen3.5-9B'),
     (error) => error.category === 'model_busy' && error.retryable === true
   );
+  service.exclusiveGpuCoordinator = null;
   assert.equal(service._managedPendingModel, 'ornith:9b');
   assert.equal(service.currentEngineType, 'ollama');
 
@@ -355,6 +358,29 @@ test('conflicting loadModel rejection does not mutate the admitted flight identi
   await admitted;
   assert.equal(service.currentModel, 'ornith:9b');
   assert.equal(service._modelLifecycle.state, 'ready');
+});
+
+test('a newer loadModel replaces the load in flight (latest intent wins)', async () => {
+  const resolvers = [];
+  const service = createService(() => new Promise((resolve) => { resolvers.push(resolve); }));
+  service._initializeManagedSidecar = (options) => initializeManagedSidecarWithTimeout(service, {
+    ...options,
+    absoluteTimeoutMs: 2000,
+  });
+  service.refreshStatusSnapshot = async () => service.currentStatus;
+
+  const replaced = assert.rejects(loadModel(service, 'ornith:9b'), (error) => error.superseded === true);
+  await new Promise((resolve) => setImmediate(resolve));
+  const newer = loadModel(service, 'qwen3:8b');
+  await replaced;
+  for (let i = 0; i < 50 && resolvers.length < 2; i += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.equal(resolvers.length, 2, 'the newer load ran its own initialize');
+  assert.equal(service._managedPendingModel, 'qwen3:8b');
+  resolvers[1](successPayload('qwen3:8b'));
+  await newer;
+  assert.equal(service.currentModel, 'qwen3:8b');
 });
 
 test('unavailable lifecycle retries the preferred model instead of blocking chat', async () => {

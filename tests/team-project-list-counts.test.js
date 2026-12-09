@@ -36,7 +36,7 @@ test('counts present at connect are seeded into the activity the store takes, an
   const view = pushes.filter((p) => p.kind === 'projects').at(-1);
   assert.deepEqual(view.activity, { [S1]: { approvals: 2, running: false, questions: 1 },
     [S3]: { approvals: 0, running: false, questions: 3 } });
-  assert.deepEqual(lastWaiting(pushes, S1), { kind: 'project_waiting', team_id: 'team_a', session_id: S1, count: 2 });
+  assert.deepEqual(lastWaiting(pushes, S1), { kind: 'project_waiting', team_id: 'team_a', session_id: S1, project_id: PROJECT, title: 'T', count: 2 });
   assert.equal(lastWaiting(pushes, S2), undefined, 'nothing waits there: no push');
   list.stop();
 });
@@ -151,4 +151,83 @@ test('a timed-out approval the list only seeded (no live id) leaves the badge co
     event: { type: 'tool_use', approval_id: 'approval_seeded', status: 'timeout' } });
   assert.equal(list.view().activity[S1]?.approvals ?? 0, 0);
   list.stop();
+});
+
+// Row 223 Phase 5 (C17): the push names the project and title, and carries the host's `since` while the count is seeded.
+test('a seeded waiting count carries project, title and the host\'s since; a live approval event drops since', async () => {
+  const since = '2026-12-07T09:30:00.000Z';
+  const { list, pushes, answers } = listOf('writer', [row(S1, { approvals: 1, questions: 0, since }), row(S2, { approvals: 1, questions: 0, since: 'noon' })]);
+  await list.refresh();
+  assert.deepEqual(lastWaiting(pushes, S1), { kind: 'project_waiting', team_id: 'team_a', session_id: S1, project_id: PROJECT, title: 'T', count: 1, since });
+  assert.equal(Object.hasOwn(lastWaiting(pushes, S2), 'since'), false, 'a malformed since is not sent');
+  list.onEvent({ event_type: 'approval_unattended', session_id: S1, stream_id: 'stream_1', approval_id: 'approval_y', prompter_member_id: null });
+  assert.equal(Object.hasOwn(lastWaiting(pushes, S1), 'since'), false, 'live ids count from here');
+  assert.equal(lastWaiting(pushes, S1).count, 1);
+  answers['sessions.list'] = { ok: true, sessions: [row(S2, { approvals: 1, questions: 0, since: '2026-12-07T10:00:00.000Z' })] };
+  list.onEvent({ event_type: 'resync_required' });
+  for (let i = 0; i < 5; i += 1) await turn();
+  assert.equal(lastWaiting(pushes, S2).since, '2026-12-07T10:00:00.000Z', 'a moved since is pushed again');
+  list.stop();
+});
+
+test('an ask carries its note and tag into the asked notice only when the event had them', async () => {
+  const { list, pushes } = listOf('reader', [row(S1)]);
+  await list.refresh();
+  const ask = { event_type: 'teammate_asked', session_id: S1, project_id: PROJECT, asker_member_id: 'member_aaaaaaaaaaaaaaaaaaaaaa',
+    asked_member_id: 'member_bbbbbbbbbbbbbbbbbbbbbb', approval_id: 'approval_1' };
+  list.onEvent(ask);
+  list.onEvent({ ...ask, note: 'Please check the path', tagged: true });
+  list.onEvent({ ...ask, note: 'x'.repeat(201) });
+  const told = pushes.filter((p) => p.kind === 'project_notice');
+  assert.equal(Object.hasOwn(told[0], 'note') || Object.hasOwn(told[0], 'tagged'), false, 'an older host\'s event adds nothing');
+  assert.deepEqual([told[1].note, told[1].tagged], ['Please check the path', true]);
+  assert.equal(told.length, 2, 'a note over 200 characters fails the event');
+  list.stop();
+});
+
+test('row 223 Phase 5: a session_changed review reads the list again, so a card that began waiting durably is counted with its since', async () => {
+  const { list, pushes, answers } = listOf('writer', [row(S1)]);
+  assert.equal((await list.refresh()).ok, true);
+  assert.equal(lastWaiting(pushes, S1), undefined);
+  answers['sessions.list'] = { ok: true, sessions: [row(S1, { approvals: 1, questions: 0, since: '2026-12-07T09:30:00.000Z' })] };
+  list.onEvent({ event_type: 'session_changed', session_id: S1, reason: 'review' });
+  await turn(); await turn();
+  assert.deepEqual(lastWaiting(pushes, S1), { kind: 'project_waiting', team_id: 'team_a', session_id: S1, project_id: PROJECT, title: 'T',
+    count: 1, since: '2026-12-07T09:30:00.000Z' });
+});
+
+// Row 223 L10: an ask that joined Next up keeps its own-turn notice by its queue id until its turn starts.
+const Q1 = 'q_0123456789ABCDEFGHJKMNPQR1';
+const Q2 = 'q_0123456789ABCDEFGHJKMNPQR2';
+const stream = (type, id = 'stream_1', event = {}) => ({ event_type: 'chat_stream', session_id: S1, stream_id: id, event: { type, ...event } });
+const notices = (pushes) => pushes.filter((p) => p.kind === 'project_notice').map((p) => p.notice);
+async function queuedList() { const f = listOf('writer', [row(S1)]); await f.list.refresh(); return f; }
+
+test('a queued ask starts as this member\'s turn after the ones ahead of it; a dropped or removed ask, a delete and a stop forget it', async () => {
+  const { list, pushes } = await queuedList();
+  list.sending(S1); list.queued(S1, Q1, 4); // three asks wait ahead of it
+  list.onEvent(stream('started', 'stream_a')); list.onEvent(stream('complete', 'stream_a'));
+  list.onEvent({ event_type: 'team_conv_queue_changed', session_id: S1, size: 1, dropped: ['q_0123456789ABCDEFGHJKMNPQRX'] });
+  list.onEvent(stream('started', 'stream_b')); list.onEvent(stream('complete', 'stream_b'));
+  assert.deepEqual(notices(pushes), [], 'the turns ahead of it are not this member\'s');
+  list.onEvent(stream('started', 'stream_c')); list.onEvent(stream('complete', 'stream_c'));
+  assert.deepEqual(notices(pushes), ['finished']);
+  list.sending(S1); list.queued(S1, Q2, 1);
+  list.onEvent({ event_type: 'team_conv_queue_changed', session_id: S1, size: 0, dropped: [Q2] });
+  list.onEvent(stream('started', 'stream_d')); list.onEvent(stream('complete', 'stream_d'));
+  list.sending(S1); list.queued(S1, Q2, 1); list.queueGone(S1, Q2);
+  list.onEvent(stream('started', 'stream_e')); list.onEvent(stream('complete', 'stream_e'));
+  list.sending(S1); list.queued(S1, Q2, 1);
+  list.onEvent({ event_type: 'session_changed', session_id: S1, reason: 'renamed', state: 'deleted' });
+  list.onEvent(stream('started', 'stream_f')); list.onEvent(stream('complete', 'stream_f'));
+  list.sending(S1); list.queued(S1, Q2, 1); list.stop();
+  list.onEvent(stream('started', 'stream_g'));
+  assert.deepEqual(notices(pushes), ['finished'], 'dropped, removed, deleted and stopped asks tell nothing');
+});
+
+test('a queued ask keeps at most eight entries per conversation', async () => {
+  const { list, pushes } = await queuedList();
+  for (let i = 0; i < 10; i += 1) { list.sending(S1); list.queued(S1, 'q_0123456789ABCDEFGHJKMNPQ0' + (i % 10), 1); }
+  for (let i = 0; i < 10; i += 1) { list.onEvent(stream('started', 'stream_' + i)); list.onEvent(stream('complete', 'stream_' + i)); }
+  assert.equal(notices(pushes).length, 8);
 });

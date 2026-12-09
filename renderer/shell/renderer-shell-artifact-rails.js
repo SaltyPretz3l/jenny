@@ -60,7 +60,7 @@
     let browserPanelFailed = false;
     let browserPanelSync = null; // while loading: the newest sync
     // Row 138: the Background tasks panel loads on first open; its global API exists from startup.
-    const BACKGROUND_TASKS_SCRIPTS = [['renderer/features/renderer-background-tasks-panel-render.js', 'rendererBackgroundTasksPanelRender'], ['renderer/features/renderer-background-tasks-panel.js', 'rendererBackgroundTasksPanelOwner']];
+    const BACKGROUND_TASKS_SCRIPTS = [['renderer/features/renderer-background-tasks-panel-render.js', 'rendererBackgroundTasksPanelRender'], ['renderer/features/renderer-background-tasks-output.js', 'rendererBackgroundTasksOutput'], ['renderer/features/renderer-linked-chat-page.js', 'rendererLinkedChatPage'], ['renderer/features/renderer-background-tasks-panel.js', 'rendererBackgroundTasksPanelOwner']];
     let backgroundTasksPanel = null;
     // Row 195: the tab strip's count (Runs), dot (Project) and the Session tab's "Running now" re-read on this event.
     // Sent after the caller returns and once per burst: a signal raised while the strip is rendering must not re-enter it.
@@ -119,8 +119,8 @@
           loadChangesView: codeReviewRailDeps.loadChangesView,
           buildJennyChangeLedgerFromTurnViewModels: typeof buildLedger === 'function' ? buildLedger : null,
           renderDiffBody: typeof renderDiffHunks === 'function'
-            ? (change) => (change && Array.isArray(change.hunks) && change.hunks.length
-              ? renderDiffHunks(change.hunks, escapeHtml, { path: change.path })
+            ? (change, extra) => (change && Array.isArray(change.hunks) && change.hunks.length
+              ? renderDiffHunks(change.hunks, escapeHtml, { path: change.path, gapLabels: true, gapReason: extra && extra.gapReason })
               : '')
             : null,
           getTurnViewModelsForActiveSession: () => codeReviewRailDeps.getTurnViewModelsForActiveSession?.(getSessionId()) || [],
@@ -131,7 +131,7 @@
           claimOwner: (sessionId) => sidePanel.claim(sessionId),
           getUndoController: getChangesUndoController,
           setArtifactRailMode: (mode) => getSurface()?.setArtifactRailMode?.(mode),
-          openArtifactRail: (mode) => getSurface()?.openArtifactRail?.(mode),
+          openArtifactRail: (mode, options) => getSurface()?.openArtifactRail?.(mode, options),
           renderArtifactReviewPanel: () => getSurface()?.renderArtifactReviewPanel?.(),
           syncArtifactReviewLayout: () => getSurface()?.syncArtifactReviewLayout?.(),
           appendClientLog: (...args) => appendClientLog(...args),
@@ -177,7 +177,7 @@
           markdownUtils: windowRef?.markdownUtils || globalRef.markdownUtils || null,
           codeHighlight: windowRef?.rendererCodeHighlight || globalRef.rendererCodeHighlight || null,
           frameUtils: windowRef?.rendererHtmlArtifactFrameUtils || globalRef.rendererHtmlArtifactFrameUtils || null,
-          openArtifactRail: (mode) => getSurface()?.openArtifactRail?.(mode),
+          openArtifactRail: (mode, options) => getSurface()?.openArtifactRail?.(mode, options),
           renderArtifactReviewPanel: () => getSurface()?.renderArtifactReviewPanel?.(),
           syncArtifactReviewLayout: () => getSurface()?.syncArtifactReviewLayout?.(),
           appendClientLog: (...args) => appendClientLog(...args),
@@ -225,7 +225,7 @@
             chatInput,
           },
           escapeHtml,
-          openArtifactRail: (mode) => ensureArtifactSurface()?.openArtifactRail?.(mode),
+          openArtifactRail: (mode, options) => ensureArtifactSurface()?.openArtifactRail?.(mode, options),
           renderArtifactReviewPanel: () => ensureArtifactSurface()?.renderArtifactReviewPanel?.(),
           toggleArtifactReview: () => ensureArtifactSurface()?.toggleArtifactReview?.(),
           activateWorkspaceSession: (sessionId) => callbacks.activateWorkspaceSession?.(sessionId),
@@ -263,7 +263,7 @@
           state,
           windowRef,
           dom: { artifactReviewPanel: resolveArtifactReviewPanelEl() },
-          openArtifactRail: (mode) => ensureArtifactSurface()?.openArtifactRail?.(mode),
+          openArtifactRail: (mode, options) => ensureArtifactSurface()?.openArtifactRail?.(mode, options),
           renderArtifactReviewPanel: () => getSurface()?.renderArtifactReviewPanel?.(),
           restoreArtifactReviewPrefs: (patch) => getSurface()?.restoreArtifactReviewPrefs?.(patch),
           // Building the surface loads the persisted prefs the snapshot reads.
@@ -345,7 +345,7 @@
           windowRef,
           dom: { artifactReviewPanel: resolveArtifactReviewPanelEl() },
           escapeHtml,
-          openArtifactRail: (mode) => ensureArtifactSurface()?.openArtifactRail?.(mode),
+          openArtifactRail: (mode, options) => ensureArtifactSurface()?.openArtifactRail?.(mode, options),
           renderArtifactReviewPanel: () => ensureArtifactSurface()?.renderArtifactReviewPanel?.(),
           toggleArtifactReview: () => ensureArtifactSurface()?.toggleArtifactReview?.(),
           getProjectSwitcher: () => callbacks.getProjectSwitcher?.(),
@@ -388,7 +388,7 @@
           state,
           windowRef,
           dom: { artifactReviewPanel: resolveArtifactReviewPanelEl() },
-          openArtifactRail: (mode) => ensureArtifactSurface()?.openArtifactRail?.(mode),
+          openArtifactRail: (mode, options) => ensureArtifactSurface()?.openArtifactRail?.(mode, options),
           renderArtifactReviewPanel: () => ensureArtifactSurface()?.renderArtifactReviewPanel?.(),
           toggleArtifactReview: () => ensureArtifactSurface()?.toggleArtifactReview?.(),
           claimOwner: (sessionId) => sidePanel.claim(sessionId),
@@ -416,6 +416,7 @@
     };
     const loadBackgroundTasksPanel = async () => ((await loadScripts(BACKGROUND_TASKS_SCRIPTS)) ? ensureBackgroundTasksPanel() : null);
 
+    const listFor = (sessionId) => (backgroundTasksPanel && String(sessionId || '') === String(sidePanel.getSessionId() || '') ? backgroundTasksPanel : null);
     // The More menu and the session rail's rows call this; it loads the panel on first use.
     const backgroundTasksApi = {
       async open(options) {
@@ -429,17 +430,16 @@
       },
       toggle: (options) => (backgroundTasksApi.isOpen() ? Promise.resolve(!backgroundTasksApi.close()) : backgroundTasksApi.open(options)),
       close: () => backgroundTasksPanel?.close?.() === true,
-      isOpen: () => backgroundTasksPanel?.isOpen?.() === true,
+      isOpen: () => backgroundTasksPanel?.isOpen?.() === true, isLoaded: () => Boolean(backgroundTasksPanel), // not loaded: open() loads the panel's scripts first
       titleHtml: () => backgroundTasksPanel?.titleHtml?.() || '', // the panel chrome's title while a task is open
       // Row 195: one run's page (Session's "Running now" rows), and what the strip and Session read. Empty until the panel loads (on the first run).
       openRun: (id, options) => backgroundTasksApi.open({ ...options, taskId: id }),
       runningCount: () => backgroundTasksPanel?.runningCount?.() || 0,
       // null: the list is not loaded or shows another chat (two panes), so the caller keeps its own source. A server's
-      // address is its label in the list and its detail in Session.
-      runningRows: (sessionId) => {
-        if (!backgroundTasksPanel || String(sessionId || '') !== String(sidePanel.getSessionId() || '')) return null;
-        return (backgroundTasksPanel.runningRows?.() || []).map((row) => (row.kind === 'server' ? { ...row, label: row.detail, detail: row.label } : row));
-      },
+      // address is its label in the list and its detail in Session. Row 206: the finished count and a chat's Stop follow the same rule.
+      runningRows: (sessionId) => listFor(sessionId) && (backgroundTasksPanel.runningRows?.() || []).map((row) => (row.kind === 'server' ? { ...row, label: row.detail, detail: row.label } : row)),
+      finishedCount: (sessionId) => listFor(sessionId)?.finishedCount?.() ?? null,
+      stopRun: (id, options) => listFor(options?.sessionId)?.stopRun?.(id) ?? false,
     };
     // The Project tab's dot and switch, for the strip (renderer-app-chat-workbench-composition.js).
     const projectSignals = {
@@ -493,7 +493,7 @@
           state,
           windowRef,
           dom: { artifactReviewPanel: resolveArtifactReviewPanelEl() },
-          openArtifactRail: (mode) => ensureArtifactSurface()?.openArtifactRail?.(mode),
+          openArtifactRail: (mode, options) => ensureArtifactSurface()?.openArtifactRail?.(mode, options),
           renderArtifactReviewPanel: () => ensureArtifactSurface()?.renderArtifactReviewPanel?.(),
           toggleArtifactReview: () => ensureArtifactSurface()?.toggleArtifactReview?.(),
           claimOwner: (sessionId) => sidePanel.claim(sessionId),
@@ -529,7 +529,7 @@
       },
       toggle: (options) => (terminalApi.isOpen() ? Promise.resolve(!terminalApi.close()) : terminalApi.open(options)),
       close: () => terminalPanel?.close?.() === true,
-      isOpen: () => terminalPanel?.isOpen?.() === true,
+      isOpen: () => terminalPanel?.isOpen?.() === true, isLoaded: () => Boolean(terminalPanel),
       titleHtml: () => terminalPanel?.titleHtml?.() || '', // the panel chrome's title: the tab strip and actions
     };
     if (windowRef && typeof windowRef === 'object' && terminalOffered()) {
@@ -584,7 +584,7 @@
       renderBackgroundTasksSurface: (surface) => backgroundTasksPanel?.renderRailContent?.(surface) === true,
       renderTerminalSurface: (surface) => terminalPanel?.renderRailContent?.(surface) === true,
       renderLiveSurface,
-      backgroundTasksApi,
+      backgroundTasksApi, terminalApi,
       ensureCodeReviewRail,
       ensureFilePreviewController,
       ensureTaskRailController,

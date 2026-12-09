@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -20,6 +21,21 @@ def is_cloud_engine_type(engine_type: object) -> bool:
     return str(engine_type or "").strip().lower() in CLOUD_ENGINE_TYPES
 
 SYSTEM_PROMPT_DEFAULT = DEFAULT_PERSONALITY_BASE_PROMPT
+# The valid auto-compact ratio range, for the initialize config and for
+# context.set_auto_compact_ratio alike (token_budget.py caps the result at 0.93).
+AUTO_COMPACT_RATIO_MIN = 0.1
+AUTO_COMPACT_RATIO_MAX = 0.99
+# Token-budget defaults (token_budget.py re-exports them): compact at 90% of the window and,
+# however high a ratio is set, never within two points of the 95% error line.
+TOKEN_BUDGET_ERROR_RATIO = 0.95
+AUTO_COMPACT_RATIO_DEFAULT = 0.90
+AUTO_COMPACT_RATIO_CAP = round(TOKEN_BUDGET_ERROR_RATIO - 0.02, 4)
+API_PROVIDER_DEFAULT_COMPACT_TOKENS = 200_000  # row 166 D3
+# Row 166 P2b: a per-model compaction point in tokens. The floor leaves room for history
+# beside the tool schemas (about 30k-40k tokens with every tool on); lockstep with
+# services/shell-config-compaction-tuning.js.
+COMPACT_TOKENS_MIN = 65_536
+COMPACT_TOKENS_MAX = 10_000_000
 MAX_SUBAGENT_PREFERRED_MODELS = 16
 _API_PROVIDER_MODEL_PREFIX = "api-provider/"
 _API_PROVIDER_INSTANCE_RE = re.compile(r"[a-z][a-z0-9-]{1,31}\Z")
@@ -279,6 +295,8 @@ class RuntimeConfig:
     context_length_override: int | None = None
     ollama_models_dir: str | None = None
     ollama_request_timeout_seconds: int = 300
+    # Owner opt-out of the no-silent-pull rule: load_model may download a missing model.
+    ollama_allow_auto_pull: bool = False
     # Replay engine (deterministic scripted streams for agentic GUI testing).
     replay_script_path: str | None = None
     replay_delay_ms: float | None = None
@@ -299,6 +317,9 @@ class RuntimeConfig:
     # Row 179: the validated ``{"id": short model id, "limits": {...}}`` rows of the
     # selected instance's enabled models; ids and limits only, never a key.
     api_provider_subagent_models: tuple[dict[str, Any], ...] = ()
+    # Row 166 P2a: the Anthropic transport's prompt-cache lifetime, "5m" or "1h" (D2: 1h),
+    # set on the system breakpoints and the top-level field together.
+    api_provider_cache_ttl: str = "1h"
     # Row 179: the ready local server a cloud primary's delegate children may
     # run on (model "local"); its brokered key hides from repr.
     local_subagent_engine: LocalSubagentEngine | None = None
@@ -314,9 +335,9 @@ class RuntimeConfig:
     # Lockstep with config.py and renderer/shared/engine-tuning-schema.js.
     max_loop_wall_seconds: float = 7200.0
     max_loop_iterations: int = 8
-    max_chat_loop_iterations: int = 40
+    max_chat_loop_iterations: int = 300
     max_task_loop_iterations: int = 300
-    max_sub_agent_loop_iterations: int = 10
+    max_sub_agent_loop_iterations: int = 60
     max_sub_agent_concurrency: int = 1
     max_cloud_sub_agent_concurrency: int = 3
     max_budget_usd: float | None = None
@@ -345,8 +366,15 @@ class RuntimeConfig:
     token_budget_auto_compact_ratio: float | None = None
     # Per-model override map: {model_id: ratio}. A model id missing from the map
     # falls back to token_budget_auto_compact_ratio (global), then the module
-    # default in token_budget.py.
-    token_budget_auto_compact_ratio_by_model: dict[str, float] | None = None
+    # default in token_budget.py. Row 206 C26: the running sidecar's ONE live
+    # map. The parser always makes one (empty when none was sent); every
+    # dataclasses.replace copy of this config shares it, context.set_auto_compact_ratio
+    # updates it in place, and a background worker's payload is built from it.
+    token_budget_auto_compact_ratio_by_model: dict[str, float] = field(default_factory=dict)
+    # Row 166 P2b: per-model compaction point in whole-prompt tokens, {model_id: tokens}; the
+    # lower of this point and the ratio's wins. An api-provider model with no entry takes
+    # 200,000 (D3); other engines have no token point unless one is set.
+    token_budget_auto_compact_tokens_by_model: dict[str, int] = field(default_factory=dict)
     # Custom compaction summarization prompt override. Unset falls back to the
     # hardcoded FULL_COMPACTION_PROMPT in compaction_prompts.py.
     compaction_custom_prompt: str | None = None
@@ -365,11 +393,9 @@ class RuntimeConfig:
     tools_edit_file_enabled: bool = True
     tools_delete_file_enabled: bool = True
     tools_move_file_enabled: bool = True
-    tools_lsp_enabled: bool = False
+    tools_lsp_enabled: bool = True
     tools_distill_enabled: bool = True
     tool_call_reliability_net_enabled: bool = True
-    tools_lsp_command_typescript: str | None = None
-    tools_lsp_command_python: str | None = None
     electron_tool_bridge_enabled: bool = False
     tools_worktree_enabled: bool = False
     tools_subagents_enabled: bool = True
@@ -439,21 +465,21 @@ class RuntimeConfig:
     tools_web_allow_loopback: bool = False
     tools_max_search_file_bytes: int = 2_097_152
     tools_max_edit_file_bytes: int = 2_097_152
-    max_tools_per_turn: int = 200
-    max_web_tool_calls_per_turn: int = 30
-    max_code_intelligence_tool_calls_per_turn: int = 16
-    max_tool_calls_per_session: int = 2_000
+    max_tools_per_turn: int = 500
+    max_web_tool_calls_per_turn: int = 100
+    max_code_intelligence_tool_calls_per_turn: int = 50
+    max_tool_calls_per_session: int = 10_000
     # Cloud-engine loop profile (see sidecar/ai/routing/iteration_limits.py).
     # These are the widened counterparts of the resource-discipline knobs above,
     # selected only when the ACTIVE (post-fallback) engine is a cloud frontier
     # engine. Every other engine — and any cloud engine that fell back to
     # `mock` — keeps the local values.
-    cloud_max_chat_loop_iterations: int = 40
+    cloud_max_chat_loop_iterations: int = 300
     cloud_max_task_loop_iterations: int = 300
     cloud_max_loop_wall_seconds: float = 28_800.0
-    cloud_max_tools_per_turn: int = 200
-    cloud_max_tool_calls_per_session: int = 2_000
-    cloud_max_web_tool_calls_per_turn: int = 30
+    cloud_max_tools_per_turn: int = 500
+    cloud_max_tool_calls_per_session: int = 10_000
+    cloud_max_web_tool_calls_per_turn: int = 100
     cloud_tools_execution_timeout_seconds: float = 1_800.0
     tools_workspace_root: str | None = None
     # A rootless server host whose built-in worker binds request roots only
@@ -525,3 +551,46 @@ class RuntimeConfig:
             and self.system_prompt == SYSTEM_PROMPT_DEFAULT
         ):
             object.__setattr__(self, "system_prompt", SYSTEM_PROMPT_MINIMAL)
+
+
+def resolve_auto_compact_ratio(config: Any, *, model_id: str | None) -> float:
+    """Resolve the auto-compact ratio for the active model.
+
+    Precedence: per-model entry in ``token_budget_auto_compact_ratio_by_model``
+    > ``token_budget_auto_compact_ratio`` (existing global override)
+    > ``AUTO_COMPACT_RATIO_DEFAULT`` (module default). The result is capped at
+    ``AUTO_COMPACT_RATIO_CAP`` so auto-compact never meets the error threshold.
+    """
+    def valid_ratio(value: Any) -> float | None:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        normalized = float(value)
+        in_range = AUTO_COMPACT_RATIO_MIN <= normalized <= AUTO_COMPACT_RATIO_MAX
+        return normalized if math.isfinite(normalized) and in_range else None
+
+    normalized_model_id = str(model_id or "").strip()
+    by_model = getattr(config, "token_budget_auto_compact_ratio_by_model", None)
+    if normalized_model_id and isinstance(by_model, dict):
+        per_model = valid_ratio(by_model.get(normalized_model_id))
+        if per_model is not None:
+            return min(per_model, AUTO_COMPACT_RATIO_CAP)
+    global_ratio = valid_ratio(getattr(config, "token_budget_auto_compact_ratio", None))
+    if global_ratio is not None:
+        return min(global_ratio, AUTO_COMPACT_RATIO_CAP)
+    return AUTO_COMPACT_RATIO_DEFAULT
+
+
+def resolve_auto_compact_tokens(config: Any, *, model_id: str | None) -> int | None:
+    """The compaction point in whole-prompt tokens, or None for the ratio alone.
+
+    Precedence: a per-model entry in ``token_budget_auto_compact_tokens_by_model`` (range-
+    checked by the config parser) > 200,000 on the ``api-provider`` engine (row 166 D3) > None.
+    """
+    model = str(model_id or "").strip()
+    by_model = getattr(config, "token_budget_auto_compact_tokens_by_model", None)
+    entry = by_model.get(model) if model and isinstance(by_model, dict) else None
+    if isinstance(entry, int) and not isinstance(entry, bool) and entry > 0:
+        return entry
+    if str(getattr(config, "engine_type", "") or "").strip() == "api-provider":
+        return API_PROVIDER_DEFAULT_COMPACT_TOKENS
+    return None

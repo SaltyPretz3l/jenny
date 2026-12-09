@@ -281,8 +281,9 @@
         droppedBytes: Math.max(0, Number(payload.droppedBytes || 0) || 0),
         summarySourceDroppedMessages: Math.max(0, Number(payload.summarySourceDroppedMessages || 0) || 0),
         summaryPersisted: payload.summaryPersisted === true,
+        targetMet: payload.targetMet !== false,
         historyScopeFallback: String(payload.historyScopeFallback || ''),
-        summaryExcerpt: String(payload.summaryExcerpt || '').slice(0, 1200),
+        summaryExcerpt: String(payload.summaryExcerpt || '').slice(0, 8000),
         occurredAt: new Date().toISOString(),
       };
       const updated = updatePendingMessage(payload, {

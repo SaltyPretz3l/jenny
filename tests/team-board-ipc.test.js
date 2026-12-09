@@ -45,14 +45,14 @@ const denied = (reason) => ({ ok: false, error: { code: hostFailure('forbidden',
 
 /* ------------------------------------------------------------------ the payload table */
 
-test('the board methods are a closed table: twenty methods, eleven of them one host operation each', () => {
+test('the board methods are a closed table: twenty-one methods (row 223 Phase 7 adds boardCardAdd), twelve of them one host operation each', () => {
   assert.deepEqual(Object.keys(TABLE), [...BOARD_METHODS]);
   assert.deepEqual(BOARD_OPERATIONS, { boardList: 'team.board.list', boardTrash: 'team.board.trash',
     boardCreate: 'team.board.create', boardRename: 'team.board.rename', boardDelete: 'team.board.delete',
     boardRestore: 'team.board.restore', boardOpen: null, boardApply: null, boardClose: null,
     boardCursor: null, boardLock: null, boardUnlock: null, boardProposals: 'team.board.proposal.list',
     boardProposalAccept: 'team.board.proposal.accept', boardProposalReject: 'team.board.proposal.reject',
-    boardRevert: 'team.board.revert', boardHistory: 'team.board.history', boardAssetAdd: null, boardAssetRead: null, boardImport: null });
+    boardRevert: 'team.board.revert', boardHistory: 'team.board.history', boardAssetAdd: null, boardAssetRead: null, boardImport: null, boardCardAdd: 'team.board.card_add' });
   const board = boardId();
   const card = crypto.randomUUID();
   const optional = { boardCursor: ['selected'], boardProposalAccept: ['n'], boardProposalReject: ['n'] };
@@ -72,7 +72,7 @@ test('the board methods are a closed table: twenty methods, eleven of them one h
     boardHistory: { team_id: TEAM, project_id: PROJECT, board_id: board },
     boardAssetAdd: { team_id: TEAM, project_id: PROJECT, board_id: board, bytes: new Uint8Array([1, 2, 3]) },
     boardAssetRead: { team_id: TEAM, project_id: PROJECT, board_id: board, asset: 'a'.repeat(64) },
-    boardImport: { team_id: TEAM, project_id: PROJECT, board: { id: board } },
+    boardImport: { team_id: TEAM, project_id: PROJECT, board: { id: board } }, boardCardAdd: { team_id: TEAM, project_id: PROJECT, board_id: board, source: { kind: 'message', channel_id: 'chan_team', message_id: 'msg_01ARZ3NDEKTSV4RRFFQ69G5FAV' } },
   };
   for (const method of BOARD_METHODS) {
     assert.deepEqual(validatePayload(method, good[method]), { ok: true, value: good[method] }, method);

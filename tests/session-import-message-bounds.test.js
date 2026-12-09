@@ -255,8 +255,10 @@ describe('session import message bounds', () => {
     const entries = collectFixtureMessages(FIXTURES_ROOT);
     assert.ok(entries.length > 20);
     // Team slice 3-5: a stored member `author` is deliberately never imported or restored. Row 150: nor is the
-    // `board_id` a turn was sent from, which names a board of the profile the chat came from.
-    const NEVER_IMPORTED = new Set(['author', 'board_id']);
+    // `board_id` a turn was sent from, which names a board of the profile the chat came from. Row 223: nor are a team
+    // message's fields, which live in host-only team conversations (an imported row without its author is ordinary).
+    const { TEAM_MESSAGE_KEYS } = require('../services/backend/team-message-fields');
+    const NEVER_IMPORTED = new Set(['author', 'board_id', ...TEAM_MESSAGE_KEYS]);
     let strippedAuthors = 0;
     for (const { file, message } of entries) {
       const { strippedKeys } = stripUnknownImportedMessageKeys(message);

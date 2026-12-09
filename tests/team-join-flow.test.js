@@ -380,6 +380,20 @@ test('a token this Jenny cannot keep stops the join with team_relay_token_unavai
   }
 });
 
+// Plan F2: a keyring that is locked or missing is named, with nothing redeemed, whether or not the invite brings a token.
+test('a join on a locked or missing keyring answers the keyring reason, and a ready store keeps the old word', async (t) => {
+  for (const [cause, reason] of [['keyring_locked', 'team_keyring_locked'], ['keyring_missing', 'team_keyring_missing'], [null, null]]) {
+    const host = await createTeamClientHost(t);
+    const invite = await v2Invite(host, await host.ownerDirect(), { relayUrl: RELAY, relayToken: cause === null ? null : TOKEN });
+    host.secureStore.status = 'unavailable';
+    host.secureStore.getStatus = () => ({ status: 'unavailable', ready: false, storageBackend: '', cause });
+    const result = await host.createService().handle('join', joinPayload(invite));
+    assert.deepEqual(result.error, { code: TEAM_ERROR_CODES.DEVICE_KEY_UNAVAILABLE,
+      reason: reason ?? 'team_device_key_unavailable' }, String(cause));
+    assert.equal(host.env.redeemCalls.length, 0, String(cause));
+  }
+});
+
 // Fault: an invite from a newer Jenny reported as merely malformed, or dialled.
 test('an invite from a newer Jenny answers team_invite_too_new before any socket or key', async (t) => {
   const host = await createTeamClientHost(t);

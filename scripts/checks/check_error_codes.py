@@ -12,6 +12,8 @@ DOCS_REGISTRY = ROOT / "docs" / "operations" / "error-codes.md"
 CANONICAL_FILES = {
     (SIDECAR / "ai" / "error_codes.py").resolve(),
     (SERVICES / "backend" / "error-codes.js").resolve(),
+    # Desktop Remote Control (row 229) keeps its own table: error-codes.js is at its line ceiling.
+    (SERVICES / "remote" / "remote-errors.js").resolve(),
 }
 
 _CMP_CODE_PATTERN = r"CMP-[A-Z]+(?:-[A-Z0-9]+)+"

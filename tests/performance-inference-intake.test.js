@@ -216,3 +216,71 @@ test('memory stays bounded: old sessions are evicted past 256 and a snapshot is 
   assert.equal(intake.markRequest('', { live_requested: true }), false);
   assert.equal(intake.markRequest(7, { live_requested: true }), false);
 });
+
+test('multi-tool turn holds settled results across tool calls and updates with running turn averages on each completed step', () => {
+  const { intake, changes } = fixture();
+  intake.markRequest('sess_1', { live_requested: true, request_id: 'req_1' });
+  // Attempt 1 settles with measured speed.
+  intake.accept(ctx(), params({
+    attempt_id: A1, sequence: 0, phase: 'waiting', source: 'unavailable',
+  }));
+  intake.accept(ctx(), params({
+    attempt_id: A1, sequence: 1, phase: 'finished',
+    generated_tokens: 51, decode_interval_tokens: 50, decode_elapsed_ms: 500,
+    prompt_tokens: 1000, cached_prompt_tokens: 500, terminal_decode_tps: 100, terminal_prefill_tps: 2000,
+    time_to_first_generated_token_ms: 400,
+  }));
+  assert.equal(intake.snapshotForSession('sess_1').observation.terminal_decode_tps, 100);
+  const changesAfterStep1 = changes.length;
+
+  // Attempt 2 starts (tool-loop continuation): must NOT wipe the snapshot or emit noisy mid-turn changes.
+  assert.equal(intake.accept(ctx(), params({ attempt_id: A2, sequence: 0, phase: 'waiting', source: 'unavailable' })), true);
+  assert.equal(intake.accept(ctx(), params({ attempt_id: A2, sequence: 1, phase: 'decode', generated_tokens: 10, decode_interval_tokens: 9, decode_elapsed_ms: 100 })), true);
+  assert.equal(changes.length, changesAfterStep1, 'no mid-turn churn while step 1 settled result is held');
+  assert.equal(intake.snapshotForSession('sess_1').observation.phase, 'finished');
+  assert.equal(intake.snapshotForSession('sess_1').observation.terminal_decode_tps, 100);
+
+  // Attempt 2 finishes: emits once (terminal) with the weighted average across both steps.
+  assert.equal(intake.accept(ctx(), params({
+    attempt_id: A2, sequence: 2, phase: 'finished',
+    generated_tokens: 51, decode_interval_tokens: 50, decode_elapsed_ms: 1500,
+    prompt_tokens: 2000, cached_prompt_tokens: 1500, terminal_decode_tps: 33.33, terminal_prefill_tps: 2000,
+    time_to_first_generated_token_ms: 200,
+  })), true);
+  assert.equal(changes.length, changesAfterStep1 + 1);
+  assert.deepEqual(changes.at(-1), ['sess_1', true]);
+  const turnAvg = intake.snapshotForSession('sess_1');
+  // (50 + 50) / (500 + 1500) * 1000 = 50 tok/s
+  assert.equal(turnAvg.observation.terminal_decode_tps, 50);
+  assert.equal(turnAvg.observation.time_to_first_generated_token_ms, 300);
+  // (500 + 1500) / (1000 + 2000) = 2/3
+  assert.equal(Math.round(turnAvg.cache_fraction.value * 100), 67);
+
+  // Starting Turn 2 via markRequest keeps Turn 1's settled result visible until Turn 2 completes a step.
+  intake.markRequest('sess_1', { live_requested: true, request_id: 'req_2' });
+  assert.equal(intake.snapshotForSession('sess_1').observation.terminal_decode_tps, 50);
+  assert.equal(changes.length, changesAfterStep1 + 1, 'markRequest does not churn an already-settled session');
+});
+
+test('cold reopen hydrates settled performance from persisted usage summaries and keeps it across a new turn start', () => {
+  const persisted = {
+    schema_version: 1,
+    summaries: [{
+      attempt_id: A1, sampled_at: 9000, phase: 'finished', provider_kind: 'ninfer',
+      generated_tokens: 41, decode_interval_tokens: 40, decode_elapsed_ms: 500,
+      prompt_tokens: 1000, cached_prompt_tokens: 800, terminal_decode_tps: 80, terminal_prefill_tps: 4000,
+      time_to_first_generated_token_ms: 350,
+    }],
+  };
+  const intake = createInferenceIntake({
+    loadPersistedSummaries: (sid) => (sid === 'sess_reopened' ? persisted : null),
+  });
+  const hydrated = intake.snapshotForSession('sess_reopened');
+  assert.equal(hydrated.observation.phase, 'finished');
+  assert.equal(hydrated.observation.terminal_decode_tps, 80);
+  assert.equal(hydrated.cache_fraction.value, 0.8);
+  assert.equal(intake.snapshotForSession('sess_empty'), null);
+  // Starting a new request preserves the persisted reading until a step finishes.
+  intake.markRequest('sess_reopened', { live_requested: true, request_id: 'req_next' });
+  assert.equal(intake.snapshotForSession('sess_reopened').observation.terminal_decode_tps, 80);
+});

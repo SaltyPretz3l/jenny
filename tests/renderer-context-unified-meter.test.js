@@ -40,15 +40,16 @@ function railContext(data) {
   return railModel.buildSection('context', { state: 'available', data }, (k, d, p) => (p ? d.replace(/\{(\w+)\}/g, (m, n) => p[n]) : d));
 }
 
-test('one estimate, one number: the rail and the ring agree on the percent of the auto-compact point', (t) => {
+test('one estimate, one number: the rail and the ring agree on the percent of the whole window', (t) => {
   fresh(t);
   contextPreview.remember(SID, ESTIMATE);
   const ring = contextUsageUtils.describeContextUsage(SID, { autoCompactEnabled: true });
   const rail = railContext(ESTIMATE);
-  assert.equal(ring.percentLabel, '63%');
-  assert.equal(rail.valueText, `${ring.percentLabel} full`); // row 195: the Session head reads "63% full"
-  assert.equal(ring.targetType, 'auto_compact');
-  assert.equal(ring.limit, 24600);
+  assert.equal(ring.percentLabel, '47%');
+  assert.equal(rail.valueText, ring.percentLabel); // row 206: the Session head reads "47%" of the window
+  assert.equal(ring.targetType, 'context_window');
+  assert.equal(ring.limit, 32768);
+  assert.equal(ring.compactAt, 24600, 'the auto-compact point is the mark');
   assert.equal(ring.source, 'next_send');
 });
 
@@ -58,7 +59,7 @@ test('the draft moves both surfaces by the same amount', (t) => {
   const draft = 'x'.repeat(4000);
   const ring = contextUsageUtils.describeContextUsage(SID, { autoCompactEnabled: true, draftText: draft });
   const rail = railContext(contextPreview.withDraft(ESTIMATE, draft, []));
-  assert.equal(rail.valueText, `${ring.percentLabel} full`); // row 195: the Session head reads "63% full"
+  assert.equal(rail.valueText, ring.percentLabel);
   assert.ok(ring.used > ESTIMATE.used_tokens);
 });
 
@@ -68,7 +69,7 @@ test('without a compaction point both read the share of the window', (t) => {
   contextPreview.remember(SID, windowOnly);
   const ring = contextUsageUtils.describeContextUsage(SID, { autoCompactEnabled: true });
   assert.equal(ring.percentLabel, '47%');
-  assert.equal(railContext(windowOnly).valueText, '47% full');
+  assert.equal(railContext(windowOnly).valueText, '47%');
   assert.equal(contextPreview.formatPercent(1, 1000), '<1%');
   assert.equal(contextPreview.formatPercent(5000, 1000), '100%', 'one rounding and cap for every surface');
 });
@@ -109,7 +110,7 @@ test('a reply\'s first moment, before its first live reading, keeps the next-sen
   const starting = contextUsageUtils.describeContextUsage(SID, { autoCompactEnabled: true, turnActive: true, fallbackEstimate });
   assert.equal(starting.source, 'next_send');
   assert.equal(starting.used, ESTIMATE.used_tokens);
-  assert.equal(starting.percentLabel, '63%');
+  assert.equal(starting.percentLabel, '47%');
 });
 
 test('the store shares one flight, reuses a fresh answer, and never lets an older answer win', async (t) => {
@@ -185,21 +186,19 @@ test('the composer feed refreshes on changed inputs outside a reply and repaints
   assert.ok(paints >= 2, 'a keystroke repaints the ring');
 });
 
-test('shared breakdown: window bar, compaction marker, categories and the room left', () => {
+test('shared bar: the window, one fill without the nested breakdown, and the compaction marker', () => {
   const host = new JSDOM('<div id="h"></div>').window.document.getElementById('h');
-  host.innerHTML = contextPreview.breakdownHtml(contextPreview.project(ESTIMATE));
+  host.innerHTML = contextPreview.barHtml(contextPreview.project(ESTIMATE));
   const marker = host.querySelector('.session-context-marker');
   assert.ok(marker, 'the auto-compact point is marked on the window bar');
   assert.match(marker.getAttribute('style'), /inset-inline-start:75\.0\d*%/);
-  const rows = [...host.querySelectorAll('.session-context-category')].map((row) => row.dataset.rowKey);
-  assert.deepEqual(rows, ['messages', 'system_prompt', 'tools', 'instructions', 'skills', 'other', 'free', 'compact_at']);
-  assert.match(host.querySelector('[data-row-key="free"]').textContent, /Room before auto-compact9\.1k/);
-  host.innerHTML = contextPreview.breakdownHtml(contextPreview.project({ ...ESTIMATE, compact_at_tokens: null }));
+  assert.deepEqual([...host.querySelectorAll('.session-context-bar > span')].map((node) => node.dataset.contextCategory), ['used']);
+  host.innerHTML = contextPreview.barHtml(contextPreview.project({ ...ESTIMATE, compact_at_tokens: null }));
   assert.equal(host.querySelector('.session-context-marker'), null);
-  assert.match(host.querySelector('[data-row-key="free"]').textContent, /Available17\.3k/);
+  assert.equal(contextPreview.barHtml(contextPreview.project({ ...ESTIMATE, capacity_tokens: null })), '', 'no window, no bar');
 });
 
-test('the ring popover renders the rail\'s breakdown under the same headline', (t) => {
+test('the ring glance reads the same estimate as the rail: the percent, the amount, the bar with its tick', (t) => {
   fresh(t);
   global.inventory = { chip: inventoryChip, popover: inventoryPopover.popover || inventoryPopover, actionButton: inventoryActionButton.actionButton || inventoryActionButton };
   contextPreview.remember(SID, ESTIMATE);
@@ -208,10 +207,11 @@ test('the ring popover renders the rail\'s breakdown under the same headline', (
   const host = new JSDOM('<div id="h"></div>').window.document.getElementById('h');
   host.innerHTML = contextUsageUtils.renderContextUsage(SID, { autoCompactEnabled: true, manualCompactionEnabled: true });
   const popover = host.querySelector('#composerContextDetailsPopover');
-  assert.equal(popover.querySelector('.inv-context-details-percent').textContent, '63%');
-  assert.match(popover.querySelector('.inv-context-details-title').textContent, /until auto-compact/);
-  assert.equal(popover.querySelectorAll('.session-context-category').length, 8);
-  assert.match(popover.querySelector('.inv-context-details-note').textContent, /Next send, estimated\. Last reply measured 8\.8k\./);
+  assert.equal(popover.querySelector('.inv-context-details-percent').textContent, '47%');
+  assert.equal(popover.querySelector('.inv-context-details-title').textContent, 'about 15.5k / 32.8k');
+  assert.ok(popover.querySelector('.session-context-meter .session-context-marker'), 'the bar carries the auto-compact tick');
+  assert.equal(popover.querySelector('[data-row-key="context:row:free"]'), null, 'the table is the Session column\'s');
+  assert.equal(popover.querySelector('.inv-context-details-note').textContent, 'Compacts at 24.6k');
   assert.ok(popover.querySelector('[data-action="context-meter-compact"]'));
-  assert.match(host.querySelector('#composerContextRing').getAttribute('aria-label'), /63%/);
+  assert.match(host.querySelector('#composerContextRing').getAttribute('aria-label'), /47%/);
 });

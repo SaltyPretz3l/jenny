@@ -234,6 +234,7 @@ function createWorkspaceTestRunnerWiring(deps = {}) {
     log,
     resourceAdmissionProvider: deps.resourceAdmissionProvider,
     activityScopeProvider: deps.activityScopeProvider,
+    execContext: deps.execContext,
     // S13: forward the service's run lifecycle to the renderer as a bridge push.
     // Flag-gated (belt-and-braces: run/abort are already gated, so the service
     // only emits under an enabled run) so a disabled feature never pushes.

@@ -22,7 +22,14 @@ MAC_HEX_BYTES = 64
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 ERROR_RE = re.compile(r"^[a-z_]{1,80}$")
 MAX_TIMEOUT_SECONDS = 120.0
+# A job may be given the project's `.env` variables (row 224 slice 0.2b). Bounded so a
+# request with a full command and a full environment stays under MAX_REQUEST_BYTES.
+MAX_ENV_VARS = 64
+MAX_ENV_VALUE_BYTES = 4 * 1024
+MAX_ENV_BYTES = 32 * 1024
+ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
 MIN_TIMEOUT_SECONDS = 0.1
+MAX_SAFE_INTEGER = 2**53 - 1
 
 
 class ProtocolError(ValueError):
@@ -58,6 +65,45 @@ def _cwd(value: Any) -> str:
     return value
 
 
+def validate_env(value: Any) -> dict[str, str]:
+    """The job's extra variables: a closed, bounded name-to-text map."""
+    if not isinstance(value, dict) or not value or len(value) > MAX_ENV_VARS:
+        raise ProtocolError("env_invalid")
+    total = 0
+    for name, item in value.items():
+        if not isinstance(name, str) or not ENV_NAME_RE.fullmatch(name):
+            raise ProtocolError("env_invalid")
+        size = len(_bounded_text(item, "env", MAX_ENV_VALUE_BYTES).encode("utf-8"))
+        total += len(name) + size
+    if total > MAX_ENV_BYTES:
+        raise ProtocolError("env_invalid")
+    return dict(value)
+
+
+def _validate_submit(request: dict[str, Any]) -> None:
+    if "env" in request:
+        validate_env(request["env"])
+    if not _bounded_text(request["command"], "command", MAX_COMMAND_BYTES).strip():
+        raise ProtocolError("command_invalid")
+    _cwd(request["cwd"])
+    _cwd(request["input_root"])
+    timeout = request["timeout_seconds"]
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+        raise ProtocolError("timeout_invalid")
+    if (
+        not math.isfinite(timeout)
+        or timeout < MIN_TIMEOUT_SECONDS
+        or timeout > MAX_TIMEOUT_SECONDS
+    ):
+        raise ProtocolError("timeout_out_of_range")
+
+
+def _after_seq(value: Any) -> None:
+    # The cursor counts chunks already seen; a bool, float or negative number is never one.
+    if type(value) is not int or not 0 <= value <= MAX_SAFE_INTEGER:
+        raise ProtocolError("after_seq_invalid")
+
+
 def validate_request(request: Any) -> dict[str, Any]:
     if not isinstance(request, dict):
         raise ProtocolError("request_object_required")
@@ -67,7 +113,7 @@ def validate_request(request: Any) -> dict[str, Any]:
     ):
         raise ProtocolError("unsupported_schema_version")
     operation = request.get("operation")
-    if operation not in {"status", "submit", "cancel"}:
+    if operation not in {"status", "submit", "cancel", "output"}:
         raise ProtocolError("unknown_operation")
     _uuid(request.get("request_id"), "request_id")
     required = {"schema_version", "request_id", "operation"}
@@ -77,27 +123,20 @@ def validate_request(request: Any) -> dict[str, Any]:
         expected = required | {
             "incarnation", "job_id", "command", "cwd", "input_root", "timeout_seconds"
         }
+    elif operation == "output":
+        expected = required | {"incarnation", "job_id", "after_seq"}
     else:
         expected = required | {"incarnation", "job_id"}
-    if set(request) != expected:
+    # `env` is the one optional key, on submit only; an absent one means no extra variables.
+    if set(request) - ({"env"} if operation == "submit" else set()) != expected:
         raise ProtocolError("request_keys_not_exact")
-    if operation in {"submit", "cancel"}:
+    if operation in {"submit", "cancel", "output"}:
         _uuid(request["incarnation"], "incarnation")
         _uuid(request["job_id"], "job_id")
+    if operation == "output":
+        _after_seq(request["after_seq"])
     if operation == "submit":
-        if not _bounded_text(request["command"], "command", MAX_COMMAND_BYTES).strip():
-            raise ProtocolError("command_invalid")
-        _cwd(request["cwd"])
-        _cwd(request["input_root"])
-        timeout = request["timeout_seconds"]
-        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
-            raise ProtocolError("timeout_invalid")
-        if (
-            not math.isfinite(timeout)
-            or timeout < MIN_TIMEOUT_SECONDS
-            or timeout > MAX_TIMEOUT_SECONDS
-        ):
-            raise ProtocolError("timeout_out_of_range")
+        _validate_submit(request)
     return dict(request)
 
 

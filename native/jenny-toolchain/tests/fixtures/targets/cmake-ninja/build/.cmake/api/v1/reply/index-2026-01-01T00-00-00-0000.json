@@ -1,0 +1,13 @@
+{
+  "cmake": {
+    "generator": { "multiConfig": false, "name": "Ninja" },
+    "version": { "major": 3, "minor": 28, "patch": 3, "string": "3.28.3" }
+  },
+  "objects": [
+    { "jsonFile": "cache-v2-aaaa.json", "kind": "cache", "version": { "major": 2, "minor": 0 } },
+    { "jsonFile": "codemodel-v2-1111.json", "kind": "codemodel", "version": { "major": 2, "minor": 6 } }
+  ],
+  "reply": {
+    "codemodel-v2": { "jsonFile": "codemodel-v2-1111.json", "kind": "codemodel", "version": { "major": 2, "minor": 6 } }
+  }
+}

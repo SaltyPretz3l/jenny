@@ -9,6 +9,7 @@
 const Ajv = require('ajv');
 const SCHEMA = require('./schemas/cli-v1.json');
 const { RUNTIME_ERROR_CODES, SIDECAR_ERROR_CODES } = require('../backend/error-codes');
+const { isRecord } = require('../value-utils');
 
 const EXIT_CODES = Object.freeze({
   OK: 0,
@@ -81,10 +82,6 @@ function clip(value, limit) {
 
 function clipped(value, limit) {
   return clip(value, limit).text;
-}
-
-function isRecord(value) {
-  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }
 
 function matchOrNull(value, pattern, limit) {

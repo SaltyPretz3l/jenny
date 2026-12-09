@@ -170,7 +170,11 @@
     var serving = Boolean(server && server.state === 'ready' && managedAliasKey(server.alias) === managedAliasKey(tag));
     // Parked by the chat GPU handoff for an image render: stopped, identity kept.
     var paused = Boolean(server && server.state === 'stopped' && server.identityRetained === true && managedAliasKey(server.alias) === managedAliasKey(tag));
+    // A server started from a file path (JENNY_LLAMA_SERVER_MODEL_PATH) keeps this model's name while it serves another file.
+    var servedPath = serving ? String(server.modelPath || '').trim() : '';
+    var pathKey = function (value) { return String(value).replace(/\\/g, '/').toLowerCase(); };
     return {
+      servedFile: servedPath && pathKey(servedPath) !== pathKey(modelPath) ? servedPath.replace(/\\/g, '/').split('/').pop() : '',
       managedKey: managedKey,
       engines: {
         ollama: {
@@ -272,6 +276,7 @@
           quant: quant,
           digest: digest,
           libraryGguf: source.libraryGguf === true,
+          ramBytes: Math.min(nonNegativeNumber(source.ramBytes), sizeBytes),
         });
         return;
       }
@@ -373,7 +378,7 @@
       engines: engine.engines,
       selectedEngine: engine.selectedEngine,
       mtp: engine.mtp,
-      serving: engine.serving, servingPaused: engine.servingPaused,
+      serving: engine.serving, servingPaused: engine.servingPaused, servedFile: engine.servedFile,
       servingPort: engine.servingPort,
       customBuild: engine.customBuild,
       libraryGguf: Boolean(installedEntry && installedEntry.libraryGguf),
@@ -390,7 +395,8 @@
     // A local GGUF the estimator does not know still gets a rough need from its
     // file: the weights plus working memory, shown as an estimate.
     if (!fitEstimate && entry.libraryGguf === true && entry.sizeBytes > 0) {
-      var fileNeedMb = Math.round((entry.sizeBytes / 1048576) * 1.15) + 768;
+      // The part of a split model held in system memory is not asked of the card.
+      var fileNeedMb = Math.round(((entry.sizeBytes - (entry.ramBytes || 0)) / 1048576) * 1.15) + 768;
       fitEstimate = {
         vramRequiredMb: fileNeedMb, fitSource: 'estimated', fitConfidence: 'low',
         fitsInVram: fileNeedMb <= nonNegativeNumber(context.hardware.budgetMb),
@@ -450,7 +456,7 @@
       engines: engine.engines,
       selectedEngine: engine.selectedEngine,
       mtp: engine.mtp,
-      serving: engine.serving, servingPaused: engine.servingPaused,
+      serving: engine.serving, servingPaused: engine.servingPaused, servedFile: engine.servedFile,
       servingPort: engine.servingPort,
       customBuild: engine.customBuild,
       libraryGguf: entry.libraryGguf === true,
@@ -637,7 +643,7 @@
       cards.forEach(function (card) {
         if (card.libraryGguf === true || card[field] !== true || card.selectedEngine === 'llama-server') return;
         card[field] = false;
-        if (field === 'serving') card.servingPort = 0;
+        if (field === 'serving') { card.servingPort = 0; card.servedFile = ''; }
       });
     });
   }

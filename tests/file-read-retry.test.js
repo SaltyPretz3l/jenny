@@ -6,8 +6,11 @@ const assert = require('node:assert/strict');
 
 const {
   READ_RETRY_DELAYS_MS,
+  RENAME_ASYNC_RETRY_DELAYS_MS,
   isTransientReadError,
   readFileWithRetry,
+  renameWithRetryAsync,
+  renameWithRetrySync,
 } = require('../services/backend/file-read-retry');
 const { FileJsonStore } = require('../services/backend/file-json-store');
 const {
@@ -159,4 +162,102 @@ test('a redacting store keeps the unparsable bytes out of every log line', () =>
   assert.equal(JSON.stringify(logged).includes('PRIVATE-SENTINEL'), false);
   assert.equal(consoleLines.join('\n').includes('PRIVATE-SENTINEL'), false);
   assert.match(logged[0].details.errorMessage, /^\[redacted: SyntaxError\]$/);
+});
+
+// Fails renames onto `to` with `code` for the first `failures` attempts (Infinity =
+// always), then lets them through as a no-op; counts every attempt.
+function failRenames(t, api, to, code, failures = Infinity) {
+  let calls = 0;
+  const impl = (_from, target) => {
+    if (String(target) !== to) return undefined;
+    calls += 1;
+    if (calls <= failures) throw fsError(code);
+    return undefined;
+  };
+  if (api === 'async') t.mock.method(fs.promises, 'rename', async (...args) => impl(...args));
+  else t.mock.method(fs, 'renameSync', impl);
+  return { calls: () => calls };
+}
+
+test('renameWithRetryAsync rides out four EBUSY failures and sleeps the delay schedule', async (t) => {
+  const renames = failRenames(t, 'async', 'ride-out.json', 'EBUSY', 4);
+  const sleeps = [];
+  await renameWithRetryAsync('from.tmp', 'ride-out.json', { sleep: async (ms) => { sleeps.push(ms); } });
+  assert.equal(renames.calls(), 5);
+  assert.deepEqual(sleeps, [50, 100, 250, 500]);
+});
+
+test('renameWithRetryAsync gives up with the EBUSY error once the delays run out', async (t) => {
+  const renames = failRenames(t, 'async', 'locked-for-good.json', 'EBUSY');
+  const sleeps = [];
+  await assert.rejects(
+    () => renameWithRetryAsync('from.tmp', 'locked-for-good.json', { sleep: async (ms) => { sleeps.push(ms); } }),
+    { code: 'EBUSY' }
+  );
+  assert.equal(renames.calls(), RENAME_ASYNC_RETRY_DELAYS_MS.length + 1);
+  assert.equal(renames.calls(), 8);
+  assert.deepEqual(sleeps, [...RENAME_ASYNC_RETRY_DELAYS_MS]);
+  assert.equal(Object.isFrozen(RENAME_ASYNC_RETRY_DELAYS_MS), true);
+});
+
+test('renameWithRetryAsync throws a non-transient error at once', async (t) => {
+  const renames = failRenames(t, 'async', 'gone.json', 'ENOENT');
+  const sleeps = [];
+  await assert.rejects(
+    () => renameWithRetryAsync('from.tmp', 'gone.json', { sleep: async (ms) => { sleeps.push(ms); } }),
+    { code: 'ENOENT' }
+  );
+  assert.equal(renames.calls(), 1);
+  assert.deepEqual(sleeps, []);
+});
+
+test('renameWithRetryAsync ignores the sync cooldown and a success clears it', async (t) => {
+  const to = 'cooldown-async.json';
+  const syncRenames = failRenames(t, 'sync', to, 'EBUSY');
+  const syncSleeps = [];
+  assert.throws(() => renameWithRetrySync('from.tmp', to, { sleep: (ms) => syncSleeps.push(ms) }), { code: 'EBUSY' });
+  // The path now cools down: a plain sync call makes a single try.
+  assert.throws(() => renameWithRetrySync('from.tmp', to, { sleep: (ms) => syncSleeps.push(ms) }), { code: 'EBUSY' });
+  assert.equal(syncRenames.calls(), 4 + 1);
+  t.mock.restoreAll();
+  const asyncRenames = failRenames(t, 'async', to, 'EBUSY', 2);
+  await renameWithRetryAsync('from.tmp', to, { sleep: async () => {} });
+  assert.equal(asyncRenames.calls(), 3);
+  // Cooldown cleared: the next sync failure gets its full retries again.
+  failRenames(t, 'sync', to, 'EBUSY');
+  const sleeps = [];
+  assert.throws(() => renameWithRetrySync('from.tmp', to, { sleep: (ms) => sleeps.push(ms) }), { code: 'EBUSY' });
+  assert.deepEqual(sleeps, [20, 60, 150]);
+});
+
+test('renameWithRetrySync makes one try inside the cooldown unless ignoreCooldown is set', (t) => {
+  const to = 'cooldown-sync.json';
+  const renames = failRenames(t, 'sync', to, 'EBUSY');
+  const exhausted = [];
+  assert.throws(() => renameWithRetrySync('from.tmp', to, { sleep: (ms) => exhausted.push(ms) }), { code: 'EBUSY' });
+  assert.deepEqual(exhausted, [20, 60, 150]);
+  const afterFirst = renames.calls();
+
+  const plain = [];
+  assert.throws(() => renameWithRetrySync('from.tmp', to, { sleep: (ms) => plain.push(ms) }), { code: 'EBUSY' });
+  assert.deepEqual(plain, []);
+  assert.equal(renames.calls(), afterFirst + 1);
+
+  const bypass = [];
+  assert.throws(
+    () => renameWithRetrySync('from.tmp', to, { ignoreCooldown: true, sleep: (ms) => bypass.push(ms) }),
+    { code: 'EBUSY' }
+  );
+  assert.deepEqual(bypass, [20, 60, 150]);
+  assert.equal(renames.calls(), afterFirst + 1 + 4);
+});
+
+test('renameWithRetrySync never sleeps more than 250 ms in total on the main thread', (t) => {
+  failRenames(t, 'sync', 'main-thread-cap.json', 'EBUSY');
+  const sleeps = [];
+  assert.throws(() => renameWithRetrySync('from.tmp', 'main-thread-cap.json', {
+    ignoreCooldown: true,
+    sleep: (ms) => sleeps.push(ms),
+  }), { code: 'EBUSY' });
+  assert.ok(sleeps.reduce((sum, ms) => sum + ms, 0) <= 250);
 });

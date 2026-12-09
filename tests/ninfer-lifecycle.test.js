@@ -224,10 +224,57 @@ test('an unconfirmed stop stays retryable until the exit is confirmed', async ()
   assert.deepEqual(await handle.stop({ timeoutMs: 500 }), { confirmed: false });
   assert.equal(kills.length, 2);
   alive = false;
+  child.emit('exit', 1, null);
   assert.deepEqual(await handle.stop({ timeoutMs: 500 }), { confirmed: true });
   assert.equal(fs.existsSync(path.join(userDataPath, NINFER_PID_FILENAME)), false);
   handle.stopSync();
   assert.equal(kills.length, 2);
+});
+
+test('stop waits for the exit event even when the liveness probe flips false right after kill', async () => {
+  const userDataPath = makeUserDataDir('jenny-ninfer-stop-exit-event-');
+  const port = await getClosedPort();
+  const child = new FakeChildProcess(51011);
+  let killed = false;
+  child.kill = () => {
+    killed = true;
+    setTimeout(() => child.emit('exit', 0, null), 50);
+  };
+  const handle = await startNinferServer(launchOptions(userDataPath, {
+    port,
+    spawnImpl: () => child,
+    // The Windows shape: the pid reads as gone right after TerminateProcess.
+    isProcessAliveImpl: () => !killed,
+    ...healthFetch(),
+  }));
+  let resolved = false;
+  const stopped = handle.stop({ timeoutMs: 2000 }).then((result) => { resolved = true; return result; });
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(killed, true);
+  assert.equal(resolved, false, 'stop() must not resolve before the child emits exit');
+  assert.deepEqual(await stopped, { confirmed: true });
+  assert.equal(fs.existsSync(path.join(userDataPath, NINFER_PID_FILENAME)), false);
+});
+
+test('a force kill whose exit event never arrives is confirmed only while the pid stays gone', async () => {
+  const userDataPath = makeUserDataDir('jenny-ninfer-lost-event-');
+  const port = await getClosedPort();
+  const child = new FakeChildProcess(51012);
+  const logs = [];
+  let probes = 0;
+  const handle = await startNinferServer(launchOptions(userDataPath, {
+    port,
+    spawnImpl: () => child,
+    // The kill verifies on its first probe; the re-probe after the silent wait reads the pid again.
+    isProcessAliveImpl: () => { probes += 1; return probes > 1; },
+    logger: (level, event, details) => logs.push({ event, details }),
+    ...healthFetch(),
+  }));
+  assert.deepEqual(await handle.stop({ timeoutMs: 500 }), { confirmed: false });
+  assert.equal(logs.some((entry) => entry.event === 'ninfer.server.force_kill_unconfirmed'), false, 'the kill itself verified');
+  assert.equal(logs.some((entry) => entry.event === 'ninfer.server.exit_event_missing'), false);
+  child.emit('exit', 1, null);
+  assert.deepEqual(await handle.stop({ timeoutMs: 500 }), { confirmed: true });
 });
 
 test('managed spawn keys the launch, polls /health with the key, records a key-free pid command', async () => {
@@ -311,7 +358,11 @@ test('readiness timeout force-kills the child and clears the record', async () =
     readinessTimeoutMs: 30,
     fetchImpl: async () => { throw new Error('ECONNREFUSED'); },
     spawnImpl: () => child,
-    spawnSyncImpl: (file, args) => { kills.push([file, ...args]); return { status: 0 }; },
+    spawnSyncImpl: (file, args) => {
+      kills.push([file, ...args]);
+      setImmediate(() => child.emit('exit', 1, null));
+      return { status: 0 };
+    },
   })), { reason: 'ninfer_readiness_timeout' });
   assert.deepEqual(kills, [['taskkill', '/PID', '51003', '/T', '/F']]);
   assert.equal(fs.existsSync(path.join(userDataPath, NINFER_PID_FILENAME)), false);
@@ -361,6 +412,7 @@ test('a pinned-memory failure relaunches once with host pinning disabled', async
   assert.equal(handle.hostKvMib, 0);
   assert.equal(handle.hostStateSlots, 0);
   assert.equal(logs.some((entry) => entry.event === 'ninfer.server.pinned_memory_retry'), true);
+  second.emit('exit', 0, null);
   assert.deepEqual(await handle.stop(), { confirmed: true });
 });
 

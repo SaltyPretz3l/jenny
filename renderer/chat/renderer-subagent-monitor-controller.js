@@ -62,6 +62,7 @@
     let page = 'tree';
     let hosted = ''; // '' (closed) | 'panel' | 'dock' (the pane's own aside)
     let origin = null;
+    let openSource = 'chat'; // where the page was opened from: 'runs' | 'chat' | 'session' (the panel's back control)
     let disposed = false;
     let elapsedTimer = null;
     let lastSignature = '';
@@ -220,7 +221,7 @@
       if (!isDockStage()) resolveRail(true);
       if (wantsPanel()) {
         hosted = 'panel';
-        const opened = resolveRail().open({ handle, sessionId: readSessionId().trim(), key: snapshot.key, page });
+        const opened = resolveRail().open({ handle, sessionId: readSessionId().trim(), key: snapshot.key, page, origin: openSource });
         if (opened) return 'panel';
         // A refused open may have released this controller mid-way.
         openKey = snapshot.key; page = snapshot.page; selectedKey = snapshot.selectedKey;
@@ -241,7 +242,7 @@
       target?.focus?.();
     }
 
-    function open(key, trigger) {
+    function open(key, trigger, openOptions = {}) {
       if (disposed) return false;
       const nextKey = String(key || '').trim();
       if (!nextKey) return false;
@@ -258,6 +259,7 @@
         return false;
       }
       openSessionId = readSessionId().trim();
+      openSource = openOptions.origin || 'chat';
       selectedKey = model.selectedKey;
       // One child: straight to its drill-in. Several: the tree lands first.
       page = model.childCount === 1 ? 'detail' : 'tree';

@@ -4,6 +4,7 @@ const { registerKnowledgeIpcHandlers } = require('./knowledge-ipc-handlers');
 const { getCachedOrGenerateSuggestions } = require('../backend/backend-suggestions');
 const { generateCommitMessage } = require('../backend/backend-commit');
 const { isChildPath } = require('../backend/path-utils');
+const { getStorageRoot } = require('./storage-roots');
 const { registerAuxiliaryIpcHandlers } = require('../auxiliary-ipc-handlers');
 const { ModelTuningService } = require('../model-tuning-service');
 const { EngineTuningService } = require('../engine-tuning-service');
@@ -158,9 +159,13 @@ function registerMainIpcHandlers({
   });
   // Row 137: files opened from outside the Workspace. The launch buffer holds
   // what arrived before now (cold launch, macOS open-file, second launches).
+  // Row 143: audio intake reads the live flag and loads the media worker only when a clip is prepared.
+  const isMediaAttachmentsEnabled = () => backendService?.featureFlags?.media_attachments === true;
+  const getMediaWorker = () => require('./media-worker').getSharedMediaWorker();
   const outsideFiles = require('./outside-files/outside-file-ipc').registerOutsideFileIpc(ipcMain, {
     app, backendService, shellConfigService, dialog, getMainWindow, attachmentAssetStore, processRef,
     showItemInFolderImpl, sendBridgeEvent, workspaceRootCoordinator, workspaceAuthorization, log,
+    isMediaAttachmentsEnabled, getMediaWorker,
   });
   outsideFileLaunch?.attach?.(outsideFiles.service);
   void outsideFiles.service.restore();
@@ -173,23 +178,36 @@ function registerMainIpcHandlers({
   let engineHandlers = null;
   const modelSources = {
     list: () => { if (!engineHandlers?.listLocalGgufs) throw new Error('scan_unavailable'); return engineHandlers.listLocalGgufs(); },
-    roots: () => require('./team-model-roots').teamModelRoots({ userDataPath: app.getPath('userData'),
+    roots: () => require('./team-model-roots').teamModelRoots({ userDataPath: getStorageRoot(app), // row 216: the models folder's base
       libraryRoots: shellConfigService?.getLocalEngines?.()?.openaiCompatible?.managed?.libraryRoots }),
   };
+  let teamRegistration = null;
   if (backendService?.featureFlags?.team === true) {
-    require('./team-registration').registerTeam(ipcMain, { featureFlags: backendService.featureFlags, backendService,
-      userDataPath: app.getPath('userData'), getSecureStore: () => backendService.secureStore || null,
+    teamRegistration = require('./team-registration').registerTeam(ipcMain, { featureFlags: backendService.featureFlags, backendService,
+      userDataPath: app.getPath('userData'), storageRoot: getStorageRoot(app), getSecureStore: () => backendService.secureStore || null,
       sendBridgeEvent, authorization: workspaceAuthorization, getMainLifecycle, appVersion: app.getVersion?.() || '', log,
       // E64: Force local means no team networking; the mode is read live and compared on every saved config change.
       readOfflineMode: () => offlineIntelligenceService.getMode(), modelSources,
       subscribeConfig: (listener) => { shellConfigService.on('changed', listener); return () => shellConfigService.off('changed', listener); } });
   }
+  // Row 229: Desktop Remote Control. Always registered; with the flag off every call answers `disabled`, and with the owner
+  // switch off (the default) nothing under services/remote/ loads at boot and nothing is bound.
+  // R4.1: the team service only once it exists (never created for a phone) and its pushes; nothing subscribes while Remote Control is off.
+  const remoteTeam = { getService: () => teamRegistration?.getService?.() ?? null, subscribe: (listener) => teamRegistration?.subscribe?.(listener) ?? (() => {}) };
+  const remoteRegistration = require('./remote-registration').registerRemote(ipcMain, { featureFlags: backendService?.featureFlags, backendService, shellConfigService, team: remoteTeam,
+    getSecureStore: () => backendService?.secureStore || null, sendBridgeEvent, authorization: workspaceAuthorization, getMainLifecycle, log,
+    readOfflineMode: () => offlineIntelligenceService.getMode(), staticDir: require('node:path').join(__dirname, '..', '..', 'build', 'remote'),
+    // Development only: build the phone page when build/remote is missing. The path is built at run time so the packaged require graph never names a script outside the app.
+    serviceOptions: app.isPackaged ? {} : { buildStatic: () => require(require('node:path').join(__dirname, '..', '..', 'scripts', 'build-remote-pwa.js')).buildRemotePwa() },
+    powerMonitor: require('electron').powerMonitor || null, getMainWindow, // the window and lock state decide whether a phone alert is needed
+    loadTray: (trayOptions) => require('./remote-tray').createElectronRemoteTray({ ...trayOptions, getMainWindow, log, iconPath: require('./main-window-composition')
+      .resolveWindowIconPath({ isPackaged: app.isPackaged, platform: processRef.platform, rootDir: require('node:path').join(__dirname, '..', '..'), resourcesPath: processRef.resourcesPath }) }) });
   // Row 150: project boards. Always registered (each call answers `disabled` with the flag off); nothing is built or read before the first call.
   require('./board-ipc-registration').registerBoardIpc(ipcMain, { app, backendService, sendBridgeEvent, authorization: workspaceAuthorization, log });
   require('./sketch-ipc-registration').registerSketchIpc(ipcMain, { backendService, authorization: workspaceAuthorization, log }); // Row 149: a drawing's file node, checked against the chat's project root.
   engineHandlers = registerEngineIpcHandlers(ipcMain, {
     app, backendService, shellConfigService, processRef, dialog, getMainWindow, getLlamaServerManager,
-    attachmentAssetStore, sendBridgeEvent, log, getMainLifecycle, workspaceAuthorization,
+    attachmentAssetStore, sendBridgeEvent, log, getMainLifecycle, workspaceAuthorization, usageHistory,
   });
   registerAppShellIpcHandlers(ipcMain, {
     app, backendService, shellConfigService, buildFeatureStatePayload, applyFeatureSettingsPatch,
@@ -233,9 +251,16 @@ function registerMainIpcHandlers({
   // exists) so its resolvePreflight/authorizeNextClose seams are available to
   // the aux handlers below; attached to the BrowserWindow at creation via the
   // returned `windowExitGuard` (main-window-composition).
-  const windowExitGuard = createWindowExitGuard({ getMainLifecycle, log });
+  const windowExitGuard = createWindowExitGuard({ getMainLifecycle, log, hideInsteadOfClose: (win) => remoteRegistration.hideWindow(win) });
   // Row 88: the appearance relay (D8) and the Jenny chat's settings port it feeds.
   const { appearanceRelay } = require('./primary-chat-wiring').attachPrimarySettings(backendService, { configService: () => shellConfigService, applyFeatureSettingsPatch, getMainWindow, log });
+
+  // Row 186: approval requests that wait for the owner. The idle guard says whether the owner is away, and a
+  // changed list of waiting requests tells the window to list them again.
+  if (backendService) {
+    backendService.ownerPresence = { isAway: () => getSystemStats()?.unattendedGuard?.isAway?.() === true };
+    backendService.onParkedApprovalsChanged = (sessionIds) => sendBridgeEvent('tools.onParkedChanged', { session_ids: sessionIds });
+  }
 
   registerAuxiliaryIpcHandlers({
     ipcMainLike: ipcMain,
@@ -260,6 +285,8 @@ function registerMainIpcHandlers({
     ipcAuthorization: workspaceAuthorization,
     prepareAttachmentEntries,
     attachmentAssetStore,
+    isMediaAttachmentsEnabled,
+    getMediaWorker,
     processRef,
     os,
     isChildPath,

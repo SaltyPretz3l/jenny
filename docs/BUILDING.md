@@ -286,6 +286,11 @@ with the `media` extra keeps PyMuPDF for local PDF reads.
 - `scripts/packaging/build_sidecar_artifact.py` always writes outputs to:
   - artifact: `build/sidecar/sidecar(.exe)`
   - manifest: `build/sidecar/manifest.json`
+  - on Windows (`--layout onedir`, the default there): the runtime folder
+    `build/sidecar/sidecar-runtime/`, which the launcher needs beside it. The
+    manifest then carries `layout`, `runtime_dir`, `runtime_files` and
+    `runtime_sha256`; the app checks the folder against them on every launch.
+    macOS and Linux build one self-unpacking file (`--layout onefile`).
   The manifest records all three lock hashes, the managed-runtime bundle
   contract hash, and `build_isolation: false`.
 - The sidecar artifact build intentionally excludes optional dev-only ML/audio stacks
@@ -376,6 +381,23 @@ and the crates it was built from. `electron-builder.yml` ships the whole
 `services/computer-helper/helper-binary.js` finds it there in a packaged app (or in
 `build/sidecar/` in a checkout), and the one helper host in main starts it on the
 first Live tab run.
+
+### Toolchain helper (all platforms)
+`jenny-toolchain` is the Rust program the Workspace IDE toolchain features of row 224
+use to capture a project's environment over a line-JSON channel on standard input and
+output (the plan is `docs/plans/WORKSPACE_IDE_TOOLCHAINS_2026-12-07.md`). It is built
+from the crate in `native/jenny-toolchain/` by `scripts/packaging/build_toolchain.py`
+(`npm run build:toolchain`), which needs `cargo` from Rust 1.91 or newer on the build
+machine; a missing `cargo` is an error. The script follows the window helper's steps:
+it deletes the previous binary, builds with `--locked`, checks that `--version` prints
+`jenny-toolchain protocol 1`, copies the result to `build/sidecar/jenny-toolchain`
+(`.exe` on Windows) and writes `build/sidecar/jenny-toolchain.manifest.json`. On
+Windows the crate's `.cargo/config.toml` links the C runtime statically (cargo finds it
+because the build runs from the crate folder), and the script fails the build if the
+binary still depends on the Visual C++ runtime. `services/workspace-toolchain-client.js` finds the binary
+in `resources/sidecar/` in a packaged app, or in `build/sidecar/` in a checkout.
+`tests/workspace-toolchain-e2e.test.js` runs against that binary and skips with a
+printed reason when it is not built.
 
 ### File-access library (Windows)
 `jenny_file_access.dll` is the small Rust library a Windows team host loads to
@@ -632,7 +654,11 @@ automatically (no workflow edit needed):
 Update discovery is explicit in Settings and targets published stable releases.
 Windows NSIS and eligible writable AppImages can offer download followed by
 explicit installation. Other formats offer manual release-page navigation.
-No automatic download or install-on-quit is enabled.
+No automatic download or install-on-quit is enabled. A download that receives
+no data for two minutes is cancelled and reported as a failed download, which
+can be retried (electron-updater's own idle timeout never fires on Electron's
+network stack). Mac self-update is a code default, never a launch-environment
+switch.
 
 `electron-builder.yml` keeps `verifyUpdateCodeSignature: false` for unsigned
 builds; only the Azure-signed release config turns it on. Mac remains
@@ -665,7 +691,8 @@ Before publishing, the release leg smokes `dist/linux-unpacked` as an
 unprivileged user, then packages with `--prepackaged`. The private
 `ci-linux-package.yml` pull-request gate follows the same sequence. AppImage
 updates use unsigned SHA-512 verification over HTTPS, matching Windows, and
-replace the writable AppImage in place. Automatic updates are off for `.deb`
+replace the writable AppImage in place; an AppImage in a folder Jenny cannot
+write to gets the manual release-page path instead. Automatic updates are off for `.deb`
 installs; Settings shows a hint to download the latest package.
 
 Managed `llama-server` on Linux is bring-your-own binary. Set

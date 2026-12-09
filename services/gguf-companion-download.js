@@ -10,6 +10,10 @@
 // the finished file is linked (or renamed) into place without ever overwriting a
 // name. A file is offered only when the launch rules would pick it beside the
 // model. One download runs at a time. Logs carry reason codes only, never URLs or paths.
+// A model the pinned catalog does not list can be looked up on Hugging Face (Step 5):
+// the user names a repo, gguf-companion-lookup.js reads and checks its file list, and a
+// found file is offered through the same gates, pinned to the commit and hash Hugging
+// Face reported.
 
 const fs = require('fs');
 const path = require('path');
@@ -22,6 +26,8 @@ const {
   SAVE_AS, companionDownloadUrl, isSeparateMtpFamily, matchCompanionEntry,
 } = require('./gguf-companion-catalog');
 const { downloadPinnedHfFile, freeBytes, hashFile } = require('./hf-resumable-download');
+const { companionHeaderHints, lookupCompanionFiles } = require('./gguf-companion-lookup');
+const { placeVerifiedFile, regularFileSize, removeFileQuietly, samePath } = require('./gguf-place');
 
 const KINDS = Object.freeze(['drafter', 'projector']);
 const PARTIAL_SUFFIX = '.jenny-partial';
@@ -29,15 +35,13 @@ const HEADROOM_BYTES = 64 * 1024 * 1024;
 const HEADER_BUDGET_BYTES = 32 * 1024 * 1024;
 const OFFER_MIN_GAIN_PCT = 10;
 const MAX_MATCH_CACHE = 128;
+const LOOKUP_TTL_MS = 30 * 60 * 1000;
+const MAX_LOOKUPS = 32;
+// A split model's first file ends in -00001-of-0000N; its projector is named for the whole model.
+const SHARD_SUFFIX = /[-_.\s]\d{5}-of-\d{5}$/i;
 
 function companionError(reason) {
   return Object.assign(new Error(reason), { reason });
-}
-
-function samePath(left, right, platform) {
-  const a = path.resolve(String(left || ''));
-  const b = path.resolve(String(right || ''));
-  return platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
 function familyFor(names, accelerationCatalog) {
@@ -60,6 +64,8 @@ function createGgufCompanionService({
   isEnabled = () => true,
   isLocalOnly = () => false,
   download = downloadPinnedHfFile,
+  lookupFiles = lookupCompanionFiles,
+  now = Date.now,
   readHeader = readGgufHeader,
   fsImpl = fs,
   statfsImpl = fs.promises.statfs,
@@ -73,6 +79,9 @@ function createGgufCompanionService({
   let operation = null; // { key, kind, tag, entry, controller, receivedBytes, totalBytes, promise }
   const failures = new Map(); // `${key}\n${kind}` -> reason
   const matchCache = new Map();
+  // entry key -> { at, drafter, projector }, each kind { repo, reason, file } from the last lookup.
+  const lookups = new Map();
+  let lookupController = null;
 
   const log = (event, fields) => {
     try { logger?.info?.(`gguf_companion.${event}`, fields); } catch (_error) { /* logging never fails a download */ }
@@ -98,8 +107,9 @@ function createGgufCompanionService({
     return forTag.find((entry) => samePath(path.join(entry.dir, entry.mainGguf), wanted, platform)) || null;
   }
 
-  // Header match, cached by (path, size, mtime) so a poll never re-reads a 10 MB header.
-  function matchFor(entry, catalog) {
+  // The header's catalog match and lookup hints, cached by (path, size, mtime) so a poll
+  // never re-reads a 10 MB header.
+  function headerFacts(entry, catalog) {
     const filePath = path.join(entry.dir, entry.mainGguf);
     let stamp = '';
     try {
@@ -114,10 +124,13 @@ function createGgufCompanionService({
         header = readHeader(filePath, { maxBytes: HEADER_BUDGET_BYTES, fsImpl });
       } catch (_error) { header = null; }
     }
-    const match = matchCompanionEntry({ header, fileName: entry.mainGguf }, catalog) || null;
-    matchCache.set(cacheKey, match);
+    const facts = {
+      match: matchCompanionEntry({ header, fileName: entry.mainGguf }, catalog) || null,
+      ...companionHeaderHints(header),
+    };
+    matchCache.set(cacheKey, facts);
     while (matchCache.size > MAX_MATCH_CACHE) matchCache.delete(matchCache.keys().next().value);
-    return match;
+    return facts;
   }
 
   // The folder a companion may be written into, or a thrown `folder_rejected`.
@@ -146,14 +159,7 @@ function createGgufCompanionService({
     return { finalPath, partialPath: `${finalPath}${PARTIAL_SUFFIX}` };
   }
 
-  function fileSize(filePath) {
-    try {
-      const info = fsImpl.lstatSync(filePath);
-      return info.isFile() ? info.size : -1;
-    } catch (error) {
-      return error?.code === 'ENOENT' ? 0 : -1;
-    }
-  }
+  const fileSize = (filePath) => regularFileSize(fsImpl, filePath);
 
   // Unknown free space does not block: the download's own check decides.
   async function spaceFor(dir, needed) {
@@ -181,14 +187,66 @@ function createGgufCompanionService({
     return platform === 'win32' ? root.replace(/[\\/]+$/, '') : root;
   };
 
+  // The last lookup for this entry, or null once it is older than the TTL (never while
+  // this entry downloads: a large found file on a slow link can outlast it).
+  function liveLookup(key) {
+    const record = lookups.get(key);
+    if (record && (now() - record.at <= LOOKUP_TTL_MS || operation?.key === key)) return record;
+    lookups.delete(key);
+    return null;
+  }
+
+  // Why a lookup cannot run for this entry now, or '' when it can.
+  function lookupBlocked(entry) {
+    if (!isEnabled()) return 'disabled';
+    if (entry.source === 'ollama' || entry.ollamaBlob === true) return 'ollama_copy';
+    if (isLocalOnly()) return 'local_only';
+    try {
+      assertFolder(entry.dir);
+    } catch (error) {
+      return error.reason || 'folder_rejected';
+    }
+    return '';
+  }
+
+  // The name a found file is saved under: the first that is a plain name of the right kind,
+  // free beside the model, and picked by the launch rules there. A projector prefers a name
+  // that names the model, so a generic "mmproj-F16.gguf" does not land in a mixed folder.
+  function chooseSaveAs(kind, dir, entry, remoteName, basename) {
+    const stem = String(entry.mainGguf).replace(/\.gguf$/i, '');
+    const names = kind === 'drafter'
+      ? [remoteName, `mtp-${stem}.gguf`]
+      : [basename && `mmproj-${basename}-F16.gguf`, `mmproj-${stem.replace(SHARD_SUFFIX, '')}-F16.gguf`, remoteName];
+    for (const name of names) {
+      if (!name || !SAVE_AS.test(name)) continue;
+      const split = splitGgufFiles([name]);
+      if (!(kind === 'drafter' ? split.drafters : split.projectors).includes(name)) continue;
+      let paths;
+      try {
+        paths = targetPaths(dir, name);
+      } catch (_error) {
+        continue;
+      }
+      if (fileSize(paths.finalPath) === 0 && wouldUse(kind, dir, entry, name)) return name;
+    }
+    return '';
+  }
+
+  // The file a row offers: the catalog's pin, else the one the last lookup found.
+  function fileFor(kind, match, record) {
+    return match?.entry?.[kind] || record?.[kind]?.file || null;
+  }
+
   // Everything about one kind for one entry: the row's state and the pinned file.
   async function describeKind(kind, entry, ctx) {
     const { match, family, key } = ctx;
-    const file = match?.entry?.[kind] || null;
+    const file = ctx.files[kind];
+    const fromHub = file?.source === 'huggingface';
     const base = {
       state: 'unavailable', reason: '', fileName: '', bytes: file?.bytes || 0, vramMb: file?.vramMb || 0,
-      gainOverBuiltInPct: null, vramOverBuiltInMb: null, fineTune: Boolean(match?.fineTune),
-      baseName: String(match?.baseName || ''), neededBytes: 0, freeBytes: null, drive: '',
+      gainOverBuiltInPct: null, vramOverBuiltInMb: null, fineTune: Boolean(match?.fineTune) && !fromHub,
+      baseName: fromHub ? '' : String(match?.baseName || ''), neededBytes: 0, freeBytes: null, drive: '',
+      source: fromHub ? 'huggingface' : 'catalog', repo: fromHub ? file.repo : '',
     };
     const embedded = Number.isInteger(entry.embeddedMtpLayers) && entry.embeddedMtpLayers > 0;
     if (kind === 'drafter') {
@@ -201,7 +259,6 @@ function createGgufCompanionService({
         const projector = resolveProjectorPath({ modelPath: path.join(entry.dir, entry.mainGguf), fsImpl });
         return { ...base, state: 'installed', fileName: projector ? path.basename(projector) : '' };
       }
-      if (!file) return null; // a model with no known projector has no Vision row
     }
     if (operation && operation.key === key && operation.kind === kind) {
       return { ...base, state: 'downloading', fileName: file?.saveAs || '' };
@@ -216,9 +273,22 @@ function createGgufCompanionService({
       vramOverBuiltInMb: offer && Number.isInteger(file?.vramOverBuiltInMb) ? file.vramOverBuiltInMb : null,
     });
     const blocked = (reason, extra = {}) => (offerOverHead ? embeddedState(false) : { ...base, reason, ...extra });
+    if (!file) {
+      // Nothing pinned or found: the lookup, where one can run. A model with no known
+      // projector gets a Vision row only when its header suggests a repo or it was looked
+      // up; a gate then greys the row with its reason, as it does the Drafter row.
+      if (offerOverHead) return embeddedState(false);
+      const looked = ctx.lookup?.[kind] || null;
+      if (kind === 'projector' && !(ctx.facts.candidateRepo || looked)) return null;
+      const blockedBy = lookupBlocked(entry);
+      if (blockedBy) return blocked(blockedBy);
+      return {
+        ...base, state: 'lookup', reason: looked ? looked.reason || 'lookup_none' : '',
+        repo: looked ? looked.repo : ctx.facts.candidateRepo,
+      };
+    }
     if (!isEnabled()) return blocked('disabled');
     if (entry.source === 'ollama' || entry.ollamaBlob === true) return blocked('ollama_copy');
-    if (!file) return blocked('not_in_catalog');
     if (!offerable) return embeddedState(false);
     if (isLocalOnly()) return blocked('local_only');
     let dir;
@@ -250,9 +320,13 @@ function createGgufCompanionService({
     if (!entry) return { entry: null };
     const catalog = getCatalog() || { entries: [] };
     const acceleration = typeof getAccelerationCatalog === 'function' ? getAccelerationCatalog() : null;
-    const match = matchFor(entry, catalog);
+    const facts = headerFacts(entry, catalog);
+    const { match } = facts;
     const family = familyFor([entry.tag, entry.mainGguf], acceleration);
-    const ctx = { match, family, acceleration, key: entryKey(entry) };
+    const key = entryKey(entry);
+    const lookup = liveLookup(key);
+    const files = { drafter: fileFor('drafter', match, lookup), projector: fileFor('projector', match, lookup) };
+    const ctx = { match, facts, family, acceleration, key, lookup, files };
     const rows = {};
     for (const kind of KINDS) rows[kind] = await describeKind(kind, entry, ctx);
     return { entry, ctx, rows };
@@ -272,13 +346,6 @@ function createGgufCompanionService({
     };
   }
 
-  function removeQuietly(filePath) {
-    try {
-      const info = fsImpl.lstatSync(filePath);
-      if (info.isFile()) fsImpl.unlinkSync(filePath);
-    } catch (_error) { /* already gone */ }
-  }
-
   // Link the verified partial to its final name; never overwrite. An identical
   // file already there counts as installed. A cancel that lands after the last
   // byte still wins: the checked partial stays for the next try.
@@ -289,23 +356,11 @@ function createGgufCompanionService({
     if (existing < 0) throw companionError('name_taken');
     if (existing > 0) {
       const same = existing === file.bytes && await hashFile(fsImpl, paths.finalPath) === file.sha256;
-      removeQuietly(paths.partialPath);
+      removeFileQuietly(fsImpl, paths.partialPath);
       if (!same) throw companionError('name_taken');
       return;
     }
-    try {
-      fsImpl.linkSync(paths.partialPath, paths.finalPath);
-    } catch (error) {
-      if (error?.code === 'EEXIST') throw companionError('name_taken');
-      if (error?.code === 'ENOENT') throw companionError('download_failed');
-      // A volume without hard links (FAT, some network shares): rename the partial,
-      // which sits in the same folder, so the final name never holds a half-written
-      // file. Only while the name is free; rename would replace a file.
-      if (fileSize(paths.finalPath) !== 0) throw companionError('name_taken');
-      fsImpl.renameSync(paths.partialPath, paths.finalPath);
-      return;
-    }
-    removeQuietly(paths.partialPath);
+    placeVerifiedFile(fsImpl, paths.partialPath, paths.finalPath);
   }
 
   async function run(op, dir, file, paths) {
@@ -348,7 +403,7 @@ function createGgufCompanionService({
       || (row.state === 'embedded' && row.gainOverBuiltInPct !== null));
     if (!offered) return { ok: false, reason: row?.reason || (row ? `not_offered_${row.state}` : 'not_applicable') };
     if (operation) return { ok: false, reason: 'busy' }; // a second install raced the scan
-    const file = snap.ctx.match.entry[kind];
+    const file = snap.ctx.files[kind];
     let dir;
     let paths;
     try {
@@ -368,6 +423,67 @@ function createGgufCompanionService({
     return { ok: true };
   }
 
+  // Step 5: asks Hugging Face what `repo` holds for this model. Only for a kind the catalog
+  // does not pin, with no file beside the model yet, and only when a download could run.
+  // The newest lookup wins; the answer is kept per model for the TTL and fills the other
+  // kind too when that one has nothing found yet.
+  async function lookup(payload = {}) {
+    const kind = String(payload.kind || '');
+    if (!KINDS.includes(kind)) return { ok: false, reason: 'invalid_kind' };
+    // Claimed before the scan, so the newer click wins whichever scan finishes first.
+    lookupController?.abort();
+    const controller = new AbortController();
+    lookupController = controller;
+    const release = () => { if (lookupController === controller) lookupController = null; };
+    const snap = await snapshot(payload);
+    if (controller.signal.aborted) return { ok: false, reason: 'superseded' };
+    if (!snap.entry) { release(); return { ok: false, reason: 'unknown_model' }; }
+    const row = snap.rows[kind];
+    let refused;
+    if (snap.ctx.match?.entry?.[kind]) refused = 'in_catalog';
+    else if (kind === 'drafter' && !row) refused = 'not_applicable';
+    else if (row && ['installed', 'downloading', 'embedded'].includes(row.state)) refused = `not_offered_${row.state}`;
+    else refused = lookupBlocked(snap.entry);
+    if (refused) { release(); return { ok: false, reason: refused }; }
+    const answer = await lookupFiles(String(payload.repo || ''), { fetchImpl, signal: controller.signal });
+    release();
+    if (controller.signal.aborted) return { ok: false, reason: 'superseded' };
+    if (!answer?.ok && (answer?.reason === 'invalid_repo' || !answer?.repo)) {
+      return { ok: false, reason: String(answer?.reason || 'lookup_failed') };
+    }
+    const dir = path.resolve(snap.entry.dir);
+    const resultFor = (k) => {
+      if (!answer.ok) return { repo: answer.repo, reason: answer.reason, file: null };
+      const remote = answer[k];
+      if (!remote) return { repo: answer.repo, reason: 'lookup_none', file: null };
+      const saveAs = chooseSaveAs(k, dir, snap.entry, remote.name, snap.ctx.facts.basename);
+      if (!saveAs) return { repo: answer.repo, reason: 'not_paired', file: null };
+      return {
+        repo: answer.repo, reason: '',
+        file: Object.freeze({
+          repo: remote.repo, revision: remote.revision, repoPath: remote.repoPath,
+          saveAs, bytes: remote.bytes, sha256: remote.sha256, vramMb: 0, source: 'huggingface',
+        }),
+      };
+    };
+    const previous = snap.ctx.lookup || {};
+    const record = { at: now(), drafter: previous.drafter, projector: previous.projector };
+    for (const k of KINDS) {
+      if (snap.ctx.match?.entry?.[k]) continue;
+      const result = resultFor(k);
+      // The asked kind always takes the answer; the other kind only gains a found file.
+      if (k !== kind && (previous[k]?.file || !result.file)) continue;
+      record[k] = result;
+      failures.delete(failureKey(snap.ctx.key, k));
+    }
+    lookups.delete(snap.ctx.key);
+    lookups.set(snap.ctx.key, record);
+    while (lookups.size > MAX_LOOKUPS) lookups.delete(lookups.keys().next().value);
+    const mine = record[kind];
+    log('lookup', { kind, reason: mine.reason || 'found' });
+    return answer.ok ? { ok: true, found: Boolean(mine.file) } : { ok: false, reason: mine.reason };
+  }
+
   function cancel() {
     if (operation) operation.controller.abort();
     return { ok: true };
@@ -376,7 +492,7 @@ function createGgufCompanionService({
   // Tests await the running download through this.
   const whenIdle = () => (operation?.promise || Promise.resolve(null));
 
-  return { status, install, cancel, whenIdle };
+  return { status, install, lookup, cancel, whenIdle };
 }
 
 module.exports = {

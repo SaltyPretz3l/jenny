@@ -25,13 +25,18 @@
   const INTENT_EVENTS = ['wheel', 'keydown'];
   const HOLD_START_EVENTS = ['pointerdown', 'touchstart'];
   const HOLD_END_EVENTS = ['pointerup', 'pointercancel', 'touchend', 'touchcancel'];
+  const isNowWindow = (body) => body.classList.contains('now-window');
 
   // Module-level so the static patch helpers can see per-body state.
   const states = new WeakMap();
   const releasedBodies = new Set();
 
+  // Row 206 C4: in the Thinking view the live thought is read in the open window under the
+  // steady line (renderer-steady-line.js); it is chased like a live box while its turn runs.
+  const NOW_WINDOW_SELECTOR = '.chat-timeline:not([data-transcript-view="answers"]):not([data-transcript-view="everything"]) .turn-row-list[data-turn-live="true"] .now-window:not([hidden])';
+
   const STREAMING_BLOCK_SELECTOR = '.reasoning-row-block[data-reasoning-status="streaming"]';
-  const isStreamingBody = (body) => body.matches(LIVE_BOX_BODY_SELECTOR);
+  const isStreamingBody = (body) => body.matches(LIVE_BOX_BODY_SELECTOR) || body.matches(NOW_WINDOW_SELECTOR);
   // A tool gap has no streaming message, so the live turn row list is the turn-level signal there.
   const isTurnInFlight = (body) => Boolean(body.closest('.turn-row-list[data-turn-live="true"], .chat-entry.pending')
     || body.closest('.reasoning-row-stack')?.querySelector(STREAMING_BLOCK_SELECTOR));
@@ -85,6 +90,13 @@
     return releasedBodies.size > 0;
   }
 
+  // Thinking row pace C6: the steady line asks the follow to chase a body after it appended text.
+  // A body nobody holds, a released body and a hovered body are no-ops.
+  function requestChase(body) {
+    const state = body ? states.get(body) : null;
+    if (state) state.requestChase();
+  }
+
   function createReasoningLiveBoxFollow(deps = {}) {
     const isEnabled = typeof deps.isEnabled === 'function' ? deps.isEnabled : () => true;
     const reducedMotionQuery = deps.reducedMotionQuery
@@ -112,6 +124,10 @@
     const hasRecentIntent = (state) => state.holding || now() - state.intentAt <= USER_INTENT_WINDOW_MS;
 
     function identityOf(body) {
+      if (body.classList.contains('now-window')) {
+        const rowId = body.closest('[data-row-id]')?.getAttribute('data-row-id') || '';
+        return rowId ? `now|${rowId}` : '';
+      }
       const { phaseKey = '', thinkingId = '' } = body.closest('.reasoning-row-panel')?.dataset || {};
       return phaseKey ? `${thinkingId}|${phaseKey}` : '';
     }
@@ -122,6 +138,7 @@
     }
 
     function stepBody(body, state, dt) {
+      if (state.hovering) return false; // hover pause (now-window only); leaving reschedules
       const target = maxTop(body);
       state.lastProgrammaticTop = Math.min(state.lastProgrammaticTop, target);
       if (reducedMotionQuery && reducedMotionQuery.matches) {
@@ -188,8 +205,9 @@
     function attach(body) {
       const state = {
         owner, following: true, hasScrolled: false, intentAt: -Infinity, holding: false, lastProgrammaticTop: 0,
-        readerTop: 0, identity: identityOf(body), recheck: null,
+        readerTop: 0, identity: identityOf(body), recheck: null, hovering: false,
       };
+      state.requestChase = () => { if (state.following && !state.hovering && body.isConnected) scheduleChase(body); };
       const doc = body.ownerDocument;
       state.onIntent = () => { state.intentAt = now(); };
       // A pressed scrollbar thumb or a touch pan holds until it lifts, wherever it lifts.
@@ -206,6 +224,18 @@
       INTENT_EVENTS.forEach((type) => body.addEventListener(type, state.onIntent, { passive: true }));
       HOLD_START_EVENTS.forEach((type) => body.addEventListener(type, state.onHoldStart, { passive: true }));
       body.addEventListener('scroll', state.onScroll, { passive: true });
+      if (isNowWindow(body)) {
+        // Thinking row pace C7: hovering the window pauses the chase; a hover is never reader intent and never releases follow.
+        state.onHoverStart = () => { state.hovering = true; };
+        state.onHoverEnd = () => {
+          state.hovering = false;
+          if (state.following) scheduleChase(body);
+        };
+        // A window re-attached under a resting pointer gets no pointerenter: start from the live hover state.
+        try { state.hovering = body.matches(':hover'); } catch (_error) { /* no :hover support */ }
+        body.addEventListener('pointerenter', state.onHoverStart, { passive: true });
+        body.addEventListener('pointerleave', state.onHoverEnd, { passive: true });
+      }
       states.set(body, state);
       held.add(body);
       const readerTop = state.identity ? identityRecords.get(state.identity) : undefined;
@@ -237,6 +267,10 @@
       HOLD_START_EVENTS.forEach((type) => body.removeEventListener(type, state.onHoldStart, { passive: true }));
       HOLD_END_EVENTS.forEach((type) => body.ownerDocument.removeEventListener(type, state.onHoldEnd, true));
       body.removeEventListener('scroll', state.onScroll, { passive: true });
+      if (state.onHoverStart) {
+        body.removeEventListener('pointerenter', state.onHoverStart, { passive: true });
+        body.removeEventListener('pointerleave', state.onHoverEnd, { passive: true });
+      }
       disarmRecheck(state);
       pending.delete(body);
       releasedBodies.delete(body);
@@ -289,7 +323,7 @@
       // .chat-timeline still counts as ancestor context (jsdom scopes
       // querySelectorAll to the root's subtree).
       const live = rootNode && typeof rootNode.querySelectorAll === 'function'
-        ? Array.from(rootNode.querySelectorAll('.reasoning-row-panel-body')).filter(isCapCandidate)
+        ? Array.from(rootNode.querySelectorAll('.reasoning-row-panel-body, .now-window')).filter(isCapCandidate)
         : [];
       const liveSet = new Set(live);
       // Stale bodies first, so a released body dropped by a rebuild leaves
@@ -337,5 +371,6 @@
     capturePatchState,
     restorePatchState,
     isAnyReaderAway,
+    requestChase,
   };
 });

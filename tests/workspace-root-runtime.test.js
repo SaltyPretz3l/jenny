@@ -437,3 +437,26 @@ test('clearing a root stops an active watcher without restarting it rootless', a
   assert.equal(watching, false);
   assert.equal(starts, 0);
 });
+
+test('the runtime tells its listener which folder is the root after a commit; a throwing listener changes nothing', async () => {
+  const config = createConfig();
+  const seen = [];
+  const runtime = createWorkspaceRootRuntime({
+    configService: config,
+    dialog: { showOpenDialog: async () => ({ canceled: false, filePaths: ['G:/new'] }) },
+    onRootActive: (rootPath, reason) => {
+      seen.push([rootPath, reason]);
+      throw new Error('listener failure');
+    },
+    coordinatorOptions: {
+      normalizeRootPath: (value) => String(value || '').replace(/\\/g, '/'),
+      rootIdFactory: (value) => value ? `root:${value.toLowerCase()}` : null,
+      transitionIdFactory: () => 'transition-1',
+    },
+  });
+  const prepared = await runtime.coordinator.prepareChoose();
+  assert.deepEqual(seen, [], 'prepare tells nobody');
+  const result = await runtime.coordinator.commit({ transitionId: prepared.transitionId });
+  assert.equal(result.committed, true);
+  assert.deepEqual(seen, [['G:/new', 'commit']]);
+});

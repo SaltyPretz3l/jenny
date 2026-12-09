@@ -371,6 +371,40 @@
   display: none;
 }
 
+/* Row 206 C9: in the chat's row list a helper is one plain line (label, then meta in the detail size, then a
+ * chevron). Scoped here so the same trigger keeps its card look wherever else it is drawn. */
+.turn-row-list .subagent-summary-trigger {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: auto;
+  max-inline-size: 100%;
+  min-height: var(--tl-row-h);
+  padding: 0 var(--space-2);
+  margin-inline-start: calc(-1 * var(--space-2));
+  border: 0;
+  border-radius: var(--tl-radius-control);
+  background: none;
+  color: var(--text-secondary);
+  font-size: var(--tl-font-ui);
+}
+.turn-row-list .subagent-summary-trigger:hover { background: var(--tl-row-hover); color: var(--text-primary); }
+.turn-row-list .subagent-summary-trigger .subagent-monitor-dot--success { display: none; }
+/* In a narrow chat the name keeps its room; the state and time give way first. */
+.turn-row-list .subagent-summary-label { flex: 0 1 auto; min-width: min(14ch, 60%); font-weight: 400; }
+.turn-row-list .subagent-summary-meta { flex: 0 100 auto; min-width: 0; overflow: hidden; font-size: var(--tl-font-detail); text-overflow: ellipsis; white-space: nowrap; }
+.turn-row-list .subagent-summary-open-label {
+  flex: none;
+  inline-size: 6px;
+  block-size: 6px;
+  overflow: hidden;
+  border-inline-end: 1.5px solid var(--text-muted);
+  border-block-start: 1.5px solid var(--text-muted);
+  color: transparent;
+  font-size: 0;
+  transform: rotate(45deg);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .subagent-summary-trigger,
   .subagent-tree-item,

@@ -8,6 +8,7 @@ const registry = require('../../server/team/operation-registry');
 const { createAuthorizer } = require('../../server/team/authorize');
 const { createIdentityCheck } = require('../../server/command-router-identity');
 const { createTeamDirectoryFixture, PRINCIPALS } = require('./helpers/team-directory-fixture');
+const { COLLAB_ACTIONS } = require('../../server/team/collab-contract');
 
 const { ACTIONS, OPERATION_ACTIONS, ROUTE_ACTIONS } = registry;
 const COLUMNS = ['owner', 'member', 'read_only', 'pending', 'invite'];
@@ -23,7 +24,7 @@ function operationActions(operation) {
 test('PARAM_SCHEMAS is exported and enumerates the closed operation vocabulary', () => {
   assert.ok(PARAM_SCHEMAS && typeof PARAM_SCHEMAS === 'object');
   assert.equal(Object.isFrozen(PARAM_SCHEMAS), true);
-  assert.equal(Object.keys(PARAM_SCHEMAS).length, 138); // row 175 item 6, F13, F18: five team.project conversation operations; row 175 wave 5: team.project.files.list and .read; row 173: four team.chat.channel_* operations; row 170: team.member.profile; row 151 T9: team.board.history; 3-4b: team.project.delete; 4e: team.pool.usage, team.pool.model.set; 3-6b: session.view, team.project.audit.read; 3-8b: five file operations; 3-12: four rules operations; 6-3: ten model operations; row 151 T2: seven board operations; T3: team.board.sync; T4: five presence operations; T5: three proposal operations, team.board.revert
+  assert.equal(Object.keys(PARAM_SCHEMAS).length, 177); // row 226: team.chat.brief_get, .brief_set, .brief_run; row 226: team.chat.jenny_prefs; row 223 closeout: team.chat.catch_up_cancel, team.project.catch_up_cancel; row 223 Phase 7: team.project.conversation.status, team.search, team.board.card_add; row 223 Phase 6: team.project.changes.list, .revert, team.project.files.write; row 223 Phase 5: team.project.approval.resume; row 223 Phase 4: team.project.brief.get, .set, team.project.decisions.list, .add, .update, .archive, .delete, .restore, team.project.catch_up, team.chat.catch_up; row 223 Phase 3: team.chat.psub_create, .promote_to_conversation, team.project.settings.get, .set; row 223 Phase 2: team.project.thread.read, .post, .edit, .delete, .react; row 223 Phase 1: team.project.message.post, .edit, .delete, .react, team.project.typing and team.project.queue.edit, .remove, .reorder, less team.project.hand_driver (C4); row 175 item 6, F13, F18: five team.project conversation operations; row 175 wave 5: team.project.files.list and .read; row 173: four team.chat.channel_* operations; row 170: team.member.profile; row 151 T9: team.board.history; 3-4b: team.project.delete; 4e: team.pool.usage, team.pool.model.set; 3-6b: session.view, team.project.audit.read; 3-8b: five file operations; 3-12: four rules operations; 6-3: ten model operations; row 151 T2: seven board operations; T3: team.board.sync; T4: five presence operations; T5: three proposal operations, team.board.revert
 });
 
 test('slice 3-12 rows: the rules list on project.rules.read, the three changes on project.rules, no owner-any', () => {
@@ -47,6 +48,7 @@ test('row 151 T2 rows: every board operation and the snapshot route on a board r
     'team.board.create': 'board.write', 'team.board.rename': 'board.write', 'team.board.apply': 'board.write',
     'team.board.lock': 'board.write', 'team.board.unlock': 'board.write',
     'team.board.proposal.accept': 'board.write', 'team.board.proposal.reject': 'board.write',
+    'team.board.card_add': 'board.write', // row 223 Phase 7: Pin to board
     'team.board.trash': 'board.admin', 'team.board.delete': 'board.admin', 'team.board.restore': 'board.admin',
     'team.board.revert': 'board.admin',
   };
@@ -72,14 +74,15 @@ test('row 151 T2 rows: every board operation and the snapshot route on a board r
   // The board rows, the reader view (row 175 wave 5) and the conversation rows of item 6, F13 and F18, and only they,
   // exist in an active project of the team alone.
   assert.deepEqual(Object.keys(ACTIONS).filter((action) => ACTIONS[action].teamProject === true).sort(),
-    [...Object.keys(rows), 'project.files.read', 'project.redo', 'project.conversation'].sort());
+    [...Object.keys(rows), 'project.files.read', 'project.redo', 'project.conversation',
+      // Rows 223 and 145 (Phase 0): every reserved project-resource row.
+      ...COLLAB_ACTIONS.filter((action) => ACTIONS[action].resource === 'project')].sort());
   assert.equal(registry.actionForOperation('team.board.planted', {}), null);
 });
 
 test('row 175 item 6, F13, F18 rows: redo on project.redo (its admin check project.write), the rest project.conversation', () => {
   for (const [operation, action] of [['team.project.regenerate', 'project.redo'], ['team.project.edit_resend', 'project.redo'],
-    ['team.project.branch', 'project.conversation'], ['team.project.ask', 'project.conversation'],
-    ['team.project.hand_driver', 'project.conversation']]) assert.equal(registry.actionForOperation(operation, {}), action, operation);
+    ['team.project.branch', 'project.conversation'], ['team.project.ask', 'project.conversation']]) assert.equal(registry.actionForOperation(operation, {}), action, operation);
   for (const [action, role] of [['project.redo', 'writer'], ['project.write', 'admin'], ['project.conversation', 'writer']]) {
     assert.deepEqual(COLUMNS.filter((column) => ACTIONS[action][column]), ['owner', 'member'], action);
     assert.deepEqual([ACTIONS[action].resource, ACTIONS[action].project, ACTIONS[action].ownerAny, ACTIONS[action].ownerSeen],
@@ -296,7 +299,9 @@ test('T2: the new project actions exist, and two operations moved to them', () =
   assert.equal(registry.actionForOperation('projects.assignSession', {}), 'project.assign');
   assert.equal(registry.actionForOperation('projects.rename', {}), 'project.write');
   // Slice 3-6b: project.audit.read left the reserved list (team.project.audit.read); slice 3-8b: the file rows.
-  assert.deepEqual([...registry.RESERVED_ACTIONS].sort(), []);
+  // Rows 223 and 145 (Phase 0) reserved their rows with no operation; nothing else is reserved.
+  const used = new Set([...Object.values(OPERATION_ACTIONS), ...Object.values(ROUTE_ACTIONS), ...registry.ROUTER_ACTIONS]);
+  assert.deepEqual([...registry.RESERVED_ACTIONS].sort(), COLLAB_ACTIONS.filter((action) => !used.has(action)).sort());
   assert.equal(registry.actionForOperation('team.project.audit.read', {}), 'project.audit.read');
   assert.equal(registry.actionForOperation('session.view', {}), 'session.read');
   assert.equal(ACTIONS['project.assign'].target, 'project');

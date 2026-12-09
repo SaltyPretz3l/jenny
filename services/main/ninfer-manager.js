@@ -3,14 +3,11 @@
 // Owns the managed NInfer process (ninfer-serve) for the lifetime of the app:
 // the sibling of services/main/llama-server-manager.js for the RTX 5090
 // runtime (row 54). The lifecycle module (services/ninfer-lifecycle.js) spawns
-// ONE server and hands back a handle; this manager adds the explicit state
-// machine, one serial operation chain, the launch plan (eligibility, installed
-// runtime, downloaded artifact, saved context/MTP/vision), identity retention for
-// the chat GPU handoff and the opt-in GPU watchdog (Step 6b).
-//
-//   stopped -> starting -> ready -> stopping -> stopped
-//                   \-> stopped (start failed)      ready -> crashed (child exit,
-//                                                            watchdog trip)
+// ONE server and hands back a handle; the shared state machine
+// (services/managed-server-state-machine.js) owns the states, the serial
+// chain, the latches and identity retention. This adapter adds the launch plan
+// (eligibility, installed runtime, downloaded artifact, saved context/MTP/
+// vision), the chat GPU handoff and the opt-in GPU watchdog (Step 6b).
 //
 // One managed server owns the GPU: a launch here first stops the managed
 // llama-server (confirmed) and refuses when that stop is unconfirmed. The
@@ -26,8 +23,8 @@ const ninferLifecycle = require('../ninfer-lifecycle');
 const { reconcileRetainedPid } = require('../llama-server-pidfile');
 const { createNinferGpuWatchdog } = require('../ninfer-gpu-watchdog');
 const { NINFER_CONTEXT_SIZES } = require('../shell-config-engines');
+const { createManagedServerStateMachine, exitReason } = require('../managed-server-state-machine');
 
-const STATES = Object.freeze(['stopped', 'starting', 'ready', 'stopping', 'crashed']);
 const ARTIFACT_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
 // Only the four keys a caller may steer; everything else is dropped so an
@@ -66,47 +63,49 @@ function createNinferManager({
   log = () => {},
   now = Date.now,
 } = {}) {
-  let state = 'stopped';
   let handle = null;
-  let startupAbortController = null;
-  let generation = 0;
   let lastSpec = null;
   let currentPlan = null;
-  let retainedIdentity = null;
-  let chain = Promise.resolve();
-  let cleanupPending = false;
-  // stopSync() (emergency shutdown) sets this: no launch queued behind it runs.
-  let halted = false;
-  let earlyExits = new Map();
-  const status = {
-    pid: 0,
-    port: 0,
-    // The id the sidecar addresses the model by (artifact model_id), like
-    // llama-server's alias; displayName is the human label.
-    alias: '',
-    displayName: '',
-    artifactId: '',
-    contextSize: 0,
-    mtp: false,
-    vision: false,
-    hostKvMib: 0,
-    runtimeLabel: '',
-    reused: false,
-    identityRetained: false,
-    identityReused: false,
-    lastError: '',
-    // C9 copy: the pinned host memory the runtime could not reserve.
-    hostMemoryGb: 0,
-    // 'watchdog' when the GPU watchdog stopped the server; '' otherwise.
-    stoppedBy: '',
-    watchdogWatts: 0,
-    watchdogTempC: 0,
-    changedAt: 0,
-  };
-
-  function getStatus() {
-    return { state, ...status };
-  }
+  const sm = createManagedServerStateMachine({
+    kind: 'ninfer',
+    initialStatus: {
+      pid: 0,
+      port: 0,
+      // The id the sidecar addresses the model by (artifact model_id), like
+      // llama-server's alias; displayName is the human label.
+      alias: '',
+      displayName: '',
+      artifactId: '',
+      contextSize: 0,
+      mtp: false,
+      vision: false,
+      hostKvMib: 0,
+      runtimeLabel: '',
+      reused: false,
+      identityRetained: false,
+      identityReused: false,
+      lastError: '',
+      // C9 copy: the pinned host memory the runtime could not reserve.
+      hostMemoryGb: 0,
+      // 'watchdog' when the GPU watchdog stopped the server; '' otherwise.
+      stoppedBy: '',
+      watchdogWatts: 0,
+      watchdogTempC: 0,
+      changedAt: 0,
+    },
+    onStateChange,
+    log,
+    now,
+    launchGate,
+    downPatch: { pid: 0, hostKvMib: 0, runtimeLabel: '', vision: false },
+    onDown: () => watchdog.stop(),
+    reconcile: () => reconcileRetainedPid({
+      userDataPath: resolveUserDataPath(),
+      pidFileName: lifecycle.NINFER_PID_FILENAME,
+      logger: (level, event, details) => log(level, String(event).replace(/^llama\.server\./, 'ninfer.server.'), details),
+    }),
+  });
+  const { status, getStatus } = sm;
 
   function resolveUserDataPath() {
     return String((typeof userDataPath === 'function' ? userDataPath() : userDataPath) || '');
@@ -126,23 +125,6 @@ function createNinferManager({
     log,
   });
 
-  function setState(next, patch = {}) {
-    if (!STATES.includes(next)) {
-      throw new Error(`ninfer_manager_invalid_state:${next}`);
-    }
-    state = next;
-    const down = ['stopped', 'crashed'].includes(next);
-    if (down) watchdog.stop();
-    Object.assign(status, patch, {
-      ...(down ? { pid: 0, hostKvMib: 0, runtimeLabel: '', vision: false } : {}),
-      changedAt: now(),
-    });
-    try {
-      return onStateChange(getStatus());
-    } catch (_error) { /* observers never break the state machine */ }
-    return undefined;
-  }
-
   function getApiKey() {
     return String(handle?.apiKey || '');
   }
@@ -150,35 +132,6 @@ function createNinferManager({
   // `http://127.0.0.1:8034/v1` while a server is tracked, '' otherwise.
   function getBaseUrl() {
     return String(handle?.baseUrl || '');
-  }
-
-  function serialize(task) {
-    const run = chain.then(task, task);
-    chain = run.catch(() => {});
-    return run;
-  }
-
-  function reconcileCleanup() {
-    if (!cleanupPending) return true;
-    try {
-      const settled = reconcileRetainedPid({
-        userDataPath: resolveUserDataPath(),
-        pidFileName: lifecycle.NINFER_PID_FILENAME,
-        logger: (level, event, details) => log(level, String(event).replace(/^llama\.server\./, 'ninfer.server.'), details),
-      });
-      if (settled && settled.confirmed === true) {
-        cleanupPending = false;
-        return true;
-      }
-    } catch (_error) { /* fail closed: still unconfirmed */ }
-    return false;
-  }
-
-  function abortStartup() {
-    if (startupAbortController) {
-      startupAbortController.abort();
-      startupAbortController = null;
-    }
   }
 
   function planError(reason, extra = {}) {
@@ -232,20 +185,14 @@ function createNinferManager({
   }
 
   function onChildExit(startGeneration, info) {
-    if (startGeneration !== generation) return;
-    if (state === 'starting') {
-      if (info && info.pid) earlyExits.set(info.pid, info);
-      return;
-    }
-    if (state !== 'ready') return;
-    if (handle && handle.pid && info && info.pid && info.pid !== handle.pid) return;
+    if (!sm.exitIsCrash(startGeneration, info, handle && handle.pid)) return;
     const code = info && info.code != null ? info.code : null;
     const signal = info && info.signal ? String(info.signal) : '';
     handle = null;
     currentPlan = null;
-    setState('crashed', {
+    sm.setState('crashed', {
       contextSize: 0, mtp: false, identityReused: false, stoppedBy: '',
-      lastError: `ninfer_exited:${code != null ? code : signal || 'unknown'}`,
+      lastError: `ninfer_exited:${exitReason(info)}`,
     });
     log('WARN', 'ninfer.server.crashed_pending_recovery', {
       port: status.port, alias: status.alias, code, signal,
@@ -259,7 +206,7 @@ function createNinferManager({
     const other = getLlamaServerManager();
     if (!other || typeof other.stop !== 'function') return '';
     const before = other.getStatus?.() || {};
-    const stopped = await other.stop();
+    const stopped = await other.stop({ stoppedBy: 'engine_switch' });
     const failure = String(stopped?.lastError || '');
     if (failure) return `llama_server_stop_unconfirmed:${failure}`;
     if (['ready', 'starting', 'stopping'].includes(String(before.state || ''))) {
@@ -270,26 +217,20 @@ function createNinferManager({
 
   async function launch(plan, launchExtras = {}) {
     const { artifact, launchOptions } = plan;
-    if (halted) return refusedStatus('ninfer_halted');
-    if (!reconcileCleanup()) {
-      setState('stopped', { lastError: 'stop_unconfirmed' });
-      log('WARN', 'ninfer.server.launch_refused', { reason: 'stop_unconfirmed' });
-      return getStatus();
-    }
+    const refused = sm.admitLaunch();
+    if (refused) return refused;
     const reuseIdentity = Boolean(launchExtras.retainedApiKey);
-    if (!reuseIdentity) retainedIdentity = null;
+    if (!reuseIdentity) sm.dropRetainedIdentity();
     emitStartupAuditMark('ninfer-start', { source: 'main' });
     // The GPU is reserved (`starting`) before the other manager's stop is
     // awaited: the llama-server launch gate reads that state, so a Use queued
     // behind that stop is refused instead of racing this launch. The
     // generation and abort controller are captured first too, so a stopSync()
     // during the stop retires this launch rather than a later one.
-    const startGeneration = ++generation;
-    earlyExits = new Map();
-    const abortController = new AbortController();
-    startupAbortController = abortController;
+    const startGeneration = sm.beginLaunch();
+    const abortController = sm.beginStartup();
     const onExit = (info) => onChildExit(startGeneration, info);
-    setState('starting', {
+    sm.setState('starting', {
       port: lifecycle.DEFAULT_NINFER_PORT,
       alias: artifact.model_id,
       displayName: String(artifact.display_name || artifact.id),
@@ -298,17 +239,17 @@ function createNinferManager({
       mtp: launchOptions.mtp,
       vision: launchOptions.vision,
       runtimeLabel: launchOptions.runtimeVersion,
-      lastError: '', hostMemoryGb: 0, stoppedBy: '', watchdogWatts: 0, watchdogTempC: 0,
+      lastError: '', hostMemoryGb: 0, watchdogWatts: 0, watchdogTempC: 0,
     });
     const exclusivity = await stopLlamaServerFirst();
-    if (startGeneration !== generation) {
+    if (!sm.isCurrent(startGeneration)) {
       // stopSync() ran while llama-server was stopping; it already set `stopped`.
-      if (startupAbortController === abortController) startupAbortController = null;
+      sm.endStartup(abortController);
       return getStatus();
     }
     if (exclusivity) {
-      if (startupAbortController === abortController) startupAbortController = null;
-      setState('stopped', { contextSize: 0, mtp: false, lastError: exclusivity });
+      sm.endStartup(abortController);
+      sm.setState('stopped', { contextSize: 0, mtp: false, lastError: exclusivity });
       log('WARN', 'ninfer.server.launch_refused', { reason: 'llama_server_stop_unconfirmed' });
       return getStatus();
     }
@@ -319,21 +260,20 @@ function createNinferManager({
         abortSignal: abortController.signal,
         onExit,
       });
-      if (startGeneration !== generation) {
+      if (!sm.isCurrent(startGeneration)) {
         // stopSync() ran while the child was coming up (emergency shutdown).
         try { nextHandle.stopSync?.(); } catch (_error) { /* best effort only */ }
         return getStatus();
       }
-      const early = nextHandle.pid ? earlyExits.get(nextHandle.pid) : null;
-      earlyExits = new Map();
+      const early = sm.takeEarlyExit(nextHandle.pid);
       if (early) {
-        throw Object.assign(new Error(`ninfer_exited:${early.code != null ? early.code : early.signal || 'unknown'}`),
-          { reason: `ninfer_exited:${early.code != null ? early.code : early.signal || 'unknown'}` });
+        const reason = `ninfer_exited:${exitReason(early)}`;
+        throw Object.assign(new Error(reason), { reason });
       }
       handle = nextHandle;
       currentPlan = plan;
       log('INFO', 'ninfer.server.started', { baseUrl: nextHandle.baseUrl, pid: nextHandle.pid, mtp: nextHandle.mtp, vision: nextHandle.vision });
-      const observed = setState('ready', {
+      const observed = sm.setState('ready', {
         pid: nextHandle.pid || 0,
         port: nextHandle.port || lifecycle.DEFAULT_NINFER_PORT,
         contextSize: nextHandle.contextSize || launchOptions.contextSize,
@@ -346,20 +286,14 @@ function createNinferManager({
       });
       watchdog.start();
       emitStartupAuditMark('ninfer-ready', { source: 'main', pid: nextHandle.pid || 0 });
-      // Callers resume only once the sidecar holds this launch's key; a
-      // stop()/restart() must not queue behind a stalled re-broker.
-      await new Promise((resolve) => {
-        Promise.resolve(observed).then(resolve, resolve);
-        abortController.signal.addEventListener('abort', () => resolve(), { once: true });
-      });
-      if (startupAbortController === abortController) startupAbortController = null;
+      await sm.awaitObserver(observed, abortController);
     } catch (error) {
-      if (startupAbortController === abortController) startupAbortController = null;
+      sm.endStartup(abortController);
       handle = null;
       currentPlan = null;
-      if (error && error.cleanupUnconfirmed === true) cleanupPending = true;
+      if (error && error.cleanupUnconfirmed === true) sm.markCleanupUnconfirmed();
       const reason = String(error?.reason || error?.message || error);
-      setState('stopped', {
+      sm.setState('stopped', {
         contextSize: 0, mtp: false, identityReused: false, lastError: reason,
         hostMemoryGb: Number(error?.pinnedGb) || 0,
       });
@@ -371,15 +305,15 @@ function createNinferManager({
 
   async function launchFromSpec(spec) {
     lastSpec = spec;
-    if (halted) return refusedStatus('ninfer_halted');
+    if (sm.isHalted()) return sm.haltedStatus();
     // Only stopSync() moves the generation while the plan resolves (the
     // chain holds every other mutation): a shutdown meanwhile cancels the launch.
-    const planGeneration = generation;
+    const planGeneration = sm.generation;
     const plan = await resolveLaunchPlan(spec);
-    if (halted || planGeneration !== generation) return refusedStatus('ninfer_halted');
+    if (sm.isHalted() || !sm.isCurrent(planGeneration)) return sm.haltedStatus();
     if (plan.error) {
       log('WARN', 'ninfer.server.launch_refused', { reason: plan.error });
-      setState('stopped', { lastError: plan.error, artifactId: plan.artifactId || status.artifactId });
+      sm.setState('stopped', { lastError: plan.error, artifactId: plan.artifactId || status.artifactId });
       return getStatus();
     }
     return launch(plan);
@@ -387,7 +321,7 @@ function createNinferManager({
 
   // Would a ready server have to be replaced to honor `spec`?
   function needsRelaunch(spec) {
-    if (state !== 'ready') return true;
+    if (sm.state !== 'ready') return true;
     if (!spec) return false;
     if (spec.artifactId && spec.artifactId !== status.artifactId) return true;
     if (spec.contextSize && spec.contextSize !== status.contextSize) return true;
@@ -400,125 +334,51 @@ function createNinferManager({
     const plan = currentPlan;
     handle = null;
     currentPlan = null;
-    retainedIdentity = null;
+    sm.dropRetainedIdentity();
     watchdog.stop();
-    if (!current) {
-      if (!reconcileCleanup()) {
-        setState('stopped', { lastError: 'stop_unconfirmed' });
-      } else if (state !== 'stopped' || status.lastError) {
-        setState('stopped', { lastError: '', stoppedBy });
-      }
-      return getStatus();
-    }
-    generation += 1; // retire the exit hook of the handle we are stopping
-    setState('stopping');
-    let stopError = '';
-    try {
-      const result = await current.stop();
-      if (result && result.confirmed === false) {
-        stopError = 'stop_unconfirmed';
-        cleanupPending = true;
-      }
-    } catch (error) {
-      cleanupPending = true;
-      stopError = `stop_failed:${String(error && error.message || error)}`;
-      log('WARN', 'ninfer.server.stop_failed', { message: String(error && error.message || error) });
-    }
-    if (retainIdentity && !stopError && current.apiKey && plan) {
-      retainedIdentity = { apiKey: current.apiKey, plan, spec: lastSpec };
-    }
+    if (!current) return sm.settleIdleStop(stoppedBy);
+    const stopError = await sm.stopTrackedChild(current);
     if (stoppedBy === 'watchdog' && !stopError) {
       // Surfaced like a crash (Restart / next message recovers), named so
       // the pill can say the watchdog did it.
-      setState('crashed', {
+      sm.setState('crashed', {
         contextSize: 0, mtp: false, identityReused: false, identityRetained: false,
         lastError: 'ninfer_watchdog_tripped', stoppedBy: 'watchdog',
         watchdogWatts: Math.round(Number(trip?.watts) || 0), watchdogTempC: Math.round(Number(trip?.tempC) || 0),
       });
       return getStatus();
     }
-    setState('stopped', {
-      contextSize: 0, mtp: false, identityReused: false,
-      identityRetained: Boolean(retainedIdentity), lastError: stopError, stoppedBy: stopError ? '' : stoppedBy,
-    });
-    return getStatus();
-  }
-
-  // The watchdog's trip lands on the chain like any stop; a trip for a server
-  // already replaced is ignored by the generation check inside stopCurrent.
-  function tripWatchdog(trip) {
-    const tripPid = status.pid;
-    // A ready launch may still hold the chain while the sidecar takes its key
-    // (the re-broker wait); the trip must not queue behind that, so it ends
-    // the wait first, exactly as stop() and restart() do.
-    if (state === 'ready' && handle && handle.pid === tripPid) abortStartup();
-    return serialize(async () => {
-      if (state !== 'ready' || !handle || (tripPid && handle.pid !== tripPid)) return getStatus();
-      log('WARN', 'ninfer.server.watchdog_stop', { pid: handle.pid, watts: trip.watts, tempC: trip.tempC });
-      return stopCurrent({ stoppedBy: 'watchdog', trip });
+    return sm.finishStop({
+      stopError, stoppedBy, patch: { contextSize: 0, mtp: false },
+      identity: retainIdentity && current.apiKey && plan ? { apiKey: current.apiKey, plan, spec: lastSpec } : null,
     });
   }
 
-  function launchRefusal() {
-    try {
-      return String(launchGate() || '');
-    } catch (_error) {
-      return '';
-    }
-  }
-
-  // True while an earlier stop could not be confirmed and the recorded
-  // ninfer-serve pid is still alive: the GPU may still be held, so the
-  // llama-server launch gate and the unload path treat it as running.
-  function cleanupUnconfirmed() {
-    return !reconcileCleanup();
-  }
-
-  function refusedStatus(refusal) {
-    log('WARN', 'ninfer.server.launch_refused', { reason: refusal, state });
-    if (state !== 'ready') status.lastError = refusal;
-    return getStatus();
-  }
+  const tripWatchdog = (trip) => sm.tripWatchdog(trip, { getHandle: () => handle, stopCurrent });
 
   function resumeRetainedIdentity() {
-    const identity = retainedIdentity;
-    retainedIdentity = null;
-    status.identityRetained = false;
-    if (state === 'ready') return Promise.resolve(getStatus());
-    if (!identity) {
-      log('WARN', 'ninfer.server.identity_restore_skipped', { state });
-      status.lastError = 'ninfer_identity_missing';
-      return Promise.resolve(getStatus());
-    }
-    lastSpec = identity.spec;
-    return launch(identity.plan, { retainedApiKey: identity.apiKey });
+    return sm.resumeRetainedIdentity((identity) => {
+      lastSpec = identity.spec;
+      return launch(identity.plan, { retainedApiKey: identity.apiKey });
+    });
   }
 
   // Start / recover / switch in one call (ready and matching is a no-op).
   function ensureRunning(rawSpec, { reuseIdentity = false } = {}) {
     const spec = normalizeNinferSpec(rawSpec);
-    return serialize(async () => {
-      if (reuseIdentity) return resumeRetainedIdentity();
-      if (!needsRelaunch(spec)) return getStatus();
-      const refusal = launchRefusal();
-      if (refusal) return refusedStatus(refusal);
-      if (state === 'ready') await stopCurrent();
+    return sm.ensureRunning({
+      reuseIdentity,
+      resume: resumeRetainedIdentity,
+      needsRelaunch: () => needsRelaunch(spec),
+      stopCurrent,
       // A plain start keeps the artifact; tunables come from saved settings (a deferred Tune save applies).
-      return launchFromSpec(spec || (state === 'crashed' ? lastSpec : { artifactId: lastSpec?.artifactId }));
+      relaunch: () => launchFromSpec(spec || (sm.state === 'crashed' ? lastSpec : { artifactId: lastSpec?.artifactId })),
     });
   }
 
   function restart(rawSpec) {
     const spec = normalizeNinferSpec(rawSpec);
-    const early = launchRefusal();
-    if (early) return Promise.resolve(refusedStatus(early));
-    abortStartup();
-    return serialize(async () => {
-      const refusal = launchRefusal();
-      if (refusal) return refusedStatus(refusal);
-      await stopCurrent();
-      return launchFromSpec(spec || { artifactId: lastSpec?.artifactId });
-    });
+    return sm.restart({ stopCurrent, relaunch: () => launchFromSpec(spec || { artifactId: lastSpec?.artifactId }) });
   }
 
   // Boot path: autostarts only when NInfer was the last-used managed server,
@@ -526,65 +386,40 @@ function createNinferManager({
   // Returns the status; the caller skips the llama-server autostart when a
   // launch happened here (`autostarted` on the result).
   function startFromSettings({ engineType } = {}) {
-    return serialize(async () => {
-      if (state === 'ready') return { ...getStatus(), autostarted: false };
-      const settings = ninferSettings();
-      const localEngines = getShellConfigService()?.getLocalEngines?.() || null;
-      if (!settings?.lastUsedArtifactId || localEngines?.startupModelLoad === false) {
-        // Named in the log like llama-server's, so "NInfer did not start at boot" has a line.
-        if (settings?.lastUsedArtifactId) log('INFO', 'ninfer.server.autostart_disabled', { reason: 'startup_model_load_off' });
-        return { ...getStatus(), autostarted: false };
-      }
-      const activeEngine = String(engineType || getShellConfigService()?.getState?.()?.preferredEngineType || '');
-      if (activeEngine && activeEngine !== 'openai-compatible') {
-        log('INFO', 'ninfer.server.autostart_skipped', { reason: 'engine_not_active' });
-        return { ...getStatus(), autostarted: false };
-      }
-      const refusal = launchRefusal();
-      if (refusal) return { ...refusedStatus(refusal), autostarted: false };
-      lastSpec = null;
-      const launched = await launchFromSpec({ artifactId: settings.lastUsedArtifactId });
-      return { ...launched, autostarted: true };
+    return sm.startFromSettings({
+      engineType,
+      getShellConfigService,
+      lastUsed: () => ninferSettings()?.lastUsedArtifactId || '',
+      launch: (artifactId) => {
+        lastSpec = null;
+        return launchFromSpec({ artifactId });
+      },
     });
   }
 
   // stoppedBy 'engine_switch': a model load stops NInfer and initializes the
   // sidecar for the new engine itself, so the stop must not re-broker it.
   function stop({ retainIdentity = false, stoppedBy = '' } = {}) {
-    abortStartup();
-    return serialize(() => stopCurrent({ retainIdentity, stoppedBy }));
-  }
-
-  function settled() {
-    return chain.then(() => getStatus());
+    return sm.stop(() => stopCurrent({ retainIdentity, stoppedBy }));
   }
 
   // Emergency path: synchronous, best effort; a launch completing afterwards
-  // kills its own child (generation bump).
+  // kills its own child, and no launch queued behind it runs.
   function stopSync() {
-    halted = true;
-    try { abortStartup(); } catch (_error) { /* best effort only */ }
     const current = handle;
     handle = null;
     currentPlan = null;
-    retainedIdentity = null;
-    generation += 1;
-    try {
-      if (current && typeof current.stopSync === 'function') current.stopSync();
-    } catch (_error) { /* best effort only */ }
-    if (state !== 'stopped') {
-      setState('stopped', { contextSize: 0, mtp: false, identityRetained: false, identityReused: false, stoppedBy: '' });
-    }
+    sm.emergencyStop(current, { contextSize: 0, mtp: false });
   }
 
   return {
-    cleanupUnconfirmed,
+    cleanupUnconfirmed: sm.cleanupUnconfirmed,
     ensureRunning,
     getApiKey,
     getBaseUrl,
     getStatus,
     restart,
-    settled,
+    settled: sm.settled,
     start: ensureRunning,
     startFromSettings,
     stop,

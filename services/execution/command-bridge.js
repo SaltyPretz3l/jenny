@@ -7,6 +7,7 @@ const { createToolResourceClaim, projectToolResourceWait } = require('../tools/t
 const { getTrustedExecutionBinding } = require('../backend/session-execution-authority');
 const { buildSyncedChangeReview } = require('./sandbox-change-review');
 const { workspaceRootId } = require('../workspace-root-identity');
+const { fitEnv } = require('./worker-protocol');
 // Electron-owned tools that touch no host shell pass through the sandbox bridge unchanged.
 // Seam 17 for a new manifest tool: tests/desktop-command-sandbox-approval.test.js pins this set.
 const ALLOWED = new Set(['run_command', 'ask_user', 'suggest_next_step', 'exit_plan_mode', 'home', 'task_board', 'project_notes', 'propose_command',
@@ -131,6 +132,17 @@ function workspaceMetadata(mode, result, { authority, callId, success, cancelled
     restorePoint: detail.restore_point, callOutcome, workspaceId: workspaceRootId(authority.root_path) || '',
     operationId: callId }) };
 }
+// Row 224 slice 0.2b (owner decision D3): the sandbox gets the project's `.env` variables
+// only, never a host-captured shell environment, and only on the desktop. The resolver's
+// `sandbox-command` purpose already drops credential-shaped and code-steering names.
+function sandboxEnv(service, rootPath) {
+  if (service.hostMode === 'server' || typeof rootPath !== 'string' || rootPath === '') return null;
+  try {
+    return fitEnv(service.workspaceToolchain?.sandboxEnv?.(rootPath) || null);
+  } catch (_error) {
+    return null; // a broken provider never blocks a command: it runs with the worker's own environment
+  }
+}
 async function executeSandboxCommand(service, { input, sessionId, streamId, callId, abortSignal,
   readOnly, planMode, authorize, canonicalReadOnly = true, projectAuthority, executionAuthority, beforeProducer = null }) {
   const sandbox = service.commandSandbox;
@@ -170,7 +182,7 @@ async function executeSandboxCommand(service, { input, sessionId, streamId, call
       required: !!service.sessionRuntime });
     const result = await sandbox.execute(args, {
       sessionId, streamId, callId, signal: abortSignal, readOnly, planMode, projectAuthority: scope.authority,
-      resourceClaim, beforeProducer,
+      resourceClaim, beforeProducer, env: sandboxEnv(service, scope.authority.root_path),
       isLive: () => service.activeStreams?.has(streamId) === true
         && service._desktopPolicyProcess === service.sidecarManager?.process,
     }, async (binding, assertLive, approvalSignal) => {

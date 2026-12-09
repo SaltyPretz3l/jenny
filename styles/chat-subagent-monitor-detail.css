@@ -387,3 +387,57 @@
 .subagent-usage-route {
   margin-top: var(--space-5);
 }
+
+/* ── Row 206 C32: the helper's title row, access line and greyed message box ── */
+.subagent-detail-titlerow {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.subagent-detail-titlerow .subagent-detail-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.subagent-detail-stop {
+  flex: 0 0 auto;
+}
+
+/* Stop stays focusable (aria-disabled, never the disabled property) so its reason can be reached. */
+.subagent-detail-stop[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.subagent-detail-access {
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+}
+
+.subagent-monitor-message {
+  flex: 0 0 auto;
+  padding: var(--space-4) var(--side-panel-gutter, 16px);
+  border-top: 1px solid var(--border-default);
+}
+
+.subagent-monitor-message .inv-text-field {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.subagent-monitor-message .inv-text-field-control {
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--surface-input-background);
+  color: var(--text-primary);
+  font: inherit;
+  opacity: 0.55;
+  resize: none;
+  cursor: not-allowed;
+}

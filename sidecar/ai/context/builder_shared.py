@@ -62,6 +62,25 @@ READ_ONLY_INSPECTION_GUIDANCE = (
 )
 
 
+# Row 108: search discipline for a small local model (ideas from sweet-search).
+CODE_SEARCH_GUIDANCE = (
+    "- Searching files: start with one grep_search for an exact name or string, "
+    "narrowed with path or include_glob when you know the area. To find where a name "
+    "is defined, pass the name as pattern with definitions=true. Read the results you "
+    "already have before searching again, and do not repeat a search or re-check a hit "
+    "with another tool. In a long file, read the part around a hit with read_file "
+    "offset and limit. When two different searches find nothing, treat it as absent "
+    "and say so."
+)
+
+
+def code_search_guidance(available: Iterable[RuntimeToolStatus]) -> str:
+    """The Tool Use Discipline line for grep_search, when it is available."""
+    if any(status.name == "grep_search" for status in available):
+        return "\n" + CODE_SEARCH_GUIDANCE
+    return ""
+
+
 def shell_work_guidance(available: Iterable[RuntimeToolStatus]) -> str:
     """The Tool Use Discipline lines for run_command: read-only inspection, background jobs."""
     for status in available:
@@ -197,7 +216,7 @@ class RuntimeToolStatus:
     unmet_preconditions: tuple[str, ...] = ()
     connection_id: str | None = None
     side_effecting: bool = False
-    # Withheld this turn (budget filter or tool search) though nothing blocks it;
+    # Withheld this turn (tool search, or retired mid-turn) though nothing blocks it;
     # loadable only while a usable ``tool_search`` is in the same contract.
     deferred: bool = False
 

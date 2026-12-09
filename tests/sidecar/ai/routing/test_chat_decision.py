@@ -347,7 +347,8 @@ def test_preflight_budget_estimate_includes_exact_vision_surcharge(
     image = VisionImage("image/png", 64, 48, 1, b"vision-payload")
     surcharge = vision_token_surcharge((image,))
     captured_estimates: list[int] = []
-    budget = object()
+    # The turn-start check reads the new-turn point; a huge one keeps this test off compaction.
+    budget = SimpleNamespace(new_turn_threshold=lambda _num_tools: 10**9)
     tracker = SimpleNamespace(backend=None, charge_tool_schemas=lambda _payload, _num_tools: None)
     status = SimpleNamespace(tokens_used=0, should_compact=False)
     kernel = SimpleNamespace(
@@ -477,7 +478,10 @@ def test_preflight_compaction_event_reports_summary_source_omissions(
     kernel = SimpleNamespace(
         _config=SimpleNamespace(tools_enabled=False, max_tokens=512, resolved_user_max_output_tokens=None),
         _engine=SimpleNamespace(get_model_max_output_tokens=lambda: 512),
-        _context_builder=SimpleNamespace(insert_runtime_system_messages=lambda messages, _rt: list(messages)),
+        _context_builder=SimpleNamespace(
+            insert_runtime_system_messages=lambda messages, _rt: list(messages),
+            build_context_pressure_advisory=lambda _status: "",
+        ),
         _compaction_breakers=SimpleNamespace(for_key=lambda _key: CompactionCircuitBreaker()),
         _build_compaction_generate_fn=lambda **_kwargs: (lambda _messages: _CANNED_SUMMARY),
     )
@@ -515,3 +519,110 @@ def test_preflight_compaction_event_reports_summary_source_omissions(
     assert events[0].summary_status == "created"
     assert events[0].input_complete is True
     assert events[0].summary_source_dropped_messages > 0
+
+
+# ---------------------------------------------------------------------------
+# Row 230 O4: the cold-chat tool trim runs before admission; the model gets stubs,
+# recall keeps the originals, and the decision hands the mark back for chat.done.
+# Driven through the real router, like the context-block tests above.
+# ---------------------------------------------------------------------------
+
+_OLD_OUTPUT = "OLD-TOOL-OUTPUT " * 40
+_LIVE_OUTPUT = "LIVE-TOOL-OUTPUT " * 40
+
+
+def _tool_history() -> list[dict[str, object]]:
+    def call(call_id: str) -> dict[str, object]:
+        return {
+            "role": "assistant", "content": "",
+            "tool_calls": [{"id": call_id, "name": "read_file", "arguments": {"path": f"{call_id}.py"}}],
+        }
+
+    def result(call_id: str, text: str) -> dict[str, object]:
+        return {"role": "tool", "tool_call_id": call_id, "name": "read_file", "content": text}
+
+    return [
+        {"role": "user", "content": "read the first file"},
+        call("old1"), result("old1", _OLD_OUTPUT),
+        {"role": "assistant", "content": "done one"},
+        {"role": "user", "content": "now the second file"},
+        call("live1"), result("live1", _LIVE_OUTPUT),
+        {"role": "assistant", "content": "done two"},
+        {"role": "user", "content": "and summarise"},
+    ]
+
+
+def _trimmed_turn(
+    *, tool_trim_mark: str | None, idle_seconds: int | None
+) -> tuple[ChatDecision, list[dict[str, object]], list[dict[str, object]], Any]:
+    from sidecar.ai.routing.loop_runtime import LoopRuntime
+
+    config = replace(
+        RuntimeConfig(engine_type="mock", model="mock-v1"),
+        tools_workspace_root="C:/workspace",
+        mode="assist",
+    )
+    engine = _CapturingEngine()
+    router = ChatRouter(
+        config=config, engine=engine, mcp_client=_StubMCPClient(), context_builder=ContextBuilder(None)
+    )
+    messages = _tool_history()
+    runtime = LoopRuntime(request_id="req-trim", max_iterations=2)
+    decision = router.build_chat_decision(
+        request_context=ChatRequestContext(
+            request_id="req-trim", trace_id=None, session_id="session-trim", mode="chat",
+            approvals_pre_granted=True, tool_trim_mark=tool_trim_mark, idle_seconds=idle_seconds,
+        ),
+        request_id="req-trim",
+        messages=messages,
+        latest_user_content="and summarise",
+        mode="chat",
+        approvals_pre_granted=True,
+        runtime=runtime,
+    )
+    assert engine.calls, "the stub engine was never asked to generate"
+    return decision, list(engine.calls[0]["messages"]), messages, runtime
+
+
+def _tool_texts(rows: list[dict[str, object]]) -> dict[str, str]:
+    return {str(row["tool_call_id"]): str(row["content"]) for row in rows if row.get("role") == "tool"}
+
+
+def test_a_cold_trimmed_turn_sends_stubs_while_recall_and_the_caller_keep_the_originals() -> None:
+    import copy
+
+    from sidecar.ai.context.compaction_micro import tool_placeholder
+
+    expected_history = copy.deepcopy(_tool_history())
+    decision, sent, messages, runtime = _trimmed_turn(tool_trim_mark=None, idle_seconds=7_200)
+
+    texts = _tool_texts(sent)
+    # The history reframe wraps each result in an envelope, so match inside it.
+    assert tool_placeholder("old1", recall_hint=True) in texts["old1"]
+    assert "OLD-TOOL-OUTPUT" not in texts["old1"]
+    assert _LIVE_OUTPUT in texts["live1"]  # the last completed exchange keeps its output
+    assert decision.tool_trim_mark == "old1"
+    assert messages == expected_history  # the caller's rows are never edited
+    assert runtime.recall_history["old1"][0] == _OLD_OUTPUT  # recall_tool_output reads the original
+    assert runtime.recall_history["live1"][0] == _LIVE_OUTPUT
+
+
+def test_a_warm_turn_applies_the_stored_mark_but_does_not_move_it() -> None:
+    from sidecar.ai.context.compaction_micro import tool_placeholder
+
+    decision, sent, _messages, runtime = _trimmed_turn(tool_trim_mark="old1", idle_seconds=60)
+
+    texts = _tool_texts(sent)
+    assert tool_placeholder("old1", recall_hint=True) in texts["old1"]
+    assert _LIVE_OUTPUT in texts["live1"]
+    assert decision.tool_trim_mark == "old1"
+    assert runtime.recall_history["old1"][0] == _OLD_OUTPUT
+
+
+def test_a_turn_with_no_mark_and_a_warm_chat_sends_everything_and_reports_no_mark() -> None:
+    decision, sent, _messages, _runtime = _trimmed_turn(tool_trim_mark=None, idle_seconds=60)
+
+    texts = _tool_texts(sent)
+    assert _OLD_OUTPUT in texts["old1"] and _LIVE_OUTPUT in texts["live1"]
+    assert "recall_tool_output" not in texts["old1"] + texts["live1"]
+    assert decision.tool_trim_mark is None

@@ -511,8 +511,8 @@ test('M1: a paused receive whose offer ended stays as a withdrawn row and holds 
   incoming.offerEnded(SUMMARY.offer_id);
   incoming.offerEnded(SUMMARY.offer_id); // a second word of the same end changes nothing
   const take = incoming.takeOf(SUMMARY.offer_id);
-  assert.deepEqual([take?.state, take?.reason], ['failed', 'withdrawn'], 'the take stays, failed as withdrawn');
-  for (const [word, kept] of [['expired', 'expired'], ['member_gone', 'member_gone'], ['fulfilled', 'withdrawn']]) {
+  assert.deepEqual([take?.state, take?.reason], ['failed', 'model_offer_ended'], 'the take stays, failed; no word from the host is not "stopped sending"');
+  for (const [word, kept] of [['expired', 'expired'], ['member_gone', 'member_gone'], ['fulfilled', 'withdrawn'], ['withdrawn', 'withdrawn']]) {
     const other = incomingHeld(t, fs.realpathSync.native(fs.mkdtempSync(path.join(base, 'end-'))));
     await other.offerRead(SUMMARY.offer_id, null);
     await other.accept(SUMMARY.offer_id, 0);
@@ -545,11 +545,12 @@ test('M1: a restart-found take whose offer ends is withdrawn, not dropped, and t
   listed = false;
   host.emit({ event_type: 'resync_required' });
   await time.advance(300);
-  assert.deepEqual([row()?.state, row()?.transfer?.state, row()?.transfer?.reason], ['ended', 'failed', 'withdrawn'], 'still listed, withdrawn');
+  assert.deepEqual([row()?.state, row()?.transfer?.state, row()?.transfer?.reason], ['ended', 'failed', 'model_offer_ended'], 'still listed; no word from the host, so not "stopped sending"');
   assert.equal(fs.existsSync(staging), true, 'what had arrived is kept until Dismiss');
   host.emit({ event_type: 'resync_required' });
   await time.advance(300);
   assert.equal(row()?.transfer?.state, 'failed', 'a second list without the offer keeps the row too');
+  assert.equal(row().transfer.offer_gone, true, 'the row offers no retry');
   assert.deepEqual(await call(team, 'modelReceiveCancel', { offer_id: SUMMARY.offer_id }), { ok: true });
   assert.equal(fs.existsSync(staging), false, 'Dismiss removed the staging');
   host.emit({ event_type: 'resync_required' });

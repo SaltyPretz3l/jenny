@@ -14,6 +14,7 @@ const { validateAnyContextRow } = require('./session-handoff-context');
 const { normalizeImagePromptPin } = require('./image-prompt-pin');
 const { messageAuthorFor } = require('./message-author');
 const { messageBoardStampFor } = require('../boards/board-turn-stamp');
+const { applyTeamMessageRule } = require('./team-message-fields');
 
 const VALID_MESSAGE_ROLES = new Set(['user', 'assistant', 'system', 'tool', 'context']);
 const VALID_EXTERNAL_PAYLOAD_ROOT_KINDS = new Set([
@@ -607,9 +608,9 @@ function normalizeContextCompaction(value) {
       ? Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, Math.floor(droppedBytes))) : 0,
     summarySourceDroppedMessages: Number.isFinite(summarySourceDroppedMessages)
       ? Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, Math.floor(summarySourceDroppedMessages))) : 0,
-    summaryPersisted: Boolean(value.summaryPersisted),
+    summaryPersisted: Boolean(value.summaryPersisted), targetMet: value.targetMet !== false,
     historyScopeFallback: clipNormalizedString(value.historyScopeFallback, 40),
-    summaryExcerpt: clipNormalizedString(value.summaryExcerpt, 1200),
+    summaryExcerpt: clipNormalizedString(value.summaryExcerpt, 8000),
     ...(Number.isFinite(Date.parse(occurredAt)) ? { occurredAt } : {}),
   };
 }
@@ -832,7 +833,7 @@ function normalizeMessageFields(rawInput, fallbackModel = '') {
     : [];
   const hasContextCompacted = Object.prototype.hasOwnProperty.call(input, 'context_compacted');
   const content = buildVisibleSegmentContent(visibleSegments, input.content);
-  return {
+  return applyTeamMessageRule({ // row 223: admits a team_message row, strips stray team fields from every other
     ...sourceFields,
     id: String(input.id || `msg_${Date.now()}_${Math.random().toString(16).slice(2, 10)}`),
     role: normalizeMessageRole(input.role),
@@ -868,7 +869,7 @@ function normalizeMessageFields(rawInput, fallbackModel = '') {
     message_reactions: normalizeMessageReactions(
       input.message_reactions || input.messageReactions
     ),
-  };
+  });
 }
 
 module.exports = {

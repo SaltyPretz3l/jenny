@@ -15,6 +15,8 @@ from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.ai.tools.workspace import WorkspaceGuard
 from tests.sidecar._platform_skips import make_dir_link, windows_only
 
+pytestmark = pytest.mark.usefixtures("legacy_grep_output")
+
 
 def _guard(tmp_path: Path) -> WorkspaceGuard:
     return WorkspaceGuard(str(tmp_path))

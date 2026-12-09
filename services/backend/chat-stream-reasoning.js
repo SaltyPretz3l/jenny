@@ -16,6 +16,7 @@ const { localIsoDateFromTimestamp } = require('./session-normalizers');
 const { validateHandoffRow } = require('./session-handoff-context');
 const { isContextRow, selectContextHistoryMessages, selectRecentTurnGroups } = require('./chat-history-scope');
 const { stubBoardBlocks } = require('../boards/board-fence');
+const { arrangeTeamRows, currentPromptText, isSentTeamRow, isTeamRow, markTeamRow, speakerText } = require('./team-speakers');
 
 const MAX_PERSISTED_REASONING_ENTRIES = 40;
 const MAX_PERSISTED_REASONING_CHARS = 48_000;
@@ -428,14 +429,16 @@ function isWireSessionMessage(message, options) {
   return Boolean(envelope) && message.content === envelope.body;
 }
 
-function buildPreparedContextHistory(messages, contextPreferences, options = {}) {
-  const contextHistory = selectContextHistoryMessages(
-    messages,
-    contextPreferences
-  );
+// The model-facing history is the whole session (row 230 R2: no History scope setting), so the
+// preferences argument no longer shapes it and is kept only for the callers that still pass it.
+// `options.historyScopeFallback` ('recent' | 'fresh') is the send's own narrowing: the frame-budget
+// fallback, a resumed checkpoint's recorded scope, or the lean debug option.
+function buildPreparedContextHistory(messages, _contextPreferences, options = {}) {
+  const contextHistory = selectContextHistoryMessages(messages, options.historyScopeFallback);
   const preparedMessages = [...contextHistory]
     .filter((message) => {
       if (isContextRow(message)) return isWireSessionMessage(message, options);
+      if (!isSentTeamRow(message)) return false;
       const kind = String(message.kind || '');
       if (
         kind === 'proactive_suggestion'
@@ -469,10 +472,13 @@ function buildPreparedContextHistory(messages, contextPreferences, options = {})
       }
       // Row 150: a `board` block in an earlier reply goes to no model, on any page (board-fence.js).
       const content = serializeMessageContent(message.content);
+      // Row 223: a teammate message, and an earlier prompt in a team conversation, carry their speaker (team-speakers.js).
+      if (kind === 'team_message') return markTeamRow({ role: 'user', content: speakerText(message, content, options.speakers) });
+      const spoken = message.role === 'user' ? speakerText(message, content, options.speakers) : content;
       return {
         role: message.role,
         content: projectUserAttachmentNote(message, projectUserImagePromptPin(message,
-          projectUserSkillInvocation(message, message.role === 'assistant' ? stubBoardBlocks(content) : content))),
+          projectUserSkillInvocation(message, message.role === 'assistant' ? stubBoardBlocks(content) : spoken))),
       };
     })
     .filter((message) => {
@@ -504,21 +510,29 @@ function buildPreparedContextHistory(messages, contextPreferences, options = {})
     }
   }
 
-  return folded;
+  return arrangeTeamRows(folded);
 }
 
 function buildPreparedMessages(messages, prompt, options = {}) {
-  const folded = buildPreparedContextHistory(messages, options.contextPreferences, {
-    sessionMessages: options.sessionMessages, sessionHandoff: options.sessionHandoff,
+  const folded = buildPreparedContextHistory(messages, null, {
+    sessionMessages: options.sessionMessages, sessionHandoff: options.sessionHandoff, speakers: options.speakers,
+    historyScopeFallback: options.historyScopeFallback,
   });
-  folded.push({
+  const current = {
     role: 'user',
     content: buildPromptWithAttachments(
-      withImagePromptPin(withSkillCommand(serializeMessageContent(prompt), options.skillInvocation),
+      withImagePromptPin(withSkillCommand(currentPromptText(serializeMessageContent(prompt), options.speakers), options.skillInvocation),
         options.imagePromptPin),
       options.attachments,
     ),
-  });
+  };
+  // Row 223: teammate messages just before the prompt join it, so the roles still alternate.
+  const last = folded[folded.length - 1];
+  if (isTeamRow(last) && typeof last.content === 'string' && typeof current.content === 'string') {
+    folded[folded.length - 1] = { role: 'user', content: `${last.content}\n\n${current.content}` };
+  } else {
+    folded.push(current);
+  }
 
   return folded;
 }
@@ -531,7 +545,7 @@ function buildPreparedContinuationPrefix(messages, events) {
   const textEvents = (Array.isArray(events) ? events : []).filter(event =>
     event.kind === 'assistant_text_segment' && typeof event.payload?.text === 'string'
       && event.payload.text.trim());
-  if (!textEvents.length) return buildPreparedContextHistory(rows, { history_scope: 'session' });
+  if (!textEvents.length) return buildPreparedContextHistory(rows, null);
   const usedRows = new Set();
   const projected = [];
   const parts = new Map();
@@ -542,7 +556,7 @@ function buildPreparedContinuationPrefix(messages, events) {
       || (segment && item.visible_segments?.some(part => part.segment_id === segment))));
     if (row) {
       if (!usedRows.has(row.id)) {
-        projected.push(...buildPreparedContextHistory([row], { history_scope: 'session' }));
+        projected.push(...buildPreparedContextHistory([row], null));
         usedRows.add(row.id);
       }
       continue;
@@ -552,7 +566,7 @@ function buildPreparedContinuationPrefix(messages, events) {
     if (parts.has(key)) projected[parts.get(key)] = message;
     else { parts.set(key, projected.length); projected.push(message); }
   }
-  const unmatched = buildPreparedContextHistory(rows.filter(row => !usedRows.has(row.id)), { history_scope: 'session' });
+  const unmatched = buildPreparedContextHistory(rows.filter(row => !usedRows.has(row.id)), null);
   if (unmatched.length) throw new Error('runtime_resume_prefix_order_unavailable');
   return projected;
 }

@@ -67,6 +67,8 @@
   // (workbench-layout-ops addView), so the default tree and fromLegacy/toLegacy are unchanged.
   var OPTIONAL_VIEWS = Object.freeze({
     outline: Object.freeze({ home: 'left', minWidth: 200, minHeight: 120, placement: 'edge' }),
+    // Row 224 C6: the Debug tab joins the bottom stack beside Run the first time debugging starts.
+    debug: Object.freeze({ home: 'bottom', minWidth: 240, minHeight: 120, placement: 'edge+group' }),
   });
   var OPTIONAL_VIEW_IDS = Object.freeze(Object.keys(OPTIONAL_VIEWS));
 
@@ -84,7 +86,8 @@
   var TERMINAL_INSTANCE_RE = /^terminal-([2-4])$/;
   var RIGHT_VIEWS = ['chat', 'changes'];
   // The stacks a lost view is re-homed into, in order; a left view can land beside Outline.
-  var FAMILY_OF_HOME = { left: LEFT_VIEWS.concat(OPTIONAL_VIEW_IDS), bottom: BOTTOM_VIEWS, right: RIGHT_VIEWS };
+  var optionalHomedIn = function (home) { return OPTIONAL_VIEW_IDS.filter(function (id) { return OPTIONAL_VIEWS[id].home === home; }); };
+  var FAMILY_OF_HOME = { left: LEFT_VIEWS.concat(optionalHomedIn('left')), bottom: BOTTOM_VIEWS.concat(optionalHomedIn('bottom')), right: RIGHT_VIEWS };
 
   /* ------------------------------------------------------------------ small helpers */
 

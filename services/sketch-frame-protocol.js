@@ -23,6 +23,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { ARTIFACT_FRAME_PRIVILEGED_SCHEME } = require('./artifact-frame-protocol');
+const { MEDIA_WORKER_PRIVILEGED_SCHEME } = require('./main/media-worker-page');
 
 const SKETCH_FRAME_SCHEME = 'jenny-sketch';
 const SKETCH_FRAME_HOST = 'frame';
@@ -51,7 +52,10 @@ function registerFramePrivilegedSchemes(protocolRef) {
   if (!protocolRef || typeof protocolRef.registerSchemesAsPrivileged !== 'function') {
     return false;
   }
-  protocolRef.registerSchemesAsPrivileged([ARTIFACT_FRAME_PRIVILEGED_SCHEME, SKETCH_FRAME_PRIVILEGED_SCHEME]);
+  // The media worker's scheme rides in the same call (row 143); it is handled only on the worker's own session.
+  protocolRef.registerSchemesAsPrivileged([
+    ARTIFACT_FRAME_PRIVILEGED_SCHEME, SKETCH_FRAME_PRIVILEGED_SCHEME, MEDIA_WORKER_PRIVILEGED_SCHEME,
+  ]);
   return true;
 }
 

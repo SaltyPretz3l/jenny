@@ -31,10 +31,20 @@ module.exports = Object.freeze({
   'llamaServer.importGguf': invokeMethod('llama-server:import-gguf'),
   'llamaServer.ggufImportStatus': invokeMethod('llama-server:gguf-import-status'),
   'llamaServer.cancelGgufImport': invokeMethod('llama-server:cancel-gguf-import'),
+  // Row 205 C8: a scanned GGUF with no saved entry, added by its scan tag (no dialog).
+  'llamaServer.addScannedGguf': invokeMethod('llama-server:add-scanned-gguf'),
+  // Row 205 C3/C4: a public Hugging Face repo's GGUF versions and one download at a
+  // time into Jenny's models folder (services/main/hf-gguf-ipc-handlers.js).
+  'llamaServer.listHfGgufRepo': invokeMethod('llama-server:list-hf-gguf-repo'),
+  'llamaServer.startHfGgufDownload': invokeMethod('llama-server:start-hf-gguf-download'),
+  'llamaServer.hfGgufDownloadStatus': invokeMethod('llama-server:hf-gguf-download-status'),
+  'llamaServer.cancelHfGgufDownload': invokeMethod('llama-server:cancel-hf-gguf-download'),
   // Row 140: a model's MTP drafter and vision projector, downloaded beside it
-  // only on request (services/gguf-companion-download.js owns every path).
+  // only on request (services/gguf-companion-download.js owns every path). Step 5:
+  // a model the catalog does not list is looked up in a Hugging Face repo the user names.
   'llamaServer.companionStatus': invokeMethod('llama-server:companion-status'),
   'llamaServer.installCompanion': invokeMethod('llama-server:install-companion'),
+  'llamaServer.lookupCompanion': invokeMethod('llama-server:lookup-companion'),
   'llamaServer.cancelCompanion': invokeMethod('llama-server:cancel-companion'),
   // Row 142: runtime folders and the build a model can run on
   // (services/main/llama-server-runtime-ipc-handlers.js).
@@ -47,6 +57,9 @@ module.exports = Object.freeze({
   'llamaServer.runtimeDownloadStatus': invokeMethod('llama-server:runtime-download-status'),
   'llamaServer.runtimeDownloadCancel': invokeMethod('llama-server:runtime-download-cancel'),
   'llamaServer.runtimeFolderSummary': invokeMethod('llama-server:runtime-folder-summary'),
+  // Row 205 S5b: check a model's typed launch options, and confirm them in a main dialog
+  // (services/main/llama-server-extra-args-gate.js).
+  'llamaServer.extraArgs': invokeMethod('llama-server:extra-args'),
   'offline.getState': invokeMethod('offline:get-state'),
   'offline.getDiagnostics': invokeMethod('offline:get-diagnostics'),
   'offline.updateSettings': invokeMethod('offline:update-settings'),

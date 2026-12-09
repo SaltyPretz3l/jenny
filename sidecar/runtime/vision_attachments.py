@@ -1,10 +1,10 @@
-"""Current-turn vision attachment normalization and bounded diagnostics."""
+"""Current-turn image and audio attachment normalization and bounded diagnostics."""
 
 from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sidecar.ai.engines.vision_input import (
     MAX_VISION_AGGREGATE_BYTES,
@@ -13,6 +13,9 @@ from sidecar.ai.engines.vision_input import (
     load_vision_image_path,
 )
 from sidecar.runtime.diagnostics import log_event
+
+if TYPE_CHECKING:
+    from sidecar.ai.engines.media_input import AudioClip, MediaInputError
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +27,13 @@ def managed_image_attachment_root(config: Any) -> Path | None:
     if not raw_root:
         return None
     return Path(str(raw_root)).expanduser() / "attachments" / "images"
+
+
+def managed_audio_attachment_root(config: Any) -> Path | None:
+    raw_root = getattr(config, "electron_state_root", None)
+    if not raw_root:
+        return None
+    return Path(str(raw_root)).expanduser() / "attachments" / "audio"
 
 
 def _optional_string(
@@ -144,4 +154,88 @@ def normalize_vision_attachments(
     return normalized
 
 
-__all__ = ["normalize_vision_attachments"]
+def _log_audio_rejection(error: MediaInputError, *, index: int, count: int) -> None:
+    log_event(
+        logger,
+        logging.WARNING,
+        component="runtime.chat_audio",
+        event="runtime.chat_audio.attachment_rejected",
+        message="Rejected an audio attachment at the sidecar trust boundary.",
+        status="blocked",
+        data={"reason": error.reason, "attachment_index": index, "attachment_count": count},
+    )
+
+
+def _audio_asset_path(attachment: dict[str, Any]) -> str:
+    raw = attachment.get("asset_path" if "asset_path" in attachment else "assetPath")
+    if not isinstance(raw, str) or not raw.strip():
+        from sidecar.ai.engines.media_input import MediaInputError
+
+        raise MediaInputError("path", "chat.send audio attachments require assetPath")
+    return raw.strip()
+
+
+def _is_audio_entry(attachment: Any) -> bool:
+    kind = attachment.get("kind") if isinstance(attachment, dict) else None
+    return isinstance(kind, str) and kind.strip().lower() == "audio"
+
+
+def _load_audio_clips(audio_entries: list[dict[str, Any]], *, config: Any) -> list[AudioClip]:
+    count = len(audio_entries)
+    if not count:
+        return []
+    # Loads on first audio use, so server startup does not import it (startup budget).
+    from sidecar.ai.engines.media_input import (
+        MAX_AUDIO_CLIPS,
+        MediaInputError,
+        load_audio_clip_path,
+    )
+
+    if count > MAX_AUDIO_CLIPS:
+        error = MediaInputError(
+            "attachment_count",
+            f"chat.send supports at most {MAX_AUDIO_CLIPS} audio attachments",
+        )
+        _log_audio_rejection(error, index=-1, count=count)
+        raise ValueError(str(error)) from error
+    root = managed_audio_attachment_root(config)
+    if root is None:
+        raise ValueError("chat.send audio attachments require a configured managed attachment root")
+    clips: list[AudioClip] = []
+    for index, attachment in enumerate(audio_entries):
+        try:
+            _path, clip = load_audio_clip_path(_audio_asset_path(attachment), managed_root=root)
+        except MediaInputError as error:
+            _log_audio_rejection(error, index=index, count=count)
+            raise ValueError(str(error)) from error
+        clips.append(clip)
+    return clips
+
+
+def normalize_media_attachments(
+    attachments: Any,
+    *,
+    config: Any,
+) -> tuple[list[dict[str, object]], list[AudioClip], list[object]]:
+    """Split ``chat.send`` attachments into ``(images, audio_clips, videos)``.
+
+    Images keep their own caps and messages; audio clips are re-validated from the
+    managed audio folder and measured here (Electron's duration is never trusted).
+    Any other kind, video included, is refused by the image path as before.
+    """
+
+    image_root = managed_image_attachment_root(config)
+    if not isinstance(attachments, list):
+        return normalize_vision_attachments(attachments, managed_root=image_root), [], []
+    audio_entries = [entry for entry in attachments if _is_audio_entry(entry)]
+    others = [entry for entry in attachments if not _is_audio_entry(entry)]
+    images = normalize_vision_attachments(others, managed_root=image_root)
+    return images, _load_audio_clips(audio_entries, config=config), []
+
+
+__all__ = [
+    "managed_audio_attachment_root",
+    "managed_image_attachment_root",
+    "normalize_media_attachments",
+    "normalize_vision_attachments",
+]

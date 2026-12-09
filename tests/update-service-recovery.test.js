@@ -329,3 +329,156 @@ test('an updater check has a total deadline and ignores its late settlement', as
   await Promise.resolve();
   assert.deepEqual(service.getState(), stateAfterTimeout);
 });
+
+function stallableDownload(updater, info, downloadedFile) {
+  const tokens = [];
+  let finish;
+  updater.downloadUpdate = (token) => new Promise((resolve, reject) => {
+    tokens.push(token);
+    token?.onCancel?.(() => reject(Object.assign(new Error('cancelled'), { name: 'CancellationError' })));
+    finish = () => { updater.emit('update-downloaded', { ...info, downloadedFile }); resolve([downloadedFile]); };
+  });
+  return { tokens, finish: () => finish() };
+}
+
+async function settle() {
+  for (let index = 0; index < 4; index += 1) await new Promise((resolve) => setImmediate(resolve));
+}
+
+test('a stalled download is cancelled, reported and can be retried', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { service, updater, info, downloadedFile } = fixture(t, { downloadStallMs: 1000 });
+  await service.check();
+  const download = stallableDownload(updater, info, downloadedFile);
+
+  const pending = service.download();
+  await settle();
+  assert.equal(service.getState().status, 'downloading');
+  t.mock.timers.tick(1000);
+  const stalled = await pending;
+
+  assert.equal(stalled.status, 'error');
+  assert.equal(stalled.errorStage, 'download');
+  assert.equal(stalled.errorCode, 'CMP-UPD-0002');
+  assert.equal(stalled.canDownload, true);
+  assert.equal(download.tokens[0].cancelled, true);
+
+  const retry = service.download();
+  await settle();
+  download.finish();
+  assert.equal((await retry).status, 'downloaded');
+});
+
+test('download progress keeps the stall watchdog from firing', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { service, updater, info, downloadedFile } = fixture(t, { downloadStallMs: 1000 });
+  await service.check();
+  const download = stallableDownload(updater, info, downloadedFile);
+
+  const pending = service.download();
+  await settle();
+  for (const percent of [20, 40, 60]) {
+    t.mock.timers.tick(900);
+    updater.emit('download-progress', { percent, transferred: percent, total: 100, bytesPerSecond: 1 });
+  }
+  updater.emit('download-progress', { percent: 100, transferred: 100, total: 100, bytesPerSecond: 1 });
+  t.mock.timers.tick(5000);
+  download.finish();
+
+  assert.equal((await pending).status, 'downloaded');
+  assert.equal(download.tokens[0].cancelled, false);
+});
+
+test('dispose cancels an in-flight download', async (t) => {
+  const { service, updater, info, downloadedFile } = fixture(t);
+  await service.check();
+  const download = stallableDownload(updater, info, downloadedFile);
+  service.download();
+  await settle();
+  service.dispose();
+  assert.equal(download.tokens[0].cancelled, true);
+});
+
+test('a failed re-check does not keep the previous release details', async (t) => {
+  const { service, updater } = fixture(t);
+  updater.checkForUpdates = async () => ({ updateInfo: { version: '1.0.2', releaseNotes: 'old notes',
+    files: [{ url: 'Jenny.exe', sha512: 'abc', size: 1 }] } });
+  assert.equal((await service.check()).releaseNotesMarkdown, 'old notes');
+  updater.checkForUpdates = async () => { throw new Error('offline'); };
+  const failed = await service.check();
+  assert.equal(failed.status, 'error');
+  assert.equal(failed.latestVersion, '');
+  assert.equal(failed.releaseNotesMarkdown, '');
+  assert.equal(failed.packageAvailable, false);
+});
+
+test('a stall ends live requests that ignore the cancellation token', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { service, updater, info, downloadedFile } = fixture(t, { downloadStallMs: 1000 });
+  const requests = [];
+  updater.httpExecutor = { createRequest() {
+    const request = new EventEmitter();
+    request.abort = () => { request.aborted = true; request.emit('abort'); };
+    requests.push(request);
+    return request;
+  } };
+  await service.check();
+  let settled = null;
+  // The differential downloader: never listens to the token, only to its request.
+  updater.downloadUpdate = () => new Promise((resolve, reject) => {
+    const request = updater.httpExecutor.createRequest(
+      { protocol: 'https:', hostname: 'release-assets.githubusercontent.com', path: '/Jenny.exe' }, () => {});
+    request.on('error', (error) => { settled = error.code; reject(error); });
+  });
+
+  const pending = service.download();
+  await settle();
+  t.mock.timers.tick(1000);
+  assert.equal((await pending).errorStage, 'download');
+  assert.equal(requests.at(-1).aborted, true);
+  assert.equal(settled, 'update-download-stalled');
+
+  updater.downloadUpdate = async () => {
+    updater.emit('update-downloaded', { ...info, downloadedFile });
+    return [downloadedFile];
+  };
+  assert.equal((await service.download()).status, 'downloaded');
+});
+
+function platformUpdater() {
+  return Object.assign(new EventEmitter(), {
+    checkForUpdates: async () => null, downloadUpdate: async () => [], quitAndInstall: () => {},
+  });
+}
+
+test('UpdateService keeps an AppImage in a read-only folder on manual updates', () => {
+  const service = new UpdateService({
+    app: { isPackaged: true, getVersion: () => '1.0.1' },
+    autoUpdater: platformUpdater(),
+    storePath: path.join(createTrackedTempDir('update-platform-'), 'state.json'),
+    platform: 'linux',
+    env: { APPIMAGE: '/opt/Jenny/Jenny-x86_64.AppImage', APPDIR: '/tmp/.mount_Jenny' },
+    execPath: '/tmp/.mount_Jenny/usr/bin/jenny',
+    isWritableDir: () => false,
+  });
+  assert.equal(service.getState().autoUpdateAllowed, false);
+  assert.match(service.getState().installUnavailableReason, /writable AppImage folder/i);
+});
+
+test('UpdateService never enables macOS self-update from the launch environment', () => {
+  const previous = process.env.JENNY_MAC_SIGNED;
+  process.env.JENNY_MAC_SIGNED = '1';
+  try {
+    const service = new UpdateService({
+      app: { isPackaged: true, getVersion: () => '1.0.1' },
+      autoUpdater: platformUpdater(),
+      storePath: path.join(createTrackedTempDir('update-platform-'), 'state.json'),
+      platform: 'darwin',
+    });
+    assert.equal(service.getState().autoUpdateAllowed, false);
+    assert.match(service.getState().installUnavailableReason, /signed build/i);
+  } finally {
+    if (previous === undefined) delete process.env.JENNY_MAC_SIGNED;
+    else process.env.JENNY_MAC_SIGNED = previous;
+  }
+});

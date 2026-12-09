@@ -69,19 +69,19 @@ test('renderEditorSection emits flat top-level groups, with Saving and Terminal 
     const { container } = makeContainer();
     editorSection.renderEditorSection({ container, ide: {} });
     const blocks = [...container.children];
-    assert.equal(blocks.length, 6, 'five groups and one fold, as siblings of the container');
-    const groups = blocks.slice(0, 5);
+    assert.equal(blocks.length, 9, 'eight groups and one fold, as siblings of the container');
+    const groups = blocks.slice(0, 8);
     groups.forEach((block) => {
       assert.ok(block.matches('div.settings-group'), 'a group block');
       assert.ok(block.firstElementChild.matches('h4.settings-group-heading'), 'the heading comes first');
     });
-    assert.deepEqual(groups.map((g) => g.firstElementChild.textContent), ['General', 'Cursor and text', 'Indentation', 'Saving', 'Terminal']);
-    assert.deepEqual(groups.map((g) => g.getAttribute('data-editor-group')), ['general', 'cursor', 'indentation', 'autosave', 'terminal']);
+    assert.deepEqual(groups.map((g) => g.firstElementChild.textContent), ['General', 'Cursor and text', 'Indentation', 'Saving', 'Terminal', 'Language servers', 'Debuggers', 'Dev containers']);
+    assert.deepEqual(groups.map((g) => g.getAttribute('data-editor-group')), ['general', 'cursor', 'indentation', 'autosave', 'terminal', 'language-servers', 'debug-adapters', 'dev-containers']);
     groups.forEach((g) => {
       assert.equal(g.getAttribute('aria-labelledby'), g.firstElementChild.id, 'the group is named by its heading');
     });
     assert.equal(container.querySelectorAll('.settings-group .settings-group').length, 0, 'no group is nested in another');
-    const fold = blocks[5];
+    const fold = blocks[8];
     assert.ok(fold.matches('details.settings-fold.settings-editor-advanced'), 'the last block is the standard fold');
     assert.equal(fold.matches('.settings-group'), false);
     assert.equal(fold.querySelector('summary').textContent, 'Advanced');
@@ -107,7 +107,7 @@ test('renderEditorSection groups the row 82 editor options under labelled subgro
     const { container } = makeContainer();
     editorSection.renderEditorSection({ container, ide: {} });
     const headings = [...container.querySelectorAll('.settings-group-heading')].map((h) => h.textContent);
-    assert.deepEqual(headings, ['General', 'Cursor and text', 'Indentation', 'Saving', 'Terminal']);
+    assert.deepEqual(headings, ['General', 'Cursor and text', 'Indentation', 'Saving', 'Terminal', 'Language servers', 'Debuggers', 'Dev containers']);
     const group = (id) => container.querySelector(`[data-editor-group="${id}"]`);
     assert.ok(group('cursor').querySelector('#editorCursorBlinkingSelect'));
     assert.ok(group('cursor').querySelector('[data-inv-toggle="editorFontLigaturesToggle"]'));
@@ -562,5 +562,38 @@ test('Use Downloads saves an empty start folder', async () => {
     await flush();
     assert.deepEqual(patches, [{ terminalStartFolder: '' }]);
     assert.equal(state.ui.ide.terminalStartFolder, '');
+  });
+});
+
+test('the Language servers group follows Terminal with the note and one row per language', () => {
+  withGlobals(() => {
+    const { container } = makeContainer();
+    editorSection.renderEditorSection({ container, ide: {} });
+    const group = container.querySelector('[data-editor-group="language-servers"]');
+    assert.ok(group, 'the group renders');
+    assert.equal(group.querySelector('.settings-group-heading').textContent, 'Language servers');
+    assert.equal(group.previousElementSibling.getAttribute('data-editor-group'), 'terminal');
+    assert.equal(group.querySelector('.settings-group-copy').textContent,
+      'Jenny finds these on your PC and never downloads one. A path you pick here is used in every project.');
+    const rows = [...group.querySelectorAll('[data-settings-field]')];
+    assert.deepEqual(rows.map((row) => row.querySelector('.settings-field-title').textContent),
+      ['C and C++', 'Python', 'TypeScript and JavaScript', 'Rust']);
+    rows.forEach((row) => {
+      assert.equal(row.querySelector('input[readonly]').value, 'Find automatically');
+      assert.equal(row.querySelector('[data-action="lsp-program-browse"]').textContent, 'Browse…');
+      assert.equal(row.querySelector('[data-action="lsp-program-clear"]'), null, 'Clear shows only once a path is set');
+    });
+  });
+});
+
+test('the "Tools on this PC" group is the first group of the card once the check answers', async () => {
+  await withGlobalsAsync(async () => {
+    const { dom, container } = makeContainer();
+    globalThis.window = dom.window;
+    dom.window.jennyShell = { workspaceSetup: { describe: async () => ({ ok: true, enabled: true, project: { open: false, name: '' }, tools: [] }) } };
+    editorSection.renderEditorSection({ container, ide: {} });
+    await flush();
+    assert.equal(container.firstElementChild.getAttribute('data-editor-group'), 'setup');
+    assert.equal(container.firstElementChild.nextElementSibling.getAttribute('data-editor-group'), 'general');
   });
 });

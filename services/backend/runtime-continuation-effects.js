@@ -2,7 +2,7 @@
 
 const { normalizeMutationRef } = require('../session-runtime/continuation-contracts');
 const { stableJson } = require('../session-runtime/contracts');
-const { isDecisionProjection } = require('../session-runtime/continuation-events');
+const { MAX_CONTINUATION_EVENTS_BYTES, isDecisionProjection } = require('../session-runtime/continuation-events');
 const { buildPersistedToolInputSnapshot, redactPathLikeText } = require('./tool-loop-input-sanitization');
 const { PLAN_DECISIONS } = require('../tools/builtin/exit-plan-mode-tool');
 
@@ -109,7 +109,7 @@ function validateDecisionMaterial(body, events) {
         !== normalizeMutationRef(body.mutation_ref).change_set_id))) {
     fail('runtime_decision_mutation_state_unsupported');
   }
-  if (Buffer.byteLength(stableJson(events), 'utf8') > 1024 * 1024) {
+  if (Buffer.byteLength(stableJson(events), 'utf8') > MAX_CONTINUATION_EVENTS_BYTES) {
     fail('runtime_decision_prefix_capacity');
   }
 }

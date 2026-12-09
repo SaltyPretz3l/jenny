@@ -164,6 +164,7 @@
         && typeof callbacks.onCompactionPersisted === 'function'
       ) {
         try {
+          globalThis.rendererManualCompactionDivider?.rememberSummaryExcerpt?.(normalizedSessionId, result);
           callbacks.onCompactionPersisted(normalizedSessionId, result);
         } catch (_error) {
           log('WARN', 'chat.compaction_meter_update_failed', {

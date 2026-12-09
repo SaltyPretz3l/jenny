@@ -8,6 +8,9 @@
  *   while a request is out; Enter in either field creates.
  * - The host's refusal shows under the field it concerns, keeps what was typed and puts the focus back in the name. Create is
  *   never retried by itself. Esc anywhere in the view, and Cancel, close it.
+ * - Row 223 Phase 3, project mode: when the frame context names a project (`ctx().newProject`, set by `channels.newIn`) the view makes
+ *   that project's sub-channel: its note and name hint say so, the name is unique among the project's sub-channels, and closing
+ *   puts the focus on the project's "New channel" row. The mode is read once: the tab builds the form again to change it.
  * Names and topics are the person's own text: set as values, never as markup. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
@@ -23,11 +26,18 @@
     || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
 
   function inv() { return globalThis.inventory || {}; }
-  const nameHint = () => jt('team.channels.form.nameHint', 'Up to {count} characters. Spaces are fine. Names are unique in the team.', { count: menu.NAME_MAX });
+  const projectLabel = (project) => project.name || jt('team.psub.thisProject', 'this project');
   const topicHint = () => jt('team.channels.form.topicHint', 'Optional. One line, up to {count} characters.', { count: menu.TOPIC_MAX });
 
-  // `rows()`: the team's channel rows (names already taken); `create(name, topic)`: the host's answer; `onClose()`.
-  function createForm({ root, rows, create, onClose }) {
+  // `rows()`: the team's channel rows (names already taken); `create(name, topic)`: the host's answer; `onClose()`; `ctx()`: the frame
+  // context (its `newProject`: the project this view is for, when it is one).
+  function createForm({ root, rows, create, onClose, ctx = null }) {
+    const project = ctx ? ctx().newProject || null : null;
+    const scope = project ? { projectId: project.id } : null;
+    const nameHint = () => (project ? jt('team.psub.form.nameHint', 'Up to {count} characters. Unique within {project}.', { count: menu.NAME_MAX, project: projectLabel(project) })
+      : jt('team.channels.form.nameHint', 'Up to {count} characters. Spaces are fine. Names are unique in the team.', { count: menu.NAME_MAX }));
+    const who = () => (project ? jt('team.psub.form.who', 'Everyone in {project} can read it, people added to the project later included. Its readers can read but not post. You or a project admin can rename or archive it; only an admin deletes it.', { project: projectLabel(project) })
+      : jt('team.channels.form.who', 'Everyone on this team can read and post in it, people who join later included. Read-only members can read it. You can rename or archive it later; the owner can too.'));
     let busy = false;
     let error = null; // { field: 'name' | 'topic', text }
     let disposed = false;
@@ -36,7 +46,7 @@
     root.innerHTML = '<div class="team-newchan"><div class="team-newchan__form">'
       + field('name', { label: jt('team.channels.form.name', 'Name'), placeholder: jt('team.channels.form.namePlaceholder', 'e.g. design'), maxLength: menu.NAME_MAX * 2, hint: nameHint(), className: 'team-newchan__field team-newchan__field--name' })
       + field('topic', { label: jt('team.channels.form.topic', 'Topic (optional)'), placeholder: jt('team.channels.form.topicPlaceholder', 'What this channel is for'), multiline: true, rows: 2, maxLength: menu.TOPIC_MAX, hint: topicHint(), className: 'team-newchan__field' })
-      + '<p class="team-newchan__who">' + escapeHtml(jt('team.channels.form.who', 'Everyone on this team can read and post in it, people who join later included. Read-only members can read it. You can rename or archive it later; the owner can too.')) + '</p>'
+      + '<p class="team-newchan__who">' + escapeHtml(who()) + '</p>'
       + '<div class="team-newchan__bar">' + inv().actionButton({ label: jt('team.channels.form.create', 'Create channel'), variant: 'primary', size: 'sm', dataset: { 'chan-form': 'create' }, disabled: true })
       + inv().actionButton({ label: jt('team.channels.form.cancel', 'Cancel'), size: 'sm', dataset: { 'chan-form': 'cancel' } }) + '</div></div></div>';
     const q = (selector) => root.querySelector(selector);
@@ -50,7 +60,7 @@
       if (hint.textContent !== text) hint.textContent = text;
       if (bad) hint.dataset.error = 'true'; else delete hint.dataset.error;
     }
-    const problem = () => menu.nameProblem(nameEl.value, rows());
+    const problem = () => menu.nameProblem(nameEl.value, rows(), '', scope);
     const valid = () => Boolean(menu.normalizeName(nameEl.value)) && !problem();
 
     function draw() {
@@ -81,7 +91,7 @@
     function close() {
       const doc = root.ownerDocument;
       onClose();
-      const plus = doc.querySelector('[data-team-tab-action="channel-new"]');
+      const plus = project ? [...doc.querySelectorAll('[data-team-tab-action="psub-new"]')].find((el) => el.dataset.projectId === project.id) || null : doc.querySelector('[data-team-tab-action="channel-new"]');
       if (plus && !plus.disabled) plus.focus();
     }
     function onClick(event) {

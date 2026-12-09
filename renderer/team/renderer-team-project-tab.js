@@ -11,12 +11,13 @@
  * `tab`: { container(), frame(), live(), render(options), renderLists() }. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./renderer-team-project-store'), require('./renderer-team-project-column'), require('./renderer-team-project-page'),
-      require('./renderer-team-project-conversation'));
+    module.exports = factory(require('./renderer-team-list-rail'), require('./renderer-team-project-store'), require('./renderer-team-project-column'), require('./renderer-team-project-page'),
+      require('./renderer-team-project-conversation'), require('./renderer-team-project-lifecycle'));
     return;
   }
-  root.rendererTeamProjectTab = factory(root.rendererTeamProjectStore, root.rendererTeamProjectColumn, root.rendererTeamProjectPage, root.rendererTeamProjectConversation);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (projectStores, column, pages, conversations) {
+  root.rendererTeamProjectTab = factory(root.rendererTeamListRail, root.rendererTeamProjectStore, root.rendererTeamProjectColumn, root.rendererTeamProjectPage, root.rendererTeamProjectConversation,
+    root.rendererTeamProjectLifecycle);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (rail, projectStores, column, pages, conversations, lifecycle) {
   'use strict';
 
   const COLUMN_CHANGES = new Set(['projects', 'activity', 'unjoined', 'requests']);
@@ -37,6 +38,20 @@
       return row ? column.clean(row.name) : '';
     }
 
+    // Row 223 Phase 3: the project a project channel (`chan_<project_id>`) or sub-channel (`chan_psub_<project_id>_<16>`)
+    // belongs to, as the composer, the header and the reply line need it; null for any other channel or an unlisted project.
+    function projectOf(teamId, channelId) {
+      const id = String(channelId);
+      const match = /^chan_psub_(project_[A-Za-z0-9_-]{1,128})_[a-z2-7]{16}$/.exec(id) || /^chan_(project_[A-Za-z0-9_-]{1,128})$/.exec(id);
+      const row = match ? projects().project(teamId, match[1]) : null;
+      return row ? { id: row.id, name: column.clean(row.name), role: row.role || null, files: Boolean((projects().team(teamId) || {}).filesSupported) } : null;
+    }
+
+    // Whether a project page can be shown: the project is listed, or an owner's unjoined one.
+    function projectListed(team, projectId) {
+      const state = projects().team(team.team_id);
+      return Boolean(projects().project(team.team_id, projectId) || (team.role === 'owner' && state && state.unjoined && state.unjoined.some((r) => r.project_id === projectId)));
+    }
     // The page shown for this team while what it shows is listed; a page that is not drops back to the channel.
     function shownPage(team) {
       const page = team ? column.viewOf(team.team_id) : '';
@@ -44,9 +59,7 @@
       const state = page ? projects().team(team.team_id) : null;
       if (!page || !state || !state.projects) return '';
       const id = column.idOf(page);
-      const listed = page.startsWith(column.PROJECT)
-        ? Boolean(projects().project(team.team_id, id) || (team.role === 'owner' && state.unjoined.some((r) => r.project_id === id)))
-        : state.conversations.some((r) => r.session_id === id);
+      const listed = page.startsWith(column.PROJECT) ? projectListed(team, id) : state.conversations.some((r) => r.session_id === id);
       if (listed) { column.settle(team.team_id, page); born.delete(id); }
       if (listed || column.isFresh(team.team_id, page)) return page;
       column.show(team.team_id, '');
@@ -84,9 +97,20 @@
       return page ? { ...base, channelId: page, direct: null, notifyReady: false } : base;
     }
 
+    // A project page or conversation draws "Show the list" in its own head: told when the list is hidden or shown, or
+    // the approvals waiting in it change (after the current pass, since that is asked from inside the tab's draw; `now`
+    // from a click, so the focus can go to the button).
+    function listChanged(teamId, now = false) {
+      const tell = () => { const frame = tab.frame(); if (frame && frame.project && frame.teamId === teamId) frame.project.update({ type: 'list', team_id: teamId }); };
+      if (now) tell(); else void Promise.resolve().then(tell);
+    }
+    // The view of the Projects section. It also tells the rail how many approvals wait in the list (row 221 C2: the
+    // dot on "Show the list"), so every head drawn after it has the number.
     function columnView(team, current) {
-      return column.columnView({ team, state: team ? projects().team(team.team_id) : null, current: column.isPage(current) ? current : '',
+      const view = column.columnView({ team, state: team ? projects().team(team.team_id) : null, current: column.isPage(current) ? current : '',
         channelRows: team ? (chat().team(team.team_id) || {}).channels : [], errorText, making: Boolean(team) && creating.has(team.team_id) });
+      if (team && rail.setWaiting(team.team_id, column.waitingIn(view))) listChanged(team.team_id);
+      return view;
     }
 
     function ctxOf(teamId) {
@@ -108,7 +132,7 @@
 
     function mount(region, teamId, page) {
       const id = column.idOf(page);
-      const ctx = () => ({ ...ctxOf(teamId), fresh: () => column.isFresh(teamId, page), creating: () => creating.has(teamId) });
+      const ctx = () => ({ ...ctxOf(teamId), fresh: () => column.isFresh(teamId, page), creating: () => creating.has(teamId), showList: rail.showHtml(teamId) });
       if (page.startsWith(column.PROJECT)) {
         return pages.createProjectPage({ root: region, teamId, projectId: id, store: projects(), ctx, onShow: (what) => void newConversation(teamId, what.newConversation),
           onClose: () => closePage(teamId, page) });
@@ -183,6 +207,7 @@
         case 'project-fold': column.toggle(teamId, team.member_id, projectId, Number(target.dataset.projectIndex) || 0); render(); return true;
         case 'project-open': showPage(teamId, column.projectPage(projectId)); return true;
         case 'conv-open': showPage(teamId, column.conversationPage(sessionId)); return true;
+        case 'resolved-fold': column.toggleResolved(teamId, team.member_id, projectId); render(); focusFold(projectId); return true;
         case 'conv-new': void newConversation(teamId, projectId); return true;
         case 'project-new': {
           column.openCreate(teamId);
@@ -210,6 +235,17 @@
       return root ? [...root.querySelectorAll('[data-team-tab-action="' + name + '"]')].find((el) => el.dataset.sessionId === sessionId) || null : null;
     }
     function focusControl(name, sessionId) { const el = controlOf(name, sessionId); if (el) el.focus(); }
+    // The Resolved row of a project (host ids are compared, not put in a selector); it is drawn again when it folds.
+    function focusFold(projectId) {
+      const root = tab.container();
+      const el = root ? [...root.querySelectorAll('[data-team-tab-action="resolved-fold"]')].find((node) => node.dataset.projectId === projectId) : null;
+      if (el) el.focus();
+    }
+    // Row 223 Phase 3: a listed Project Chat's title, for a channel's milestone row and its link; '' when not listed or untitled.
+    function conversationTitleOf(teamId, sessionId) {
+      const row = listedConversation(teamId, sessionId);
+      return row ? column.clean(row.title) : '';
+    }
     function listedConversation(teamId, sessionId) {
       const state = projects().team(teamId);
       return state && state.conversations ? state.conversations.find((r) => r.session_id === sessionId) || null : null;
@@ -232,9 +268,12 @@
       const button = controlOf('conv-menu', sessionId);
       if (!project || !button) return;
       const activity = (projects().team(teamId).activity || {})[sessionId];
-      const items = column.rowMenu({ role: project.role, owner: team.role === 'owner', running: Boolean(activity && activity.running) })
+      // Row 223 Phase 7 (C10): Pin, Needs review and Resolve come before Rename.
+      const status = lifecycle.menu({ row: conversation, role: project.role, owner: team.role === 'owner', teamRole: team.role })
+        .map((item) => ({ label: item.label, description: item.description, disabled: item.disabled, action: () => void changeStatus(teamId, sessionId, item.change) }));
+      const items = status.concat(column.rowMenu({ role: project.role, owner: team.role === 'owner', running: Boolean(activity && activity.running) })
         .map((item) => ({ label: item.label, description: item.description, disabled: item.disabled, danger: item.danger,
-          action: () => startRow(teamId, sessionId, conversation, item.id === 'rename') }));
+          action: () => startRow(teamId, sessionId, conversation, item.id === 'rename') })));
       menuFor = sessionId;
       button.setAttribute('aria-expanded', 'true');
       menu.show({ ...where, items, ariaLabel: button.getAttribute('aria-label'), restoreFocusTo: button, onHide: () => {
@@ -300,6 +339,23 @@
       if (focus && still()) { const el = answer.ok ? controlOf('conv-open', sessionId) : tab.container().querySelector('#' + column.RENAME_ID); if (el) el.focus(); }
     }
 
+    // Pin, Needs review, Resolve and their undoing: one call with only the field it changes. The row is not patched: the list
+    // is read again and the rows follow it. A refusal, or a host without the operation (`unsupported_operation`), is the
+    // store's sentence under the row, as the other menu actions say theirs; the row stays as it was.
+    const changing = new Set(); // session ids with a status call out
+    async function changeStatus(teamId, sessionId, change) {
+      const listed = listedConversation(teamId, sessionId);
+      if (!listed || changing.has(sessionId)) return;
+      changing.add(sessionId);
+      let answer;
+      try { answer = await projects().call('conversationStatus', { team_id: teamId, project_id: listed.project_id, session_id: sessionId, ...change }); } finally { changing.delete(sessionId); }
+      if (!tab.container()) return;
+      if (answer && answer.ok) { projects().reread(teamId); return; }
+      column.openRow(teamId, sessionId, 'note');
+      column.rowOf(teamId).note = errorText(answer && answer.error);
+      render();
+    }
+
     async function deleteConversation(teamId, sessionId) {
       const state = column.rowOf(teamId);
       if (!state || state.sessionId !== sessionId || state.mode !== 'confirm' || state.busy) return;
@@ -353,11 +409,38 @@
         off = projects().subscribe((change) => { if (change && change.team_id === teamId && (change.type === 'projects' || change.type === 'gone')) done(); });
       });
     }
-    async function openConversation(teamId, sessionId) {
+    // Row 223 Phase 7 (C13): `landing` ({ messageId?, panel?, scope? }) is handed to the conversation shown: it loads back to the
+    // message and tints it, or opens its Changes tab on the project scope.
+    // `options.projectId`: the chat was made here a moment ago (Continue in Project Chat) and the list does not hold it yet. It is shown
+    // at once as a fresh page, like a New conversation, and the list is read again; it settles when the list names it.
+    async function openConversation(teamId, sessionId, landing = null, options = null) {
       await whenListed(teamId);
-      if (!tab.container() || !listedConversation(teamId, sessionId)) return false;
+      if (!tab.container()) return false;
+      if (!listedConversation(teamId, sessionId)) {
+        const projectId = options && typeof options.projectId === 'string' && projects().project(teamId, options.projectId) ? options.projectId : '';
+        if (!projectId || (selectedTeam() || {}).team_id !== teamId) return false;
+        born.set(sessionId, projectId);
+        while (born.size > BORN_MAX) born.delete(born.keys().next().value);
+        projects().reread(teamId);
+        showPage(teamId, column.conversationPage(sessionId), true);
+        return true;
+      }
       showPage(teamId, column.conversationPage(sessionId));
+      const frame = tab.frame();
+      if (landing && frame && frame.project && typeof frame.project.land === 'function' && frame.key === teamId + '|' + column.conversationPage(sessionId)) void frame.project.land(landing);
       return true;
+    }
+    // A project's page for an intent: shown, then `place` ({ view, section, decisionId }) opened on it. Answers { name } (the project's
+    // clean name, '' for an unjoined one), or null when the project is no longer listed.
+    async function openProject(teamId, projectId, place = null) {
+      await whenListed(teamId);
+      const team = data().teams.find((t) => t.team_id === teamId);
+      if (!tab.container() || !team || !projectListed(team, projectId)) return null;
+      showPage(teamId, column.projectPage(projectId));
+      const frame = tab.frame();
+      if (place && frame && frame.project && frame.key === teamId + '|' + column.projectPage(projectId)) frame.project.open(place);
+      const row = projects().project(teamId, projectId);
+      return { name: row ? column.clean(row.name) : '' };
     }
 
     function onProjects(change) {
@@ -380,7 +463,7 @@
     }
 
     return {
-      projectNameOf, listing, columnView, mount, action, onField, openConversation, isPage: column.isPage, afterWrite: column.afterWrite,
+      projectNameOf, projectOf, conversationTitleOf, listing, columnView, listChanged, mount, action, onField, openConversation, openProject, isPage: column.isPage, afterWrite: column.afterWrite,
       leavePage: (teamId) => column.show(teamId, ''),
       sync: () => projects().sync(data().teams),
       hold: () => {

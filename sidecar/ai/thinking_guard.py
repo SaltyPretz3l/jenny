@@ -104,6 +104,16 @@ def thinking_budget_continuation_enabled() -> bool:
     return read_environment_value("JENNY_ENABLE_THINKING_BUDGET_CONTINUATION", "1") != "0"
 
 
+def provider_bounds_thinking(engine: object | None) -> bool:
+    """True when the engine's provider bounds thinking itself (row 166 P1l).
+
+    Such an engine keeps the char budget as a backstop and skips the repetition
+    check, which was tuned on local models. Read off the class so a test
+    double's auto-attributes never count.
+    """
+    return getattr(type(engine), "provider_bounds_thinking", False) is True
+
+
 def _never_tripped() -> bool:
     return False
 
@@ -156,11 +166,13 @@ class ThinkingRepetitionGuard:
         window_chars: int = 512,
         similarity_threshold: float = 0.7,
         max_repetitive_windows: int = 3,
+        repetition_check: bool = True,
     ) -> None:
         self.max_chars = max(1, int(max_chars))
         self.window_chars = max(1, int(window_chars))
         self.similarity_threshold = float(similarity_threshold)
         self.max_repetitive_windows = max(1, int(max_repetitive_windows))
+        self.repetition_check = bool(repetition_check)
         self.should_stop = False
         self.stop_reason: str | None = None
         self._recent_chunks: deque[str] = deque()
@@ -207,7 +219,7 @@ class ThinkingRepetitionGuard:
         # compared a few words against a few words, so a think that opened
         # with a self-correction ("X is missing - wait no, X is ...") tripped
         # at 81 chars on token-sized deltas (HB-011).
-        if self._buffered_chars < self.window_chars * 2:
+        if not self.repetition_check or self._buffered_chars < self.window_chars * 2:
             return False
 
         previous_window, current_window = self._build_windows()

@@ -218,8 +218,8 @@ function storeHistory(groupCount, padBytes) {
 }
 
 function rebuilderFor(history) {
-  return (historyScope) => buildPreparedMessages(history, 'the next question', {
-    contextPreferences: { history_scope: historyScope },
+  return (historyScopeFallback) => buildPreparedMessages(history, 'the next question', {
+    historyScopeFallback,
   });
 }
 

@@ -9,7 +9,11 @@ from dataclasses import dataclass
 from typing import Any
 
 _MIN_APPROVAL_PLAN_TTL_SECONDS = 60.0
-_MAX_APPROVAL_PLAN_TTL_SECONDS = 600.0
+# A plan must outlive the wait it serves, or the person's Allow finds nothing to run. The longest
+# wait is the 4-hour window of a stream the idle guard paused
+# (request_dispatch_chat.UNATTENDED_PAUSE_APPROVAL_TIMEOUT_SECONDS). The count and byte ceilings
+# below, not this lifetime, bound what the cache retains.
+_MAX_APPROVAL_PLAN_TTL_SECONDS = 4 * 60 * 60.0
 MAX_APPROVAL_PLAN_CACHE_ENTRIES = 128
 MAX_APPROVAL_PLAN_CACHE_ENTRIES_PER_SESSION = 16
 MAX_APPROVAL_PLAN_CACHE_BYTES = 8 * 1024 * 1024

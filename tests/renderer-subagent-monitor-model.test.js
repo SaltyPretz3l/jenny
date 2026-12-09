@@ -386,3 +386,41 @@ test('a write child carries its worktree; a read child has none', () => {
   assert.equal(build(undefined), null);
   assert.equal(build({ branch: 'b', kept: 'yes' }), null);
 });
+
+// Row 206 C32: a running helper's prompt and access come from the delegate call's own input.
+const delegateCall = (input, extra = {}) => ({ kind: 'tool_use', tool_call: { call_id: 'call-1', tool_name: 'delegate', ...input, ...extra } });
+const liveOf = (call, overrides) => model.buildMonitorFromMessages(
+  [call, { agent_status_steps: [liveStep({ childCount: 1, ...overrides })] }], 'call-1', '', 5_000,
+).children[0];
+
+test('a running helper takes its prompt from the delegate call: tasks list, a string task, input_json only', () => {
+  const prompt = 'Survey the repo and list its tests';
+  assert.equal(liveOf(delegateCall({ input: { tasks: [prompt] } })).prompt, prompt);
+  assert.equal(liveOf(delegateCall({ input: { task: `  ${prompt}  ` } })).prompt, prompt, 'trimmed');
+  assert.equal(liveOf(delegateCall({ input: { prompt } })).prompt, prompt);
+  assert.equal(liveOf(delegateCall({ input_json: JSON.stringify({ tasks: ['Other', { task: 'Second one' }] }) }), { childOrdinal: 2 }).prompt, 'Second one', 'item ordinal - 1');
+  assert.equal(liveOf(delegateCall({ input: { tasks: [{ prompt: 'From object' }] } })).prompt, 'From object');
+  assert.equal(liveOf(delegateCall({ input: { tasks: ['x'.repeat(2500)] } })).prompt.length, 2000, 'cut at 2000');
+  assert.equal(liveOf(delegateCall({ input_json: '{not json' })).prompt, '', 'bad JSON: no prompt');
+  assert.equal(liveOf(delegateCall({ input: { tasks: [prompt] } }, { tool_name: 'read_file' })).prompt, '', 'only a delegate call');
+  assert.equal(liveOf({ kind: 'tool_use', tool_call: { call_id: 'other', tool_name: 'delegate', input: { tasks: [prompt] } } }).prompt, '', 'only this delegation');
+  assert.equal(liveOf(delegateCall({ input: { tasks: [prompt] } }), { childOrdinal: 3 }).prompt, '', 'no item for the ordinal');
+});
+
+test('the access line comes from the task mode while running, the worktree once settled, and is left out when unknown', () => {
+  const mode = (value) => liveOf(delegateCall({ input: { tasks: [{ task: 'Do it now please', mode: value }] } })).access;
+  assert.equal(mode('write'), 'write');
+  assert.equal(mode('read'), 'read');
+  assert.equal(mode(undefined), 'read', 'absent is read');
+  assert.equal(liveOf(delegateCall({ input: { tasks: ['plain'] } })).access, 'read');
+  assert.equal(liveOf({ agent_status_steps: [] }).access, '', 'no delegate call: unknown');
+  const settled = (worktree, input) => model.buildMonitorFromMessages([
+    ...(input ? [delegateCall({ input })] : []),
+    { tool_result: { call_id: 'call-1', metadata: { subagent_batch_report: { status: 'completed', tasks: [{ task_id: 'a', label: 'A', status: 'completed', worktree }] } } } },
+  ], 'call-1').children[0].access;
+  const kept = { branch: 'jenny-helper/a', path: 'C:/wt/a', kept: true };
+  assert.equal(settled(kept, { tasks: ['read item'] }), 'write', 'a worktree means write');
+  assert.equal(settled(null, { tasks: [{ task: 'a write one', mode: 'write' }] }), 'write', 'null worktree falls back to the call');
+  assert.equal(settled(null, { tasks: ['a read one'] }), 'read');
+  assert.equal(settled(null, null), '', 'nothing known: no line');
+});

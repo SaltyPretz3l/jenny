@@ -250,6 +250,15 @@ point.
 - Impact: a hostile payload can call `os.system`, spawn
   `subprocess.Popen`, open sockets. The resource limits bound
   the blast radius (CPU, memory, fd count, kill-on-parent-exit).
+- One mistake guard, not a boundary (2026-12-06, after a model ran
+  `taskkill /F /IM python.exe` and ended the sidecar): the policy pre-filter
+  (`sidecar/ai/tools/builtins/self_kill_guard.py`, called from
+  `tools/policy.py`) refuses, before any card, a `python_execute`,
+  `run_temp_script`, `run_command`, `monitor` or `terminal_run` call whose
+  text ends Jenny's processes by image name or wildcard (python, pythonw,
+  electron, jenny), ends this process's parent, or ends Jenny's own PIDs. It
+  reads text only; code written to dodge it will. Ending any other program
+  stays with the approval card.
 
 #### Filesystem read outside workspace
 

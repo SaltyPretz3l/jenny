@@ -27,6 +27,8 @@ function createWindowExitGuard({
   getMainLifecycle = () => null,
   log = () => {},
   timeoutMs = 3000,
+  // Row 229: `(win) => boolean`. True means the window was hidden to the tray instead of closed.
+  hideInsteadOfClose = null,
   setTimeoutFn = setTimeout,
   clearTimeoutFn = clearTimeout,
 } = {}) {
@@ -93,7 +95,28 @@ function createWindowExitGuard({
     }
   }
 
+  // Row 229 (T14): with "keep running in the tray" on, a close that is not a
+  // quit hides the window. Nothing is destroyed, so no dirty-buffer prompt is
+  // needed. The callback answers true only while a tray icon exists; any
+  // failure falls through to the normal close.
+  function hiddenToTray(win) {
+    if (typeof hideInsteadOfClose !== 'function' || bypassArmedByQuit || pending || isAppQuitting()) return false;
+    try {
+      return hideInsteadOfClose(win) === true;
+    } catch (_error) {
+      return false;
+    }
+  }
+
   function handleClose(event, win) {
+    if (hiddenToTray(win)) {
+      // A custom-Close authorization was for a close that did not happen.
+      bypass = false;
+      if (event && typeof event.preventDefault === 'function') {
+        event.preventDefault();
+      }
+      return;
+    }
     // An authorized close (renderer proceed:true, custom-Close authorize, or a
     // fail-open) passes straight through, consuming the one-shot flag.
     if (bypass) {

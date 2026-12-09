@@ -351,3 +351,40 @@ def test_the_parent_latches_when_a_child_says_its_library_latched(monkeypatch) -
     finally:
         worker.close()
     assert latched == [True]
+
+
+def test_a_batch_caps_each_file_and_still_counts_all_its_matches(tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    for name in ("a.txt", "b.txt"):
+        (root / name).write_bytes(b"needle 1\nneedle 2\nneedle 3\n")
+
+    responses = _batch(root, [root / "a.txt", root / "b.txt"], max_file_matches=2)
+
+    assert [response["returned_match_count"] for response in responses] == [2, 2]
+    assert [response["total_match_count"] for response in responses] == [3, 3]
+    assert responses[0]["lines"] == ["a.txt:1:needle 1", "a.txt:2:needle 2"]
+
+
+def test_a_batch_marks_context_lines_with_the_separator_it_was_given(tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    (root / "a.txt").write_bytes(b"before\nneedle\nafter\n")
+
+    marked = _batch(root, [root / "a.txt"], context_lines=1, context_separator="-")
+    plain = _batch(root, [root / "a.txt"], context_lines=1)
+
+    assert marked[0]["lines"][:3] == ["a.txt:1-before", "a.txt:2:needle", "a.txt:3-after"]
+    assert plain[0]["lines"][:3] == ["a.txt:1:before", "a.txt:2:needle", "a.txt:3:after"]
+
+
+def test_a_prefilter_pattern_skips_files_without_the_name(tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    (root / "a.py").write_bytes(b"def run_turn():\n    pass\n")
+    (root / "b.py").write_bytes(b"def other():\n    pass\n")
+
+    responses = _batch(
+        root, [root / "a.py", root / "b.py"],
+        pattern=r"^def (?:run_turn)\b", prefilter_pattern="run_turn",
+    )
+
+    assert [response["total_match_count"] for response in responses] == [1, 0]
+    assert responses[0]["lines"] == ["a.py:1:def run_turn():"]

@@ -395,6 +395,7 @@ test('backend service stop aborts streams, unloads the managed model, and then s
   });
   const serviceLogs = collectServiceLogs(service);
   const controller = new AbortController();
+  Object.assign(service, { currentModel: 'qwen3:8b', currentEngineType: 'ollama' }); // an Ollama model is held
   let unloadCallCount = 0;
   let stopCallCount = 0;
   let stopOptions = null;
@@ -433,6 +434,7 @@ test('backend service stop still stops the sidecar when managed model unload fai
     safeStorage: createFakeSafeStorage(),
   });
   const serviceLogs = collectServiceLogs(service);
+  Object.assign(service, { currentModel: 'qwen3:8b', currentEngineType: 'ollama' });
   let stopCallCount = 0;
 
   service.sidecarManager.mode = 'managed-dev';
@@ -464,6 +466,7 @@ test('backend service stop still stops the sidecar when managed model unload han
     safeStorage: createFakeSafeStorage(),
   });
   const serviceLogs = collectServiceLogs(service);
+  Object.assign(service, { currentModel: 'qwen3:8b', currentEngineType: 'ollama' });
   let stopCallCount = 0;
 
   service.sidecarManager.mode = 'managed-dev';

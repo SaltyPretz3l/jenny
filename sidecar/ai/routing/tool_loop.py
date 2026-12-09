@@ -72,7 +72,6 @@ from sidecar.ai.routing.loop_stop import (
 from sidecar.ai.routing.route_policy_runtime import (
     apply_route_policy_pre_dispatch,  # noqa: F401
 )
-from sidecar.ai.routing.tool_budget_filter import count_full_tool_schemas  # noqa: F401
 from sidecar.ai.routing.tool_call_canonicalization import (
     canonicalize_tool_call_arguments,  # noqa: F401
     canonicalize_tool_calls,  # noqa: F401
@@ -122,6 +121,7 @@ from sidecar.ai.routing.turn_boundary import (
     finish_loop_at_boundary,  # noqa: F401
     finish_loop_at_next_step,  # noqa: F401
 )
+from sidecar.ai.routing.turn_prompt import count_full_tool_schemas  # noqa: F401
 from sidecar.ai.routing.visible_reply import finalize_visible_reply  # noqa: F401
 from sidecar.ai.tools import text_tool_calls  # noqa: F401
 from sidecar.ai.tools.catalog import builtin_tool_names
@@ -333,6 +333,32 @@ def _bind_missing_approval_call_id(
 MAX_RESPONSE_CHARS = 16_000
 
 
+# Row 166 P2c: spend needs every call's prompt-cache counters, so these are summed across
+# the turn; the rest of ``raw_usage`` stays the latest call's.
+_SUMMED_RAW_USAGE_KEYS = (
+    "cache_read_input_tokens",
+    "cache_creation_input_tokens",
+    "cache_creation_5m_input_tokens",
+    "cache_creation_1h_input_tokens",
+)
+
+
+def _raw_count(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def _merge_raw_usage(current: dict[str, Any], latest: dict[str, Any]) -> dict[str, Any]:
+    merged = dict(latest or current)
+    for key in _SUMMED_RAW_USAGE_KEYS:
+        pair = (_raw_count(current.get(key)), _raw_count(latest.get(key)))
+        counts = [count for count in pair if count is not None]
+        if counts:
+            merged[key] = sum(counts)
+    return merged
+
+
 def _merge_generation_usage(
     current: GenerationUsage | None,
     next_usage: GenerationUsage | None,
@@ -358,7 +384,7 @@ def _merge_generation_usage(
             current.provider_cost_usd,
             next_usage.provider_cost_usd,
         ),
-        raw_usage=dict(next_usage.raw_usage or current.raw_usage),
+        raw_usage=_merge_raw_usage(current.raw_usage or {}, next_usage.raw_usage or {}),
         last_request_input_tokens=(
             next_last_request or max(int(current.last_request_input_tokens), 0)
         ),

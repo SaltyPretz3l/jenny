@@ -471,3 +471,34 @@ test('the session directory reaches the session runtime wait notices for waiting
   assert.equal(row.status, 'queued');
   assert.deepEqual([row.waiting_for?.holder, row.waiting_for?.title], ['chat', 'Chat c']);
 });
+
+test('the usage history prices an API-provider turn from the configured instance and the bundled catalog', (t) => {
+  const { services } = makeContext(t, {
+    initialShellConfig: {
+      apiProviders: {
+        instances: [{
+          id: 'anth',
+          presetId: 'anthropic-api',
+          label: 'Anthropic',
+          models: [{ id: 'claude-sonnet-5-5', enabled: true }],
+        }],
+      },
+    },
+  });
+  const turn = (model, streamId) => services.usageHistory.recordTurnUsage('session-a', {
+    input_tokens: 1000,
+    output_tokens: 100,
+    total_tokens: 1100,
+    provider: 'api-provider',
+    model,
+    cost_source: 'unavailable',
+    cost_usd: null,
+  }, { streamId });
+  turn('api-provider/anth/claude-sonnet-5-5', 'priced');
+  turn('api-provider/missing/claude-sonnet-5-5', 'unknown-instance');
+  const rows = new Map(services.usageHistory.getSnapshot().recent_turns.map((row) => [row.stream_id, row]));
+  assert.equal(rows.get('priced').cost_source, 'estimated');
+  assert.ok(rows.get('priced').cost_usd > 0);
+  assert.equal(rows.get('unknown-instance').cost_source, 'unavailable');
+  assert.equal(rows.get('unknown-instance').cost_usd, null);
+});

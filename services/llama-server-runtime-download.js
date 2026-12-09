@@ -22,18 +22,13 @@ const path = require('path');
 
 const { extractRuntimeZip } = require('./llama-server-runtime-extract');
 const { removeFile, removeTree } = require('./fs-remove-no-follow');
+const {
+  ARCHITECTURE, DEFAULT_CATALOG_PATH, loadRuntimeCatalog, validateCatalog,
+} = require('./llama-server-runtime-catalog');
 
-const DEFAULT_CATALOG_PATH = path.join(__dirname, '..', 'config', 'llama-server-runtimes.json');
 const DOWNLOAD_PREFIX = 'https://github.com/ggml-org/llama.cpp/releases/download/';
 const SERVER_NAME = 'llama-server.exe';
-const RELEASE = /^b\d{3,9}$/;
-const ARCHITECTURE = /^[a-z0-9][a-z0-9_.-]{0,39}$/;
-const VARIANT_ID = /^[a-z0-9][a-z0-9._-]{0,39}$/;
-const ASSET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.zip$/;
-const SHA256_HEX = /^[0-9a-f]{64}$/;
 const CONTENT_RANGE = /^bytes (\d+)-(\d+)\/(\d+)$/;
-const MAX_ASSET_BYTES = 8 * 1024 ** 3;
-const MAX_ARCHITECTURES = 1024;
 const MAX_REDIRECTS = 5;
 const SPACE_FACTOR = 2.5;
 const EXTRACT_FACTOR = 4;
@@ -46,53 +41,6 @@ class Fail extends Error {
     super(reason);
     this.reason = reason;
     Object.assign(this, extra);
-  }
-}
-
-const isPlain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-
-// The catalog's reason for being invalid is a code, never the offending text.
-function validateCatalog(raw) {
-  if (!isPlain(raw) || raw.schema_version !== 1) return { ok: false, reason: 'catalog_shape' };
-  if (typeof raw.release !== 'string' || !RELEASE.test(raw.release)
-    || raw.build !== Number(raw.release.slice(1))) return { ok: false, reason: 'catalog_release' };
-  const architectures = raw.architectures;
-  if (!Array.isArray(architectures) || architectures.length === 0 || architectures.length > MAX_ARCHITECTURES
-    || !architectures.every((name) => typeof name === 'string' && ARCHITECTURE.test(name))) {
-    return { ok: false, reason: 'catalog_architectures' };
-  }
-  if (!isPlain(raw.variants) || Object.keys(raw.variants).length === 0) return { ok: false, reason: 'catalog_variants' };
-  const variants = {};
-  for (const [id, variant] of Object.entries(raw.variants)) {
-    if (!VARIANT_ID.test(id) || !isPlain(variant) || variant.platform !== 'win32' || variant.arch !== 'x64'
-      || (variant.gpu !== 'nvidia' && variant.gpu !== 'none')
-      || !Array.isArray(variant.assets) || variant.assets.length === 0 || variant.assets.length > 4) {
-      return { ok: false, reason: 'catalog_variant' };
-    }
-    const assets = [];
-    for (const asset of variant.assets) {
-      if (!isPlain(asset) || typeof asset.name !== 'string' || !ASSET_NAME.test(asset.name)
-        || !Number.isSafeInteger(asset.size) || asset.size <= 0 || asset.size > MAX_ASSET_BYTES
-        || typeof asset.sha256 !== 'string' || !SHA256_HEX.test(asset.sha256)) {
-        return { ok: false, reason: 'catalog_asset' };
-      }
-      assets.push({ name: asset.name, size: asset.size, sha256: asset.sha256 });
-    }
-    variants[id] = {
-      gpu: variant.gpu, assets, totalBytes: assets.reduce((sum, asset) => sum + asset.size, 0),
-    };
-  }
-  return {
-    ok: true,
-    catalog: { release: raw.release, build: raw.build, architectures: new Set(architectures), variants },
-  };
-}
-
-function loadRuntimeCatalog(filePath = DEFAULT_CATALOG_PATH, fsImpl = fs) {
-  try {
-    return JSON.parse(fsImpl.readFileSync(filePath, 'utf8'));
-  } catch (_error) {
-    return null;
   }
 }
 
@@ -151,10 +99,20 @@ function createLlamaServerRuntimeDownload({
     }
   };
 
-  let parsed; // undefined: not loaded; null: invalid (logged once)
+  // `catalog` is a file path, read once, or a thunk for the raw catalog in use
+  // (llama-server-runtime-catalog.js, whose answer changes when a refresh takes a
+  // newer one). A thunk with no answer yet falls back to the copy in the app.
+  let parsed; // undefined: not loaded; null: invalid (logged once per catalog)
+  let parsedFrom;
+  let shipped;
+  const shippedRaw = (file) => {
+    if (shipped === undefined) shipped = loadRuntimeCatalog(file, fsImpl);
+    return shipped;
+  };
   const catalogData = () => {
-    if (parsed === undefined) {
-      const raw = typeof catalog === 'string' ? loadRuntimeCatalog(catalog, fsImpl) : read(catalog, null);
+    const raw = typeof catalog === 'string' ? shippedRaw(catalog) : read(catalog, null) || shippedRaw(DEFAULT_CATALOG_PATH);
+    if (parsed === undefined || raw !== parsedFrom) {
+      parsedFrom = raw;
       const checked = validateCatalog(raw);
       parsed = checked.ok ? checked.catalog : null;
       if (!checked.ok) emit('WARN', 'llama.server.runtime_download_catalog_invalid', { reason: checked.reason });
@@ -196,14 +154,19 @@ function createLlamaServerRuntimeDownload({
   // null, or { build, sizeBytes }. Synchronous (the import plan is), so the GPU
   // answer must have been warmed; until then there is no offer. The chooser's two
   // answers come from the injected resolvers unless a caller passes them.
-  function offerFor({ architecture, bundledReads: bundledArg, hasReader: readerArg } = {}) {
+  // afterFailedBuild (row 205 D2): the build a load just failed on although it
+  // answered yes. The two answers are then no evidence, and only a catalog build
+  // newer than the one that failed is offered.
+  function offerFor({ architecture, bundledReads: bundledArg, hasReader: readerArg, afterFailedBuild = 0 } = {}) {
     if (!read(isEnabled, false) || platform !== 'win32' || arch !== 'x64') return null;
     if (typeof architecture !== 'string' || !ARCHITECTURE.test(architecture)) return null;
     const bundled = bundledArg !== undefined ? bundledArg : read(() => bundledReads(architecture), 'unknown');
     const reader = readerArg !== undefined ? readerArg : read(() => hasReader(architecture), true);
-    if (bundled !== 'no' || reader !== false) return null;
+    const failedBuild = Number.isSafeInteger(afterFailedBuild) && afterFailedBuild > 0 ? afterFailedBuild : 0;
+    if (!failedBuild && (bundled !== 'no' || reader !== false)) return null;
     const data = catalogData();
     if (!data || !data.architectures.has(architecture)) return null;
+    if (failedBuild && data.build <= failedBuild) return null;
     if (nvidia === null) {
       warm();
       return null;
@@ -490,13 +453,14 @@ function createLlamaServerRuntimeDownload({
     emit('INFO', 'llama.server.runtime_download_ready', fields);
   }
 
-  async function start({ architecture } = {}) {
+  async function start({ architecture, afterFailedBuild = 0 } = {}) {
     if (!read(isEnabled, false)) return { ok: false, reason: 'flag_off' };
     if (read(isLocalOnly, false) === true) return { ok: false, reason: 'local_only' };
     if (job?.running) return { ok: false, reason: 'busy' };
     await warm();
     const data = catalogData();
-    const variant = offerFor({ architecture: typeof architecture === 'string' ? architecture : '' }) ? pick(data) : null;
+    const variant = offerFor({ architecture: typeof architecture === 'string' ? architecture : '', afterFailedBuild })
+      ? pick(data) : null;
     if (!variant || job?.running) return { ok: false, reason: job?.running ? 'busy' : 'not_offered' };
     const home = runtimesDir();
     const needBytes = Math.ceil(SPACE_FACTOR * variant.totalBytes);
@@ -542,8 +506,5 @@ function createLlamaServerRuntimeDownload({
 }
 
 module.exports = {
-  DEFAULT_CATALOG_PATH,
   createLlamaServerRuntimeDownload,
-  loadRuntimeCatalog,
-  validateCatalog,
 };

@@ -349,3 +349,20 @@ test('row 196: a stale or throwing real-input reader falls back to Windows\' idl
   throwing.guard.tick();
   assert.deepEqual(throwing.runtimePauseCalls, []);
 });
+
+// Row 186: the backend asks this guard whether the owner is away before it stores an approval request.
+test('isAway answers by the guard\'s own rule and fails to "not away"', () => {
+  const harness = createHarness({ idleSeconds: 299, thresholdMinutes: 5 });
+  assert.equal(harness.guard.isAway(), false);
+  harness.setIdleSeconds(300);
+  assert.equal(harness.guard.isAway(), true);
+  assert.deepEqual([harness.pauseCalls, harness.runtimePauseCalls], [[], []], 'asking pauses nothing');
+  harness.setEnabled(false);
+  assert.equal(harness.guard.isAway(), false, 'a guard that is off never reports away');
+  harness.setEnabled(true);
+  harness.setThresholdMinutes(0);
+  assert.equal(harness.guard.isAway(), false);
+  assert.equal(createHarness({ powerMonitor: {} }).guard.isAway(), false, 'no idle API');
+  const throwing = createHarness({ powerMonitor: { getSystemIdleTime() { throw new Error('idle api'); } } });
+  assert.equal(throwing.guard.isAway(), false);
+});

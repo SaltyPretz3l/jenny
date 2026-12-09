@@ -249,3 +249,31 @@ test('rules: a member (not an admin) sees the sentence and the dimmed list too',
   assert.ok(html.includes(PAUSED_SENTENCE));
   assert.match(html, /team-set-list--paused/);
 });
+
+// Row 225 wave 3 (owner decision D3): the "Project storage" group under Project files.
+test('Project storage: Standard or Large, the limits in words, one call per change, and the disk refusal as a sentence', async (t) => {
+  const answers = { hostStorage: (p) => (p.preset === 'large' ? { ok: false, error: { reason: 'team_storage_disk_small' } } : { ok: true, host: hostState({ file_tools: { on: false, state: 'off', reason: null }, storage: { preset: p.preset, pending: true } }) }) };
+  const none = await ownerPage(t, { on: false, state: 'off', reason: null });
+  assert.equal(none.q('[data-team-group="storage"]'), null, 'not drawn without the host field');
+  const h = await ownerPage(t, { on: false, state: 'off', reason: null }, { host: { storage: { preset: 'large', pending: false } }, answers });
+  const box = () => h.q('[data-team-group="storage"]');
+  assert.ok(h.headings().indexOf('Project storage') > h.headings().indexOf('Project files'));
+  assert.equal(text(h.q('#teamStorageTitle')), 'Size of a project');
+  assert.match(text(h.q('#teamStorageHelp')), /^Large: 50,000 files and 16 GB a project, 64 GB across all projects\. Takes effect when /);
+  const option = (value) => box().querySelector('[data-inv-segmented="teamStorage"] [data-value="' + value + '"]');
+  assert.equal(option('large').getAttribute('aria-checked'), 'true');
+  option('large').click();
+  await flush();
+  assert.equal(h.sent('hostStorage').length, 0, 'the chosen one again sends nothing');
+  option('standard').click();
+  await flush();
+  await flush();
+  assert.deepEqual(h.sent('hostStorage').map((c) => c.payload), [{ preset: 'standard' }]);
+  assert.equal(option('standard').getAttribute('aria-checked'), 'true');
+  assert.match(text(h.q('#teamStorageHelp')), /^Standard: 10,000 files and 2 GB a project, 8 GB across all projects\./);
+  option('large').click();
+  await flush();
+  await flush();
+  assert.match(text(box()), /less free space than Large lets projects hold \(64 GB\)/);
+  assert.equal(option('standard').getAttribute('aria-checked'), 'true');
+});

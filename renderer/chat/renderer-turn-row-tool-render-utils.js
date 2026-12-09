@@ -127,7 +127,7 @@
   // they survive the streaming pipeline's per-delta full re-renders.
   const {
     registerToolDetailContext,
-    materializeToolRowDetails,
+    materializeToolRowDetails, forgetToolRowDetails,
     setToolRowExpansion,
     getToolRowExpansion,
     clearToolRowExpansionOverrides,
@@ -189,12 +189,8 @@
         ? receipts.renderApprovalNote({ decision: payload.decision, approvalScope: payload.approval_scope }, escapeHtml) : '';
     }
 
-    // W1-4: render the summary's path portion as an inline open-in-IDE chip.
-    // The chip carries the forward-slash-normalized path (what the IDE and
-    // workspace-fs speak) while displaying the summary's original text; when
-    // the summary doesn't literally contain the path (e.g. truncated), the
-    // summary renders unchipped — the row-level data-chat-path context menu
-    // still covers those.
+    // W1-4: the summary's path as an open-in-IDE chip (normalized path, original text). A summary
+    // without the literal path stays unchipped; the row's data-chat-path menu covers it.
     function buildSummaryParts(rowSummary, primaryPath, chipPath, pathTarget) {
       const summary = String(rowSummary || '');
       const path = String(primaryPath || '');
@@ -205,7 +201,7 @@
       }
       const index = summary.indexOf(path);
       if (index === -1) {
-        // Glob/grep summaries name the pattern, not the directory: the chip follows the summary.
+        // Glob/grep summaries name the pattern, not the directory: the chip is added beside them.
         return { summaryText: summary, summaryMarkup: escapeHtml(summary), pathMarkup: pathTarget && pathTarget.appendChip ? chipMarkup : '' };
       }
       const surroundingSummary = `${summary.slice(0, index)} ${summary.slice(index + path.length)}`
@@ -215,6 +211,7 @@
         summaryText: surroundingSummary,
         summaryMarkup: escapeHtml(surroundingSummary),
         pathMarkup: chipMarkup,
+        pathTakenOut: true,
       };
     }
 
@@ -245,6 +242,8 @@
       return null;
     }
 
+    // { figures, open }: images as their inline figures, under the header; every other artifact
+    // as an Open button on the step's own line (its header cluster), so the step stays one line.
     function buildResultArtifactsMarkup(artifacts, callId, figureOptions) {
       const list = Array.isArray(artifacts) ? artifacts : [];
       const isImage = (artifact) => String(artifact?.artifact_kind || '').trim().toLowerCase() === 'image';
@@ -253,8 +252,13 @@
       const figuresMarkup = cardUtils && typeof cardUtils.renderArtifactCards === 'function'
         ? cardUtils.renderArtifactCards(images, callId, figureOptions)
         : '';
-      const teasers = figuresMarkup ? list.filter((artifact) => !isImage(artifact)) : list;
-      return figuresMarkup + teasers.map((artifact) => renderArtifactTeaser(artifact)).join('');
+      // Only an artifact with an id draws an Open, so only those count toward naming each one.
+      const teasers = (figuresMarkup ? list.filter((artifact) => !isImage(artifact)) : list)
+        .filter((artifact) => String(artifact?.artifact_id || '').trim());
+      return {
+        figures: figuresMarkup,
+        open: teasers.map((artifact) => renderArtifactTeaser(artifact, { placement: 'header', count: teasers.length })).join(''),
+      };
     }
 
     // One tool call = one minimal single-row header sharing the block family's
@@ -443,7 +447,7 @@
       const mermaidFallbackMarkup = resultPayload
         ? buildMermaidFallbackBlockMarkup(resultPayload, domToken, renderOptions)
         : '';
-      const artifactTeasersMarkup = resultPayload
+      const resultArtifacts = resultPayload
         ? buildResultArtifactsMarkup(resultPayload.generated_artifacts, toolCallId, {
           seed: detailModel.metadata?.provenance?.seed,
           prompt: detailModel.metadata?.provenance?.image_prompt,
@@ -451,7 +455,8 @@
           promptSource: detailModel.metadata?.provenance?.prompt_source,
           sessionId: detailModel.sessionId,
         })
-        : '';
+        : { figures: '', open: '' };
+      const artifactFiguresMarkup = resultArtifacts.figures;
       const calendarBlockMarkup = resultPayload && calendarChatBlock
         && typeof calendarChatBlock.buildHomeResultBlockMarkup === 'function'
         ? calendarChatBlock.buildHomeResultBlockMarkup(resultPayload.metadata, {
@@ -474,9 +479,8 @@
         ? reviewFindings.buildReviewFindingsBlockMarkup(reviewFindings.parseReviewFindings(detailModel.outputText), {
           escapeHtml, toolCallId, sessionId: detailModel.sessionId, domToken,
         }) : '';
-      const displayToolName = toolCallUtils && typeof toolCallUtils.getToolDisplayName === 'function'
-        ? toolCallUtils.getToolDisplayName(toolName, payload.tool_display_name)
-        : toolName;
+      const rowName = toolCallUtils && (toolCallUtils.getToolRowDisplayName || toolCallUtils.getToolDisplayName);
+      const displayToolName = typeof rowName === 'function' ? rowName(toolName, payload.tool_display_name) : toolName;
       const isFileOperation = /^(Write|Edit|Move)$/.test(detailModel.toolKind);
       const isRunning = statusKey === 'running' || statusKey === 'executing';
       // F30: a running image render shows its developing figure (with Stop)
@@ -530,11 +534,11 @@
         secondaryMeta: testSummary()?.headerMeta?.(toolName, detailModel.metadata) || toolCallUtils.formatToolResultMeta(toolName, detailModel.metadata),
       }, {
         escapeHtml,
-        // The cluster's leading slot: the review affordance, then the approval note (before the status and duration).
+        // The cluster's leading slot: the review affordance, an artifact's Open, then the approval note (before the status and duration).
         renderReviewChangesAffordance(change) {
           const affordance = globalThis.rendererCodeReviewAffordance
             || (typeof require === 'function' ? require('./renderer-code-review-affordance') : null);
-          return (change && affordance?.renderReviewChangesAffordance?.(change, { escapeHtml }) || '') + approvalNoteMarkup;
+          return (change && affordance?.renderReviewChangesAffordance?.(change, { escapeHtml }) || '') + resultArtifacts.open + approvalNoteMarkup;
         },
         renderIcon(icon, model) {
           return model.isFileOperation && icon
@@ -543,11 +547,11 @@
         // An empty summary is the header's dedupe (it equalled the tool name).
         renderSummary: function renderSummary(summary) {
           if (!summary) return '';
-          // Once the path moves into its chip, "Edit test.py" leaves "Edit",
-          // which read "Edit Edit" beside the name. The span stays (empty) as
-          // the live tool patcher's target for the result summary.
-          const summaryMarkup = summaryParts.summaryText === displayToolName ? '' : summaryParts.summaryMarkup;
-          return `<span class="tool-call-summary tool-call-row-summary">${summaryMarkup}</span>`;
+          // Once the path is in its chip, the name's verb drops ("Read a.rs lines 1-9": "lines 1-9");
+          // an empty span stays as the live patcher's target.
+          const text = summaryParts.summaryText, lead = `${displayToolName} `;
+          const words = text === displayToolName ? '' : summaryParts.pathTakenOut && text.startsWith(lead) ? text.slice(lead.length) : text;
+          return `<span class="tool-call-summary tool-call-row-summary">${escapeHtml(words)}</span>`;
         },
         renderDuration: function renderDuration(label) {
           return label
@@ -570,10 +574,10 @@
         ? `<div class="tool-call-row-action"><span class="tool-call-row-link" role="link" tabindex="0" data-inv-error-action="start_new_session">${escapeHtml(jt('chat.errorRecovery.startNewSession', 'Start new session'))}</span></div>`
         : '';
       // A row that shows content beside its header (banner, action link, chip,
-      // calendar block, diagram, artifact) never folds into an Answers tool run
+      // calendar block, diagram, artifact or its Open) never folds into an Answers tool run
       // or under the steps heading (row 192), so the stamp rides in every view.
       const runFoldableAttr = [markerBannerMarkup, pdfAddonLinkMarkup, sessionBudgetLinkMarkup,
-        calendarBlockMarkup, notesBlockMarkup, reviewFindingsMarkup, mermaidFallbackMarkup, artifactTeasersMarkup, pendingImageFigureMarkup, testSummaryMarkup].some((part) => String(part || '').trim())
+        calendarBlockMarkup, notesBlockMarkup, reviewFindingsMarkup, mermaidFallbackMarkup, artifactFiguresMarkup, resultArtifacts.open, pendingImageFigureMarkup, testSummaryMarkup].some((part) => String(part || '').trim())
         ? ' data-run-foldable="false"' : '';
       return `
         ${markerBannerMarkup}
@@ -595,7 +599,7 @@
           </div>
           ${pdfAddonLinkMarkup}${sessionBudgetLinkMarkup}${calendarBlockMarkup}${notesBlockMarkup}${reviewFindingsMarkup}
           ${mermaidFallbackMarkup}
-          ${artifactTeasersMarkup}${pendingImageFigureMarkup}${testSummaryMarkup}
+          ${artifactFiguresMarkup}${pendingImageFigureMarkup}${testSummaryMarkup}
           <div class="tool-call-row-body" id="${escapeHtml(bodyId)}"${expanded ? '' : ' inert'}>
             ${detailBodyMarkup}
           </div>
@@ -693,6 +697,6 @@
     getToolRowExpansion,
     clearToolRowExpansionOverrides,
     clearToolRowExpansionOverridesForSession,
-    materializeToolRowDetails,
+    materializeToolRowDetails, forgetToolRowDetails,
   };
 });

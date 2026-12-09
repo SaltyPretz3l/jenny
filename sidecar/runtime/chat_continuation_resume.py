@@ -363,7 +363,7 @@ def _bind_fresh_request(
         _fail("continuation_fresh_context_mismatch")
     if (
         getattr(request_context, "approvals_pre_granted", False)
-        or getattr(request_context, "vision_images", ())
+        or any(getattr(request_context, key, ()) for key in ("vision_images", "audio_clips"))
         or getattr(runtime, "preview_images", {})
         or getattr(runtime, "emitted_tool_calls", {})
         or getattr(runtime, "tool_result_emitted_call_ids", set())

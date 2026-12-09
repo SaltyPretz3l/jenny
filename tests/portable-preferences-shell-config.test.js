@@ -74,6 +74,7 @@ function populatedLiveState() {
     defaultRunMode: 'propose',
     uiLanguage: 'ja',
     use24HourTime: true,
+    browserUseActionCues: false,
     drawingInstructions: 'full',
     safetyMode: 'strict',
     autoApproveStreakCap: 12,
@@ -203,7 +204,7 @@ describe('portable shell-config classification', () => {
     const defaults = normalizeState({});
     assert.equal(loaded.chatUi.zoomPercent, 110);
     for (const key of ['tools', 'memory', 'subagentRouting', 'webSearch', 'featureOverrides',
-      'safetyMode', 'defaultRunMode', 'uiLanguage', 'use24HourTime', 'drawingInstructions', 'unattendedGuardMinutes', 'digestQuietStart', 'digestQuietEnd']) {
+      'safetyMode', 'defaultRunMode', 'uiLanguage', 'use24HourTime', 'browserUseActionCues', 'drawingInstructions', 'unattendedGuardMinutes', 'digestQuietStart', 'digestQuietEnd']) {
       assert.deepEqual(loaded[key], defaults[key], key);
     }
     assert.deepEqual(loaded.windowUi.notifications, defaults.windowUi.notifications);

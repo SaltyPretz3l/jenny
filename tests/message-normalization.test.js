@@ -734,7 +734,7 @@ test('normalizeContextCompaction bounds persisted camelCase fields', () => {
     summarySourceDroppedMessages: 5.7,
     summaryPersisted: 'yes',
     historyScopeFallback: ` ${'recent'.repeat(10)} `,
-    summaryExcerpt: ` ${'excerpt '.repeat(200)} `,
+    summaryExcerpt: ` ${'excerpt '.repeat(1100)} `,
     occurredAt: '2026-09-21T12:00:00.000Z',
   });
   assert.equal(result.historyScopeFallback.length, 40);
@@ -751,7 +751,7 @@ test('normalizeContextCompaction bounds persisted camelCase fields', () => {
   assert.equal(result.summarySourceDroppedMessages, 5);
   assert.equal(normalizeContextCompaction({ summarySourceDroppedMessages: -3 }).summarySourceDroppedMessages, 0);
   assert.equal(result.summaryPersisted, true);
-  assert.equal(result.summaryExcerpt.length, 1200);
+  assert.equal(result.summaryExcerpt.length, 8000);
   assert.equal(result.occurredAt, '2026-09-21T12:00:00.000Z');
   assert.equal(normalizeContextCompaction([]), null);
 });

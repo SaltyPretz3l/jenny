@@ -38,6 +38,8 @@
     };
     const utils = deps.markupUtils || markupUtils || {};
     const now = typeof deps.now === 'function' ? deps.now : () => Date.now();
+    const providerNotice = () => deps.apiProviderNotice || windowRef?.rendererApiProviderNotice || globalThis.rendererApiProviderNotice || null;
+    const byDayHost = () => dom.usageByDay || null;
     const setTimer = deps.setTimeout || windowRef?.setTimeout?.bind(windowRef) || setTimeout;
     const clearTimer = deps.clearTimeout || windowRef?.clearTimeout?.bind(windowRef) || clearTimeout;
     const state = {
@@ -57,6 +59,7 @@
       lastPaintSignature: '',
     };
     const listeners = [];
+    let unsubscribeCredits = null;
 
     function addListener(target, type, listener) {
       if (!target?.addEventListener) return;
@@ -203,8 +206,38 @@
       }
     }
 
+    function byDayGroup() {
+      return byDayHost()?.closest?.('.settings-group') || null;
+    }
+
+    function creditList() {
+      try { return providerNotice()?.credits?.() || []; } catch (_error) { return []; }
+    }
+
+    // Stats, By model and Spend by day: repainted only when what they show changed.
+    function paintSummary() {
+      const totals = scopeTotals();
+      const credits = creditList();
+      const spendByDay = state.snapshot?.spend_by_day;
+      const signature = JSON.stringify([state.scope, totals, credits, spendByDay]);
+      if (signature === state.lastPaintSignature) return;
+      state.lastPaintSignature = signature;
+      if (dom.usageStats) {
+        dom.usageStats.innerHTML = utils.buildStatsMarkup?.(totals, state.outcomeOnly, { credits }) || '';
+        dom.usageStats.classList?.toggle('usage-stats--spend', utils.hasSpend?.(totals) === true);
+      }
+      if (dom.usageByModel) dom.usageByModel.innerHTML = utils.buildModelTableMarkup?.(totals, state.selectedModel) || '';
+      const dayMarkup = utils.hasSpend?.(totals) ? (utils.buildSpendByDayMarkup?.(spendByDay) || '') : '';
+      const host = byDayHost();
+      if (host) host.innerHTML = dayMarkup;
+      const group = byDayGroup();
+      if (group) group.hidden = !dayMarkup;
+    }
+
     function paintNoData(message) {
       state.lastPaintSignature = '';
+      if (byDayHost()) byDayHost().innerHTML = '';
+      if (byDayGroup()) byDayGroup().hidden = true;
       if (dom.usageScope) dom.usageScope.hidden = true;
       if (dom.usageStats) dom.usageStats.innerHTML = '';
       if (dom.usageByModel) dom.usageByModel.innerHTML = '';
@@ -237,7 +270,7 @@
         body.innerHTML = utils.buildRecentRowsMarkup?.(inventory, visible, filteredEmpty) || '';
       } else if (dom.usageRecentTurns) {
         dom.usageRecentTurns.innerHTML = (utils.buildRecentTableMarkup?.(inventory, visible, filteredEmpty) || '')
-          + (utils.buildFootnotesMarkup?.(scopeTotals()) || '');
+          + (utils.buildFootnotesMarkup?.(scopeTotals(), { sessionWindowLimited: state.scope === 'session' && state.snapshot?.session_window_limited === true }) || '');
       }
       if (dom.usageRecentMeta) {
         dom.usageRecentMeta.innerHTML = utils.buildRecentMetaMarkup?.(inventory, {
@@ -272,13 +305,7 @@
       setDataGroupsVisible(true);
       if (dom.usageScope) dom.usageScope.hidden = false;
       paintScopeOnce();
-      const totals = scopeTotals();
-      const signature = JSON.stringify([state.scope, totals]);
-      if (signature !== state.lastPaintSignature) {
-        state.lastPaintSignature = signature;
-        if (dom.usageStats) dom.usageStats.innerHTML = utils.buildStatsMarkup?.(totals, state.outcomeOnly) || '';
-        if (dom.usageByModel) dom.usageByModel.innerHTML = utils.buildModelTableMarkup?.(totals, state.selectedModel) || '';
-      }
+      paintSummary();
       paintRecent();
       paintRetention();
       paintActions();
@@ -331,12 +358,20 @@
       if (state.disposed) return Promise.resolve(null);
       state.active = true;
       bind();
+      if (!unsubscribeCredits) {
+        // A credit change moves the tile's note while the page is open; the snapshot is not refetched.
+        unsubscribeCredits = providerNotice()?.subscribe?.(() => {
+          if (isVisible() && state.snapshot && state.lastPaintSignature) paintSummary();
+        }) || null;
+      }
       if (!state.snapshot) paintLoading();
       return refresh({ silent: Boolean(state.snapshot) });
     }
 
     function deactivate() {
       state.active = false;
+      if (unsubscribeCredits) unsubscribeCredits();
+      unsubscribeCredits = null;
       state.actionEpoch += 1;
       state.busyAction = '';
       state.requestEpoch += 1;

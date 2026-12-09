@@ -52,10 +52,10 @@ PROVIDER_PER_ESTIMATE = 2.0
 CALIBRATION_RATIO = 1.75
 TASK = "Proceed with execution of the fog plan."
 _SUMMARY = "<summary>\n" + "".join(
-    f"## {index}. {title}\n{'Keep going.' if index == 9 else 'none'}\n"
+    f"## {index}. {title}\n{'Keep going.' if index == 5 else 'none'}\n"
     for index, title in enumerate(
-        ("Intent Summary", "Key Technical Concepts", "Relevant Files & Code", "Errors & Debugging",
-         "Problem-Solving Approaches", "User Messages", "Pending Tasks", "Current Work", "Next Step"),
+        ("Goal & Constraints", "Current State & Decisions", "Files & Code", "Errors & Attempts",
+         "Pending & Next Step"),
         start=1,
     )
 ) + "</summary>"
@@ -86,7 +86,12 @@ def _engine(window: int) -> ApiProviderAnthropicEngine:
 
 
 def _config() -> Any:
-    return parse_runtime_config({"engine_type": "api-provider", "model": MODEL})
+    # These cases pin row 183's ratio point; row 166's 200,000-token default is moved out of
+    # the way here and covered in test_token_budget_token_point.py.
+    return parse_runtime_config({
+        "engine_type": "api-provider", "model": MODEL,
+        "token_budget_auto_compact_tokens_by_model": {MODEL: 10_000_000},
+    })
 
 
 def _calibration(config: Any) -> Any:

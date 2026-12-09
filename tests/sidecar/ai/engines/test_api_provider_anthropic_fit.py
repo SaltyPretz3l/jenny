@@ -18,7 +18,7 @@ import pytest
 
 from sidecar.ai.context.token_budget import engine_fits_output_to_window
 from sidecar.ai.engines.api_provider_anthropic import ApiProviderAnthropicEngine
-from sidecar.ai.engines.api_provider_anthropic_stream import (
+from sidecar.ai.engines.api_provider_http import (
     COLD_SCALE,
     MARGIN_TOKENS,
     MIN_REPLY_TOKENS,
@@ -224,6 +224,14 @@ def test_a_prompt_too_long_is_named_without_the_provider_text() -> None:
     assert error.status_code == 400
 
 
+def test_an_out_of_credit_refusal_gets_its_own_code_and_is_not_retried() -> None:
+    error = _refusal(400, "Your credit balance is too low to access the Anthropic API. private provider text")
+    assert error.classification == "credit_balance_low"
+    assert error.code == "CMP-CLOUD-1005"
+    assert error.retryable is False
+    assert "private" not in str(error) and "private" not in str(error.body)
+
+
 @pytest.mark.parametrize(
     ("status", "message"),
     [(400, "messages: roles must alternate"), (401, "prompt is too long"),
@@ -284,7 +292,21 @@ def test_the_count_posts_the_request_without_generation_fields() -> None:
     assert "eager_input_streaming" not in body["tools"][0]
     assert body["model"] == "claude-test-5" and body["tools"][0]["name"] == "get_weather"
     assert "You are Jenny." in json.dumps(body["system"])
+    # Row 166 P2a: the same markers the real request sends (the 1-hour default here).
+    assert all(block["cache_control"] == {"type": "ephemeral", "ttl": "1h"} for block in body["system"])
     assert "handoff note" in json.dumps(body["messages"])  # a context row counts as user text
+
+
+def test_a_five_minute_provider_counts_with_bare_markers() -> None:
+    seen: list[httpx.Request] = []
+    engine = _count_engine(_counting(seen=seen))
+    engine._cache_ttl = "5m"
+    try:
+        engine.count_request_tokens(messages=_ROWS, tools=[WEATHER])
+    finally:
+        engine.close()
+    body = json.loads(seen[0].content)
+    assert all(block["cache_control"] == {"type": "ephemeral"} for block in body["system"])
 
 
 def test_a_missing_route_or_unreadable_reply_is_skipped_until_the_next_load() -> None:
@@ -349,3 +371,34 @@ def test_the_engine_trusts_a_full_prompt_calibration_up_to_two_and_a_half() -> N
     from sidecar.ai.context.context_count import calibration_band
 
     assert calibration_band(ApiProviderAnthropicEngine) == (0.9, 2.5)
+
+
+def test_openai_chat_completions_overflow_keeps_its_numbers_for_the_retry() -> None:
+    # Row 230 audit M3: OpenAI's wording was not recognised, so a misjudged fit never retried.
+    error = _refusal(
+        400,
+        "This model's maximum context length is 128000 tokens. However, you requested 140000 "
+        "tokens (120000 in the messages, 20000 in the completion). private provider text",
+    )
+    assert error.classification == "context_overflow"
+    assert error.body == {"error": {"message": (
+        "input length and `max_tokens` exceed context limit: 120000 + 20000 > 128000"
+    )}}
+    assert "private" not in str(error.body)
+    adjusted = _adjust_max_tokens_for_retry(error=error, current=20_000)
+    assert adjusted is not None and adjusted < 128_000 - 120_000
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "This model's maximum context length is 128000 tokens. However, you requested 140000 "
+        "tokens (130000 in the messages, 10000 in the completion).",
+        "Your input exceeds the context window of this model. Please adjust your input.",
+        '{"error": {"code": "context_length_exceeded", "message": "private provider text"}}',
+    ],
+)
+def test_openai_prompt_overflows_are_named_prompt_too_long(message: str) -> None:
+    error = _refusal(400, message)
+    assert error.classification == "prompt_too_long"
+    assert error.body == {"error": {"message": "prompt is too long"}}

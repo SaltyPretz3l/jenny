@@ -43,13 +43,35 @@ SERVER_KIND_NINFER = "ninfer"
 _COUNT_TIMEOUT_SECONDS = 2.0
 _HTTP_OK = 200
 _INSTRUCTION_JOINER = "\n\n"
-_IMAGE_PART_TYPES = frozenset({"image_url", "input_image", "image"})
+# Parts the server count cannot price (images, audio, video): the ladder budgets those.
+_IMAGE_PART_TYPES = frozenset(
+    {"image_url", "input_image", "image", "input_audio", "video_url"}
+)
 # Statuses that mean the server has no such route (as opposed to a passing failure).
 _ROUTE_MISSING_STATUSES = frozenset({404, 405, 501})
 _TRANSIENT_COOLDOWN_SECONDS = 60.0
 
 # Called with True when the route is missing, False for a passing failure.
 FailureSink = Callable[[bool], None] | None
+
+
+def audio_part_tokens(block: dict[str, Any]) -> int:
+    """Tokens one ``input_audio`` part adds, read back from its base64 16 kHz mono PCM16 WAV."""
+    # Loads on first audio use, so server startup does not import it (startup budget).
+    from sidecar.ai.engines.media_input import (
+        AUDIO_BYTES_PER_SECOND,
+        AUDIO_MARKER_TOKENS,
+        AUDIO_TOKENS_PER_SECOND,
+        WAV_HEADER_BYTES,
+    )
+
+    inner = block.get("input_audio")
+    data = inner.get("data") if isinstance(inner, dict) else None
+    if not isinstance(data, str):
+        return AUDIO_MARKER_TOKENS
+    padding = data.count("=", max(0, len(data) - 2))
+    pcm_bytes = max(0, (len(data) - padding) * 3 // 4 - WAV_HEADER_BYTES)
+    return -(-pcm_bytes * AUDIO_TOKENS_PER_SECOND // AUDIO_BYTES_PER_SECOND) + AUDIO_MARKER_TOKENS
 
 
 def _countable_rows(messages: list[Any]) -> list[Any]:
@@ -87,7 +109,7 @@ def build_count_payload(
 
 
 def payload_has_image(payload: dict[str, Any]) -> bool:
-    """True when any message carries an image part (the ladder budgets those)."""
+    """True when any message carries an image, audio or video part."""
     messages = payload.get("messages")
     if not isinstance(messages, list):
         return False
@@ -352,6 +374,7 @@ class ServerTokenCounter:
 
 __all__ = [
     "SERVER_KIND_LLAMA",
+    "audio_part_tokens",
     "SERVER_KIND_NINFER",
     "ServerTokenCounter",
     "build_count_payload",

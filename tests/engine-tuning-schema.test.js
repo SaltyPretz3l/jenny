@@ -34,6 +34,13 @@ const INTENTIONAL_BOUND_OVERRIDES = Object.freeze({
   }),
 });
 
+/* A key is parsed either by an explicit coercer call on raw_config.get("key") or by a row of
+ * a field table (`"key": partial(_as_bounded_int, default=..., ...)`, read by parse_field_table). */
+function sidecarReadsKey(rawKey) {
+  return CONFIG_PY_SOURCE.includes(`raw_config.get("${rawKey}")`)
+    || new RegExp(`^\\s*"${rawKey}":\\s*(?:partial\\(\\s*)?_as_\\w+`, 'm').test(CONFIG_PY_SOURCE);
+}
+
 /* Pull the bounds the sidecar actually parses for one raw_config key. Returns
  * null for keys parsed by a helper that carries no default (the optional
  * ratio/budget fields), which the caller asserts about separately. */
@@ -42,7 +49,11 @@ function parseSidecarBounds(rawKey) {
     `_as_(?:optional_)?bounded_(?:int|float)\\(\\s*raw_config\\.get\\(\\s*"${rawKey}"\\s*\\)\\s*,([^)]*)\\)`,
     'm'
   );
-  const match = CONFIG_PY_SOURCE.match(callRe);
+  const rowRe = new RegExp(
+    `^\\s*"${rawKey}":\\s*partial\\(\\s*_as_(?:optional_)?bounded_(?:int|float)\\s*,([^)]*)\\)`,
+    'm'
+  );
+  const match = CONFIG_PY_SOURCE.match(callRe) || CONFIG_PY_SOURCE.match(rowRe);
   if (!match) return null;
   const body = match[1];
   const read = (name) => {
@@ -62,7 +73,7 @@ test('every schema field names a raw_config key the sidecar actually parses', ()
   for (const field of ENGINE_TUNING_FIELDS) {
     assert.ok(field.rawKey, `${field.key} must declare a rawKey`);
     assert.ok(
-      CONFIG_PY_SOURCE.includes(`raw_config.get("${field.rawKey}")`),
+      sidecarReadsKey(field.rawKey),
       `${field.key}: sidecar/ai/config.py never reads raw_config["${field.rawKey}"]`
     );
   }
@@ -171,7 +182,7 @@ test('normalizeEngineTuningValue drops rather than clamps, matching the sidecar'
   // Out of range must NOT clamp to the bound: config.py's _as_bounded_int
   // returns `default` for an out-of-range value, so clamping here would make
   // the UI show a value the engine never received.
-  assert.equal(normalizeEngineTuningValue('maxToolsPerTurn', 999), null);
+  assert.equal(normalizeEngineTuningValue('maxToolsPerTurn', 1001), null);
   assert.equal(normalizeEngineTuningValue('maxToolsPerTurn', 0), null);
   assert.equal(normalizeEngineTuningValue('maxToolsPerTurn', 100), 100);
   assert.equal(normalizeEngineTuningValue('maxToolsPerTurn', 1), 1);
@@ -206,7 +217,7 @@ test('isEngineTuningValueInRange separates invalid from merely-default', () => {
   // The service needs this distinction: writing the default is a legitimate
   // reset, while an out-of-bounds value is a rejection.
   assert.equal(isEngineTuningValueInRange('maxToolsPerTurn', 20), true);
-  assert.equal(isEngineTuningValueInRange('maxToolsPerTurn', 999), false);
+  assert.equal(isEngineTuningValueInRange('maxToolsPerTurn', 1001), false);
   assert.equal(isEngineTuningValueInRange('nopeNotAField', 5), false);
   assert.equal(isEngineTuningValueInRange('maxToolsPerTurn', 7.5), false);
 });
@@ -248,8 +259,8 @@ test('local turn working-time limit is schema-owned and user configurable', () =
   assert.equal(field.rawKey, 'max_loop_wall_seconds');
   assert.equal(field.default, 7_200);
   assert.equal(field.min, 30);
-  assert.equal(field.max, 28_800);
-  assert.deepEqual(field.presets.map((preset) => preset.value), [3_600, 7_200, 14_400]);
+  assert.equal(field.max, 86_400);
+  assert.deepEqual(field.presets.map((preset) => preset.value), [3_600, 7_200, 28_800]);
   assert.match(field.help, /approval.*does not count/i);
   assert.equal(
     ENGINE_TUNING_KEYS.some((key) => getFieldDefinition(key).rawKey === 'cloud_max_loop_wall_seconds'),
@@ -260,6 +271,46 @@ test('local turn working-time limit is schema-owned and user configurable', () =
 
 test('W2-4: code intelligence is shared and local conversation picks include the default', () => {
   assert.equal(getFieldDefinition('maxCodeIntelligenceToolCallsPerTurn').scope, 'shared');
-  assert.deepEqual(getFieldDefinition('maxToolCallsPerSession').presets.map(pick => pick.value), [500, 1000, 2000]);
+  assert.deepEqual(getFieldDefinition('maxToolCallsPerSession').presets.map(pick => pick.value), [2000, 10000, 100000]);
   for (const key of ['maxLoopIterations', 'tokenBudgetReservedForSummary', 'tokenBudgetToolOverhead', 'tokenBudgetAutoCompactRatio', 'maxBudgetUsd']) assert.ok(getFieldDefinition(key));
+});
+
+/* Owner decision 2026-12-09: every work budget ends in a "No limit" chip. It is
+ * a high finite ceiling (the field max), never a sentinel; the turn working-time
+ * limit stays the backstop and has no such chip. */
+const WORK_BUDGET_TABLE = Object.freeze({
+  maxToolsPerTurn: { default: 500, max: 1000, presets: [100, 500, 1000] },
+  cloudMaxToolsPerTurn: { default: 500, max: 1000, presets: [100, 500, 1000] },
+  maxChatLoopIterations: { default: 300, max: 1000, presets: [40, 300, 1000] },
+  cloudMaxChatLoopIterations: { default: 300, max: 1000, presets: [40, 300, 1000] },
+  maxTaskLoopIterations: { default: 300, max: 1000, presets: [100, 300, 1000] },
+  cloudMaxTaskLoopIterations: { default: 300, max: 1000, presets: [100, 300, 1000] },
+  maxWebToolCallsPerTurn: { default: 100, max: 500, presets: [30, 100, 500] },
+  cloudMaxWebToolCallsPerTurn: { default: 100, max: 500, presets: [30, 100, 500] },
+  maxCodeIntelligenceToolCallsPerTurn: { default: 50, max: 500, presets: [16, 50, 500] },
+  maxSubAgentLoopIterations: { default: 60, max: 200, presets: [25, 60, 200] },
+  maxToolCallsPerSession: { default: 10000, max: 100000, presets: [2000, 10000, 100000] },
+  cloudMaxToolCallsPerSession: { default: 10000, max: 100000, presets: [2000, 10000, 100000] },
+});
+
+test('every work budget carries the shared bounds and ends in a finite "No limit" chip', () => {
+  for (const [key, expected] of Object.entries(WORK_BUDGET_TABLE)) {
+    const field = getFieldDefinition(key);
+    assert.equal(field.default, expected.default, `${key} default`);
+    assert.equal(field.max, expected.max, `${key} max`);
+    assert.deepEqual(field.presets.map((preset) => preset.value), expected.presets, `${key} presets`);
+    const last = field.presets[field.presets.length - 1];
+    assert.equal(last.value, field.max, `${key}: the last chip is the field maximum`);
+    assert.equal(last.label, 'No limit', `${key}: the last chip is labelled No limit`);
+    assert.ok(Number.isFinite(last.value) && last.value > 0, `${key}: No limit is a finite ceiling, not a sentinel`);
+    assert.equal(normalizeEngineTuningValue(key, last.value), last.value === field.default ? null : last.value, `${key}: the ceiling is a valid override`);
+    assert.equal(normalizeEngineTuningValue(key, field.max + 1), null, `${key}: one past the ceiling is rejected`);
+  }
+});
+
+test('the turn working-time limit keeps no "No limit" chip and stays the backstop', () => {
+  const field = getFieldDefinition('maxLoopWallSeconds');
+  assert.equal(field.max, 86_400);
+  assert.equal(field.presets.some((preset) => preset.label === 'No limit'), false);
+  assert.notEqual(field.presets[field.presets.length - 1].value, field.max);
 });

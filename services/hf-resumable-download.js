@@ -3,8 +3,10 @@
 // One pinned file from Hugging Face to a caller-named partial path: resumable with
 // HTTP Range, size-capped, sha256-checked over the whole file. It decides nothing
 // about where files live and never places the finished file under a final name.
-// A failed or cancelled call keeps the partial so the next call resumes it; a digest
-// mismatch deletes it. Expected failures resolve { ok: false, reason }; the module
+// The digest is taken from the bytes as they are written (a resumed partial's existing
+// prefix is read once before the first new byte), so there is no second full read after
+// the last byte. A failed or cancelled call keeps the partial so the next call resumes
+// it; a digest mismatch deletes it. Expected failures resolve { ok: false, reason }; the module
 // does not log (the caller logs reason codes, never URLs or paths).
 
 const fs = require('node:fs');
@@ -71,18 +73,27 @@ async function discard(response) {
   try { await response?.body?.cancel?.(); } catch (_error) { /* the reply is discarded */ }
 }
 
-// Exported for callers that check a file already on disk; `controller` is optional.
-async function hashFile(fsImpl, file, controller = null) {
-  const hash = crypto.createHash('sha256');
-  const stream = fsImpl.createReadStream(file, { highWaterMark: 1024 * 1024 });
+// Feeds the first `length` bytes of a file (all of it when `length` is null) into `hash`; returns the count read.
+async function hashInto(hash, fsImpl, file, controller, length = null) {
+  const range = length === null ? {} : { start: 0, end: length - 1 };
+  const stream = fsImpl.createReadStream(file, { highWaterMark: 1024 * 1024, ...range });
+  let total = 0;
   try {
     for await (const chunk of stream) {
       if (controller?.signal.aborted) throw new Fail('cancelled');
       hash.update(chunk);
+      total += chunk.length;
     }
   } finally {
     stream.destroy();
   }
+  return total;
+}
+
+// Exported for callers that check a file already on disk; `controller` is optional.
+async function hashFile(fsImpl, file, controller = null) {
+  const hash = crypto.createHash('sha256');
+  await hashInto(hash, fsImpl, file, controller);
   return hash.digest('hex');
 }
 
@@ -190,17 +201,21 @@ async function runDownload(ctx) {
   }
   const progress = makeProgress(ctx);
   let resumed = partialSize > 0;
+  let digest = null;
   if (partialSize < bytes) {
     const free = await freeBytes(ctx.statfsImpl, path.dirname(partialPath));
     if (free !== null && Number.isFinite(free) && free < bytes - partialSize + ctx.headroomBytes) {
       throw new Fail('insufficient_space');
     }
-    resumed = (await fetchInto(ctx, href, partialSize, progress)) > 0;
+    const fetched = await fetchInto(ctx, href, partialSize, progress);
+    resumed = fetched.start > 0;
+    digest = fetched.digest;
   }
   progress.finish(bytes);
   const stat = await fsImpl.promises.lstat(partialPath);
   if (!stat.isFile() || stat.size !== bytes) throw new Fail('size_mismatch');
-  const digest = await hashFile(fsImpl, partialPath, controller);
+  // Only a partial that was already complete is read here; a fetched one was hashed as it was written.
+  if (digest === null) digest = await hashFile(fsImpl, partialPath, controller);
   if (state.reason) throw new Fail(state.reason);
   if (digest !== sha256) {
     await removeFile(partialPath, { fsImpl }).catch(() => {}); // still a checksum failure if the delete fails
@@ -254,9 +269,16 @@ async function resolveAssetUrl(ctx, href) {
   throw new Fail(resolved.reason);
 }
 
-// Requests the asset and appends its body to the partial; returns the offset the body started at.
+// Requests the asset and appends its body to the partial; returns { start, digest }: the offset the
+// body started at and the SHA-256 of the whole file as written.
 async function fetchInto(ctx, href, partialSize, progress) {
   const { partialPath, bytes, fsImpl, controller, state, abortWith, beforeOpen } = ctx;
+  // The prefix already on disk is read once, before the request opens: a large partial takes
+  // minutes to hash, and a connection left unread that long is dropped.
+  let hash = crypto.createHash('sha256');
+  if (partialSize > 0 && await hashInto(hash, fsImpl, partialPath, controller, partialSize) !== partialSize) {
+    throw new Fail('partial_rejected');
+  }
   const assetUrl = await resolveAssetUrl(ctx, href);
   const headers = partialSize > 0 ? { Range: `bytes=${partialSize}-` } : {};
   const response = await withStartTimeout(ctx, ctx.fetchImpl(assetUrl,
@@ -286,6 +308,8 @@ async function fetchInto(ctx, href, partialSize, progress) {
     clearTimeout(inactivityTimer);
     inactivityTimer = setTimeout(() => abortWith('download_inactivity'), ctx.inactivityMs);
   };
+  // A server that ignored the Range starts at 0: the partial is rewritten, so its prefix does not count.
+  if (start !== partialSize) hash = crypto.createHash('sha256');
   let written = start;
   try {
     resetInactivity();
@@ -302,6 +326,7 @@ async function fetchInto(ctx, href, partialSize, progress) {
         throw new Fail('byte_overflow');
       }
       resetInactivity();
+      hash.update(buffer);
       for (let offset = 0; offset < buffer.length;) {
         const { bytesWritten } = await handle.write(buffer, offset, buffer.length - offset, written + offset);
         if (!bytesWritten) throw new Fail('download_failed');
@@ -321,7 +346,7 @@ async function fetchInto(ctx, href, partialSize, progress) {
     Promise.resolve(iterator.return?.()).catch(() => {});
     await handle.close();
   }
-  return start;
+  return { start, digest: hash.digest('hex') };
 }
 
 module.exports = { downloadPinnedHfFile, hashFile, freeBytes, REASONS };

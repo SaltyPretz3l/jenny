@@ -1,0 +1,30 @@
+In file included from src/main.c:2:
+include/util.h:14:5: warning: 'old_api' is deprecated: use new_api [-Wdeprecated-declarations]
+   14 |     old_api();
+      |     ^~~~~~~
+include/util.h:3:6: note: declared here
+    3 | void old_api(void) __attribute__((deprecated("use new_api")));
+      |      ^~~~~~~
+src/main.c: In function 'main':
+src/main.c:9:12: error: 'count' undeclared (first use in this function)
+    9 |     return count;
+      |            ^~~~~
+src/main.c:9:12: note: each undeclared identifier is reported only once for each function it appears in
+src/main.c:9:12: note: second note
+src/main.c:9:12: note: third note
+src/main.c:9:12: note: fourth note is dropped
+src/main.c:12: warning: old style diagnostic without a column
+src/main.c:13:1: note: the old style warning keeps this note
+/usr/include/stdio.h:27:1: error: outside the workspace root
+src/ok.c:3:3: error: first of two in a row
+src/ok.c:4:3: error: second of two in a row
+node_modules/dep/native/x.c:3:1: error: vendored code is skipped
+src/gen.c:5:9: fatal error: gen.h: No such file or directory
+compilation terminated.
+/usr/bin/ld: /tmp/ccAbCdEf.o: in function `main':
+src/main.c:15: undefined reference to `helper'
+/usr/bin/ld: /tmp/ccAbCdEf.o:(.text+0x1b): undefined reference to `other'
+/usr/lib/x86_64-linux-gnu/crt1.o:(.text+0x20): undefined reference to `main'
+collect2: error: ld returned 1 exit status
+gcc: error: unrecognized command-line option '-fnope'
+src/main.c:99:1: note: an orphan note after a closing line belongs to nothing

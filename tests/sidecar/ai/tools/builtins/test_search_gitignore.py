@@ -30,6 +30,8 @@ from tests.sidecar._platform_skips import make_dir_link
 
 requires_git = pytest.mark.skipif(shutil.which("git") is None, reason="needs the git executable")
 
+pytestmark = pytest.mark.usefixtures("legacy_grep_output")
+
 
 @pytest.fixture(autouse=True)
 def _reset_grep_config() -> Iterator[None]:

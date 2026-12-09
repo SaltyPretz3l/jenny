@@ -5,6 +5,8 @@
 // store. One table drives the matrix, so an operation without a row fails.
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const test = require('node:test');
 
 const { PARAM_SCHEMAS } = require('../../server/api-contract');
@@ -51,11 +53,26 @@ const MATRIX = [
   ['team.chat.channel_delete', 'O', (c) => ({ channel_id: c.mine('owner').live }), 'team_chat_channel_live'],
 ];
 
+// Project-scoped chat operations (row 223 Phase 3) need a project cast; their matrices live in their own files.
+const PROJECT_SCOPED = Object.freeze({
+  'team.chat.psub_create': 'team-chat-subchannels-authorize.test.js',
+  'team.chat.promote_to_conversation': 'team-channel-promote.test.js',
+  'team.chat.catch_up': 'team-collab-authorize.test.js', // row 223 Phase 4 (and the recap's own cases in team-channel-jenny.test.js)
+  'team.chat.catch_up_cancel': 'team-collab-authorize.test.js', // row 223 closeout: the same row as the recap it ends
+  'team.chat.jenny_prefs': 'team-chat-jenny-post.test.js', // row 226: the @Jenny rows, a project's writers in its channels
+  // Row 226: a channel's daily brief, the owner on #team and custom channels, a project's admins on its channels.
+  'team.chat.brief_get': 'team-channel-briefs.test.js',
+  'team.chat.brief_set': 'team-channel-briefs.test.js',
+  'team.chat.brief_run': 'team-channel-briefs.test.js',
+});
+
 test('the matrix covers every team.chat operation and the presence report in the closed vocabulary', () => {
   const chatOperations = Object.keys(PARAM_SCHEMAS)
     .filter((operation) => operation.startsWith('team.chat.') || operation.startsWith('team.presence.'));
-  assert.deepEqual(chatOperations.sort(), MATRIX.map(([operation]) => operation).sort());
-  assert.equal(chatOperations.length, 22);
+  assert.deepEqual(chatOperations.filter((operation) => !PROJECT_SCOPED[operation]).sort(),
+    MATRIX.map(([operation]) => operation).sort());
+  assert.equal(chatOperations.length, 30);
+  for (const file of Object.values(PROJECT_SCOPED)) assert.ok(fs.existsSync(path.join(__dirname, file)), file);
 });
 
 test('matrix: every chat operation by owner, member, read-only, pending, invite principal and revoked device', async (t) => {

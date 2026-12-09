@@ -110,14 +110,18 @@
   gap: var(--space-2);
 }
 
-/* W1-4 clickable path chip beside the disclosure: quiet until hovered so
-   the header keeps its one-liner calm; underline + accent on hover/focus
-   signals "this navigates" distinct from the row's expand/collapse. */
+/* W1-4 clickable path chip beside the disclosure. A file on a step is a link and
+   reads as one at rest (owner, 2026-12-05): the label weight and a quiet
+   underline; hover or focus brings the accent and a full underline, distinct
+   from the row's expand/collapse. */
 .tool-call-row--minimal .tool-path-chip {
   cursor: pointer;
   border-radius: var(--radius-xs);
-  text-decoration: underline dotted transparent;
-  text-underline-offset: 2px;
+  color: var(--text-secondary);
+  font-weight: var(--tl-weight-label);
+  text-decoration: underline solid color-mix(in srgb, currentColor 40%, transparent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
   transition: color var(--transition-fast), text-decoration-color var(--transition-fast);
 }
 
@@ -131,6 +135,53 @@
   outline: 1px solid var(--accent, currentColor);
   outline-offset: 1px;
 }
+
+/* Row 221 C7: a file step reads "Write Cargo.toml" in every transcript view. A link never sits
+   inside a button, so the file link is a sibling of the toggle; a header that holds one (or any
+   other direct child past the toggle and the path menu button) is a grid and the toggle a
+   subgrid over all its columns. The toggle keeps its box, so the hover wash and the focus ring
+   stay; the link and its menu button take the columns right after the verb, above the toggle;
+   the status cluster closes the row. A header with no such child stays the flex row. The
+   thinking view (chat-thinking-steps.css) keeps its own template and view-only choices over
+   this. Percent caps from the flex grammar are reset: in a content-sized track they resolve
+   against the track itself and would clip at rest. */
+.tool-call-row--minimal .tool-call-row-header:has(> :not(.tool-call-row-toggle, .chat-path-more)) {
+  display: grid;
+  /* The verb keeps its width (up to its cap) so the file and the words give way first. */
+  grid-template-columns:
+    [dot] auto [icon] auto [name] minmax(min-content, auto) [file] minmax(0, max-content) [more] auto
+    [words] minmax(0, max-content) [fail] auto minmax(0, 1fr) [meta] auto;
+  column-gap: 0;
+}
+.tool-call-row--minimal .tool-call-row-header:has(> :not(.tool-call-row-toggle, .chat-path-more)) > .tool-call-row-toggle {
+  grid-row: 1;
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  column-gap: 0;
+}
+.tool-call-row--minimal .tool-call-row-header:has(> :not(.tool-call-row-toggle, .chat-path-more)):hover > .tool-call-row-toggle {
+  background: var(--tl-row-hover);
+  color: var(--text-primary);
+}
+.tool-call-row--minimal .tool-call-row-header:has(> :not(.tool-call-row-toggle, .chat-path-more)) .tool-call-main { display: contents; }
+.tool-call-row--minimal .tool-call-row-header:has(> :not(.tool-call-row-toggle, .chat-path-more)) .tool-call-row-toggle > .status-dot { grid-column: dot; margin-inline-end: var(--space-3); }
+.tool-call-row--minimal .tool-call-row-header:has(> :not(.tool-call-row-toggle, .chat-path-more)) .tool-call-file-icon { grid-column: icon; margin-inline-end: var(--space-3); }
+.tool-call-row--minimal .tool-call-row-header:has(> :not(.tool-call-row-toggle, .chat-path-more)) .tool-call-name { grid-column: name; max-width: 16em; }
+.tool-call-row--minimal .tool-call-row-header:has(> :not(.tool-call-row-toggle, .chat-path-more)) > :not(.tool-call-row-toggle, .chat-path-more) {
+  grid-row: 1;
+  grid-column: file;
+  position: relative;
+  z-index: 1;
+  justify-self: start;
+  max-width: 100%;
+  margin-inline-start: var(--space-2);
+}
+.tool-call-row--minimal .tool-call-row-header:has(> :not(.tool-call-row-toggle, .chat-path-more)) > .chat-path-more { grid-row: 1; grid-column: more; }
+.tool-call-row--minimal .tool-call-row-header:has(> :not(.tool-call-row-toggle, .chat-path-more)) .tool-call-row-summary { grid-column: words; max-width: none; margin-inline-start: var(--space-3); }
+.tool-call-row--minimal .tool-call-row-header:has(> :not(.tool-call-row-toggle, .chat-path-more)) .tool-call-row-summary:empty { margin-inline-start: 0; }
+.tool-call-row--minimal .tool-call-row-header:has(> :not(.tool-call-row-toggle, .chat-path-more)) .tool-call-failure-summary { grid-column: fail; margin-inline-start: var(--space-3); }
+.tool-call-row--minimal .tool-call-row-header:has(> :not(.tool-call-row-toggle, .chat-path-more)) .tool-call-status-cluster { grid-column: meta; margin-inline-start: var(--space-3); }
 
 /* Row 95: the quiet "..." button renderer-chat-path-open.js inserts after a path chip (tool rows and
    prose chips). It opens the chip's context menu; hidden until the chip or the button is hovered,

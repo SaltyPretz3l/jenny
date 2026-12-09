@@ -30,14 +30,15 @@
 
   const LOCKED = new Set(['revoked', 'pending', 'needs_repair', 'force_local']);
   const MENU_ROWS = 200; // the most rows one project or copy menu offers
+  const CARD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
   const remembered = new WeakMap(); // window -> { teamId, projectId }: the last team project shown (memory only)
   // Row 175 F11: a board another tab asked for, kept for the next Board page to attach the team (a live one takes it now).
   let pending = null;
   let liveTake = null;
   function requestOpen(request) {
-    const { teamId, projectId, boardId } = request || {};
+    const { teamId, projectId, boardId, cardId } = request || {};
     if (![teamId, projectId, boardId].every((value) => typeof value === 'string' && value.length > 0 && value.length <= 200)) return false;
-    pending = { teamId, projectId, boardId };
+    pending = { teamId, projectId, boardId, ...(typeof cardId === 'string' && CARD_ID.test(cardId) ? { cardId } : {}) }; // row 223 Phase 7: a card to select once open
     if (liveTake) liveTake();
     return true;
   }
@@ -296,7 +297,7 @@
         const check = () => {
           const state = projects.team(mem.teamId);
           const row = projects.project(mem.teamId, mem.projectId);
-          if (row) { void pick({ id: mem.teamId, name: teamName(teamRow(mem.teamId) || team) }, { id: row.id, name: projectName(row.name) }).then(() => openWanted(mem.boardId)); stop(); return true; }
+          if (row) { void pick({ id: mem.teamId, name: teamName(teamRow(mem.teamId) || team) }, { id: row.id, name: projectName(row.name) }).then(() => openWanted(mem.boardId, 0, mem.cardId)); stop(); return true; }
           if (state && Array.isArray(state.projects)) { remembered.delete(windowRef); stop(); return true; }
           return false;
         };
@@ -305,10 +306,14 @@
     }
 
     // A requested board: its project shows as a remembered pick does (restore), then it opens once the list has it (6 s at most).
-    function openWanted(boardId, tries = 0) {
+    // `cardId`: that card is selected once the board is open (the editor ignores an id it does not hold).
+    function openWanted(boardId, tries = 0, cardId = '') {
       if (!boardId || disposed) return;
-      if (ctx.getBoards().some((board) => board.id === boardId)) { void ctx.openBoard(boardId); return; }
-      if (tries < 40) windowRef.setTimeout(() => openWanted(boardId, tries + 1), 150);
+      if (ctx.getBoards().some((board) => board.id === boardId)) {
+        void Promise.resolve(ctx.openBoard(boardId)).then(() => { if (cardId && !disposed && ctx.editor && typeof ctx.editor.select === 'function') ctx.editor.select([cardId]); }).catch(() => {});
+        return;
+      }
+      if (tries < 40) windowRef.setTimeout(() => openWanted(boardId, tries + 1, cardId), 150);
     }
     function takePending() {
       if (disposed || !pending) return false;

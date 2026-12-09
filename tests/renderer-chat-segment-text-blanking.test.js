@@ -160,16 +160,17 @@ test('multi-segment turn keeps earlier segments visible while a later segment st
     input: { path: 'notes/narrative-demo.md' },
   };
   // Without the backend's exact presentation (a rehydrated approval's shape) the write has no Allow.
+  // Row 206 C11: the card is drawn in the pane's dock above the message box, not in the timeline.
   await emit(approvalNeeded);
-  await waitForUiState(window, () => doc.getElementById('chatTimeline').querySelector('[data-approval-exact-unavailable="missing"]'), {
+  await waitForUiState(window, () => doc.querySelector('.approval-dock [data-approval-exact-unavailable="missing"]'), {
     timeoutMs: 5000, message: 'the approval without an exact presentation never failed closed.',
   });
-  assert.equal(doc.getElementById('chatTimeline').querySelector('.tool-approve-btn'), null);
+  assert.equal(doc.querySelector('.tool-approve-btn'), null);
   await emit(withExactApproval(approvalNeeded));
-  await waitForUiState(window, () => doc.getElementById('chatTimeline').querySelector('.tool-approve-btn'), {
+  await waitForUiState(window, () => doc.querySelector('.tool-approve-btn'), {
     timeoutMs: 5000, message: 'approval block never rendered an Allow button.',
   });
-  const allowBtn = doc.getElementById('chatTimeline').querySelector('.tool-approve-btn');
+  const allowBtn = doc.querySelector('.tool-approve-btn');
   assert.ok(allowBtn, 'approval block must render');
   allowBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
   await waitForUi(window, 300);

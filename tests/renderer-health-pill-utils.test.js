@@ -6,8 +6,9 @@ const {
   combineHealthSignal,
   createHealthPillController,
   resolveLifecycleTone,
+  RECENT_LOG_LIMIT,
 } = require('../renderer/shell/renderer-health-pill-utils');
-const { buildPopoverMarkup } = require('../renderer/shell/renderer-health-pill-markup-utils');
+const { buildPopoverMarkup, positionPopover } = require('../renderer/shell/renderer-health-pill-markup-utils');
 const {
   deriveRuntimeHealthState,
 } = require('../renderer/shell/renderer-runtime-health-utils');
@@ -69,8 +70,9 @@ test('health pill hides the ready label while preserving an accessible name', as
   const { window } = dom;
   const slot = window.document.getElementById('slot');
   let snapshot = makeSnapshot();
+  let asked = null;
   window.jennyShell = {
-    diagnostics: { getJennyStatus: async () => snapshot },
+    diagnostics: { getJennyStatus: async (options) => { asked = options; return snapshot; } },
   };
   const controller = createHealthPillController({
     window,
@@ -81,6 +83,7 @@ test('health pill hides the ready label while preserving an accessible name', as
   t.after(() => controller.dispose());
 
   await controller.refresh({ silent: true });
+  assert.deepEqual([RECENT_LOG_LIMIT, asked], [25, { recentLogLimit: 25, includeHarness: false }]);
   let readyButton = slot.querySelector('#workbenchHealthPillButton');
   assert.equal(Boolean(readyButton.querySelector('.workbench-health-pill-label')), false);
   assert.equal(readyButton.getAttribute('aria-label'), 'Ready');
@@ -94,6 +97,14 @@ test('health pill hides the ready label while preserving an accessible name', as
   await controller.refresh({ silent: true });
   readyButton = slot.querySelector('#workbenchHealthPillButton');
   assert.ok(readyButton.querySelector('.workbench-health-pill-label'));
+});
+
+test('positionPopover always opens below the pill and caps its height to the viewport', () => {
+  const box = (bottom) => ({ getBoundingClientRect: () => ({ top: bottom - 20, bottom, right: 300 }) });
+  const button = { ...box(30), closest: (selector) => (selector === '.titlebar' ? box(40) : null) };
+  const popover = { offsetHeight: 900, offsetWidth: 320, style: {}, ownerDocument: { defaultView: { innerHeight: 600, innerWidth: 1000 } } };
+  positionPopover(button, popover);
+  assert.deepEqual([popover.style.top, popover.style.maxHeight], ['48px', '536px']);
 });
 
 test('health pill includes active model acquisition percent in the busy label', () => {
@@ -459,14 +470,14 @@ test('health pill popover shows the managed llama-server row and a Restart actio
   const ready = buildPopoverMarkup(baseState, makeSnapshot({
     runtime: { llama_server: { state: 'ready', alias: 'gemma4:12b', port: 8033, acceleration_mode: 'mtp' } },
   }), {});
-  assert.match(ready, /llama-server · <em>serving gemma4:12b on :8033 · mtp<\/em>/);
+  assert.match(ready, /llama-server · serving gemma4:12b on :8033 · mtp<\/div>/);
   assert.match(ready, /workbench-health-popover-row-value-success">llama-server/);
   assert.doesNotMatch(ready, /restart-llama-server/);
 
   const crashed = buildPopoverMarkup(baseState, makeSnapshot({
     runtime: { llama_server: { state: 'crashed', alias: 'gemma4:12b', port: 8033, acceleration_mode: 'off' } },
   }), {});
-  assert.match(crashed, /workbench-health-popover-row-value-danger">llama-server · <em>stopped unexpectedly \(gemma4:12b\)<\/em>/);
+  assert.match(crashed, /workbench-health-popover-row-value-danger">llama-server · stopped unexpectedly \(gemma4:12b\)<\/div>/);
   assert.match(crashed, /data-health-pill-action="restart-llama-server"/);
   assert.match(crashed, /Restart llama-server/);
 
@@ -478,7 +489,7 @@ test('health pill popover shows the managed llama-server row and a Restart actio
   const failed = buildPopoverMarkup(baseState, makeSnapshot({
     runtime: { llama_server: { state: 'stopped', alias: 'gemma4:12b', port: 8033, last_error: 'llama_server_binary_not_found' } },
   }), {});
-  assert.match(failed, /workbench-health-popover-row-value-danger">llama-server · <em>failed to start \(gemma4:12b\): llama_server_binary_not_found<\/em>/);
+  assert.match(failed, /workbench-health-popover-row-value-danger">llama-server · failed to start \(gemma4:12b\): llama_server_binary_not_found<\/div>/);
   assert.match(failed, /data-health-pill-action="restart-llama-server"/);
   const absent = buildPopoverMarkup(baseState, makeSnapshot(), {});
   assert.doesNotMatch(absent, /llama-server/);

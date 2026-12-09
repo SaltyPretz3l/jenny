@@ -36,7 +36,7 @@ function check(overrides = {}) {
   };
 }
 
-function createHarness({ reminders, port, powerMonitor = null, hold = undefined, nowMs = NOW }) {
+function createHarness({ reminders, port, powerMonitor = null, hold = undefined, nowMs = NOW, onRemindersPersisted = undefined }) {
   let currentNow = nowMs;
   let current = reminders.map((entry) => ({ ...entry }));
   const upserts = [];
@@ -62,6 +62,7 @@ function createHarness({ reminders, port, powerMonitor = null, hold = undefined,
     log: (level, event, details) => logs.push({ level, event, details }),
     onJennyTurnDue: port,
     ...(hold ? { holdJennyTurn: hold } : {}),
+    ...(onRemindersPersisted ? { onRemindersPersisted } : {}),
     powerMonitor,
     now: () => currentNow,
     setIntervalFn: () => ({ unref() {} }),
@@ -161,4 +162,18 @@ test('a held check is neither persisted nor fired until the hold lifts', () => {
   held = 'throw';
   harness.notifier.tick();
   assert.deepEqual(calls, ['check-1'], 'a throwing hold predicate never mutes a check');
+});
+
+test('a fired time saved in main is announced, so Home does not keep offering Turn off on a done one-off (gate run 2026-12-08)', () => {
+  // A held check (the port answers handled) and a plain reminder both persist lastFiredAt; Home learns of it only
+  // through this announcement, so each persist is followed by one, after the write.
+  for (const [reminder, port] of [[check(), () => ({ handled: true })], [check({ action: '' }), null]]) {
+    const announced = [];
+    const harness = createHarness({ reminders: [reminder], port, onRemindersPersisted: () => announced.push(harness.upserts.length) });
+    harness.notifier.tick();
+    assert.equal(harness.upserts.length, 1);
+    assert.deepEqual(announced, [1], `announced once, after the write (${reminder.action || 'plain'})`);
+  }
+  const throwing = createHarness({ reminders: [check()], port: () => ({ handled: true }), onRemindersPersisted: () => { throw new Error('boom'); } });
+  assert.doesNotThrow(() => throwing.notifier.tick(), 'a failing announcement never stops a fire');
 });

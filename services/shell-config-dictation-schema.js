@@ -1,4 +1,5 @@
 'use strict';
+const { isRecord: isPlainObject } = require('./value-utils');
 
 // Push-to-talk dictation preferences, nested under windowUi.dictation. Like the
 // notifications block the normalizer is total and idempotent: any input yields
@@ -12,10 +13,6 @@ const DEFAULT_DICTATION_SETTINGS = Object.freeze({
   // MediaDeviceInfo.deviceId of the chosen microphone; '' means the system default.
   deviceId: '',
 });
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 function normalizeDictationSettings(value) {
   const source = isPlainObject(value) ? value : {};

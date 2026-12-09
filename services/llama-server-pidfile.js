@@ -172,8 +172,12 @@ function reapStalePidFile({
   return { reaped: true, pid, killed: true };
 }
 
+// The synchronous pid-file kill, for any managed server's record (the emergency
+// sweep passes each file's name). A named record logs under neutral event names;
+// the chat server's own record keeps its llama.server.* ones.
 function shutdownLlamaServerSync({
   userDataPath,
+  pidFileName = PID_FILENAME,
   logger,
   platform = process.platform,
   spawnSyncImpl = spawnSync,
@@ -181,7 +185,8 @@ function shutdownLlamaServerSync({
   getProcessCommandLineSyncImpl = getProcessCommandLineSync,
 } = {}) {
   const log = normalizeLogger(logger);
-  const pidPath = getPidFilePath(userDataPath);
+  const pidPath = getPidFilePath(userDataPath, pidFileName);
+  const eventPrefix = (pidFileName || PID_FILENAME) === PID_FILENAME ? 'llama.server' : 'managed.server';
   const record = readPidFile(pidPath);
   const pid = record.pid;
   if (!pid) {
@@ -195,7 +200,7 @@ function shutdownLlamaServerSync({
   if (!llamaServerIdentityConfirmed(pid, record, {
     platform, spawnSyncImpl, getProcessCommandLineSyncImpl,
   })) {
-    log('WARN', 'llama.server.force_kill_identity_unconfirmed', {
+    log('WARN', `${eventPrefix}.force_kill_identity_unconfirmed`, {
       pid,
       status: 'skipped',
       phase: 'shutdown',
@@ -203,13 +208,13 @@ function shutdownLlamaServerSync({
     clearPidFile(pidPath);
     return { hadState: true, killed: false, pid, skipped: 'identity_unconfirmed' };
   }
-  log('INFO', 'llama.server.force_kill', { pid });
+  log('INFO', `${eventPrefix}.force_kill`, { pid });
   forceKillProcessTreeSync(pid, { platform, spawnSyncImpl });
   const killed = verifyProcessExitedSync(pid, { isProcessAliveImpl });
   if (!killed) {
     // F2d: kill -> verify -> clear ONLY on a confirmed exit. Retaining the
     // record lets the next launch's reapStalePidFile retry the kill.
-    log('WARN', 'llama.server.force_kill_failed', { pid, retained: true });
+    log('WARN', `${eventPrefix}.force_kill_failed`, { pid, retained: true });
     return { hadState: true, killed: false, pid, retained: true };
   }
   clearPidFile(pidPath);

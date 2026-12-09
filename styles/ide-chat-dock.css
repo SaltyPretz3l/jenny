@@ -168,6 +168,14 @@
   min-height: 0;
 }
 
+/* The permission dock rides between the thread and the message box, at the box's own inset. */
+.ide-chat-dock-body > .approval-dock {
+  grid-row: 2;
+  width: auto;
+  max-width: none;
+  margin-inline: var(--space-4);
+}
+
 .ide-chat-dock-body #composerWrap {
   grid-column: 1;
   grid-row: 3;

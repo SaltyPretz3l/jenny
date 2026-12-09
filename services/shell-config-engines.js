@@ -2,6 +2,8 @@ const path = require('path');
 const { normalizeString } = require('./backend/path-utils');
 const { canonicalizeModelToken } = require('./backend/llama-server-acceleration');
 const { normalizeStrataBlock } = require('./strata-settings');
+const { checkExtraArgs } = require('./llama-server-extra-args');
+const { isLocalAbsolutePath } = require('./shared/local-absolute-path');
 
 const DEFAULT_OFFLINE_INTELLIGENCE = Object.freeze({
   mode: 'disabled',
@@ -248,6 +250,11 @@ function normalizeManagedLlamaServer(value) {
         perModel[token].runtimeBuild = runtimeBuild;
       }
     }
+    // The model's own launch options (row 205 S5b). Main's dialog gates what the
+    // app writes; the same check keeps a hand-edited file inside the rule.
+    if (Array.isArray(entry.extraArgs) && entry.extraArgs.length && checkExtraArgs(entry.extraArgs).ok) {
+      perModel[token].extraArgs = [...entry.extraArgs];
+    }
   }
   return {
     enabled: source.enabled === true,
@@ -437,16 +444,6 @@ function normalizeCodexCliSettings(value = {}) {
       ? Math.trunc(timeout)
       : DEFAULT_CODEX_CLI.requestTimeoutSeconds,
   };
-}
-
-// A path main may touch on the renderer's word. On win32 only a drive path
-// qualifies: a stat, readdir or open of a UNC (\\host\share), device (\\.\,
-// \\?\) or root-relative (\dir) path can name another machine, and Windows
-// sends that host the user's credentials before any result comes back. A share
-// mapped to a drive letter is a drive path, so it keeps working. Shape only.
-function isLocalAbsolutePath(value, { platform = process.platform } = {}) {
-  if (typeof value !== 'string' || !value || /[\r\n\0]/.test(value)) return false;
-  return platform === 'win32' ? /^[A-Za-z]:[\\/]/.test(value) : path.posix.isAbsolute(value);
 }
 
 // A launchable managed model path: a local absolute `.gguf`, or Ollama's own

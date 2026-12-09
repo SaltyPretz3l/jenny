@@ -4,19 +4,16 @@
  *
  * - channelShellHtml: the view's fixed markup, written once (the channel's scroller, the popover's host, the jump pill,
  *   the box; row 171).
- * - createLease: who drives, and the one re-read when a shown lease passes its expiry (the host renews a lease by
- *   heartbeat and publishes nothing, so the local clock never clears it).
  * - createHistory: the messages held (the newest page of each snapshot joined to them, at most `cap`) and the older
  *   page "Show earlier messages" reads with the host's cursor.
- * - createApprovals: the pending approval cards, what this member asked for, the receipts, the answers remembered and
- *   the line that says how a rule request of this member's was answered.
+ * - (the approvals, with their dock, are renderer-team-project-approvals.js since row 221.)
  * - createQuestions: a question card answered or skipped (`conversationAnswer` / `conversationDecline`), its lock while
  *   it is sent, and a refusal written into the card as it stands so what was picked and typed stays.
  * - createTitle: the conversation's title in the head, with its pen and the field that renames it.
  * - createCopy: a message's text to the clipboard, said on the button for a moment.
  * - createPainter: a stream event's paint (one per frame; the words and a reasoning-only change at most every 100 ms).
- * - headHtml: the head's markup (back and title, the project, who drives and views).
- * - createPop: the transcript popover's glue (open, step, close, paint; focus to the chip, or to the box on a self-close).
+ * - headHtml: the head's markup (back and title, the project; row 223 C11: the project only, no driver words).
+ * (The right-hand column, which holds the work panel, is renderer-team-project-side.js.)
  *
  * Text from the host is escaped where it enters markup; a refusal is `errorText`'s sentence. */
 (function (root, factory) {
@@ -35,17 +32,13 @@
   const PEN = SVG('<path d="M10.6 3.2l2.2 2.2L6 12.2l-2.7.5.5-2.7z"/>');
   const DOWN = SVG('<path d="M8 3.5v9M4 8.5l4 4 4-4"/>');
   const CHECK = SVG('<path d="M3.5 8.5l3 3 6-7"/>');
-  const LEASE_REREAD_MS = 30_000;
   const COPIED_MS = 1500;
   const REMEMBERED = 64;
-  const RECEIPTS = 32;
-  const OUTCOMES = 16;
   const RENAME_ID = 'teamConversationTitle';
   const BACK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 3.5L5 8l4.5 4.5"/></svg>';
 
   const inv = () => globalThis.inventory || {};
   const remember = (map, key, value, cap = REMEMBERED) => { map.delete(key); map.set(key, value); while (map.size > cap) map.delete(map.keys().next().value); };
-  const capPush = (list, item, cap) => { list.push(item); while (list.length > cap) list.shift(); };
   const noteLine = (text) => (text ? '<p class="team-note-line" role="status">' + escapeHtml(text) + '</p>' : '');
   // The team's GPU list as the team store has read it, or null while it is unread.
   function poolNodes(stores, teamId) {
@@ -83,65 +76,28 @@
 
   // ------------------------------------------------------------ the shell
 
-  // The view's fixed markup (row 171, the channel): the log, the running turn's row and the queued rows are the #team
+  // The view's fixed markup (row 171, the channel): the log and the running turn's row are the #team
   // scroller's content; the transcript popover mounts in `pop`, inside the stage, so it ends above the box; `announce`
-  // says a turn's state changes (not its clock); the box is the #team composer; `standing` is the readers' line (E68),
+  // says a turn's state changes (not its clock); the box is the #team composer, with #team's typing line above it (its height
+  // kept, so nothing jumps; row 223 C7), the Next up tray above both (`next`, C8) and the files staged for Jenny above the
+  // field; `standing` is the readers' line (E68),
   // under the box here, and in the head on the Board's column, which has no room there.
   function channelShellHtml({ board, fieldHtml, standing }) {
     const jump = jt('team.conv.latest', 'Jump to the latest message');
+    // Row 221 C5: the work panel's host is a column of the conversation (beside the chat, the dock and the box), not a box over the stage.
     return '<div class="team-conv team-conv--channel" data-board="' + Boolean(board) + '"><div data-conv-region="head"></div><div class="team-conv__stage">'
-      + '<div class="team-conv__scroll team-scroll" role="log"><div data-conv-region="log"></div><div data-conv-region="live"></div><div data-conv-region="queued"></div></div>'
-      + '<div class="team-turn-pop-host" data-conv-region="pop"></div>'
+      + '<div class="team-conv__scroll team-scroll" role="log"><div data-conv-region="log"></div><div data-conv-region="live"></div></div>'
       + inv().actionButton({ plain: true, className: 'chat-jump-latest', ariaLabel: jump, title: jump, dataset: { 'project-action': 'latest', visible: 'false' }, trustedHtml: DOWN })
       + '</div><div class="sr-only" aria-live="polite" data-conv-region="announce"></div>'
-      + '<div class="team-conv__box" data-conv-region="box"><div data-conv-box="above"></div><div class="team-composer-root">'
-      + '<div class="team-composer" data-conv-box="shell" data-send-lifecycle="idle" hidden>'
+      + '<div class="team-conv__box" data-conv-region="box"><div data-conv-box="recap" aria-live="polite"></div><div data-conv-box="above"></div><div data-conv-box="next"></div><div class="team-composer-root">'
+      + '<div class="team-typing" aria-live="polite" data-conv-box="typing"></div>'
+      + '<div class="team-composer" data-conv-box="shell" data-send-lifecycle="idle" hidden><div data-conv-box="staged"></div>'
       + '<div class="team-conv__locked" data-conv-box="locked" role="status" hidden></div>'
       + '<div class="team-composer__field" data-conv-box="composer" hidden>' + fieldHtml + '</div>'
       + '<div class="team-composer__bar" data-conv-box="toolbar" hidden><div data-conv-box="left"></div><div data-conv-box="bar"></div></div>'
       + '</div></div><div data-conv-box="below"></div>'
-      + (board ? '' : '<p class="team-conv__standing" data-standing="true" dir="auto">' + escapeHtml(standing) + '</p>') + '</div></div>';
-  }
-
-  // ------------------------------------------------------------ the lease
-
-  // `reread()` reads the snapshot again and takes it (which sets the control); it answers nothing this needs.
-  function createLease({ timers, clock, reread }) {
-    let control = null;
-    let timer = null;
-    let reading = false;
-    let readAt = -Infinity;
-    let stopped = false;
-    const driver = () => (control ? control.member_id : null);
-    function clear() { if (timer !== null) { timers.clear(timer); timer = null; } }
-    function arm() {
-      clear();
-      if (stopped || reading || !control || !control.expires_at) return;
-      const at = Math.max(control.expires_at, readAt + LEASE_REREAD_MS);
-      timer = timers.set(() => { timer = null; void check(); }, Math.max(0, at - clock()) + 50);
-    }
-    // The shown lease is past its expiry: the host may have renewed it silently, or the driver may be gone.
-    async function check() {
-      if (stopped || reading || !control) return;
-      reading = true;
-      readAt = clock();
-      await reread();
-      reading = false;
-      arm();
-    }
-    return {
-      driver,
-      // True when the driver changed.
-      set(next) {
-        const before = driver();
-        control = next && next.member_id ? { member_id: next.member_id, expires_at: Number(next.expires_at) || 0 } : null;
-        arm();
-        return driver() !== before;
-      },
-      armed: () => timer !== null,
-      clear,
-      stop() { stopped = true; clear(); },
-    };
+      + (board ? '' : '<p class="team-conv__standing" data-standing="true" dir="auto">' + escapeHtml(standing) + '</p>') + '</div>'
+      + '<div class="team-turn-pop-host" data-conv-region="pop"></div></div>';
   }
 
   // ------------------------------------------------------------ the messages held
@@ -197,137 +153,6 @@
           return true;
         });
       },
-    };
-  }
-
-  // ------------------------------------------------------------ approvals
-
-  // `snapshot()`: the conversation's; `send(payload)`: conversationDecide, null when the view is gone; `cardHtml(a,
-  // { busy, note })`, `receiptHtml(r)` and `outcomeHtml(o)`: the box's builders; `youOr(id)` says "You" for this
-  // member; `acted()` runs when this member answers; `redraw()` draws the conversation again; `rules()`: the project's
-  // rule requests (projectRules), null when the view is gone; `sessionId` and `projectName()`: this conversation's;
-  // `offersAllow(a)`: whether the card of an approval has Allow (the batch banner never allows one that has not).
-  function createApprovals({ snapshot, send, me, mayAnswer, youOr, nameOf, errorText, timeText, cardHtml, receiptHtml, outcomeHtml, acted, redraw, rules, sessionId, projectName, offersAllow }) {
-    const answered = new Map();
-    const asked = new Map(); // approval id -> { always, tool, failed }: what this member asked for
-    const lost = new Map(); // approval id -> { text, revision }: the sentence of an answer that did not land, and the decision it was for
-    const busy = new Set();
-    let batching = false;
-    const receipts = [];
-    const outcomes = [];
-    const listed = () => { const now = snapshot(); return now ? now.pending_approvals : []; };
-    const pending = () => listed().filter((a) => !answered.has(a.approval_id));
-
-    // A decision from the host (anybody's): the card goes and its receipt is drawn.
-    function decided(event) {
-      if (!event.approval_id) return;
-      const a = listed().find((p) => p.approval_id === event.approval_id);
-      const mine = asked.get(event.approval_id) || null;
-      remember(answered, event.approval_id, true);
-      lost.delete(event.approval_id);
-      // A runtime withdrawal carries neither `approved` nor an approver: it names nobody.
-      const outcome = event.approved === true ? 'allowed' : event.approved === false ? 'declined' : 'withdrawn';
-      const byMe = event.approver_member_id === me() && mine && outcome === 'allowed';
-      // Whose turn is said only when another member answered it.
-      const prompterId = event.prompter_member_id || (a && a.prompter_member_id) || '';
-      capPush(receipts, { approval_id: event.approval_id, outcome, approver: event.approver_member_id ? youOr(event.approver_member_id) : jt('settings.team.activity.someone', 'Someone'),
-        prompter: prompterId && prompterId !== event.approver_member_id ? nameOf(prompterId) : '', time: timeText(),
-        asked: byMe && !mine.failed && mine.always === 'ask' ? mine.tool : '', rule: byMe && !mine.failed && mine.always === 'rule' ? mine.tool : '', failed: byMe ? mine.failed : '' }, RECEIPTS);
-      redraw();
-    }
-
-    // A rule request answered: when it was this member's, asked from this conversation, one line says how.
-    async function ruleAnswered(payload) {
-      const answer = await rules();
-      if (!answer || !answer.ok) return;
-      const request = answer.requests.find((r) => r.request_seq === payload.request_seq);
-      if (!request || request.asker_member_id !== me() || request.session_id !== sessionId) return;
-      capPush(outcomes, { outcome: request.state, by: nameOf(request.answered_by), tool: request.outcome_tool || request.tool_name, folder: request.outcome_folder, reason: request.reason,
-        project: projectName() }, OUTCOMES);
-      redraw();
-    }
-
-    // The caret beside Allow (row 123 layout D1): the app's menu holds the always choice; picking it answers as the old always button did.
-    // A second click on the caret closes its menu (`hide` answers nothing, and its onHide sets aria-expanded back).
-    function openMore(caret) {
-      const menu = (globalThis.inventory && globalThis.inventory.contextMenu) || globalThis.inventoryContextMenu, id = caret.dataset.approvalId;
-      if (!menu || (caret.getAttribute('aria-expanded') === 'true' && !menu.hide()) || !mayAnswer() || !pending().some((p) => p.approval_id === id)) return null;
-      caret.setAttribute('aria-expanded', 'true');
-      menu.show({ anchorEl: caret, placement: 'below', ariaLabel: caret.getAttribute('aria-label'), restoreFocusTo: caret, onHide: () => caret.setAttribute('aria-expanded', 'false'),
-        items: [{ label: caret.dataset.teamMoreLabel, description: caret.dataset.teamMoreNote, action: () => { void decide({ dataset: { approvalId: id, action: 'approve', teamAlways: caret.dataset.teamMore } }); } }] });
-      return null;
-    }
-
-    // What this member asked for is noted before the call, so a `decision_changed` that arrives first builds the
-    // whole receipt; an always that did not land shows its sentence in the receipt; the card goes once answered.
-    // Answers true when the host took the decision, false when it refused, null when nothing was asked.
-    async function decide(target) {
-      if (target.dataset.action === 'more') return openMore(target);
-      const a = pending().find((p) => p.approval_id === target.dataset.approvalId);
-      if (!a || !mayAnswer() || busy.has(a.approval_id)) return null;
-      const approved = target.dataset.action === 'approve';
-      const always = approved && target.dataset.teamAlways ? target.dataset.teamAlways : '';
-      remember(asked, a.approval_id, { always, tool: a.tool_name, failed: '' });
-      lost.delete(a.approval_id);
-      busy.add(a.approval_id);
-      acted();
-      redraw();
-      const answer = await send({ stream_id: a.stream_id, approval_id: a.approval_id, decision_revision: a.decision_revision, approved, ...(always ? { always } : {}) });
-      if (!answer) return null;
-      busy.delete(a.approval_id);
-      if (!answer.ok) lost.set(a.approval_id, { text: errorText(answer.error), revision: a.decision_revision });
-      else {
-        remember(answered, a.approval_id, true);
-        const result = answer.always_result;
-        if (always && result && result.ok === false) {
-          const failed = errorText({ reason: result.reason });
-          const mine = asked.get(a.approval_id);
-          if (mine) mine.failed = failed;
-          const receipt = receipts.find((r) => r.approval_id === a.approval_id);
-          if (receipt) { receipt.asked = ''; receipt.rule = ''; receipt.failed = failed; }
-        }
-      }
-      redraw();
-      return answer.ok === true;
-    }
-
-    // Item 15, the approvals of one turn that wait together (a stream with two or more). The batch banner's "Allow all N" and
-    // "Deny all" decide each of them through `decide`, in the order they wait, one call each; the first refusal stops the rest.
-    function group() {
-      const byStream = new Map();
-      for (const a of pending()) byStream.set(a.stream_id, [...(byStream.get(a.stream_id) || []), a]);
-      return [...byStream.values()].find((list) => list.length > 1) || [];
-    }
-    function batch() {
-      const list = mayAnswer() ? group() : [];
-      return list.length > 1 ? { count: list.length, allow: list.filter(offersAllow).length, busy: batching } : null;
-    }
-    // Answers null when every one was asked (or nothing could be), else the sentence of the refusal that stopped it.
-    async function decideAll(approved) {
-      if (batching || !mayAnswer()) return null;
-      batching = true;
-      redraw();
-      let stopped = null;
-      for (const a of group().filter((one) => !approved || offersAllow(one))) {
-        if ((await decide({ dataset: { approvalId: a.approval_id, action: approved ? 'approve' : 'deny' } })) === false) { stopped = (lost.get(a.approval_id) || {}).text || ''; break; }
-      }
-      batching = false;
-      redraw();
-      return stopped;
-    }
-
-    return {
-      pending, decided, decide, ruleAnswered, batch, decideAll,
-      cardsHtml: () => pending().map((a) => cardHtml(a, { busy: busy.has(a.approval_id), note: (lost.get(a.approval_id) || {}).text || '' })).join(''),
-      // `placed(approvalId)` (item 11): a decision the host's receipt already draws under its turn is left out here.
-      receiptsHtml: (placed = () => false) => receipts.filter((r) => !placed(r.approval_id)).map(receiptHtml).join('') + outcomes.map(outcomeHtml).join(''),
-      // A new snapshot: a lost answer stays while its approval is listed at the same decision revision; an answered approval the snapshot no longer lists is forgotten.
-      taken(next) {
-        const listed = next.pending_approvals;
-        for (const [id, one] of [...lost]) if (!listed.some((a) => a.approval_id === id && a.decision_revision === one.revision)) lost.delete(id);
-        for (const id of [...answered.keys()]) if (!listed.some((a) => a.approval_id === id)) answered.delete(id);
-      },
-      counts: () => ({ receipts: receipts.length, outcomes: outcomes.length, answered: answered.size }),
     };
   }
 
@@ -525,76 +350,19 @@
 
   // ------------------------------------------------------------ the head
 
-  // Back and the title (the Team tab only), the project, who drives and who views; in the Board's column one line of
-  // who drives and views, and the readers' line (E68: nothing dismisses it; the Team tab draws it under the box).
+  // Back and the title (the Team tab only) and the project (row 223 C11: the project only, no driver words); in the Board's
+  // column one line of who views, and the readers' line (E68: nothing dismisses it; the Team tab draws it under the box).
   // `find` (row 175 item 8): { open, html } from renderer-team-project-find.js: the magnifier, or the field's slot.
   // `files` (item 1): the Files button's markup from renderer-team-project-paths.js ('' on the Board), before the magnifier;
-  // `acts` (F13, F18): Ask a teammate and Hand to… from renderer-team-project-actions.js ('' on the Board), before it.
-  function headHtml({ board, driver, me, nameOf, viewers, projectName, titleHtml, standing, find = { open: false, html: '' }, files = '', acts = '' }) {
+  // `acts` (F13): Ask a teammate from renderer-team-project-actions.js ('' on the Board), before it.
+  // `list`: "Show the list" while the Team tab's list is hidden (row 221), after Back.
+  function headHtml({ board, projectName, titleHtml, standing, find = { open: false, html: '' }, files = '', acts = '', list = '' }) {
     const back = jt('team.chat.back', 'Back to the list');
-    const driving = driver === me ? jt('team.conv.youDrive', 'You are driving') : driver ? jt('team.conv.someoneDrives', '{name} is driving', { name: nameOf(driver) }) : jt('team.conv.nobodyDrives', 'nobody is driving');
-    const others = viewers.filter((id) => id !== me).map((id) => nameOf(id));
-    const viewing = others.length ? jt('team.conv.viewing', '{names} and you viewing', { names: others.join(', ') }) : jt('team.conv.viewingYou', 'you viewing');
-    const sub = board ? [driver ? driving : '', typeof board.viewers === 'function' ? String(board.viewers() || '') : ''].filter(Boolean).join(' · ')
-      : [projectName, driving, viewing].filter(Boolean).join(' · ');
-    const lead = board ? '' : inv().actionButton({ plain: true, className: 'team-icon-btn team-back', ariaLabel: back, title: back, dataset: { 'team-tab-action': 'back' }, trustedHtml: BACK }) + titleHtml();
+    const sub = board ? (typeof board.viewers === 'function' ? String(board.viewers() || '') : '') : projectName;
+    const lead = board ? '' : inv().actionButton({ plain: true, className: 'team-icon-btn team-back', ariaLabel: back, title: back, dataset: { 'team-tab-action': 'back' }, trustedHtml: BACK }) + list + titleHtml();
     return '<header class="team-head"' + (find.open ? ' data-find-open' : '') + '>' + lead + (sub ? '<span class="team-head__sub" dir="auto">' + escapeHtml(sub) + '</span>' : '')
       + acts + files + (board ? '<span class="team-head__sub" data-standing="true" dir="auto">' + escapeHtml(standing) + '</span>' : find.html) + '</header>';
   }
 
-  // ------------------------------------------------------------ the transcript popover
-
-  // Which turn it shows (`s.popTurn`), its steps, and what it hands focus to when it goes: the chip that opened it when
-  // the person closes it, the box when it closes itself (its turn left the held history, or the conversation closed).
-  // `popper()` is the turn popover; `draw()` the conversation's; `earlier()` reads the page before the held ones.
-  function createPop({ s, ch, popper, host, root, scroller, board, questions, asking, mayAnswer, draw, earlier, stop, focusBox, renders }) {
-    let extra = null;
-    const chipFor = (id) => Array.from(root.querySelectorAll('.team-turn-chip')).find((el) => el.dataset.turnId === id) || null;
-    // `keepFocus`: a step from the popover's own button leaves the focus on that button (the chip's click moves it in).
-    function open(id, keepFocus = false) {
-      s.popTurn = id;
-      draw();
-      if (!keepFocus && popper().isOpen()) popper().focus();
-    }
-    function close() {
-      const id = s.popTurn;
-      s.popTurn = '';
-      draw();
-      const chip = chipFor(id);
-      if (chip) chip.focus({ preventScroll: true });
-    }
-    // An earlier turn at the edge of what is held reads the page before it first.
-    async function step(by) {
-      const v = ch.view();
-      const at = v.turns.findIndex((t) => t.id === s.popTurn);
-      if (at < 0) return;
-      const next = v.turns[at + by];
-      if (next) { open(next.id, true); return; }
-      if (by < 0 && (await earlier())) { const again = ch.view(); const now = again.turns.findIndex((t) => t.id === s.popTurn); if (now > 0) open(again.turns[now - 1].id, true); }
-    }
-    // The cards are synced when what they are drawn from changed (the popover keeps a card's node while its markup stays).
-    function paint(v) {
-      const model = s.popTurn ? ch.popModel(v) : null;
-      if (model) {
-        renders.pop = (renders.pop || 0) + 1;
-        popper().render(model);
-        const from = model.extraHtml + (mayAnswer() ? '' : '|reader');
-        if (from !== extra) { extra = from; if (asking().length) questions.sync(); }
-      } else {
-        extra = null;
-        s.popTurn = '';
-        if (popper().isOpen()) { const held = host.contains(root.ownerDocument.activeElement); popper().close(); if (held) focusBox(); }
-      }
-      // The Board's column is narrow: the popover covers it, and what is behind it cannot be reached.
-      if (board) scroller.inert = Boolean(model);
-    }
-    function action(kind) {
-      if (kind === 'close') close();
-      else if (kind === 'stop') stop();
-      else void step(kind === 'prev' ? -1 : 1);
-    }
-    return { open, close, paint, action };
-  }
-
-  return { RENAME_ID, remember, noteLine, sendAgainWhy, poolNodes, poolRead, oneModel, teamModel, channelShellHtml, createLease, createHistory, createApprovals, createQuestions, createTitle, createCopy, createPainter, headHtml, createPop };
+  return { RENAME_ID, remember, noteLine, sendAgainWhy, poolNodes, poolRead, oneModel, teamModel, channelShellHtml, createHistory, createQuestions, createTitle, createCopy, createPainter, headHtml };
 });

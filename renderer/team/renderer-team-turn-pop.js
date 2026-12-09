@@ -162,9 +162,11 @@
     const key = clean(turnKey, 200) || turnKeyOf(messages);
     const local = chain.normalizeChatMessages(messages.map((m) => ({ ...m, turn_id: key })));
     const turns = obj(chain.projectTurnTree({ messages: local })).turns || [];
-    const rows = turns.flatMap((t) => chain.projectTurnRows(obj(t).events || [], { deterministicRowId: true }) || []);
     const streaming = local.filter((m) => m.status === 'streaming').pop();
     const live = Boolean(streaming) || running === true;
+    // While the turn runs, a tool with no result yet is running, not interrupted (the local chat's guardLiveTurnRows).
+    const now = (r) => (live && r.kind === 'tool_call' && obj(r.payload).state === 'interrupted' ? { ...r, payload: { ...r.payload, state: 'running' } } : r);
+    const rows = turns.flatMap((t) => chain.projectTurnRows(obj(t).events || [], { deterministicRowId: true }) || []).map(now);
     const options = { turnRows: rows, transcriptView: ROW_VIEW, sessionId: sessionKey, turnId: key,
       messageById: new Map(local.map((m) => [m.id, m])), streamingMessageId: streaming ? streaming.id : '',
       turnLive: live, turnPhase: live ? '' : 'done' };
@@ -204,11 +206,7 @@
     try { return raw.plain ? raw.html : swept(raw.html, args.doc, args.adopt); } catch (_error) { return plainBody(raw.list); }
   }
 
-  function htmlFragment(doc, html) {
-    const template = doc.createElement('template');
-    template.innerHTML = html || '';
-    return template.content;
-  }
+  function htmlFragment(doc, html) { const template = doc.createElement('template'); template.innerHTML = html || ''; return template.content; }
 
   // The body's markup as one sanitized fragment, which the popover patches as it is (no serialize and second parse). `rows`
   // (row id -> { raw, node }) is the last draw's: a top-level row whose markup did not change is not walked by the sweep again, its
@@ -226,13 +224,13 @@
     return fragment;
   }
 
-  /** The chain's markup for one turn of local-shape messages, swept of local affordances; the plain body without the chain. */
-  function turnBodyHtml({ messages, markdown, doc, sessionKey, deps, turnId } = {}) {
+  /** The chain's markup for one turn of local-shape messages, swept of local affordances; the plain body without the chain. `live`: it runs. */
+  function turnBodyHtml({ messages, markdown, doc, sessionKey, deps, turnId, live } = {}) {
     const d = doc || globalThis.document;
     const chain = chainOf(deps);
     let renderer;
     try { renderer = chain ? createRenderer(chain, markdown, new chain.ThinkingPanelController()) : null; } catch (_error) { renderer = null; }
-    return bodyOf({ messages, doc: d, chain, renderer, sessionKey: clean(sessionKey, 200) || 'team-turn-pop', turnKey: turnId });
+    return bodyOf({ messages, doc: d, chain, renderer, sessionKey: clean(sessionKey, 200) || 'team-turn-pop', turnKey: turnId, live });
   }
 
   // The asker's name above the prompt (D9) and a failed or stopped turn's end line (A7): plain, escaped, keyed.
@@ -435,14 +433,15 @@
       const focused = P ? P.captureFocus(aside) : null;
       paintHead(m, turnId);
       if (drawBody(m, turnId) && reconcileReasons()) { drawnFrom = null; drawBody(m, turnId); }
+      if (typeof m.decorate === 'function') m.decorate(scrollEl); // row 221 C6: the caller's notes on the rows, after every draw
       // A new turn: a live one follows from the bottom, a settled one opens at its question.
       if (turnId !== followTurn) { followTurn = turnId; follow.reset(m.live === true); }
       if (P) P.restoreFocus(aside, focused, scrollEl);
       paintFoot(m);
     }
     function paintFoot(m) {
-      const foot = clean(m.note, 240) || jt('team.turn.foot', 'Reply in the conversation. Everyone here sees this turn.');
-      if (foot !== shown.foot) { footEl.textContent = foot; shown.foot = foot; }
+      const foot = clean(m.note, 240); // a note only: who reads the turn is the one standing line under the box
+      if (foot !== shown.foot) { footEl.textContent = foot; footEl.hidden = !foot; shown.foot = foot; }
     }
     function paintHead(m, turnId) {
       aside.setAttribute('data-turn-id', turnId);
@@ -513,7 +512,10 @@
       const reason = target.closest('[data-reasoning-toggle]');
       if (reason && scrollEl.contains(reason)) { toggleReason(reason); return; }
       const tool = target.closest('[data-tool-row-toggle]');
-      if (tool && scrollEl.contains(tool)) toggleTool(tool);
+      if (tool && scrollEl.contains(tool)) { toggleTool(tool); return; }
+      // A long output's "Show more": the local chat's click handler does not reach this popover.
+      const more = target.closest('[data-tool-detail-toggle]');
+      if (more && scrollEl.contains(more)) load('rendererToolDetailBody', '../chat/renderer-tool-detail-body')?.toggleDetailClamp?.(more);
     }
     function onEscape(event, target) {
       if (target && target.closest('textarea, input, .user-questions-block')) return;
@@ -534,7 +536,7 @@
 
     function build() {
       host.innerHTML = '<aside class="team-turn-pop" id="teamTurnPop" role="complementary" aria-label="' + escapeHtml(jt('team.turn.label', 'Jenny’s work in this turn'))
-        + '"><div class="team-turn-pop__head"></div><div class="team-turn-pop__scroll" tabindex="-1"></div><p class="team-turn-pop__foot"></p></aside>';
+        + '"><div class="team-turn-pop__head"></div><div class="team-turn-pop__scroll" tabindex="-1"></div><p class="team-turn-pop__foot" hidden></p></aside>';
       host.firstElementChild.id = idPrefix + 'teamTurnPop'; // two conversations in one document keep their own id
       aside = host.querySelector('aside.team-turn-pop');
       headEl = aside.querySelector('.team-turn-pop__head');

@@ -57,6 +57,16 @@
     if (!text || text.length > TERMINAL_START_FOLDER_MAX_CHARS || text.includes('\0') || /^[\\/]{2}/.test(text)) return '';
     return /^[A-Za-z]:[\\/]/.test(text) || text.startsWith('/') ? text : '';
   }
+  // Row 224 C2: a language server program ('' = find it); mirrors cleanLanguageServerProgram
+  // (services/workspace-ide-config-schema.js).
+  const LSP_PROGRAM_MAX_CHARS = 1024;
+  function normalizeLanguageServerProgram(value) {
+    const text = typeof value === 'string' ? value.trim() : '';
+    // eslint-disable-next-line no-control-regex
+    if (!text || text.length > LSP_PROGRAM_MAX_CHARS || /[\u0000-\u001f]/.test(text) || /^[\\/]{2}/.test(text)) return '';
+    if (/\.(cmd|bat)$/i.test(text)) return '';
+    return /^[A-Za-z]:[\\/]/.test(text) || text.startsWith('/') ? text : '';
+  }
   // '' = use the app mono token. Only plain family-list characters survive; anything else
   // (or an over-long value) collapses to '' rather than reaching Monaco's CSS.
   function normalizeFontFamily(value) {
@@ -96,6 +106,14 @@
       clean: (value) => (typeof value === 'string' && TERMINAL_PROFILE_ID_RE.test(value) ? value : ''),
     },
     { key: 'terminalStartFolder', kind: 'text', def: '', clean: normalizeTerminalStartFolder },
+    { key: 'lspProgramCpp', kind: 'text', def: '', clean: normalizeLanguageServerProgram },
+    { key: 'lspProgramPython', kind: 'text', def: '', clean: normalizeLanguageServerProgram },
+    { key: 'lspProgramTypescript', kind: 'text', def: '', clean: normalizeLanguageServerProgram },
+    { key: 'lspProgramRust', kind: 'text', def: '', clean: normalizeLanguageServerProgram },
+    { key: 'debugAdapterPython', kind: 'text', def: '', clean: normalizeLanguageServerProgram }, // row 224 C6: same check, one per debug adapter
+    { key: 'debugAdapterLldb', kind: 'text', def: '', clean: normalizeLanguageServerProgram },
+    { key: 'debugAdapterGdb', kind: 'text', def: '', clean: normalizeLanguageServerProgram },
+    { key: 'devcontainerAgentCommands', kind: 'bool', def: false }, // row 224 D4: Jenny's commands start in an open dev container (off: on this PC)
   ];
   function normalizeEditorPrefSpec(spec, src) {
     const raw = src[spec.key];

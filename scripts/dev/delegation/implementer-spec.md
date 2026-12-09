@@ -17,7 +17,7 @@ Fields:
 
 Rules to pick from for `{{SLICE_RULES}}`:
 
-- Renderer: build inventory primitives before views; new raw HTML primitives belong in `renderer/inventory/`. A new renderer script is counted by `tests/renderer-startup-script-budget.test.js`. User-visible strings go through the i18n catalogs and the string ledger: add the key with its English default, run `node scripts/i18n/ledger.js scan` and `node scripts/i18n/build-catalogs.js`, and do not edit any other language's `locales/<tag>.json` (translations are one pass before a public release).
+- Renderer: build inventory primitives before views; new raw HTML primitives belong in `renderer/inventory/`. A renderer script that loads at boot (an `index.html` tag, or a manifest list the app loads at boot) is counted by `tests/renderer-startup-script-budget.test.js`, which has headroom: do not edit its ceilings, report it if it fails. User-visible strings go through the i18n catalogs and the string ledger: add the key with its English default, run `node scripts/i18n/ledger.js scan` and `node scripts/i18n/build-catalogs.js`, and do not edit any other language's `locales/<tag>.json` (translations are one pass before a public release).
 - CSS: use the tokens in `styles/foundation.css`; no new hard-coded colours or durations.
 - Sidecar: nothing under `sidecar/ai/` imports Electron code; wire constants and allowed methods live in `sidecar/protocol.py`; error codes are `CMP-<DOMAIN>-<NNNN>`.
 - Filesystem and tools: validate real paths for workspace containment, symlinks and junctions included; treat external metadata and tool output as untrusted.

@@ -377,7 +377,8 @@
   const toolRunRunningSince = new WeakMap();
 
   // The turn clock owns a ticking label: keep its text when the anchor is the
-  // same, so a patch that lands on a new second does not rebuild the row.
+  // same, and morph the toggle's keyed slots in place so live animations and
+  // open tooltips survive step updates without rebuilding every child span.
   function writeToggleInner(toggle, markup) {
     const template = toggle.ownerDocument?.createElement?.('template');
     if (!template) return false;
@@ -388,20 +389,44 @@
       && liveElapsed.getAttribute('data-elapsed-started-at') === nextElapsed.getAttribute('data-elapsed-started-at')) {
       nextElapsed.textContent = liveElapsed.textContent;
     }
-    if (toggle.innerHTML !== template.innerHTML) toggle.innerHTML = template.innerHTML;
+    if (toggle.innerHTML !== template.innerHTML) {
+      if (typeof streamDomPatchUtils?.morphChildren === 'function') {
+        streamDomPatchUtils.morphChildren(toggle, template.content);
+      } else {
+        toggle.innerHTML = template.innerHTML;
+      }
+    }
     return true;
   }
 
   // Steps heading (row 192): a status patch re-derives the heading and what a
   // closed heading keeps in view from the patched DOM, as a full render does.
-  function refreshWorkLedger(memberRow, durationMs) {
+  function findLedgerHeading(list) {
+    return list ? Array.from(list.children).find((node) => node.getAttribute('data-row-kind') === 'work_ledger') || null : null;
+  }
+
+  // Row 206 C5: this lane asks the turn's words clock as the full render does (null: the turn is not held).
+  function listWordsHold(list, heading, slot) {
+    const hold = globalThis.rendererTurnWordsClock?.describeListHold?.(list, heading, heading?.getAttribute('data-ledger-state') === 'waiting');
+    return hold ? { ...hold, slot } : null;
+  }
+
+  function refreshWorkLedger(memberRow, durationMs, lines) {
     const list = memberRow?.hasAttribute?.('data-ledger-member') ? memberRow.closest?.('.turn-row-list') : null;
-    const heading = list ? Array.from(list.children).find((node) => node.getAttribute('data-row-kind') === 'work_ledger') : null;
-    const toggle = heading?.querySelector?.('[data-tool-run-toggle]');
-    if (!toggle || typeof toolCallUtils.summarizeWorkLedger !== 'function') return;
+    if (!findLedgerHeading(list)?.querySelector?.('[data-tool-run-toggle]') || typeof toolCallUtils.summarizeWorkLedger !== 'function') return;
     if (Number(durationMs) > 0 && memberRow.getAttribute('data-ledger-member') === 'step') {
       memberRow.setAttribute('data-ledger-duration-ms', String(Number(durationMs)));
     }
+    // A result re-stamps its step's lines changed (null clears) before the totals are re-derived.
+    if (lines !== undefined && memberRow.getAttribute('data-ledger-member') === 'step') toolCallUtils.stampToolRunMemberLines(memberRow, lines);
+    refreshLedgerHeading(list);
+  }
+
+  // The heading and what a closed heading keeps in view, from the turn's rows as they stand.
+  function refreshLedgerHeading(list) {
+    const heading = findLedgerHeading(list);
+    const toggle = heading?.querySelector?.('[data-tool-run-toggle]');
+    if (!toggle || typeof toolCallUtils.summarizeWorkLedger !== 'function') return;
     const rows = Array.from(list.children).filter((node) => node.hasAttribute('data-ledger-member'));
     const members = rows.map((node) => {
       const toolRow = node.querySelector('[data-tool-status]');
@@ -411,6 +436,8 @@
         kind,
         pinned: node.getAttribute('data-ledger-pin') === 'true',
         text: node.getAttribute('data-row-kind') === 'assistant_text' && node.hasAttribute('data-ledger-pin'),
+        reasoning: node.getAttribute('data-row-kind') === 'reasoning',
+        streaming: node.getAttribute('data-row-kind') === 'reasoning' && Boolean(node.querySelector('[data-reasoning-status="streaming"]')),
         inRun: node.hasAttribute('data-run-member'),
         status: toolRow?.getAttribute('data-tool-status') || node.getAttribute('data-row-state') || '',
         isError: toolRow?.getAttribute('data-is-error') === 'true',
@@ -422,25 +449,30 @@
       live, failed: priorState === 'failed', startedAtMs: Number(heading.getAttribute('data-ledger-started-at')) || 0,
     });
     streamDomPatchUtils?.invalidateRowStamp?.(heading);
-    writeToggleInner(toggle, toolCallUtils.buildWorkLedgerToggleInner(model));
     heading.setAttribute('data-ledger-state', model.state);
-    heading.setAttribute('data-ledger-step', String(model.stepNumber));
+    writeToggleInner(toggle, toolCallUtils.buildWorkLedgerToggleInner(model, { hold: listWordsHold(list, heading, 'heading') }));
+    heading.setAttribute('data-ledger-drawn', String(model.drawn));
     heading.querySelector('.tool-run-row')?.setAttribute('data-tool-run-state', model.state === 'failed' ? 'ok' : model.state);
     const expanded = heading.getAttribute('data-ledger-expanded') === 'true';
-    const tail = toolCallUtils.workLedgerTail(members, live);
+    const tail = toolCallUtils.workLedgerTail(members, { drawn: model.drawn });
     rows.forEach((node, index) => {
       if (toolCallUtils.applyWorkLedgerShow(node, expanded, tail[index])) streamDomPatchUtils?.invalidateRowStamp?.(node);
     });
   }
 
-  function refreshToolRunSummary(memberRow, durationMs) {
-    refreshWorkLedger(memberRow, durationMs);
+  function refreshToolRunSummary(memberRow, durationMs, lines) {
+    refreshWorkLedger(memberRow, durationMs, lines);
     const runId = memberRow?.getAttribute?.('data-run-id');
     const list = runId ? memberRow.closest?.('.turn-row-list') : null;
     if (!list || typeof toolCallUtils.summarizeToolRun !== 'function') return;
     // Under the steps heading a step carries its descriptor as data-ledger-* (C15).
     const prefix = memberRow.hasAttribute('data-ledger-tool') ? 'ledger' : 'run';
     if (prefix === 'run' && Number(durationMs) > 0) memberRow.setAttribute('data-run-duration-ms', String(Number(durationMs)));
+    refreshRunLine(list, runId, prefix);
+  }
+
+  // One run's line, from its rows as they stand.
+  function refreshRunLine(list, runId, prefix) {
     const rows = toolCallUtils.getToolRunRows(list, runId);
     const summaryRow = rows.find((node) => node.getAttribute('data-row-kind') === 'tool_run');
     const toggle = summaryRow?.querySelector?.('[data-tool-run-toggle]');
@@ -462,11 +494,25 @@
         startedAtMs,
       };
     });
-    const summary = toolCallUtils.summarizeToolRun(members);
+    const summary = toolCallUtils.summarizeToolRun(members, prefix);
     // Keeping the clock's text also keeps the live row's shimmer from restarting.
-    if (!writeToggleInner(toggle, toolCallUtils.buildToolRunToggleInner(summary))) return;
+    const ledger = prefix === 'ledger';
+    const hold = ledger ? listWordsHold(list, findLedgerHeading(list), `run:${runId}`) : null;
+    if (!writeToggleInner(toggle, toolCallUtils.buildToolRunToggleInner(summary, { scope: ledger ? 'ledger' : 'run', hold }))) return;
     streamDomPatchUtils?.invalidateRowStamp?.(summaryRow);
     summaryRow.querySelector('.tool-run-row')?.setAttribute('data-tool-run-state', toolCallUtils.toolRunState(summary));
+  }
+
+  // Row 206 C5: words the clock held came due. Write them into the turn's rows in place, re-derived
+  // from the rows as a patch re-derives them; the next full render asks the clock and agrees.
+  function writeDueWords(scope, slot, rootNode) {
+    const root = rootNode || globalThis.document;
+    if (!scope || !slot || !root || typeof root.querySelectorAll !== 'function') return;
+    root.querySelectorAll('.turn-row-list > [data-row-kind="work_ledger"][data-ledger-scope]').forEach((heading) => {
+      if (heading.getAttribute('data-ledger-scope') !== scope) return;
+      if (slot === 'heading') refreshLedgerHeading(heading.parentElement);
+      else if (slot.startsWith('run:')) refreshRunLine(heading.parentElement, slot.slice(4), 'ledger');
+    });
   }
 
   // A minimal row's result presentation (detail model, failure line, output)
@@ -502,7 +548,13 @@
     if (entry?.eventType === 'tool_result' && isMinimalRowTarget(targets)) {
       targets.toolCallRow.setAttribute('data-is-error', payload.isError === true || payload.is_error === true ? 'true' : 'false');
     }
-    refreshToolRunSummary(targets.row, payload.durationMs || payload.duration_ms || payload.tool_result?.duration_ms);
+    // A result stamps its step's lines changed from the reader the step's own +N −M uses.
+    const isResult = entry?.eventType === 'tool_result';
+    const isError = payload.isError === true || payload.is_error === true;
+    const stepTool = toolName || targets.row?.getAttribute('data-ledger-tool');
+    const lines = isResult ? toolCallUtils.toolRunMemberLines(stepTool, status, isError,
+      toolCallUtils.getToolLineCounts(stepTool, payload.metadata || payload.tool_result?.metadata, status, isError)) : undefined;
+    refreshToolRunSummary(targets.row, payload.durationMs || payload.duration_ms || payload.tool_result?.duration_ms, lines);
     return true;
   }
 
@@ -730,5 +782,6 @@
   return {
     createLiveToolPatchController,
     refreshToolRunSummary,
+    writeDueWords,
   };
 });

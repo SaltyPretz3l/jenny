@@ -10,6 +10,7 @@ from sidecar.ai.engines.base import BaseEngine, ModelModality
 from sidecar.ai.engines.local_server_props import (
     ThinkingControl,
     context_length_from_props,
+    modality_from_props,
     probe_server_modalities,
     props_base_url,
     thinking_control_from_props,
@@ -99,6 +100,20 @@ def _resolve_base_url(host: str | None, *, default: str = _VLLM_DEFAULT_BASE_URL
     return normalized
 
 
+def _capability_sources(overrides: dict[str, str] | None = None) -> dict[str, str]:
+    """The per-capability source map; one place so the write sites cannot drift."""
+    sources = {
+        "text": "engine_default",
+        "tool_calling": "engine_default",
+        "thinking": "unsupported",
+        "vision": "unsupported",
+        "audio": "unsupported",
+        "video": "unsupported",
+    }
+    sources.update(overrides or {})
+    return sources
+
+
 def _model_matches(requested: str, served: str) -> bool:
     """Check whether the requested model name matches the served model."""
     req = requested.strip().lower()
@@ -147,13 +162,10 @@ class VLLMEngine(_VLLMGenerationMixin, _VLLMTelemetryMixin, BaseEngine):
         self._served_props_ok = False
         self._thinking = False
         self._vision = False
+        self._audio = False
+        self._video = False
         self._turn_diagnostics_store: Any | None = None
-        self._local_runtime_capability_sources: dict[str, str] = {
-            "text": "engine_default",
-            "tool_calling": "engine_default",
-            "thinking": "unsupported",
-            "vision": "unsupported",
-        }
+        self._local_runtime_capability_sources: dict[str, str] = _capability_sources()
 
     # -- properties --------------------------------------------------------
 
@@ -162,6 +174,10 @@ class VLLMEngine(_VLLMGenerationMixin, _VLLMTelemetryMixin, BaseEngine):
         mods: set[ModelModality] = {ModelModality.TEXT}
         if self._vision:
             mods.add(ModelModality.VISION)
+        if self._audio:
+            mods.add(ModelModality.AUDIO)
+        if self._video:
+            mods.add(ModelModality.VIDEO)
         return mods
 
     @property
@@ -236,6 +252,8 @@ class VLLMEngine(_VLLMGenerationMixin, _VLLMTelemetryMixin, BaseEngine):
             self._context_length = self._extract_context_length(models, matched)
             props = probe_server_modalities(base_url=self._base_url, headers=self._headers)
             props_vision = vision_from_props(props)
+            props_audio = modality_from_props(props, "audio")
+            props_video = modality_from_props(props, "video")
             self._served_props_ok = props is not None
             self._served_context_length = context_length_from_props(props)
             self._served_thinking_control = thinking_control_from_props(props)
@@ -246,15 +264,17 @@ class VLLMEngine(_VLLMGenerationMixin, _VLLMTelemetryMixin, BaseEngine):
             self._vision = (
                 props_vision if props_vision is not None else self._detect_vision(matched)
             )
-            self._local_runtime_capability_sources = {
-                "text": "engine_default",
-                "tool_calling": "engine_default",
+            self._audio = props_audio is True  # server evidence only, no name guess
+            self._video = props_video is True
+            self._local_runtime_capability_sources = _capability_sources({
                 "thinking": (
                     "model_name" if self._detect_thinking(matched)
                     else "server_props" if served_thinking else "unsupported"
                 ),
                 "vision": "server_props" if props_vision is not None else "model_name",
-            }
+                "audio": "server_props" if props_audio is not None else "unsupported",
+                "video": "server_props" if props_video is not None else "unsupported",
+            })
             self._ready = True
             logger.info("%s: model '%s' ready.", type(self).__name__, matched)
         except Exception as exc:
@@ -333,12 +353,9 @@ class VLLMEngine(_VLLMGenerationMixin, _VLLMTelemetryMixin, BaseEngine):
         self._served_props_ok = False
         self._thinking = False
         self._vision = False
-        self._local_runtime_capability_sources = {
-            "text": "engine_default",
-            "tool_calling": "engine_default",
-            "thinking": "unsupported",
-            "vision": "unsupported",
-        }
+        self._audio = False
+        self._video = False
+        self._local_runtime_capability_sources = _capability_sources()
 
     def close(self) -> None:
         # Transport teardown is independent of model state so unload_model

@@ -176,7 +176,6 @@ test('backend service records managed phase percentiles from summary and provide
     sessionId: created.data.id,
     prompt: 'Please measure this plain turn.',
     contextPreferences: {
-      history_scope: 'session',
       include_personality: false,
       include_memory: false,
       include_git_context: false,
@@ -606,12 +605,13 @@ test('backend service logs managed-sidecar performance diagnostics and forwards 
   const summaryLog = logs.find((entry) => entry.event === 'chat.performance_turn_summary');
   assert.ok(summaryLog);
   assert.equal(summaryLog.details.mode, 'assist');
-  assert.equal(summaryLog.details.history_scope, 'fresh');
   assert.equal(summaryLog.details.include_personality, false);
   assert.equal(summaryLog.details.include_memory, false);
   assert.equal(summaryLog.details.include_git_context, false);
   assert.equal(summaryLog.details.message_count, 1);
   assert.equal(summaryLog.details.system_message_count, 0);
+  assert.equal(summaryLog.details.image_attachment_count, 0);
+  assert.equal(summaryLog.details.audio_attachment_count, 0);
 
   const contributionLog = logs.find((entry) => entry.event === 'chat.prompt_contributions');
   assert.ok(contributionLog);

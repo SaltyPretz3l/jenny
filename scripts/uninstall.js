@@ -13,6 +13,7 @@ const { cleanupJennyData } = require('../services/data-lifecycle/cleanup-service
 const { DataLifecycleService } = require('../services/data-lifecycle/data-lifecycle-service');
 const { detectRunningJenny } = require('../services/data-lifecycle/profile-in-use');
 const { removeTreeSync } = require('../services/fs-remove-no-follow');
+const { resolveOwnerProfileDir } = require('../services/main/profile-location');
 const { UNINSTALL_EXIT_CODES } = require('../services/data-lifecycle/uninstall-contract');
 const { ShellConfigService } = require('../services/shell-config-service');
 
@@ -40,13 +41,21 @@ function resolveSafeDirectoryRoot(rootPath) {
   return root;
 }
 
+function resolveLegacyWindowsProfilePath(env, homeDir) {
+  return path.win32.join(String(env.APPDATA || path.win32.join(homeDir, 'AppData', 'Roaming')), 'jenny');
+}
+
 // Joins for the platform this is ASKED about, not the one it runs on. On a real
 // host the two agree (path === path.win32 on Windows, path.posix elsewhere), so
 // production behaviour is unchanged; it is the cross-platform cases that were
-// producing host-native separators for a foreign platform.
+// producing host-native separators for a foreign platform. On win32 the moved
+// profile order applies (JENNY_USER_DATA_DIR, JENNY_PROFILE_DIR, the tombstone);
+// an unmoved profile keeps the platform-correct `<APPDATA>\jenny` join.
 function resolveProfilePath(platform = process.platform, env = process.env, homeDir = os.homedir()) {
   if (platform === 'win32') {
-    return path.win32.join(String(env.APPDATA || path.win32.join(homeDir, 'AppData', 'Roaming')), 'jenny');
+    const legacy = resolveLegacyWindowsProfilePath(env, homeDir);
+    const resolved = resolveOwnerProfileDir({ env: { ...env, APPDATA: path.win32.dirname(legacy) }, platform });
+    return resolved === path.join(path.win32.dirname(legacy), 'jenny') ? legacy : resolved;
   }
   if (platform === 'darwin') return path.posix.join(homeDir, 'Library', 'Application Support', 'jenny');
   return path.posix.join(String(env.XDG_CONFIG_HOME || path.posix.join(homeDir, '.config')), 'jenny');
@@ -356,8 +365,9 @@ async function runCli({
   detectRunning = detectRunningJenny,
   prompter = createPrompter(),
   output = process.stdout,
+  env = process.env,
 } = {}) {
-  const profilePath = resolveProfilePath();
+  const profilePath = resolveProfilePath(process.platform, env);
   const terminalRequested = argv.includes('--terminal');
   let exitCode = terminalRequested ? null : launchAssistant(rootPath);
   try {
@@ -385,6 +395,11 @@ async function runCli({
         });
         if (!cleanup.ok) exitCode = UNINSTALL_EXIT_CODES.HELPER_FAILURE;
         for (const warning of cleanup.warnings || []) output.write(`Warning: ${String(warning)}\n`);
+        // A moved profile leaves the old %APPDATA% folder holding only its marker; this never removes it.
+        const legacyPath = process.platform === 'win32' ? resolveLegacyWindowsProfilePath(env, os.homedir()) : '';
+        if (cleanup.ok && legacyPath && !samePath(profilePath, legacyPath)) {
+          output.write(`${legacyPath} was left in place: it only holds the marker that says where the profile moved.\n`);
+        }
       }
     }
     if ([UNINSTALL_EXIT_CODES.APP_ONLY, UNINSTALL_EXIT_CODES.ARCHIVE_AND_REMOVE, UNINSTALL_EXIT_CODES.PERMANENT].includes(exitCode)) {

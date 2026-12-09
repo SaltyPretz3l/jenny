@@ -294,7 +294,7 @@
     computer: [jt('settings.tools.computer.label', 'Let chats use the computer'), jt('settings.tools.computer.description', 'Each chat still turns Computer on itself, and you answer every program it asks for.')],
     lsp: [jt('settings.tools.lsp.label', 'Code intelligence'), jt('settings.tools.lsp.description', 'Read-only diagnostics, symbols and definitions from language servers.')],
   };
-  [['imageRead', true], ['fileTools', true], ['richFiles', true], ['web', false], ['pythonRuntime', false], ['worktree', false], ['subagents', true], ['bash', true], ['computer', true], ['lsp', false]].forEach(([key, dflt]) => {
+  [['imageRead', true], ['fileTools', true], ['richFiles', true], ['web', false], ['pythonRuntime', false], ['worktree', false], ['subagents', true], ['bash', true], ['computer', true], ['lsp', true]].forEach(([key, dflt]) => {
     bool('settings-tool-config-' + key, 'tools', 'features', 'toolConfig.' + key, dflt, { lockWhileSaving: false, copy: { label: TOOL_COPY[key][0], description: TOOL_COPY[key][1], detail: TOOL_COPY[key][2] } });
   });
   def({ id: 'webSearchProviderSelect', sectionId: 'tools', kind: 'enum', default: 'duckduckgo', adapterId: 'features', key: 'webSearch.provider', options: 'source:webSearchProviders',
@@ -312,8 +312,6 @@
   bool('chatgptModelsEnabledToggle', 'models', 'cloudModels', 'chatgptEnabled', true, { copy: { label: jt('settings.cloudModels.chatgptShowLabel', 'Show ChatGPT models in Composer'), description: jt('settings.cloudModels.chatgptShowHelp', 'Turning it off keeps you signed in.') } });
 
   // Context (session runtime preferences and managed feature flags)
-  def({ id: 'contextHistoryScopeSelect', sectionId: 'context', kind: 'enum', control: 'select', controlReason: 'row-standard:labels-over-260px', default: 'session', adapterId: 'runtimePreferences', key: 'contextPreferences.historyScope',
-    options: [{ value: 'session', label: jt('settings.context.fullSession', 'Full session') }, { value: 'recent', label: jt('settings.context.historyScope.lastSixTurns', 'Last 6 turns') }, { value: 'fresh', label: jt('settings.context.historyScope.newPromptOnly', 'New prompt only') }] });
   bool('contextIncludePersonalityToggle', 'context', 'runtimePreferences', 'contextPreferences.includePersonality', true);
   bool('contextIncludeMemoryToggle', 'context', 'runtimePreferences', 'contextPreferences.includeMemory', true);
   bool('contextMemoryOptOutToggle', 'context', 'runtimePreferences', 'contextPreferences.memoryOptOut', false);
@@ -378,6 +376,7 @@
     copy: { label: jt('settings.editor.terminalProfile', 'Terminal shell'), description: jt('settings.editor.terminalProfileHelp', 'The shell a new terminal starts. A shell that is no longer installed falls back to the default.'), keywords: [jt('settings.editor.terminalProfileKeyword', 'shell profile')] } });
   def({ id: 'editorTerminalStartFolderField', sectionId: 'editor', kind: 'text', default: '', noMeta: true, adapterId: 'workspaceIde', key: 'terminalStartFolder', validation: { maxLength: 512 }, // '' = Downloads; the editor section draws the row
     copy: { label: jt('settings.editor.terminalStartFolder', "Start folder for Jenny's commands"), description: jt('settings.editor.terminalStartFolderHelp', 'Where commands Jenny runs from the Jenny chat start, such as app installs. Downloads land here.'), keywords: [jt('settings.editor.terminalStartFolderKeyword', 'terminal start folder'), jt('settings.editor.terminalStartFolderKeywordDownloads', 'downloads')] } });
+  [['lspProgram', 'editorLspProgram', jt('settings.editor.languageServers.keyword', 'language server'), [['Cpp', jt('settings.editor.languageServers.cpp', 'C and C++'), jt('settings.editor.languageServers.cppHelp', 'clangd, the language server for C and C++ files.'), 'clangd'], ['Python', jt('settings.editor.languageServers.python', 'Python'), jt('settings.editor.languageServers.pythonHelp', 'pyright, the language server for Python files.'), 'pyright'], ['Typescript', jt('settings.editor.languageServers.typescript', 'TypeScript and JavaScript'), jt('settings.editor.languageServers.typescriptHelp', 'The language server for TypeScript and JavaScript files.'), 'tsserver'], ['Rust', jt('settings.editor.languageServers.rust', 'Rust'), jt('settings.editor.languageServers.rustHelp', 'rust-analyzer, the language server for Rust files.'), 'rust-analyzer']]], ['debugAdapter', 'editorDebugAdapter', jt('settings.editor.debugAdapters.keyword', 'debugger'), [['Python', jt('settings.editor.debugAdapters.python', 'Python for debugging'), jt('settings.editor.debugAdapters.pythonHelp', 'The Python that runs debugpy (python -m debugpy.adapter).'), 'debugpy'], ['Lldb', jt('settings.editor.debugAdapters.lldb', 'lldb-dap'), jt('settings.editor.debugAdapters.lldbHelp', 'Debugs C, C++ and Rust (LLVM).'), 'lldb-dap'], ['Gdb', jt('settings.editor.debugAdapters.gdb', 'gdb'), jt('settings.editor.debugAdapters.gdbHelp', 'Debugs C, C++ and Rust (gdb 14 or later).'), 'gdb']]]].forEach(([keyPrefix, idPrefix, familyKeyword, rows]) => rows.forEach(([name, label, description, keyword]) => def({ id: idPrefix + name + 'Field', sectionId: 'editor', kind: 'text', default: '', noMeta: true, adapterId: 'workspaceIde', key: keyPrefix + name, validation: { maxLength: 1024 }, copy: { label, description, keywords: [familyKeyword, keyword] } }))); // row 224 C2 language servers and C6 debug adapters: the program each runs ('' = automatic); the editor section draws the rows
   bool('editorWordWrapToggle', 'editor', 'workspaceIde', 'wordWrap', false);
   bool('editorMinimapToggle', 'editor', 'workspaceIde', 'minimap', true);
   bool('editorLineNumbersToggle', 'editor', 'workspaceIde', 'lineNumbers', true);
@@ -452,7 +451,7 @@
       { id: 'taskRounds', label: jt('settings.limits.taskRounds.label', 'Thinking rounds in a task'), help: jt('settings.limits.taskRounds.help', 'The same limit for task mode, where longer multi-step work is expected.'), lines: [{ side: 'local', tuning: 'maxTaskLoopIterations' }, { side: 'cloud', tuning: 'cloudMaxTaskLoopIterations' }] },
       { id: 'webCalls', label: jt('settings.limits.webCalls.label', 'Web calls per reply'), help: jt('settings.limits.webCalls.help', 'Web searches or page fetches one reply may use. Failed calls are not counted.'), lines: [{ side: 'local', tuning: 'maxWebToolCallsPerTurn' }, { side: 'cloud', tuning: 'cloudMaxWebToolCallsPerTurn' }] },
       { id: 'codeIntelCalls', label: jt('settings.limits.codeIntelCalls.label', 'Code-intelligence calls per reply'), help: jt('settings.limits.codeIntelCalls.help', 'Code-analysis tool calls one reply may use.'), lines: [{ side: 'both', tuning: 'maxCodeIntelligenceToolCallsPerTurn' }] },
-      { id: 'conversationToolCalls', label: jt('settings.limits.conversationToolCalls.label', 'Tool calls per conversation'), help: jt('settings.limits.conversationToolCalls.help', 'A safety cap across a whole chat, so a runaway loop cannot keep going.'), lines: [{ side: 'local', tuning: 'maxToolCallsPerSession' }, { side: 'cloud', tuning: 'cloudMaxToolCallsPerSession' }] },
+      { id: 'conversationToolCalls', label: jt('settings.limits.conversationToolCalls.label', 'Tool calls per conversation'), help: jt('settings.limits.conversationToolCalls.help', 'A cap across a whole chat. Pick No limit to let a long project keep going.'), lines: [{ side: 'local', tuning: 'maxToolCallsPerSession' }, { side: 'cloud', tuning: 'cloudMaxToolCallsPerSession' }] },
     ] },
     { id: 'timeouts', label: jt('settings.limits.group.timeouts', 'Timeouts'), rows: [
       { id: 'toolTimeout', label: jt('settings.limits.toolTimeout.label', 'One tool call'), help: jt('settings.limits.toolTimeout.help', 'How long a single tool call may run before it is stopped.'), lines: [{ side: 'local', tuning: 'toolsExecutionTimeoutSeconds' }, { side: 'cloud', tuning: 'cloudToolsExecutionTimeoutSeconds' }] },
@@ -466,7 +465,7 @@
       { id: 'helpersAtOnce', label: jt('settings.limits.helpersAtOnce.label', 'Helpers at the same time'), help: jt('settings.limits.helpersAtOnce.help', 'Helper tasks one reply may run side by side. On a local model helpers take turns, so the local value only raises how many may be active across chats.'), lines: [{ side: 'local', tuning: 'maxSubAgentConcurrency' }, { side: 'cloud', tuning: 'maxCloudSubAgentConcurrency' }] },
       { id: 'helpersPerRun', label: jt('settings.limits.helpersPerRun.label', 'Helpers per run, in total'), help: jt('settings.limits.helpersPerRun.help', 'How many helper tasks one run may start altogether.'), lines: [{ side: 'local', limit: 'limit_local_descendants' }, { side: 'cloud', limit: 'limit_cloud_descendants' }] },
       { id: 'helperDepth', label: jt('settings.limits.helperDepth.label', 'Levels deep'), help: jt('settings.limits.helperDepth.help', 'How many levels down a helper may start helpers of its own.'), lines: [{ side: 'local', limit: 'limit_local_descendant_depth' }, { side: 'cloud', limit: 'limit_cloud_descendant_depth' }] },
-      { id: 'helperRounds', label: jt('settings.limits.helperRounds.label', 'Thinking rounds per helper'), help: jt('settings.limits.helperRounds.help', 'How many times a helper may think again after running tools. The same for local and cloud on purpose: a bigger job should use more helpers, not longer ones.'), lines: [{ side: 'both', tuning: 'maxSubAgentLoopIterations' }] },
+      { id: 'helperRounds', label: jt('settings.limits.helperRounds.label', 'Thinking rounds per helper'), help: jt('settings.limits.helperRounds.help', 'How many times a helper may think again after running tools, on local and cloud models alike.'), lines: [{ side: 'both', tuning: 'maxSubAgentLoopIterations' }] },
     ] },
     { id: 'running', label: jt('settings.limits.group.running', 'Running at once'), rows: [
       { id: 'chatsAtOnce', label: jt('settings.limits.chatsAtOnce.label', 'Chats'), help: jt('settings.limits.chatsAtOnce.help', 'Chats that may be working at the same moment. Others wait their turn.'), lines: [{ side: 'local', limit: 'limit_local_runnable_turns' }, { side: 'cloud', limit: 'limit_cloud_runnable_turns' }] },
@@ -523,24 +522,24 @@
   };
   // [key, scope, default, unit, min, max, step, schema type, presets, row id] — mirrors renderer/shared/engine-tuning-schema.js (held by test).
   const ENGINE_TUNING_STUBS = [
-    ['maxToolsPerTurn', 'local', 200, '', 1, 500, 1, 'integer', [[40, '40'], [200, '200'], [400, '400']], 'toolCallsPerReply'],
-    ['maxChatLoopIterations', 'local', 40, '', 1, 250, 1, 'integer', [[10, '10'], [40, '40'], [100, '100']], 'chatRounds'],
-    ['maxTaskLoopIterations', 'local', 300, '', 1, 1000, 1, 'integer', [[50, '50'], [300, '300'], [600, '600']], 'taskRounds'],
-    ['cloudMaxChatLoopIterations', 'cloud', 40, '', 1, 1000, 1, 'integer', [[20, '20'], [40, '40'], [100, '100']], 'chatRounds'],
-    ['cloudMaxTaskLoopIterations', 'cloud', 300, '', 1, 1000, 1, 'integer', [[100, '100'], [300, '300'], [600, '600']], 'taskRounds'],
-    ['cloudMaxToolsPerTurn', 'cloud', 200, '', 1, 500, 1, 'integer', [[100, '100'], [200, '200'], [400, '400']], 'toolCallsPerReply'],
+    ['maxToolsPerTurn', 'local', 500, '', 1, 1000, 1, 'integer', [[100, '100'], [500, '500'], [1000, jt('settings.field.noLimit', 'No limit')]], 'toolCallsPerReply'],
+    ['maxChatLoopIterations', 'local', 300, '', 1, 1000, 1, 'integer', [[40, '40'], [300, '300'], [1000, jt('settings.field.noLimit', 'No limit')]], 'chatRounds'],
+    ['maxTaskLoopIterations', 'local', 300, '', 1, 1000, 1, 'integer', [[100, '100'], [300, '300'], [1000, jt('settings.field.noLimit', 'No limit')]], 'taskRounds'],
+    ['cloudMaxChatLoopIterations', 'cloud', 300, '', 1, 1000, 1, 'integer', [[40, '40'], [300, '300'], [1000, jt('settings.field.noLimit', 'No limit')]], 'chatRounds'],
+    ['cloudMaxTaskLoopIterations', 'cloud', 300, '', 1, 1000, 1, 'integer', [[100, '100'], [300, '300'], [1000, jt('settings.field.noLimit', 'No limit')]], 'taskRounds'],
+    ['cloudMaxToolsPerTurn', 'cloud', 500, '', 1, 1000, 1, 'integer', [[100, '100'], [500, '500'], [1000, jt('settings.field.noLimit', 'No limit')]], 'toolCallsPerReply'],
     ['maxSubAgentConcurrency', 'local', 1, '', 1, 8, 1, 'integer', [[1, '1'], [2, '2'], [4, '4']], 'helpersAtOnce'],
     ['maxCloudSubAgentConcurrency', 'cloud', 3, '', 1, 3, 1, 'integer', [[1, '1'], [2, '2'], [3, '3']], 'helpersAtOnce'],
-    ['maxSubAgentLoopIterations', 'shared', 10, '', 1, 32, 1, 'integer', [[5, '5'], [10, '10'], [20, '20']], 'helperRounds'],
-    ['maxToolCallsPerSession', 'local', 2000, '', 1, 2000, 10, 'integer', [[500, '500'], [1000, '1000'], [2000, '2000']], 'conversationToolCalls'],
-    ['maxWebToolCallsPerTurn', 'local', 30, '', 1, 100, 1, 'integer', [[10, '10'], [30, '30'], [60, '60']], 'webCalls'],
-    ['maxCodeIntelligenceToolCallsPerTurn', 'shared', 16, '', 1, 100, 1, 'integer', [[8, '8'], [16, '16'], [32, '32']], 'codeIntelCalls'],
+    ['maxSubAgentLoopIterations', 'shared', 60, '', 1, 200, 1, 'integer', [[25, '25'], [60, '60'], [200, jt('settings.field.noLimit', 'No limit')]], 'helperRounds'],
+    ['maxToolCallsPerSession', 'local', 10000, '', 1, 100000, 10, 'integer', [[2000, '2000'], [10000, '10000'], [100000, jt('settings.field.noLimit', 'No limit')]], 'conversationToolCalls'],
+    ['maxWebToolCallsPerTurn', 'local', 100, '', 1, 500, 1, 'integer', [[30, '30'], [100, '100'], [500, jt('settings.field.noLimit', 'No limit')]], 'webCalls'],
+    ['maxCodeIntelligenceToolCallsPerTurn', 'shared', 50, '', 1, 500, 1, 'integer', [[16, '16'], [50, '50'], [500, jt('settings.field.noLimit', 'No limit')]], 'codeIntelCalls'],
     ['maxInlinePayloadBytes', 'shared', 65536, UNIT.kb, 4096, 2097152, 4096, 'integer', [[16384, '16 ' + UNIT.kb], [65536, '64 ' + UNIT.kb], [262144, '256 ' + UNIT.kb]], 'inlinePayload'],
-    ['cloudMaxToolCallsPerSession', 'cloud', 2000, '', 1, 2000, 50, 'integer', [[500, '500'], [1000, '1000'], [2000, '2000']], 'conversationToolCalls'],
-    ['cloudMaxWebToolCallsPerTurn', 'cloud', 30, '', 1, 100, 1, 'integer', [[10, '10'], [30, '30'], [60, '60']], 'webCalls'],
+    ['cloudMaxToolCallsPerSession', 'cloud', 10000, '', 1, 100000, 50, 'integer', [[2000, '2000'], [10000, '10000'], [100000, jt('settings.field.noLimit', 'No limit')]], 'conversationToolCalls'],
+    ['cloudMaxWebToolCallsPerTurn', 'cloud', 100, '', 1, 500, 1, 'integer', [[30, '30'], [100, '100'], [500, jt('settings.field.noLimit', 'No limit')]], 'webCalls'],
     ['toolsExecutionTimeoutSeconds', 'local', 120, UNIT.sec, 5, 600, 5, 'number', [[60, '60'], [120, '120'], [300, '300']], 'toolTimeout'],
     ['cloudToolsExecutionTimeoutSeconds', 'cloud', 1800, UNIT.sec, 5, 3600, 30, 'number', [[600, '600'], [1800, '1800'], [3600, '3600']], 'toolTimeout'],
-    ['maxLoopWallSeconds', 'local', 7200, UNIT.min, 30, 28800, 30, 'number', [[3600, '60'], [7200, '120'], [14400, '240']], 'replyWorkingTime'],
+    ['maxLoopWallSeconds', 'local', 7200, UNIT.min, 30, 86400, 30, 'number', [[3600, '60'], [7200, '120'], [28800, '480']], 'replyWorkingTime'],
     ['modelLoadGraceSeconds', 'local', 300, UNIT.sec, 60, 1800, 30, 'number', [[120, '120'], [300, '300'], [600, '600']], 'modelLoading'],
     ['ollamaRequestTimeoutSeconds', 'local', 300, UNIT.sec, 30, 3600, 30, 'integer', [[120, '120'], [300, '300'], [900, '900']], 'ollamaRequest'],
     ['toolsPythonRuntimeTimeoutSeconds', 'shared', 30, UNIT.sec, 1, 600, 5, 'integer', [[15, '15'], [30, '30'], [120, '120']], 'pythonRun'],
@@ -580,7 +579,6 @@
       validation: { step: 1 },
       copy: { label: group === 'resources' ? label : label + ', ' + side, description: help, keywords: [group, jt('runtime.limits.title', 'Runtime limits')] } });
   });
-
   return {
     KINDS,
     LIMITS_PAGE_GROUPS,

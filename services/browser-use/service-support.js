@@ -9,6 +9,23 @@ const { fail } = require('./result-format');
 
 const KNOWN_ACTIONS = Object.freeze(['navigate', 'read', 'find', 'click', 'type', 'select', 'scroll', 'press', 'screenshot', 'wait', 'close', 'ad_block']);
 const MAX_TARGET_CHARS = 80;
+// The words the page overlay shows (row 227). The renderer sends them in the app's language; these are only for before it has.
+const DEFAULT_CUE_LABELS = Object.freeze({
+  jenny: 'Jenny',
+  clicking: 'Clicking',
+  typing: 'Typing',
+  choosing: 'Choosing',
+  scrollingDown: '↓ Scrolling down',
+  scrollingUp: '↑ Scrolling up',
+  reading: 'Reading',
+  searching: 'Searching',
+  looking: 'Looking',
+  watching: 'Watching…',
+  opening: 'Opening {host}…',
+  selected: 'Selected',
+  waitingForApproval: 'Waiting for approval',
+});
+const CUE_LABEL_KEYS = Object.freeze(Object.keys(DEFAULT_CUE_LABELS));
 const noop = () => {};
 
 const MESSAGES = Object.freeze({
@@ -63,9 +80,13 @@ function validBounds(bounds) {
 // What the panel's status line names. A navigate shows the host only: the rest of an address can hold a token.
 function targetOf(input) {
   if (input.action === 'press') return String(input.key ?? '').slice(0, MAX_TARGET_CHARS);
-  if (input.action !== 'navigate') return '';
+  return input.action === 'navigate' ? hostnameOf(input.url).slice(0, MAX_TARGET_CHARS) : '';
+}
+
+/** The hostname of an address, or '' when it is not one. */
+function hostnameOf(url) {
   try {
-    return new URL(String(input.url)).hostname.slice(0, MAX_TARGET_CHARS);
+    return new URL(String(url)).hostname;
   } catch (_error) {
     return '';
   }
@@ -92,6 +113,29 @@ function runAdBlockAction(entry, input) {
   return { ok: true, status, message: input.enabled ? MESSAGES.adBlockOn : MESSAGES.adBlockOff };
 }
 
+/** What a step that was cut short answers, by why it was cut short. `note` is the page's closing note, if any. */
+function overrideResult(reason, note, result) {
+  const wait = result?.humanWaitMs > 0 ? { humanWaitMs: result.humanWaitMs } : {};
+  if (reason === 'crash') return { ...fail('page_crashed', MESSAGES.crashed), ...wait };
+  if (reason === 'dispose') return { ...fail('unavailable', MESSAGES.unavailable), ...wait };
+  const closing = note || NOTES.userClosed;
+  return { ...fail(closing.status, closing.message), ...wait };
+}
+
+/** Counts one browser step against the turn's budget; a failure once it is spent. */
+function stepLimitFailure(entry, ctx, maxStepsPerTurn) {
+  const turn = ctx.turnId || ctx.callId;
+  if (turn !== entry.turnKey) {
+    entry.turnKey = turn;
+    entry.steps = 0;
+  }
+  if (entry.steps >= maxStepsPerTurn) {
+    return fail('step_limit', `You have used all ${maxStepsPerTurn} browser steps for this turn. Stop here and tell the user where you got to.`);
+  }
+  entry.steps += 1;
+  return null;
+}
+
 /** One chat's page, or the standard answer that it has none. */
 function createEntryLookup(entries) {
   const noPage = () => ({ ok: false, reason: 'no_page' });
@@ -103,5 +147,6 @@ function createEntryLookup(entries) {
 }
 
 module.exports = {
-  CLOSED_STATE, KNOWN_ACTIONS, MAX_TARGET_CHARS, MESSAGES, NOTES, createEntryLookup, linkAbort, noop, runAdBlockAction, targetOf, validBounds,
+  CLOSED_STATE, CUE_LABEL_KEYS, DEFAULT_CUE_LABELS, KNOWN_ACTIONS, MAX_TARGET_CHARS, MESSAGES, NOTES, createEntryLookup, hostnameOf, linkAbort, noop,
+  overrideResult, runAdBlockAction, stepLimitFailure, targetOf, validBounds,
 };

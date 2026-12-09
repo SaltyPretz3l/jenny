@@ -5,6 +5,8 @@
 // an endpoint a label can point at: the config normalizer forces these values.
 
 const CUSTOM_ENDPOINT_PRESET_ID = 'custom';
+// The Anthropic Messages transport: the only one with a cache lifetime to choose and priced turns.
+const MESSAGES_TRANSPORT = 'anthropic_messages_v1';
 const API_PROVIDER_TRANSPORTS = Object.freeze([
   'openai_chat_completions_v1',
   'openai_responses_v1',
@@ -81,5 +83,6 @@ module.exports = {
   API_PROVIDER_TRANSPORT_AUTH,
   API_PROVIDER_TRANSPORTS,
   CUSTOM_ENDPOINT_PRESET_ID,
+  MESSAGES_TRANSPORT,
   getApiProviderPreset,
 };

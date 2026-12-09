@@ -176,3 +176,18 @@ test('catalog cards prefer measured offload fit and retain catalog display metad
   assert.equal(card.displayName, rec.displayName);
   assert.equal(card.recommended, true);
 });
+
+// Row 205 F9: the part of a split model held in system memory is not asked of the card.
+test('a library GGUF row is estimated from its size minus ramBytes, and ramBytes above the size is clamped', () => {
+  const GiB = 1024 * 1048576;
+  const need = (extra) => mergeLibrary({
+    installed: [{
+      id: 'qwen4', size: 20 * GiB, engine_type: 'openai-compatible', available: true, libraryGguf: true, ownCardKey: 'qwen4', ...extra,
+    }],
+  }).cards.find((card) => card.key === 'qwen4').vramRequiredMb;
+
+  assert.equal(need({}), Math.round(20 * 1024 * 1.15) + 768);
+  assert.equal(need({ ramBytes: 8 * GiB }), Math.round(12 * 1024 * 1.15) + 768);
+  assert.equal(need({ ramBytes: 30 * GiB }), 768, 'clamped to the whole file');
+  assert.equal(need({ ramBytes: -5 }), Math.round(20 * 1024 * 1.15) + 768, 'a negative value counts as none');
+});

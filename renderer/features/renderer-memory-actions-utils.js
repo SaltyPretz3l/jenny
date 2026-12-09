@@ -182,7 +182,22 @@
         : { key: '', target: null };
       state.memoryManager.pendingFocusKey = focusTarget.key;
       state.memoryManager.pendingFocusAppliedKey = '';
+      // An approved target picks its scope tab and row once a fresh read confirms the memory is (or is no longer) listed.
+      const approved = memoryActionsV2Utils.resolveApprovedFocusTarget?.(options) || null;
+      state.memoryManager.approvedTarget = approved;
+      if (approved) {
+        state.memoryManager.scopeTabChosen = false;
+        state.memoryManager.filter = 'all';
+        state.memoryManager.searchQuery = '';
+      }
       openSettingsSection('memories', { refresh: true, source: 'memory' });
+      if (!approved) return;
+      const settle = () => {
+        if (disposed || state.memoryManager.approvedTarget !== approved) return;
+        approved.listFresh = true;
+        renderMemorySurfaces();
+      };
+      Promise.resolve(refreshApprovedMemories({ force: true })).then(settle, settle);
     }
 
     async function handleApprovedMemorySave(memoryId) {

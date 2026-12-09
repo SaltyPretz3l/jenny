@@ -234,6 +234,22 @@ test('closeDocument detaches group editors from the model before disposing it', 
   host.dispose();
 });
 
+test('a group editor showing a file reports it (unfocused too) and lists it as visible', async () => {
+  const shown = [];
+  const { host, groupEl } = makeHost({ onGroupModelShown: (path) => shown.push(path) });
+  await host.openDocument({ path: 'a.js', content: 'one' });
+  await host.openDocument({ path: 'b.js', content: 'two' });
+  host.activateDocument('a.js');
+  const editor = host.createGroupEditor(groupEl, {});
+  editor.setModel(host.getModel('b.js'));
+  assert.deepEqual(shown, ['b.js']);
+  assert.deepEqual(host.getVisiblePaths(), ['a.js', 'b.js']);
+  editor.setModel(null);
+  assert.deepEqual(host.getVisiblePaths(), ['a.js']);
+  assert.deepEqual(shown, ['b.js'], 'an emptied group reports nothing');
+  host.dispose();
+});
+
 test('isTextDocument is true only for file documents with a model', async () => {
   const { host, groupEl } = makeHost();
   await host.openDocument({ path: 'a.js', content: 'one' });

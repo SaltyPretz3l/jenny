@@ -1,5 +1,5 @@
 /* Team tab: the pure builders of a shared conversation (rows 169 and 171). Strings in, strings out: the channel's turns
- * (host messages grouped into one turn per saved `turn_id`), Jenny's working chip and the line it sits on, a pending
+ * (host messages grouped into one turn per saved `turn_id`), the words of Jenny's working line and the line a finished turn's words sit on, a pending
  * question card with its who-line, the "Show earlier messages" button and the empty state; plus the small reducers the
  * controller keeps its state with (the running turn from its stream events, live reasoning deltas, held messages merged
  * with a snapshot page) and the two DOM readers of the questions card (its answers, its lock). Everything is text from
@@ -25,6 +25,9 @@
 
   const LIMITS = Object.freeze({ held: 400, reasoning: 65536, entries: 128, preview: 120, status: 80, live: 256 * 1024, tools: 32 });
   const ENDS = new Set(['complete', 'error', 'cancelled', 'canceled', 'failed']);
+  const TEAM = 'team_message';
+  const REJECTED = 'team_message_rejected';
+  const isPrompt = (m) => m.role === 'user' && m.kind !== TEAM;
   // eslint-disable-next-line no-control-regex -- control, bidi and zero-width characters are exactly what this removes.
   const INVISIBLE =/[\u0000-\u0008\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\u200e\u200f\u200b-\u200d\ufeff]/g;
   const ITERATION = /^Starting iteration \d+\/\d+/;
@@ -327,40 +330,53 @@
   // ------------------------------------------------------------ the channel (row 171)
 
   const TOOL_KINDS = new Set(['tool_use', 'tool_result']);
-  const CHIP_DOTS = Object.freeze({ live: 'active', asks: 'pending', failed: 'error' });
-  const STOP_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4.5" y="4.5" width="7" height="7" rx="1"/></svg>';
   const toMs = (v) => { const ms = typeof v === 'number' ? v : typeof v === 'string' && v ? Date.parse(v) : NaN; return Number.isFinite(ms) ? ms : NaN; };
   const stamp = (m) => { const v = obj(m).timestamp; return typeof v === 'string' || typeof v === 'number' ? v : ''; };
+
+  // What Jenny said in a turn, in order: its assistant messages that hold words (a turn that works between two
+  // answers saves each as its own message).
+  const spokenOf = (messages) => (Array.isArray(messages) ? messages : []).filter((m) => m && m.role === 'assistant' && !TOOL_KINDS.has(m.kind) && typeof m.content === 'string' && m.content.trim());
+  const SEGMENT_GAP = '\n\n';
+  /** A running turn's words: what is saved (`saved`, the item's text), then the stream's words no saved message holds yet. */
+  function liveWords(saved, streamText, messages) {
+    const words = str(streamText);
+    const tail = words.slice(savedTextEnd(words, messages)).trim();
+    return str(saved) && tail ? str(saved) + SEGMENT_GAP + tail : tail || str(saved);
+  }
 
   function turnItem(g, { running, headless }) {
     const ms = g.messages;
     const said = ms.filter((m) => m.role === 'assistant' && !TOOL_KINDS.has(m.kind));
-    const spoken = said.findLast((m) => typeof m.content === 'string' && m.content.trim());
+    const text = spokenOf(ms).map((m) => m.content.trim()).join(SEGMENT_GAP);
     const last = said[said.length - 1];
     const status = running ? 'running' : last && FAILED.has(last.status) ? 'failed' : last && STOPPED.has(last.status) ? 'stopped' : 'done';
     const named = ms.findLast((m) => m.role === 'assistant' && str(m.model_used));
     const end = obj(ms[ms.length - 1]).finalized_at;
-    return { kind: 'turn', id: g.id, prompt: g.prompt || null, messages: ms.slice(), text: spoken ? spoken.content : '', tools: ms.filter((m) => m.kind === 'tool_use').length, status,
+    return { kind: 'turn', id: g.id, prompt: g.prompt || null, messages: ms.slice(), text, tools: ms.filter((m) => m.kind === 'tool_use').length, status,
       reason: status === 'failed' ? failureReason(last) : '', compactions: compactionCount(ms),
       startedAt: stamp(g.prompt || ms[0]), finishedAt: typeof end === 'string' || typeof end === 'number' ? end : '', model: named ? named.model_used : '', headless };
   }
 
   // The held host messages, in order, as channel items: { kind: 'member', message } per user message, and one
-  // { kind: 'turn', ... } per saved `turn_id` (messages without one join the run after the user message before them),
+  // { kind: 'turn', ... } per saved `turn_id` (messages without one join the run after the prompt before them),
   // placed right after its prompt, or where its first message was when no prompt is held. `activeTurn` is the snapshot's:
   // its turn is 'running', and an empty running turn follows its prompt while nothing of it is saved yet.
+  // A teammate's message (row 223, `kind: 'team_message'`) is a member item in its place, never a prompt: a turn never
+  // attaches to it, so one posted mid-turn, mid-approval or between tool steps leaves Jenny's turn under the message
+  // that asked. A row the store marked `team_message_rejected` is damage and is not drawn.
   function groupTurns(messages, { activeTurn } = {}) {
-    const list = (Array.isArray(messages) ? messages : []).filter((m) => m && typeof m === 'object' && !Array.isArray(m));
+    const list = (Array.isArray(messages) ? messages : []).filter((m) => m && typeof m === 'object' && !Array.isArray(m) && m.kind !== REJECTED);
     const active = obj(activeTurn);
     const on = Boolean(activeTurn) && !ENDS.has(str(active.status));
     const liveIds = new Set([str(active.turn_id), str(active.stream_id)].filter(Boolean));
     const activeUser = str(active.user_message_id);
     const promptOf = new Map();
-    for (const m of list) if (m.role === 'user' && str(m.turn_id) && !promptOf.has(m.turn_id)) promptOf.set(m.turn_id, m);
+    for (const m of list) if (isPrompt(m) && str(m.turn_id) && !promptOf.has(m.turn_id)) promptOf.set(m.turn_id, m);
     const groups = new Map();
     let lastUser = null;
     let orphan = '';
     list.forEach((m, index) => {
+      if (m.kind === TEAM) return;
       if (m.role === 'user') { lastUser = m; return; }
       const tid = str(m.turn_id);
       const untagged = tid ? '' : lastUser ? 'after:' + str(lastUser.id) : (orphan = orphan || 'at:' + str(m.id));
@@ -390,7 +406,7 @@
     return items;
   }
 
-  // What a saved tool call works on, for the chip: its input's path, else a summary, else ''.
+  // What a saved tool call works on, for the turn's line: its input's path, else a summary, else ''.
   function toolSubject(message) {
     const call = obj(obj(message).tool_call);
     let input = obj(call.input_json);
@@ -400,13 +416,20 @@
     return clean(str(input.path) || str(input.file_path) || str(call.summary) || str(input.summary), 64);
   }
 
-  // A failed turn's chip: the same words as ever, and the reason's sentence when its code is one we know.
+  // A tool call in words, for the turn's line and for a receipt: "write_file · README.md", or the name alone.
+  function toolWhat(name, message) {
+    const tool = clean(str(name), 64);
+    const subject = message ? toolSubject(message) : '';
+    return tool && subject ? clean(jt('team.turn.tool', '{tool} · {subject}', { tool, subject }), 64) : tool;
+  }
+
+  // A failed turn's line: the same words as ever, and the reason's sentence when its code is one we know.
   function failedChip(t) {
     const reason = reasonText(t.reason);
     return { state: 'failed', label: jt('team.turn.failed', 'Jenny could not finish this answer'), elapsed: '', ...(reason ? { reason } : {}) };
   }
 
-  // The working chip's words: { state ('live' | 'asks' | 'done' | 'failed' | 'stopped'), label, elapsed }. `turn` is a
+  // The working line's words: { state ('live' | 'asks' | 'done' | 'failed' | 'stopped'), label, elapsed }. `turn` is a
   // groupTurns item, `stream` the running turn (applyStream's), `thoughtMs` the client's memory of how long a finished
   // turn took when the host's times do not say.
   function chipState({ turn, stream, question = false, approval = false, now = 0, thoughtMs } = {}) {
@@ -419,9 +442,8 @@
       const tool = (Array.isArray(s.tools) ? s.tools : []).findLast((x) => obj(x).state === 'running');
       if (tool) {
         const call = str(tool.id) ? (Array.isArray(t.messages) ? t.messages : []).findLast((m) => obj(obj(m).tool_call).call_id === tool.id) : null;
-        const name = clean(str(tool.name) || obj(obj(call).tool_call).tool_name, 64);
-        const subject = call ? toolSubject(call) : '';
-        if (name) return { state: 'live', label: subject ? clean(jt('team.turn.tool', '{tool} · {subject}', { tool: name, subject }), 64) : name, elapsed };
+        const label = toolWhat(str(tool.name) || obj(obj(call).tool_call).tool_name, call);
+        if (label) return { state: 'live', label, elapsed };
       }
       if (str(s.text)) return { state: 'live', label: jt('team.turn.writing', 'Writing…'), elapsed };
       const said = clean(s.status, LIMITS.status);
@@ -444,28 +466,17 @@
     return { state: 'done', label, elapsed: '' };
   }
 
-  // The chip: one button that opens the turn's transcript (`open`: its popover is open; `popId`: that popover's id,
-  // which carries its conversation's prefix).
-  function chipHtml({ turnId = '', state = 'done', label = '', elapsed = '', open = false, popId = 'teamTurnPop' } = {}) {
-    const time = clean(elapsed, 16);
-    return actionButton({ plain: true, className: 'team-turn-chip', ariaExpanded: Boolean(open), ariaControls: str(popId),
-      title: jt('team.turn.chipTitle', 'Show what Jenny thought and did in this turn'), dataset: { state: clean(state, 16), 'project-action': 'turn-open', 'turn-id': str(turnId) },
-      trustedHtml: '<span class="status-dot status-dot--' + (CHIP_DOTS[state] || 'muted') + '" aria-hidden="true"></span>'
-        + '<span class="team-turn-chip__label' + (state === 'live' ? ' shimmer-active' : '') + '" dir="auto">' + escapeHtml(clean(label, LIMITS.status)) + '</span>'
-        + (time ? '<span class="team-turn-chip__time">' + escapeHtml(time) + '</span>' : '')
-        + '<span class="team-turn-chip__more" aria-hidden="true">' + escapeHtml(open ? jt('team.turn.hide', 'Hide') : jt('team.turn.showWork', 'Show work')) + '</span>' });
+  // Jenny's line under her words (row 221, D2 C): the heading of her steps (`head`, trusted markup:
+  // renderer-team-turn-steps.js), or with no steps the words of a finished turn (`label`, text), then `tail` (trusted:
+  // "Details"). A turn that runs, waits or failed says so on its own line under this one (the steps module's).
+  function turnLineHtml({ head = '', label = '', tail = '' } = {}) {
+    const said = !str(head) && str(label) ? '<span class="team-turn-state" dir="auto">' + escapeHtml(clean(label, LIMITS.status)) + '</span>' : '';
+    return '<div class="team-turn-line">' + str(head) + said + str(tail) + '</div>';
   }
-
-  // The line under Jenny's name: the chip (trusted markup), Stop for whoever may stop the turn, Send again after a failure,
-  // and under it a failed turn's reason (text, escaped).
-  function turnLineHtml({ chip = '', canStop = false, canRetry = false, turnId = '', reason = '' } = {}) {
-    const stopLabel = jt('team.conv.stopTitle', 'Stop this turn');
-    const stop = canStop ? actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: stopLabel, title: stopLabel, dataset: { 'project-action': 'stop' }, trustedHtml: STOP_ICON }) : '';
-    const again = canRetry ? actionButton({ label: jt('team.turn.sendAgain', 'Send again'), size: 'sm', title: jt('team.turn.sendAgainTitle', 'Send your message again as a new turn'),
-      dataset: { 'project-action': 'send-again', 'turn-id': str(turnId) } }) : '';
-    const why = str(reason) ? '<p class="team-turn-reason" dir="auto">' + esc(reason) + '</p>' : '';
-    return '<div class="team-turn-line">' + str(chip) + stop + again + '</div>' + why;
-  }
+  // Send again, after a failure, for whoever asked; and a failed turn's reason (text, escaped).
+  const sendAgainHtml = (turnId) => actionButton({ label: jt('team.turn.sendAgain', 'Send again'), size: 'sm', title: jt('team.turn.sendAgainTitle', 'Send your message again as a new turn'),
+    dataset: { 'project-action': 'send-again', 'turn-id': str(turnId) } });
+  const reasonHtml = (reason) => (str(reason) ? '<p class="team-turn-reason" dir="auto">' + esc(reason) + '</p>' : '');
 
   // ------------------------------------------------------------ the edges
 
@@ -485,6 +496,6 @@
   }
 
   return { LIMITS, ENDS, clean, elapsedText, reasoningText, applyReasoning, startStream, applyStream, projectStream, streamAfter, savedTextEnd, savedReasoningIds, savedCursors,
-    questionHtml, collectAnswers, lockQuestion, syncQuestion, earlierHtml, heroHtml, mergeMessages, groupTurns, chipState, chipHtml, turnLineHtml,
+    questionHtml, collectAnswers, lockQuestion, syncQuestion, earlierHtml, heroHtml, mergeMessages, groupTurns, spokenOf, liveWords, chipState, toolWhat, turnLineHtml, sendAgainHtml, reasonHtml,
     failureReason, reasonText, compactionCount, compactionLinesHtml };
 });

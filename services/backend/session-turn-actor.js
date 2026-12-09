@@ -37,6 +37,7 @@ const {
   sessionMessages,
 } = require('./session-turn-actor-resume');
 const { normalizeId } = require('../shared/normalize');
+const { isRecord } = require('../value-utils');
 const DEFAULT_MAX_ACTORS = 512;
 const DEFAULT_QUIESCENCE_TIMEOUT_MS = 5_000;
 const MAX_QUIESCENCE_TIMEOUT_MS = 60_000;
@@ -44,7 +45,6 @@ const INTERRUPTED_MESSAGE = 'This turn was interrupted before it could finish.';
 const RETRYABLE_TERMINAL_STATUSES = new Set([
   'cancelled', 'denied', 'error', 'errored', 'failed', 'interrupted', 'preempted',
   'runtime_error', 'timeout']);
-function isRecord(value) { return Boolean(value && typeof value === 'object' && !Array.isArray(value)); }
 function asGeneration(value, fallback = 0) { const parsed = Number(value); return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : fallback; }
 function normalizeStatus(value) {
   return normalizeId(value).replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[\s.-]+/g, '_').toLowerCase();

@@ -49,13 +49,15 @@ const PRESENCE_DROP_KINDS = new Set(['role_changed']);
  * in, or null. audit(entry): appends one project audit entry, answering { ok } (team-approvals.js `append`).
  * assertSafePath: the host's guard for a path it is about to use. diskRoots (and statfs, for tests): what the upload's
  * disk gate measures, as for chat attachments. `projectRoot(projectId)`: the folder of a project's files, or null when
- * project files are off (a proposed file card needs it). Nothing reads the disk until a call asks. For tests: `limits`
+ * project files are off (a proposed file card needs it). `authorize` and `sources` ({ chat(), sessions() }) are the
+ * ports of Pin to board (board-card-add.js). Nothing reads the disk until a call asks. For tests: `limits`
  * ({ commands, events, route, imports }) replaces rate limits, `wrap(store)` what the commands, routes and proposals are
  * given, `timers` the presence sweep's timer and `presenceClock` the presence store's monotonic clock.
  */
 function createTeamBoardHost({
   userDataPath, directory, sessionProject, publish, audit, clock = Date.now, logger = null, assertSafePath, diskRoots = [], statfs,
   limits = {}, wrap = (store) => store, timers = { setInterval, clearInterval }, presenceClock, projectRoot = null,
+  authorize = null, sources = null,
 } = {}) {
   const say = safeLogger(logger);
   // Every applied batch and list change is announced from inside the store (board-events.js).
@@ -73,7 +75,7 @@ function createTeamBoardHost({
   const proposals = createHostProposals({ boards: served, audit, batchRefusal: batchRules({ sessionProject, presence }),
     announce: events.proposalsChanged, clock, logger, projectRoot });
   const commands = createTeamBoardCommands({ boards: served, directory, sessionProject, audit, presence,
-    presenceOperations: live.operations, proposals, clock, logger, limits: limits.commands });
+    presenceOperations: live.operations, proposals, authorize, sources, clock, logger, limits: limits.commands });
   const turns = createBoardTurnPorts({ boards: served, proposals, sessionProject, logger });
   const snapshot = createBoardRoutes({ boards: served, clock, logger, ...(limits.route ? { limit: limits.route } : {}) });
   // Pictures (slice T6). `refs` calls the store's scan in the same synchronous stretch, so the sweep decides which

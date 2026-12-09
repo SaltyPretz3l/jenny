@@ -8,6 +8,12 @@ sentence boundary (else hard at ``max_chars``). Each chunk after the first
 starts with the tail of the previous one, and its locator spans the first..last
 unit its text covers, the overlap tail's units included (``L3-40``, ``p2-3``,
 ``para4-9``).
+
+A code file (``code_path`` with a suffix in ``CODE_SUFFIXES``) is chunked at
+definition boundaries instead: a line that starts a function, class or similar
+definition (or a decorator above one) begins a new block, so a chunk starts there
+once the current one is a third full, and a ``# comment`` or ``#include`` line is
+not a Markdown heading. Blank lines, overlap and size splitting are unchanged.
 """
 
 from __future__ import annotations
@@ -17,12 +23,31 @@ from bisect import bisect_right
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
+from sidecar.ai.semantic.code_paths import is_code_path
 from sidecar.ai.semantic.store import MAX_CHUNKS_PER_DOCUMENT
 
 _LOCATOR_RE = re.compile(r"^(?P<prefix>L|p|para)(?P<start>\d+)(?:-(?P<end>\d+))?$")
 _HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s")
 _SENTENCE_END_RE = re.compile(r"[.!?;](?=\s)|\n")
 _LINE_PREFIX = "L"
+_DEFINITION_SCAN_CHARS = 240  # a definition starts within the first characters of its line
+# One definition start (Python, JS/TS, Rust, Go, JVM/.NET/Swift/PHP/Ruby), anchored at the
+# line start. Every quantifier is a single bounded run, or a repeated keyword that must
+# end in whitespace, so matching is linear in the line.
+_DEFINITION_RE = re.compile(
+    r"[ \t]*(?:"
+    r"@[A-Za-z_]"
+    r"|(?:(?:public|private|protected|internal|static|final|abstract|open|data|sealed"
+    r"|override|export|default|declare|async|unsafe|extern|pub(?:\([^()\n]{0,24}\))?)"
+    r"[ \t]+)*(?:"
+    r"(?:func|function)(?:[ \t]+[A-Za-z_$(*]|\*)"
+    r"|(?:def|class|interface|enum|object|struct|trait|impl|mod|module|namespace|type|fun|fn)"
+    r"(?:[ \t]+[A-Za-z_$]|[ \t]*<)"
+    r"))"
+    r"|[ \t]*(?:export[ \t]+)?(?:const|let|var)[ \t]+[A-Za-z_$][\w$]*"
+    r"(?:[ \t]*:[^=\n]{0,80})?[ \t]*=[ \t]*"
+    r"(?:\(|async\b|function\b|[A-Za-z_$][\w$]*[ \t]*=>)"
+)
 
 
 @dataclass(frozen=True)
@@ -101,14 +126,18 @@ def _format_locator(units: Sequence[_Unit]) -> str:
     return f"{prefix}{first}-{last}"
 
 
-def _blocks(sections: Iterable[tuple[str, str]]) -> list[_Block]:
+def _blocks(sections: Iterable[tuple[str, str]], *, code: bool = False) -> list[_Block]:
     blocks: list[_Block] = []
     current: list[_Unit] = []
+    opens_definition = False  # the paragraph being built starts at a definition
+    after_decorator = False  # the previous line was a decorator: its definition joins it
 
     def flush() -> None:
+        nonlocal opens_definition, after_decorator
         if current:
-            blocks.append(_block_of(current))
+            blocks.append(_block_of(current, heading=opens_definition))
             current.clear()
+        opens_definition = after_decorator = False
 
     for locator, text in sections:
         prefix, start, _end = _parse_locator(locator)
@@ -118,7 +147,15 @@ def _blocks(sections: Iterable[tuple[str, str]]) -> list[_Block]:
             if not line.strip():
                 flush()
                 continue
-            if _HEADING_RE.match(line):
+            if code:
+                if _DEFINITION_RE.match(line[:_DEFINITION_SCAN_CHARS]):
+                    if not after_decorator:
+                        flush()
+                        opens_definition = True
+                    after_decorator = line.lstrip().startswith("@")
+                else:
+                    after_decorator = False
+            elif _HEADING_RE.match(line):
                 flush()
                 blocks.append(_block_of([_Unit(line, prefix, start)], heading=True))
                 continue
@@ -222,13 +259,17 @@ def chunk_document(
     *,
     max_chars: int = 1500,
     overlap_chars: int = 200,
+    code_path: str | None = None,
 ) -> tuple[list[Chunk], bool]:
-    """``chunk_sections`` plus whether ``MAX_CHUNKS_PER_DOCUMENT`` cut off text."""
+    """``chunk_sections`` plus whether ``MAX_CHUNKS_PER_DOCUMENT`` cut off text.
+
+    ``code_path`` is the file's relative path; a code suffix chunks at definitions.
+    """
     if max_chars < 1 or overlap_chars < 0:
         raise ValueError("max_chars must be positive and overlap_chars non-negative")
     assembler = _Assembler(max_chars, min(overlap_chars, max_chars // 2))
     truncated = False
-    for block in _blocks(sections):
+    for block in _blocks(sections, code=is_code_path(code_path or "")):
         if len(assembler.chunks) >= MAX_CHUNKS_PER_DOCUMENT:
             truncated = True
             break

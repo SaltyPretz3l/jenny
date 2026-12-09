@@ -14,6 +14,9 @@ const zlib = require('node:zlib');
 const assert = require('node:assert/strict');
 
 const { createLlamaServerRuntimeDownload } = require('../services/llama-server-runtime-download');
+const {
+  CACHE_FILENAME, DEFAULT_CATALOG_PATH, DEFAULT_REMOTE_URL, REFRESH_EVERY_MS, createRuntimeCatalogSource, validateCatalog,
+} = require('../services/llama-server-runtime-catalog');
 const { cleanupTrackedResources, trackDirectory } = require('./helpers/resource-cleanup');
 
 test.afterEach(async () => {
@@ -117,7 +120,7 @@ function catalogFor(zips, { release = 'b12098', build = 12098, architectures = [
 }
 
 function harness({ zips = null, catalog = null, probeBuild = 12098, free = 1e12, enabled = true, localOnly = false,
-  nvidia = false, platform = 'win32' } = {}) {
+  nvidia = false, platform = 'win32', statfsImpl = null } = {}) {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-runtime-dl-'));
   trackDirectory(userData);
   const files = zips || new Map([
@@ -135,7 +138,7 @@ function harness({ zips = null, catalog = null, probeBuild = 12098, free = 1e12,
     platform,
     arch: 'x64',
     fetchImpl: network.fetchImpl,
-    statfsImpl: async () => ({ bavail: flags.free, bsize: 1 }),
+    statfsImpl: statfsImpl || (async () => ({ bavail: flags.free, bsize: 1 })),
     detectNvidia: async () => nvidia,
     validateImpl: async (binary) => {
       probed.push({ binary, exists: fs.existsSync(binary) });
@@ -195,6 +198,25 @@ test('a clicked download verifies, extracts, probes and moves the build into pla
     'llama.server.runtime_download_started', 'llama.server.runtime_download_ready',
   ]);
   assert.deepEqual(h.logs[1].fields, { build: 12098, variant: 'win-x64-cpu' });
+});
+
+// Row 205 D2: a build that answered yes and then failed the load is no evidence.
+test('after a failed load only a catalog build newer than the failed one is offered, and started', async () => {
+  const h = harness();
+  await h.service.warm();
+  const size = h.files.get('llama-b12098-bin-win-cpu-x64.zip').length;
+  assert.equal(h.service.offerFor({ architecture: 'lfm3', bundledReads: 'yes', hasReader: true }), null);
+  assert.deepEqual(h.service.offerFor({ architecture: 'lfm3', bundledReads: 'yes', hasReader: true, afterFailedBuild: 11513 }),
+    { build: 12098, sizeBytes: size });
+  for (const afterFailedBuild of [12098, 13000]) {
+    assert.equal(h.service.offerFor({ architecture: 'lfm3', bundledReads: 'yes', hasReader: true, afterFailedBuild }), null);
+  }
+  // A value that is no build number changes nothing.
+  for (const afterFailedBuild of [-1, 1.5, '11513', null]) {
+    assert.equal(h.service.offerFor({ architecture: 'lfm3', bundledReads: 'yes', hasReader: true, afterFailedBuild }), null);
+  }
+  assert.equal(h.service.offerFor({ architecture: 'not-in-catalog', afterFailedBuild: 11513 }), null);
+  assert.deepEqual(await h.service.start({ architecture: 'lfm3', afterFailedBuild: 12098 }), { ok: false, reason: 'not_offered' });
 });
 
 test('an NVIDIA GPU picks the CUDA variant: both zips download and land in one folder', async () => {
@@ -313,6 +335,17 @@ test('too little free space refuses before any request, naming the numbers', asy
   assert.equal(h.service.status().state, 'idle');
 });
 
+// Row 216 phase 2: main passes the storage root as `userDataPath`; builds land under its runtimes folder and the
+// free-space read is of that root's volume.
+test('the build lands under the root it was given and the free-space check reads that root', async () => {
+  const measured = [];
+  const h = harness({ statfsImpl: async (target) => { measured.push(target); return { bavail: 1e12, bsize: 1 }; } });
+  const { status } = await h.run();
+  assert.equal(status.state, 'ready');
+  assert.deepEqual(measured, [h.userData]);
+  assert.deepEqual(listing(h.runtimes), [FOLDER]);
+});
+
 test('the flag and Local only mode refuse a start; nothing is offered with the flag off', async () => {
   const off = harness({ enabled: false });
   await off.service.warm();
@@ -401,7 +434,6 @@ test('redirects stay on GitHub hosts: an asset host is followed, anything else f
 });
 
 test('the shipped catalog is valid, pins a release and lists lfm3', async () => {
-  const { DEFAULT_CATALOG_PATH } = require('../services/llama-server-runtime-download');
   const shipped = harness();
   const service = createLlamaServerRuntimeDownload({
     catalog: DEFAULT_CATALOG_PATH, userDataPath: () => shipped.userData, platform: 'win32', arch: 'x64',
@@ -413,4 +445,110 @@ test('the shipped catalog is valid, pins a release and lists lfm3', async () => 
   assert.equal(offer.sizeBytes > 500 * 1024 * 1024, true, 'the CUDA variant is both zips');
   assert.equal(service.offerFor({ architecture: 'not-an-architecture', bundledReads: 'no', hasReader: false }), null);
   assert.equal(shipped.logs.length, 0, 'no invalid-catalog log');
+});
+
+// ---- row 205 S1b: the catalog in use is the bundled copy or a newer fetched one ----
+function catalogSource({ bundledBuild = 12098, remote = null, localOnly = false, enabled = true } = {}) {
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-runtime-catalog-'));
+  trackDirectory(userData);
+  const zips = new Map([['llama-bin-win-cpu-x64.zip', goodZip()]]);
+  const make = (build, extra = {}) => ({ ...catalogFor(zips, { release: `b${build}`, build }), ...extra });
+  const bundledPath = path.join(userData, 'bundled.json');
+  fs.writeFileSync(bundledPath, JSON.stringify(make(bundledBuild)));
+  const state = { remote, localOnly, enabled, now: 1_000_000, status: 200 };
+  const calls = [];
+  const logs = [];
+  const open = () => createRuntimeCatalogSource({
+    bundledPath,
+    userDataPath: () => userData,
+    fetchImpl: async (url, options) => {
+      calls.push({ url, redirect: options.redirect });
+      return new Response(typeof state.remote === 'string' ? state.remote : JSON.stringify(state.remote), { status: state.status });
+    },
+    isLocalOnly: () => state.localOnly,
+    isEnabled: () => state.enabled,
+    now: () => state.now,
+    log: (level, event, fields) => logs.push({ level, event, fields }),
+  });
+  return { source: open(), open, make, state, calls, logs, cacheFile: path.join(userData, CACHE_FILENAME) };
+}
+
+test('a newer reviewed catalog is fetched on request, kept for the next launch and read by the download service', async () => {
+  const h = catalogSource();
+  h.state.remote = h.make(12977, { reads_from: { lfm3: 12500 } });
+  assert.equal(h.source.current().build, 12098);
+  const download = createLlamaServerRuntimeDownload({
+    catalog: () => h.source.current(), platform: 'win32', arch: 'x64', detectNvidia: async () => false,
+    bundledReads: () => 'no', hasReader: () => false, isEnabled: () => true,
+  });
+  await download.warm();
+  assert.equal(download.offerFor({ architecture: 'lfm3' }).build, 12098);
+
+  assert.deepEqual(await h.source.refresh(), { ok: true, build: 12977, changed: true });
+  assert.deepEqual(h.calls, [{ url: DEFAULT_REMOTE_URL, redirect: 'error' }]);
+  assert.equal(h.source.minBuildFor('lfm3'), 12500);
+  assert.equal(h.source.minBuildFor('lfm2'), 0);
+  assert.equal(download.offerFor({ architecture: 'lfm3' }).build, 12977, 'the offer follows the catalog in use');
+
+  // Within the hour nothing is asked again; afterwards the same file changes nothing.
+  assert.deepEqual(await h.source.refresh(), { ok: false, reason: 'fresh' });
+  h.state.now += REFRESH_EVERY_MS;
+  assert.deepEqual(await h.source.refresh(), { ok: true, build: 12977, changed: false });
+  assert.equal(h.calls.length, 2);
+
+  // A stale answer naming an older build than the copy already held is refused.
+  h.state.now += REFRESH_EVERY_MS;
+  h.state.remote = h.make(12500);
+  assert.deepEqual(await h.source.refresh(), { ok: false, reason: 'older' });
+  assert.equal(h.source.minBuildFor('lfm3'), 12500);
+  assert.equal(h.calls.length, 3);
+
+  // The next launch starts from the kept copy without a request.
+  const next = h.open();
+  assert.equal(next.current().build, 12977);
+  assert.equal(h.calls.length, 3);
+  // An app update whose own catalog is newer than the kept copy wins.
+  fs.writeFileSync(h.cacheFile, JSON.stringify(h.make(11513)));
+  assert.equal(h.open().current().build, 12098);
+  // So does the app's own copy of the same build when it was reviewed later (a corrected floor).
+  fs.writeFileSync(h.cacheFile, JSON.stringify(h.make(12098, { checkedOn: '2026-11-01', reads_from: { lfm3: 12000 } })));
+  assert.equal(h.open().minBuildFor('lfm3'), 0);
+  fs.writeFileSync(h.cacheFile, JSON.stringify(h.make(12098, { checkedOn: '2026-12-01', reads_from: { lfm3: 12000 } })));
+  assert.equal(h.open().minBuildFor('lfm3'), 12000);
+});
+
+test('a fetched catalog that is older, invalid or unreachable changes nothing, and nothing is asked in Local only mode', async () => {
+  const refused = async (patch, reason) => {
+    const h = catalogSource();
+    Object.assign(h.state, { remote: h.make(12977) }, typeof patch === 'function' ? patch(h) : patch);
+    assert.deepEqual(await h.source.refresh(), { ok: false, reason });
+    assert.equal(h.source.current().build, 12098);
+    assert.equal(fs.existsSync(h.cacheFile), false);
+    return h;
+  };
+  await refused((h) => ({ remote: h.make(11513) }), 'older');
+  await refused((h) => ({ remote: { ...h.make(12977), build: 12978 } }), 'invalid');
+  await refused({ remote: 'not json' }, 'invalid');
+  await refused({ remote: 'x'.repeat(300 * 1024) }, 'network');
+  const missing = await refused({ status: 404 }, 'http');
+  assert.deepEqual(missing.logs.at(-1).fields, { reason: 'http', status: 404 });
+  // A failed request may be retried after five minutes; a refused catalog waits the hour.
+  missing.state.status = 200;
+  assert.deepEqual(await missing.source.refresh(), { ok: false, reason: 'fresh' });
+  missing.state.now += 5 * 60 * 1000;
+  assert.equal((await missing.source.refresh()).build, 12977);
+  assert.equal((await refused({ localOnly: true }, 'local_only')).calls.length, 0);
+  assert.equal((await refused({ enabled: false }, 'flag_off')).calls.length, 0);
+});
+
+test('a build floor must name an architecture the catalog build reads and cannot sit above that build', () => {
+  const zips = new Map([['llama-bin-win-cpu-x64.zip', goodZip()]]);
+  const check = (reads_from) => validateCatalog({ ...catalogFor(zips), reads_from });
+  assert.equal(check({ lfm3: 12098 }).catalog.readsFrom.get('lfm3'), 12098);
+  assert.equal(check(undefined).catalog.readsFrom.size, 0);
+  for (const bad of [{ lfm3: 12099 }, { lfm3: 0 }, { lfm3: '12000' }, { unlisted: 12000 }, ['lfm3'], 'lfm3']) {
+    assert.deepEqual(check(bad), { ok: false, reason: 'catalog_reads_from' });
+  }
+  const shipped = createRuntimeCatalogSource({ isEnabled: () => false });
+  assert.equal(shipped.minBuildFor('qwen4exp'), 12977, 'the shipped catalog knows Qwen4 needs b12977');
 });

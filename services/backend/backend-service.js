@@ -84,6 +84,7 @@ const {
   getHardwareVramUsage: _getHardwareVramUsage,
   getResidentModels: _getResidentModels,
 } = require('./backend-runtime');
+const { runManagedEngineAction: _runManagedEngineAction } = require('./managed-engine-actions');
 const { chatMethods } = require('./backend-service-chat-methods');
 const { memoryMethods } = require('./backend-service-memory-methods');
 const { sessionMethods } = require('./backend-service-session-methods');
@@ -398,6 +399,7 @@ class BackendService extends EventEmitter {
     this._removeManagedListeners();
     this._abortActiveStreams(CANCEL_REASON_DISPOSE, { clear: true });
     this._clearPendingToolApprovals();
+    try { this.detachParkedApprovals?.(); } catch (_) { /* best effort */ }
     try { this.sessionRuntime?.workLeases?.close?.(); } catch (_) { /* best effort */ }
     this.mcpDiscoveryService?.dispose?.();
     this._disposeSidecarClient();
@@ -508,6 +510,11 @@ class BackendService extends EventEmitter {
 
   async unloadModel(options) {
     return _unloadModel(this, options);
+  }
+
+  // The direct start / stop / restart of a managed GPU server, as one coordinated transition.
+  async runManagedEngineAction({ kind, action, call, forceDuringStream = false }) {
+    return _runManagedEngineAction(this, { kind, action, call, forceDuringStream });
   }
 
   async _unloadManagedModelForShutdown() {

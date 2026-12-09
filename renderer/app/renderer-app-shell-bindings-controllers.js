@@ -18,6 +18,30 @@
     };
   }
 
+  // Row 94: the primary chat changed other chats (list, rail, header, composer). Row 229: a turn started outside this
+  // window (a paired phone) stored its prompt row, so each chat shown (the open one, a second split pane's) re-reads it.
+  function createSessionsChangedRefresh({ state, windowRef, refreshSummaries, renderSessions, reloadMessages, getPaneComposition = () => null, renderHeader, renderComposerState }) {
+    return async function refreshSessionsChanged(sessionIds, flags) {
+      await refreshSummaries?.(state.currentSessionId, { preserveCurrentSession: true });
+      renderSessions?.();
+      // Row 94 P2: the Jenny chat may also have created a project or removed one with Undo; the switcher re-reads.
+      if (flags?.projectsChanged) {
+        try { windowRef.dispatchEvent(new windowRef.CustomEvent('jenny:projects-changed', { detail: { source: 'primary_chat' } })); } catch (_error) { /* best-effort */ }
+      }
+      // The header does not wait for the reads; a chat in no pane re-reads when it is opened.
+      const panes = getPaneComposition();
+      const shown = new Set([state.currentSessionId]);
+      const count = panes?.getPaneCount?.() || 0;
+      for (let paneId = 0; count > 1 && paneId < count; paneId += 1) shown.add(panes.getPaneSessionId?.(paneId));
+      for (const id of (Array.isArray(flags?.messageSessionIds) ? flags.messageSessionIds : []).filter((chat) => shown.has(chat))) {
+        void Promise.resolve(reloadMessages?.(id)).then((read) => { if (read && id !== state.currentSessionId) panes?.renderMessagesForSession?.(id); }, () => {});
+      }
+      if (!sessionIds.includes(state.currentSessionId)) return;
+      renderHeader?.();
+      renderComposerState?.();
+    };
+  }
+
   function bindShellEventControllers(ctx) {
     const { state, constants, dom, controllers, callbacks, windowRef } = ctx;
     const { chatShellController, multiStreamController } = controllers;
@@ -78,17 +102,14 @@
     if (sessionsBridge && typeof sessionsBridge.onChanged === 'function') {
       registerCleanup(root.rendererSessionUnread?.bindSessionsChangedSync?.({
         bridge: sessionsBridge,
-        refresh: async (sessionIds, flags) => {
-          await callbacks.refreshSessionSummaries?.(state.currentSessionId, { preserveCurrentSession: true });
-          renderSessions();
-          // Row 94 P2: the Jenny chat may also have created a project or removed one with Undo; the switcher re-reads.
-          if (flags?.projectsChanged) {
-            try { windowRef.dispatchEvent(new windowRef.CustomEvent('jenny:projects-changed', { detail: { source: 'primary_chat' } })); } catch (_error) { /* best-effort */ }
-          }
-          if (!sessionIds.includes(state.currentSessionId)) return;
-          callbacks.renderHeader?.();
-          callbacks.renderComposerState?.();
-        },
+        refresh: createSessionsChangedRefresh({
+          state, windowRef, renderSessions,
+          refreshSummaries: (...args) => callbacks.refreshSessionSummaries?.(...args),
+          reloadMessages: (id) => controllers.lifecycleController?.reloadSessionMessages?.(id),
+          getPaneComposition: () => root.rendererAppPaneComposition?.getPaneComposition?.() || null,
+          renderHeader: () => callbacks.renderHeader?.(),
+          renderComposerState: () => callbacks.renderComposerState?.(),
+        }),
       }) || noop);
     }
 
@@ -573,5 +594,6 @@
     bindShellEventControllers,
     bindAttachments,
     createDeleteAllRefresh,
+    createSessionsChangedRefresh,
   };
 })(window);

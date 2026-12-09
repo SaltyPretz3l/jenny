@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Retry policies | Quillstream Documentation</title>
+<meta name="description" content="Configure how many times Quillstream retries a failed task, how long it waits and when it gives up.">
+<meta name="author" content="Quillstream Docs Team">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<link rel="canonical" href="https://docs.quillstream.example.test/core-concepts/retry-policies/">
+<link rel="stylesheet" href="/assets/css/site.min.css?v=8841">
+<meta property="og:site_name" content="Quillstream Documentation">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Retry policies">
+<meta property="og:description" content="Configure how many times Quillstream retries a failed task, how long it waits and when it gives up.">
+<meta property="og:url" content="https://docs.quillstream.example.test/core-concepts/retry-policies/">
+<meta property="article:published_time" content="2026-09-30T12:00:00Z">
+<meta property="article:author" content="Quillstream Docs Team">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"Retry policies","author":{"@type":"Person","name":"Quillstream Docs Team"},"datePublished":"2026-09-30T12:00:00Z","publisher":{"@type":"Organization","name":"Quillstream Documentation"}}</script>
+<script>
+window.dataLayer = window.dataLayer || [];
+function gtag(){dataLayer.push(arguments);}
+gtag('js', new Date());
+gtag('config', 'G-TEST000000', { anonymize_ip: true });
+window.__SITE_STATE__ = {"experiments":{"hero":"b","paywall":"off"},"consent":null,"build":"2026.11.3-4471"};
+</script>
+<style>
+body{margin:0;font:16px/1.55 Georgia,serif;color:#222;background:#fff}
+a{color:#0b5cad;text-decoration:none}
+.cookie-banner,.cookie-consent,.cookie-notice{position:fixed;bottom:0;left:0;right:0;background:#222;color:#fff;padding:12px}
+.site-header,.masthead{border-bottom:1px solid #ddd}
+.sidebar,.widget-area{float:right;width:300px}
+.share-bar a,.share-buttons a{display:inline-block;margin-right:8px}
+.offcanvas{transform:translateX(-100%)}
+
+</style>
+<noscript><style>.js-only{display:none}</style><img height="1" width="1" alt="" src="https://stats.example.test/pixel.gif?id=T-1"></noscript>
+</head>
+<body class="docs-page">
+<div class="cookie-banner" id="cookie-banner"><p>Quillstream Docs uses analytics cookies to learn which pages help and which do not.</p><button type="button" data-consent-accept>Allow analytics</button> <button type="button">No thanks</button></div>
+<div role="banner" class="docs-topbar">
+<a class="docs-logo" href="/"><img src="/assets/quill.svg" alt="Quillstream" width="140" height="32"></a>
+<div role="navigation" aria-label="Top" class="docs-topnav">
+<ul>
+<li><a href="/docs/">Docs</a></li>
+<li><a href="/guides/">Guides</a></li>
+<li><a href="/api-reference/">API reference</a></li>
+<li><a href="/examples/">Examples</a></li>
+<li><a href="/changelog/">Changelog</a></li>
+<li><a href="/community/">Community</a></li>
+<li><a href="https://partners.example.test/pricing">Pricing</a></li>
+<li><a href="/status/">Status</a></li>
+<li><a href="/blog/">Blog</a></li>
+<li><a href="/roadmap/">Roadmap</a></li>
+<li><a href="/support/">Support</a></li>
+<li><a href="/download/">Download</a></li>
+<li><a href="/quillstream-cloud/">Quillstream Cloud</a></li>
+<li><a href="https://partners.example.test/integrations">Integrations</a></li>
+<li><a href="/security/">Security</a></li>
+<li><a href="/enterprise/">Enterprise</a></li>
+<li><a href="/careers/">Careers</a></li>
+<li><a href="/partners/">Partners</a></li>
+<li><a href="/training/">Training</a></li>
+<li><a href="javascript:void(0)">Sign in</a></li>
+<li><a href="https://partners.example.test/github">GitHub</a></li>
+<li><a href="/discord/">Discord</a></li>
+</ul>
+</div>
+<div role="search" class="docs-search"><input type="search" placeholder="Search the docs" aria-label="Search"></div>
+</div>
+<div class="mobile-nav" id="mobile-nav" hidden>
+<p>Menu</p>
+<ul>
+<li><a href="/mobile/docs/">Docs</a></li>
+<li><a href="/mobile/guides/">Guides</a></li>
+<li><a href="/mobile/api-reference/">API reference</a></li>
+<li><a href="/mobile/examples/">Examples</a></li>
+<li><a href="/mobile/changelog/">Changelog</a></li>
+<li><a href="/mobile/community/">Community</a></li>
+</ul>
+</div>
+<div class="docs-layout">
+<div role="navigation" aria-label="Documentation" class="docs-sidebar" id="docs-sidebar">
+<div class="docs-nav-group"><div class="docs-nav-title">Getting started</div><ul>
+<li><a href="/docs/overview/">Overview</a></li>
+<li><a href="/docs/install-quillstream/">Install Quillstream</a></li>
+<li><a href="/docs/your-first-queue/">Your first queue</a></li>
+<li><a href="/docs/running-a-worker/">Running a worker</a></li>
+<li><a href="/docs/project-layout/">Project layout</a></li>
+<li><a href="/docs/configuration-files/">Configuration files</a></li>
+<li><a href="/docs/environment-variables/">Environment variables</a></li>
+<li><a href="/docs/upgrading-from-0-8/">Upgrading from 0.8</a></li>
+</ul></div>
+<div class="docs-nav-group"><div class="docs-nav-title">Core concepts</div><ul>
+<li><a href="/docs/queues-and-topics/">Queues and topics</a></li>
+<li><a href="/docs/tasks-and-handlers/">Tasks and handlers</a></li>
+<li><a href="/docs/delivery-guarantees/">Delivery guarantees</a></li>
+<li><a href="/docs/ordering/">Ordering</a></li>
+<li><a href="/docs/concurrency/">Concurrency</a></li>
+<li><a href="/docs/visibility-timeouts/">Visibility timeouts</a></li>
+<li><a href="/docs/dead-letter-queues/">Dead letter queues</a></li>
+<li><a href="/docs/retry-policies/">Retry policies</a></li>
+<li><a href="/docs/scheduling/">Scheduling</a></li>
+<li><a href="/docs/rate-limits/">Rate limits</a></li>
+</ul></div>
+<div class="docs-nav-group"><div class="docs-nav-title">Guides</div><ul>
+<li><a href="/docs/idempotent-handlers/">Idempotent handlers</a></li>
+<li><a href="/docs/graceful-shutdown/">Graceful shutdown</a></li>
+<li><a href="/docs/batching-messages/">Batching messages</a></li>
+<li><a href="/docs/testing-handlers/">Testing handlers</a></li>
+<li><a href="/docs/local-development/">Local development</a></li>
+<li><a href="/docs/docker-and-compose/">Docker and Compose</a></li>
+<li><a href="/docs/kubernetes-deployment/">Kubernetes deployment</a></li>
+<li><a href="/docs/zero-downtime-upgrades/">Zero downtime upgrades</a></li>
+<li><a href="/docs/migrating-queues/">Migrating queues</a></li>
+<li><a href="/docs/tracing-a-task/">Tracing a task</a></li>
+</ul></div>
+<div class="docs-nav-group"><div class="docs-nav-title">Storage backends</div><ul>
+<li><a href="/docs/sqlite-backend/">SQLite backend</a></li>
+<li><a href="/docs/postgres-backend/">Postgres backend</a></li>
+<li><a href="/docs/redis-backend/">Redis backend</a></li>
+<li><a href="/docs/file-backend/">File backend</a></li>
+<li><a href="/docs/choosing-a-backend/">Choosing a backend</a></li>
+<li><a href="/docs/backend-benchmarks/">Backend benchmarks</a></li>
+<li><a href="/docs/writing-a-backend/">Writing a backend</a></li>
+</ul></div>
+<div class="docs-nav-group"><div class="docs-nav-title">Observability</div><ul>
+<li><a href="/docs/metrics/">Metrics</a></li>
+<li><a href="/docs/structured-logs/">Structured logs</a></li>
+<li><a href="/docs/health-checks/">Health checks</a></li>
+<li><a href="/docs/dashboards/">Dashboards</a></li>
+<li><a href="/docs/alerting-rules/">Alerting rules</a></li>
+<li><a href="/docs/audit-events/">Audit events</a></li>
+</ul></div>
+<div class="docs-nav-group"><div class="docs-nav-title">Security</div><ul>
+<li><a href="/docs/authentication/">Authentication</a></li>
+<li><a href="/docs/access-tokens/">Access tokens</a></li>
+<li><a href="/docs/encryption-at-rest/">Encryption at rest</a></li>
+<li><a href="/docs/network-policies/">Network policies</a></li>
+<li><a href="/docs/hardening-checklist/">Hardening checklist</a></li>
+<li><a href="/docs/reporting-a-vulnerability/">Reporting a vulnerability</a></li>
+</ul></div>
+<div class="docs-nav-group"><div class="docs-nav-title">API reference</div><ul>
+<li><a href="/docs/python-client/">Python client</a></li>
+<li><a href="/docs/go-client/">Go client</a></li>
+<li><a href="/docs/command-line/">Command line</a></li>
+<li><a href="/docs/rest-endpoints/">REST endpoints</a></li>
+<li><a href="/docs/webhook-events/">Webhook events</a></li>
+<li><a href="/docs/error-codes/">Error codes</a></li>
+<li><a href="/docs/glossary/">Glossary</a></li>
+</ul></div>
+<div class="docs-nav-group"><div class="docs-nav-title">Help</div><ul>
+<li><a href="/docs/troubleshooting/">Troubleshooting</a></li>
+<li><a href="/docs/frequently-asked-questions/">Frequently asked questions</a></li>
+<li><a href="/docs/known-issues/">Known issues</a></li>
+<li><a href="/docs/release-notes/">Release notes</a></li>
+<li><a href="/docs/support-policy/">Support policy</a></li>
+<li><a href="/docs/contributing/">Contributing</a></li>
+</ul></div>
+</div>
+<div class="docs-main">
+<div role="main" id="content" class="docs-content" data-docs-version="1.4">
+<div class="docs-breadcrumb">Core concepts / Retry policies</div>
+<h1 id="retry-policies">Retry policies</h1>
+<p class="lede">A retry policy tells Quillstream what to do when a handler raises an error: how many more times to try the task, how long to wait between attempts, and when to give up and move the task to a dead letter queue.</p>
+<h2 id="overview">Overview</h2>
+<p>Every task in Quillstream is delivered at least once. If a handler returns normally, the task is acknowledged and removed from the queue. If the handler raises an exception or the worker stops answering, the task becomes visible again after its visibility timeout and is delivered to the next free worker.</p>
+<p>Left alone, that behaviour can turn one failing task into a flood of identical attempts. A retry policy puts a ceiling on the flood. It is attached to a queue, so every task on that queue shares it, and a single task can override the queue&rsquo;s policy when it is enqueued.</p>
+<h2 id="how-retries-work">How retries work</h2>
+<p>Each task carries an attempt counter that starts at one. When an attempt fails, Quillstream compares the counter with the policy and does one of three things:</p>
+<ol>
+<li>If the counter is below <code>max_attempts</code>, the task is scheduled for another attempt after the delay the backoff strategy calculates.</li>
+<li>If the counter has reached <code>max_attempts</code>, the task is moved to the queue&rsquo;s dead letter queue with the last error attached.</li>
+<li>If the handler raised an error marked as permanent, the task goes straight to the dead letter queue without further attempts.</li>
+</ol>
+<p>The delay is measured from the moment the failure is recorded, not from the moment the task was first delivered. A handler that takes forty seconds and then fails will therefore wait out its full backoff after those forty seconds.</p>
+<h2 id="configuring-a-policy">Configuring a policy</h2>
+<p>You can set a policy in the project configuration file or in code. The configuration file is the better choice for policies that apply to a whole queue, because it can be reviewed and changed without redeploying a worker.</p>
+<pre><code>queues:
+  invoices:
+    retry:
+      max_attempts: 5
+      backoff: exponential
+      initial_delay: 2s
+      max_delay: 5m
+      jitter: 0.2
+</code></pre>
+<p>The same policy in the Python client looks like this:</p>
+<pre><code>from quillstream import Queue, RetryPolicy
+
+invoices = Queue("invoices")
+invoices.set_retry(RetryPolicy(max_attempts=5, backoff="exponential", initial_delay=2.0))
+</code></pre>
+<p>The table below lists every option a policy accepts and the value used when you leave it out.</p>
+<table>
+<thead><tr><th>Option</th><th>Default</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>max_attempts</code></td><td>3</td><td>Total number of attempts, including the first one, before the task is dead lettered.</td></tr>
+<tr><td><code>backoff</code></td><td>fixed</td><td>Strategy used to grow the delay: fixed, linear or exponential.</td></tr>
+<tr><td><code>initial_delay</code></td><td>5s</td><td>Delay before the second attempt, and the base for the other strategies.</td></tr>
+<tr><td><code>max_delay</code></td><td>10m</td><td>Upper limit that no calculated delay may exceed, even with jitter applied.</td></tr>
+<tr><td><code>jitter</code></td><td>0</td><td>Fraction of the delay added or removed at random to keep workers from retrying in step.</td></tr>
+</tbody>
+</table>
+<h2 id="backoff-strategies">Backoff strategies</h2>
+<p>The fixed strategy waits the same time before every retry. It is easy to reason about and works well for tasks that fail because a neighbour is briefly unavailable. The linear strategy adds the initial delay once more for each failed attempt, so a two second delay becomes two, four, six and so on.</p>
+<p>The exponential strategy doubles the delay after each failure. It is the right choice when the failing service needs time to recover, because the pressure on it falls quickly as the attempts mount. With an initial delay of two seconds and a limit of five minutes, the waits are two, four, eight, sixteen and thirty-two seconds before the limit takes over.</p>
+<p>Always add some jitter to an exponential policy that runs on several workers. Without it, a hundred tasks that failed together will all retry together, and the service they were waiting for will fail again for the same reason.</p>
+<h2 id="retry-budgets">Retry budgets</h2>
+<p>A retry budget limits the share of traffic on a queue that may be retries at any moment. It protects a recovering dependency from being swamped by old work while new work is still arriving. When the budget is exhausted, failed tasks wait for the next free slot instead of being retried immediately, and the wait does not count as an attempt.</p>
+<p>The default budget is twenty per cent of the queue&rsquo;s throughput over a sliding one minute window. You can raise it for queues whose handlers are cheap, or lower it for queues that call a slow external service. Set the value to zero to turn the budget off completely.</p>
+<h2 id="permanent-failures">Permanent failures</h2>
+<p>Some errors will never succeed on a second attempt: a malformed payload, a record that no longer exists, a request the remote service has rejected as invalid. Retrying these only delays the moment you find out about them. Raise <code>PermanentError</code> from the handler and Quillstream skips the remaining attempts.</p>
+<pre><code>from quillstream import PermanentError
+
+def handle_invoice(task):
+    invoice = load(task.payload["invoice_id"])
+    if invoice is None:
+        raise PermanentError("invoice was deleted before processing")
+    send(invoice)
+</code></pre>
+<p>Be careful not to mark an error as permanent just because it is unfamiliar. A timeout, a connection reset and a rate limit response are all worth retrying, even though they may look serious in the logs.</p>
+<h2 id="observing-retries">Observing retries</h2>
+<p>Quillstream records every attempt. The task view in the command line shows the attempt number, the error, the time of the next attempt and the strategy that produced it. The following metrics are also exported for dashboards and alerts:</p>
+<ul>
+<li><code>quillstream_task_attempts_total</code> counts every delivery, split by queue and outcome.</li>
+<li><code>quillstream_retry_delay_seconds</code> is a histogram of the delays the policy has produced.</li>
+<li><code>quillstream_dead_letter_total</code> counts tasks that exhausted their attempts or failed permanently.</li>
+</ul>
+<p>A rising dead letter count with a flat attempt count usually means a deploy introduced a permanent error. A rising attempt count with a flat dead letter count usually means a dependency is slow but recovering.</p>
+<div class="docs-pager"><a class="prev" href="/docs/core-concepts/visibility-timeouts/">Previous: Visibility timeouts</a> <a class="next" href="/docs/core-concepts/scheduling/">Next: Scheduling</a></div>
+</div>
+</div>
+<div role="complementary" class="docs-toc" aria-label="On this page">
+<div class="docs-toc-title">On this page</div>
+<ul>
+<li><a href="#overview">Overview</a></li>
+<li><a href="#how-retries-work">How retries work</a></li>
+<li><a href="#configuring-a-policy">Configuring a policy</a></li>
+<li><a href="#backoff-strategies">Backoff strategies</a></li>
+<li><a href="#retry-budgets">Retry budgets</a></li>
+<li><a href="#permanent-failures">Permanent failures</a></li>
+<li><a href="#observing-retries">Observing retries</a></li>
+<li><a href="#related-pages">Related pages</a></li>
+</ul>
+<div class="docs-edit"><a href="https://github.example.test/quillstream/docs/edit/main/core-concepts/retry-policies.md">Edit this page on GitHub</a></div>
+</div>
+</div>
+<div role="contentinfo" class="docs-footer">
+<ul>
+<li><a href="/docs-home/">Docs home</a></li>
+<li><a href="/guides/">Guides</a></li>
+<li><a href="/api-reference/">API reference</a></li>
+<li><a href="/examples/">Examples</a></li>
+<li><a href="/changelog/">Changelog</a></li>
+<li><a href="/release-notes/">Release notes</a></li>
+<li><a href="/roadmap/">Roadmap</a></li>
+<li><a href="/status-page/">Status page</a></li>
+<li><a href="/pricing/">Pricing</a></li>
+<li><a href="https://partners.example.test/quillstream-cloud">Quillstream Cloud</a></li>
+<li><a href="/enterprise/">Enterprise</a></li>
+<li><a href="/security/">Security</a></li>
+<li><a href="/trust-centre/">Trust centre</a></li>
+<li><a href="/careers/">Careers</a></li>
+<li><a href="/partners/">Partners</a></li>
+<li><a href="/training/">Training</a></li>
+<li><a href="/blog/">Blog</a></li>
+<li><a href="/newsletter/">Newsletter</a></li>
+<li><a href="/community-forum/">Community forum</a></li>
+<li><a href="https://partners.example.test/discord-server">Discord server</a></li>
+<li><a href="/github/">GitHub</a></li>
+<li><a href="/stack-overflow-tag/">Stack Overflow tag</a></li>
+<li><a href="/contact-sales/">Contact sales</a></li>
+<li><a href="/support/">Support</a></li>
+<li><a href="/terms-of-service/">Terms of service</a></li>
+<li><a href="/privacy-policy/">Privacy policy</a></li>
+<li><a href="/cookie-preferences/">Cookie preferences</a></li>
+<li><a href="/acceptable-use/">Acceptable use</a></li>
+<li><a href="/licence/">Licence</a></li>
+<li><a href="https://partners.example.test/brand-assets">Brand assets</a></li>
+<li><a href="/accessibility/">Accessibility</a></li>
+<li><a href="/sitemap/">Sitemap</a></li>
+<li><a href="/rss/">RSS</a></li>
+<li><a href="/report-a-docs-issue/">Report a docs issue</a></li>
+</ul>
+<p>Copyright 2026 Quillstream Labs. Documentation is released under the Open Docs licence.</p>
+</div>
+<script src="/assets/js/vendor.min.js" defer></script>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  var btn = document.querySelector('[data-consent-accept]');
+  if (btn) { btn.addEventListener('click', function () { document.cookie = 'consent=1; max-age=31536000'; }); }
+});
+</script>
+</body>
+</html>

@@ -23,6 +23,16 @@ const ROOT = path.resolve(__dirname, '../..');
 const PYTHON = process.env.JENNY_TEST_PYTHON || path.resolve(ROOT, '.venv',
   process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
 const credentialService = { get: () => '', getStatus: () => ({ ready: true }) };
+// On Windows the worker's file tools load the native library `npm run build:file-access` builds, a build output
+// a fresh checkout lacks. As in tests/sidecar/test_hosted_file_io_win32_e2e.py, a missing library skips the turn
+// test, and JENNY_REQUIRE_FILE_ACCESS=1 makes it a failure instead.
+const FILE_ACCESS_LIBRARY = path.join(ROOT, 'build', 'sidecar', 'jenny_file_access.dll');
+function fileAccessUnavailable() {
+  if (process.platform !== 'win32' || fs.existsSync(FILE_ACCESS_LIBRARY)) return '';
+  const message = `${path.relative(ROOT, FILE_ACCESS_LIBRARY)} is not built; run npm run build:file-access`;
+  if (process.env.JENNY_REQUIRE_FILE_ACCESS === '1') throw new Error(message);
+  return message;
+}
 
 function tempBase(t) {
   const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-team-file-tools-')));
@@ -143,6 +153,8 @@ function waitFor(predicate, timeoutMs = 30_000) {
 
 test('a team project turn reads and writes in its own folder and is refused a second project\'s file',
   { timeout: 90_000 }, async (t) => {
+    const unavailable = fileAccessUnavailable();
+    if (unavailable) { t.skip(unavailable); return; }
     assert.equal(fs.existsSync(PYTHON), true, 'Test Python runtime must be provisioned.');
     const base = tempBase(t);
     const projectsRoot = path.join(base, 'projects');

@@ -68,6 +68,50 @@
       // isError decides only for a member with no status word of its own.
       return statusToneFor(status) === 'error' || (member.isError === true && !status);
     }
+    // A step that ended without running (denied, blocked, stopped, timed out) is said in its own
+    // words after the sentence and is not counted in it. The status words are the one-liner's.
+    const TOOL_RUN_NOT_RUN_BUCKET = Object.freeze({
+      denied: 'denied', blocked: 'blocked', cancelled: 'stopped', interrupted: 'stopped', abandoned: 'stopped', timed_out: 'timedOut',
+    });
+
+    // Lines changed (row 206). One step's count, as stamped on its row: { additions, deletions }, '?'
+    // (an edit that finished but has no count) or null (not an edit, or it did not finish or failed).
+    const isLineCount = (value) => Number.isSafeInteger(value) && value >= 0;
+    function toolRunMemberLines(tool, status, isError, counts) {
+      if (counts && isLineCount(counts.additions) && isLineCount(counts.deletions)) return { additions: counts.additions, deletions: counts.deletions };
+      const finished = toolRunStatus(status) === 'completed' && isError !== true;
+      return finished && (counts || /^(Edit|Write)$/.test(normalizeToolKind(tool))) ? '?' : null;
+    }
+    // The sum over members, or null when none edited or any editing member has no count (never a short sum).
+    function sumToolRunLines(list) {
+      let additions = 0;
+      let deletions = 0;
+      let counted = false;
+      for (const member of list) {
+        const lines = member.lines;
+        if (lines === '?') return null;
+        if (lines && typeof lines === 'object') {
+          additions += lines.additions;
+          deletions += lines.deletions;
+          counted = true;
+        }
+      }
+      return counted ? { additions, deletions } : null;
+    }
+    function toolRunLinesStamp(lines) {
+      if (lines === '?') return '?';
+      return lines && typeof lines === 'object' ? `${lines.additions},${lines.deletions}` : '';
+    }
+    function parseToolRunLinesStamp(value) {
+      if (value === '?') return '?';
+      const match = /^(\d+),(\d+)$/.exec(String(value || ''));
+      return match ? { additions: Number(match[1]), deletions: Number(match[2]) } : null;
+    }
+    // The patch lane's write: stamp (or clear) a member row's lines from the same reader the full render uses.
+    function stampToolRunMemberLines(node, lines) {
+      const stamp = toolRunLinesStamp(lines);
+      if (stamp) node.setAttribute('data-ledger-lines', stamp); else node.removeAttribute('data-ledger-lines');
+    }
 
     /**
      * Whether a step may join a run. A step ever gated stays its own row in an
@@ -132,39 +176,51 @@
      * Reduce run members to the summary model. members: [{ tool, toolLabel,
      * status, isError, durationMs, label, startedAtMs }].
      */
-    function summarizeToolRun(members) {
+    function summarizeToolRun(members, scope) {
       const list = Array.isArray(members) ? members.filter(Boolean) : [];
       const verbs = new Map();
+      const notRun = { denied: 0, blocked: 0, stopped: 0, timedOut: 0 };
       let failedCount = 0;
       let durationMs = 0;
       let liveMember = null;
       let doneCount = 0;
       list.forEach((member) => {
+        const status = toolRunStatus(member.status);
+        const ms = Number(member.durationMs);
+        if (Number.isFinite(ms) && ms > 0) durationMs += ms;
+        // A step a patch moved to an approval wait is not done: the next
+        // structural render splits it out of the run. A step in flight or
+        // waiting is not in the sentence.
+        if (isToolRunLiveStatus(status) || TOOL_RUN_BREAK_STATUSES.has(status)) {
+          liveMember = member;
+          return;
+        }
+        doneCount += 1;
+        const bucket = scope === 'ledger' ? TOOL_RUN_NOT_RUN_BUCKET[status] : ''; // an Answers run counts every step, as it did
+        if (bucket) {
+          notRun[bucket] += 1;
+          return;
+        }
         const verb = toolRunVerb(member.tool);
         const toolLabel = normalizeString(member.toolLabel) || getToolDisplayName(member.tool);
         const key = verb || `used:${toolLabel}`;
         const entry = verbs.get(key) || { verb, toolLabel, count: 0 };
         entry.count += 1;
         verbs.set(key, entry);
-        const status = toolRunStatus(member.status);
-        // A step a patch moved to an approval wait is not done: the next
-        // structural render splits it out of the run.
-        if (isToolRunLiveStatus(status) || TOOL_RUN_BREAK_STATUSES.has(status)) {
-          liveMember = member;
-        } else {
-          doneCount += 1;
-        }
         if (isToolRunMemberFailed(member, status)) failedCount += 1;
-        const ms = Number(member.durationMs);
-        if (Number.isFinite(ms) && ms > 0) durationMs += ms;
       });
+      const notRunCount = notRun.denied + notRun.blocked + notRun.stopped + notRun.timedOut;
       const last = list[list.length - 1];
       const phrases = Array.from(verbs.values()).map((entry) => toolRunVerbPhrase(entry.verb, entry.count, entry.toolLabel));
       const joined = phrases.join(jt('chat.toolRun.separator', ', '));
       return {
         memberCount: list.length,
-        sentence: joined ? joined.charAt(0).toLocaleUpperCase() + joined.slice(1) : '',
+        sentence: joined ? joined.charAt(0).toLocaleUpperCase() + joined.slice(1) : (notRunCount > 0 ? jt('chat.toolRun.nothingRan', 'Nothing ran') : ''),
         failedCount,
+        notRun,
+        notRunCount,
+        drawn: doneCount > 0,
+        lines: sumToolRunLines(list),
         lastFailed: !liveMember && Boolean(last) && isToolRunMemberFailed(last, toolRunStatus(last.status)),
         live: Boolean(liveMember),
         liveLabel: liveMember ? (normalizeString(liveMember.label) || normalizeString(liveMember.toolLabel)) : '',
@@ -187,42 +243,89 @@
       return `${Math.floor(totalSeconds / 60)}m ${String(totalSeconds % 60).padStart(2, '0')}s`;
     }
 
+    function buildElapsedMarkup(startedAtMs, helpers, esc) {
+      const clock = globalThis.rendererTurnElapsedClock
+        || (typeof require === 'function' ? require('./renderer-turn-elapsed-clock') : null);
+      const now = helpers && typeof helpers.now === 'function' ? helpers.now() : Date.now();
+      return startedAtMs > 0 && clock && typeof clock.formatElapsedLabel === 'function'
+        ? `<span class="tool-result-duration" data-turn-elapsed="true" data-elapsed-started-at="${esc(startedAtMs)}" data-elapsed-running="true">${esc(clock.formatElapsedLabel(Math.max(0, now - startedAtMs)))}</span>`
+        : '';
+    }
+
+    // Row 206 C5: the words the turn's clock allows now (helpers.hold: { scope, slot, immediate }); both lanes ask.
+    function holdWords(model, helpers) {
+      const hold = helpers && helpers.hold;
+      return hold ? (globalThis.rendererTurnWordsClock?.holdRunWords?.(model, hold) || model) : model;
+    }
+
+    function buildToolRunFailedMarkup(model, esc) {
+      return model.failedCount > 0
+        ? `<span class="tool-run-failed">${esc(jt('chat.toolRun.failed', '{count} failed', { count: model.failedCount }))}</span>`
+        : '';
+    }
+
+    // The words for steps that ended without running, after the sentence: "1 denied", "2 timed out".
+    function buildToolRunNotRunMarkup(notRun, esc) {
+      const count = (key) => ({ count: notRun[key] });
+      return [['denied', () => jt('chat.toolRun.denied', '{count} denied', count('denied'))],
+        ['blocked', () => jt('chat.toolRun.blocked', '{count} blocked', count('blocked'))],
+        ['stopped', () => jt('chat.toolRun.stopped', '{count} stopped', count('stopped'))],
+        ['timedOut', () => jt('chat.toolRun.timedOut', '{count} timed out', count('timedOut'))]]
+        .filter(([key]) => notRun && notRun[key] > 0)
+        .map(([key, words]) => `<span class="tool-run-notrun" data-not-run="${key}">${esc(words())}</span>`)
+        .join(' ');
+    }
+
+    // Lines changed, after the sentence and outside it so a narrow row never cuts them; absent when unknown or +0 −0.
+    function buildToolRunLinesMarkup(lines, esc) {
+      if (!lines || typeof lines !== 'object' || !(lines.additions + lines.deletions > 0)) return '';
+      return `<span class="tool-run-lines"><span class="tool-run-lines-add">+${esc(lines.additions)}</span> <span class="tool-run-lines-del">\u2212${esc(lines.deletions)}</span></span>`;
+    }
+
+    // Under the heading the heading and a run line share one shape: the sentence (the whole sentence is its
+    // tooltip), lines changed, failed, steps that did not run, then the time and the chevron. No dot.
+    function buildLedgerToggleMarkup(model, metaMarkup, esc) {
+      return [
+        `<span class="tool-run-summary" title="${esc(model.sentence)}">${esc(model.sentence)}</span>`,
+        buildToolRunLinesMarkup(model.lines, esc),
+        buildToolRunFailedMarkup(model, esc),
+        buildToolRunNotRunMarkup(model.notRun, esc),
+        `<span class="tool-call-status-cluster">${metaMarkup}<span class="tool-call-disclosure" aria-hidden="true"></span></span>`,
+      ].filter(Boolean).join(' ');
+    }
+
     /**
      * Inner markup of the summary row's toggle, in the one-liner grammar:
      * dot · sentence (or the live step, shimmering) · failed count · meta · caret.
      * While live, the meta carries a ticking elapsed node for the running step
-     * (renderer-turn-elapsed-clock scans [data-turn-elapsed]).
+     * (renderer-turn-elapsed-clock scans [data-turn-elapsed]). With helpers.scope
+     * 'ledger' (under the steps heading) it is the heading's shape instead.
      */
     function buildToolRunToggleInner(summary, helpers) {
       const esc = helpers && typeof helpers.escapeHtml === 'function' ? helpers.escapeHtml : defaultEscapeHtml;
       const model = summary || {};
-      const state = toolRunState(model);
-      const tone = state === 'live' ? 'active' : (state === 'failed' ? 'error' : 'ok');
-      const text = model.live && model.liveLabel ? model.liveLabel : model.sentence;
-      const textClass = `tool-run-summary${model.live ? ' shimmer-active' : ''}`;
+      const ledger = Boolean(helpers && helpers.scope === 'ledger');
       let metaMarkup;
       if (model.live) {
-        const clock = globalThis.rendererTurnElapsedClock
-          || (typeof require === 'function' ? require('./renderer-turn-elapsed-clock') : null);
-        const now = helpers && typeof helpers.now === 'function' ? helpers.now() : Date.now();
-        const done = model.doneCount > 0
+        const done = !ledger && model.doneCount > 0
           ? `<span class="tool-call-meta">${esc(jt('chat.toolRun.done', '{count} done', { count: model.doneCount }))}</span>`
           : '';
-        const elapsed = model.liveStartedAtMs > 0 && clock && typeof clock.formatElapsedLabel === 'function'
-          ? `<span class="tool-result-duration" data-turn-elapsed="true" data-elapsed-started-at="${esc(model.liveStartedAtMs)}" data-elapsed-running="true">${esc(clock.formatElapsedLabel(Math.max(0, now - model.liveStartedAtMs)))}</span>`
-          : '';
-        metaMarkup = done + elapsed;
+        metaMarkup = [done, buildElapsedMarkup(model.liveStartedAtMs, helpers, esc)].filter(Boolean).join(' ');
       } else {
         const duration = formatToolRunDuration(model.durationMs);
         metaMarkup = duration ? `<span class="tool-result-duration">${esc(duration)}</span>` : '';
       }
-      const failedMarkup = model.failedCount > 0
-        ? `<span class="tool-run-failed">${esc(jt('chat.toolRun.failed', '{count} failed', { count: model.failedCount }))}</span>`
-        : '';
-      return `<span class="status-dot status-dot--${tone}" aria-hidden="true"></span>`
-        + `<span class="${textClass}">${esc(text)}</span>`
-        + failedMarkup
-        + `<span class="tool-call-status-cluster">${metaMarkup}<span class="tool-call-disclosure" aria-hidden="true"></span></span>`;
+      // A run line none of whose steps has finished (steps started together) names the step in flight, never nothing;
+      // skip the words clock until a step ends so the transient live label is never held over the first finished sentence.
+      if (ledger) return buildLedgerToggleMarkup(!model.sentence && model.live ? { ...model, sentence: model.liveLabel } : holdWords(model, helpers), metaMarkup, esc);
+      const state = toolRunState(model);
+      const tone = state === 'live' ? 'active' : (state === 'failed' ? 'error' : 'ok');
+      const text = model.live && model.liveLabel ? model.liveLabel : model.sentence;
+      return `<span class="status-dot status-dot--${tone}" aria-hidden="true"></span>` + [
+        `<span class="tool-run-summary${model.live ? ' shimmer-active' : ''}" title="${esc(text)}">${esc(text)}</span>`,
+        buildToolRunFailedMarkup(model, esc),
+        `<span class="tool-call-status-cluster">${metaMarkup}<span class="tool-call-disclosure" aria-hidden="true"></span></span>`,
+      ].filter(Boolean).join(' ');
     }
 
     // Member rows carry their descriptor as data-run-* attributes (data-ledger-*
@@ -232,8 +335,10 @@
       const esc = typeof escapeHtml === 'function' ? escapeHtml : defaultEscapeHtml;
       const model = member || {};
       const p = prefix === 'ledger' ? 'ledger' : 'run';
+      const lines = p === 'ledger' ? toolRunLinesStamp(model.lines) : '';
       return `data-${p}-member="step" data-${p}-tool="${esc(model.tool)}" data-${p}-tool-label="${esc(model.toolLabel)}"`
-        + ` data-${p}-label="${esc(model.label)}" data-${p}-duration-ms="${esc(String(Number(model.durationMs) || 0))}"`;
+        + ` data-${p}-label="${esc(model.label)}" data-${p}-duration-ms="${esc(String(Number(model.durationMs) || 0))}"`
+        + (lines ? ` data-ledger-lines="${esc(lines)}"` : '');
     }
 
     function readToolRunMemberAttributes(node, prefix = 'run') {
@@ -243,6 +348,7 @@
         toolLabel: node.getAttribute(`data-${p}-tool-label`) || '',
         label: node.getAttribute(`data-${p}-label`) || '',
         durationMs: Number(node.getAttribute(`data-${p}-duration-ms`)) || 0,
+        ...(p === 'ledger' ? { lines: parseToolRunLinesStamp(node.getAttribute('data-ledger-lines')) } : {}),
       };
     }
 
@@ -253,22 +359,30 @@
 
     /**
      * What a closed heading keeps in view. members, in list order: [{ kind:
-     * 'step' | 'note' | 'run', pinned, text, inRun }]. Pinned rows (open card,
-     * own content, opened, text) always; a settled turn with no text folds
-     * whole; else run lines, lone steps and a run's rows (while it is open), and
-     * while live the thinking after the last step.
+     * 'step' | 'note' | 'run', pinned, text, inRun, reasoning, streaming }].
+     * Pinned rows (open card, own content, opened, text) always. A turn with no
+     * text is its heading alone; with text, run lines, lone steps and a run's
+     * rows (while it is open) are in view, running and finished alike, and
+     * thinking never is. options.drawn false (no step has ended, so the
+     * heading is not drawn): only pins, and the first finished thought when
+     * the turn opened with thinking, stands in for the heading's place.
      */
-    function workLedgerTail(members, live) {
+    function workLedgerTail(members, options) {
       const list = Array.isArray(members) ? members : [];
       const tail = list.map((member) => Boolean(member && member.pinned));
-      if (live !== true && !list.some((member) => member && member.text)) return tail;
-      let stepSeen = false;
-      for (let index = list.length - 1; index >= 0; index -= 1) {
-        const member = list[index];
-        if (!member) continue;
-        if (member.kind === 'step') stepSeen = true;
-        tail[index] ||= member.kind !== 'note' || Boolean(member.inRun) || (live === true && !stepSeen);
+      if (options && options.drawn === false) {
+        const firstStep = list.findIndex((member) => member && member.kind === 'step');
+        const thoughts = list.slice(0, firstStep < 0 ? list.length : firstStep);
+        if (thoughts[0] && thoughts[0].reasoning) {
+          const first = thoughts.findIndex((member) => member && member.reasoning && !member.streaming);
+          if (first >= 0) tail[first] = true;
+        }
+        return tail;
       }
+      if (!list.some((member) => member && member.text)) return tail;
+      list.forEach((member, index) => {
+        if (member) tail[index] ||= member.kind !== 'note' || Boolean(member.inRun);
+      });
       return tail;
     }
 
@@ -299,11 +413,12 @@
     function summarizeWorkLedger(steps, context) {
       const ctx = context || {};
       const list = Array.isArray(steps) ? steps.filter(Boolean) : [];
-      const summary = summarizeToolRun(list);
+      const summary = summarizeToolRun(list, 'ledger');
       const live = ctx.live === true;
       const waiting = live && list.some((member) => TOOL_RUN_BREAK_STATUSES.has(toolRunStatus(member.status)));
       const state = live ? (waiting ? 'waiting' : 'live') : (ctx.failed === true ? 'failed' : 'ok');
-      return { ...summary, state, stepNumber: summary.doneCount + 1, startedAtMs: Number(ctx.startedAtMs) || 0 };
+      // The heading is drawn once a step has ended; a settled turn always draws it.
+      return { ...summary, state, drawn: summary.drawn || !live, startedAtMs: Number(ctx.startedAtMs) || 0 };
     }
 
     function workLedgerToggleTitle(expanded) {
@@ -311,46 +426,24 @@
     }
 
     /**
-     * Inner markup of the heading's toggle: dot · lead · sentence · failed
-     * count · time · caret. The lead says where the turn is ("Step 6", "Step 3
-     * is waiting for you", "45 steps"); while the turn runs the time is a
-     * ticking elapsed node (renderer-turn-elapsed-clock), once settled the
-     * steps' total.
+     * Inner markup of the heading's toggle: the sentence of the steps that
+     * have finished (never a step in flight or waiting), lines changed, failed
+     * count, the words for steps that did not run, time, caret. While the turn
+     * runs the time is a ticking elapsed node (renderer-turn-elapsed-clock),
+     * once settled the steps' total.
      */
     function buildWorkLedgerToggleInner(model, helpers) {
       const esc = helpers && typeof helpers.escapeHtml === 'function' ? helpers.escapeHtml : defaultEscapeHtml;
       const ledger = model || {};
-      const tone = { live: 'active', waiting: 'pending', failed: 'muted' }[ledger.state] || 'ok';
-      const running = ledger.state === 'live' || ledger.state === 'waiting';
-      let lead;
-      if (ledger.state === 'waiting') {
-        lead = jt('chat.workLedger.stepWaiting', 'Step {count} is waiting for you', { count: ledger.stepNumber });
-      } else if (ledger.state === 'live') {
-        lead = jt('chat.workLedger.stepRunning', 'Step {count}', { count: ledger.stepNumber });
-      } else {
-        lead = jtn('chat.workLedger.steps', ledger.memberCount, { count: ledger.memberCount }, '1 step', '{count} steps');
-      }
-      const sentence = ledger.sentence
-        ? `<span class="work-ledger-sep" aria-hidden="true"> · </span>${esc(ledger.sentence)}` : '';
       let metaMarkup;
-      if (running) {
-        const clock = globalThis.rendererTurnElapsedClock
-          || (typeof require === 'function' ? require('./renderer-turn-elapsed-clock') : null);
-        const now = helpers && typeof helpers.now === 'function' ? helpers.now() : Date.now();
-        metaMarkup = ledger.startedAtMs > 0 && clock && typeof clock.formatElapsedLabel === 'function'
-          ? `<span class="tool-result-duration" data-turn-elapsed="true" data-elapsed-started-at="${esc(ledger.startedAtMs)}" data-elapsed-running="true">${esc(clock.formatElapsedLabel(Math.max(0, now - ledger.startedAtMs)))}</span>`
-          : '';
+      if (ledger.state === 'live' || ledger.state === 'waiting') {
+        metaMarkup = buildElapsedMarkup(ledger.startedAtMs, helpers, esc);
       } else {
         const duration = formatToolRunDuration(ledger.durationMs);
         metaMarkup = duration ? `<span class="tool-result-duration">${esc(duration)}</span>` : '';
       }
-      const failedMarkup = ledger.failedCount > 0
-        ? `<span class="tool-run-failed">${esc(jt('chat.toolRun.failed', '{count} failed', { count: ledger.failedCount }))}</span>`
-        : '';
-      return `<span class="status-dot status-dot--${tone}" aria-hidden="true"></span>`
-        + `<span class="tool-run-summary"><span class="work-ledger-lead">${esc(lead)}</span>${sentence}</span>`
-        + failedMarkup
-        + `<span class="tool-call-status-cluster">${metaMarkup}<span class="tool-call-disclosure" aria-hidden="true"></span></span>`;
+      // A heading that is not drawn yet has no words to hold; where it shows (Everything) it names the step in flight.
+      return buildLedgerToggleMarkup(ledger.drawn === false ? { ...ledger, sentence: ledger.liveLabel } : holdWords(ledger, helpers), metaMarkup, esc);
     }
 
     // ── Steps heading rows (row 192): which rows of a turn are its work, and the heading row itself ──
@@ -372,7 +465,8 @@
         const opened = Boolean(rowKey) && host.getExpansion(rowKey) === true;
         return {
           kind: 'step',
-          pinned: opened || !isToolRunFoldable({ ...tool.fold, scope: 'ledger' }),
+          // A step waiting for an answer is not held in view: its card is in the dock (row 206 C11).
+          pinned: opened || (!isToolRunFoldable({ ...tool.fold, scope: 'ledger' }) && toolRunStatus(tool.fold.status) !== 'awaiting_approval'),
           status: tool.fold.status,
           member: tool.member,
           startedAtMs: Number(tool.payload.running_started_at_ms) || 0,
@@ -381,10 +475,11 @@
       if (kind === 'approval_gap') {
         const empty = entry.markup.slice(0, entry.markup.indexOf('>') + 1).includes('data-row-visually-empty="true"');
         const status = readMarkupAttribute(entry.markup, 'data-approval-status');
-        // An open card (or one paused for Resume) is always in view; an answered one renders empty.
-        return { kind: 'note', pinned: empty || status === 'pending' || status === 'paused' };
+        // An open card (or one paused for Resume, or one stored for the owner) is always in view; an answered one renders empty.
+        return { kind: 'note', pinned: empty || status === 'pending' || status === 'paused' || status === 'parked' };
       }
-      if (kind === 'reasoning' || kind === 'tool_result') return { kind: 'note' };
+      if (kind === 'reasoning') return { kind: 'note', reasoning: true, streaming: readMarkupAttribute(entry.markup, 'data-reasoning-status') === 'streaming' };
+      if (kind === 'tool_result') return { kind: 'note' };
       if (kind === 'assistant_text') {
         const phase = normalizeId(row.assistant_phase);
         if (phase === 'final_answer' || /^[^>]*data-assistant-lead-in="true"/.test(entry.markup)) return null;
@@ -451,7 +546,7 @@
         if (run && run.members[0] === index) rows.push({ kind: 'run', run });
         rows.push({ ...members[position], index, inRun: Boolean(run), runExpanded: Boolean(run && run.expanded) });
       });
-      const tail = workLedgerTail(rows, live);
+      const tail = workLedgerTail(rows, { drawn: model.drawn });
       const stampByIndex = new Map();
       const runStamps = new Map();
       rows.forEach((row, position) => {
@@ -467,15 +562,17 @@
       });
       const rowId = `${turnId}:work_ledger`;
       const expandedText = expanded ? 'true' : 'false';
-      const startedAttr = startedAtMs > 0 ? ` data-ledger-started-at="${escapeHtml(String(startedAtMs))}"` : '';
+      const hold = live && host.wordsHold ? { ...host.wordsHold, slot: 'heading' } : null;
+      const startedAttr = (startedAtMs > 0 ? ` data-ledger-started-at="${escapeHtml(String(startedAtMs))}"` : '')
+        + (hold ? ` data-ledger-scope="${escapeHtml(hold.scope)}"` : '');
       return {
         stampByIndex,
         runStamps,
         rowId,
-        markup: `<div class="chat-row" data-row-id="${escapeHtml(rowId)}" data-row-kind="work_ledger" data-ledger-expanded="${expandedText}" data-ledger-state="${model.state}" data-ledger-step="${model.stepNumber}"${startedAttr}>`
+        markup: `<div class="chat-row" data-row-id="${escapeHtml(rowId)}" data-row-kind="work_ledger" data-ledger-expanded="${expandedText}" data-ledger-state="${model.state}" data-ledger-drawn="${model.drawn}"${startedAttr}>`
           + `<div class="tool-run-row work-ledger" data-tool-run-state="${model.state === 'failed' ? 'ok' : model.state}">`
           + `<div class="tool-run-toggle" role="button" tabindex="0" data-tool-run-toggle="true" data-tool-run-key="${escapeHtml(key)}" aria-expanded="${expandedText}" title="${escapeHtml(workLedgerToggleTitle(expanded))}">`
-          + `${buildWorkLedgerToggleInner(model, { escapeHtml })}</div></div></div>`,
+          + `${buildWorkLedgerToggleInner(model, { escapeHtml, hold })}</div></div></div>`,
       };
     }
 
@@ -494,6 +591,7 @@
       isToolRunFoldable, groupToolRuns, summarizeToolRun, toolRunState, toolRunVerb, formatToolRunDuration,
       buildToolRunToggleInner, buildToolRunMemberAttributes, readToolRunMemberAttributes, getToolRunRows, isToolRunLiveStatus,
       workLedgerTail, workLedgerShow, applyWorkLedgerShow, summarizeWorkLedger, workLedgerToggleTitle, buildWorkLedgerToggleInner, buildWorkLedger,
+      toolRunMemberLines, stampToolRunMemberLines,
     };
   }
 

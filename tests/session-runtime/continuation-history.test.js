@@ -8,7 +8,6 @@ const { buildPreparedContinuationPrefix } = require('../../services/backend/chat
 function source() {
   return { canonicalSessionMessages: [{ id: 'message-1', role: 'user', content: 'read this',
     attachments: [{ id: 'attachment-1', sha256: 'a'.repeat(64) }] }],
-  contextPreferences: { history_scope: 'session' },
   frameOutcome: { fitsBudget: true, historyScopeFallback: null },
   compactedHistory: { applied: false }, sessionSummary: {} };
 }
@@ -33,7 +32,7 @@ test('history captures the effective frame scope and full canonical cutoff witho
 test('empty first-turn history has a real empty digest and fresh scope is recorded', () => {
   const args = source();
   args.canonicalSessionMessages = [];
-  args.contextPreferences.history_scope = 'fresh';
+  args.narrowedHistory = 'fresh';
   const selector = captureRuntimeContinuationHistory(args);
   assert.equal(selector.history_scope, 'fresh');
   assert.equal(selector.canonical_cutoff.boundary_message_id, null);

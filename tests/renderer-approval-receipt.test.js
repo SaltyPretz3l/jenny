@@ -396,3 +396,41 @@ test('renderApprovalBlock labels a chat-scoped Always (Python, session review 20
   assert.match(alwaysBtn.getAttribute('aria-label'), /Always allow Python for this chat/);
   assert.match(alwaysBtn.getAttribute('title'), /for the rest of this chat/);
 });
+
+// Row 186: a request that waited for the owner ends in one of two new lines; every other combination keeps its label.
+test('a request that waited and ran out, or changed after it was asked, has its own receipt line', () => {
+  const answered = (approvalState, scope) => ({
+    tool_name: 'write_file', state: 'timed_out',
+    approval_resolutions: [{ status: approvalState, approval_state: approvalState, ...(scope ? { approval_scope: scope } : {}) }],
+  });
+  const label = (receipt) => {
+    const payload = {};
+    applyApprovalReceipt(payload, receipt);
+    return receiptDom({ toolName: 'write_file', decision: payload.decision, approvalScope: payload.approval_scope })
+      .querySelector('.tool-approval-receipt-label').textContent;
+  };
+  const unanswered = deriveApprovalReceipt(answered('timed_out', 'parked'));
+  assert.deepEqual(unanswered, { decision: 'timed_out', scope: 'parked' });
+  assert.equal(label(unanswered), 'No answer in 7 days, so nothing ran');
+  const changed = deriveApprovalReceipt(answered('cancelled', 'changed'));
+  assert.deepEqual(changed, { decision: 'cancelled', scope: 'changed' });
+  assert.equal(label(changed), 'Not run: this changed after it was asked');
+
+  // Without the scope, or with the other decision's scope, today's lines stay.
+  assert.equal(label(deriveApprovalReceipt(answered('timed_out'))), 'Not answered in time');
+  assert.equal(label(deriveApprovalReceipt(answered('timed_out', 'changed'))), 'Not answered in time');
+  assert.equal(label(deriveApprovalReceipt(answered('cancelled'))), 'Approval cancelled');
+  assert.equal(label(deriveApprovalReceipt(answered('cancelled', 'parked'))), 'Approval cancelled');
+  // A request allowed after waiting is an ordinary Allowed once.
+  assert.equal(label(deriveApprovalReceipt(answered('approved', 'once'))), 'Allowed once');
+});
+
+test('row 221: the step note takes the words of a Team step as text; without them the local label is unchanged', () => {
+  const { renderApprovalNote } = require('../renderer/chat/renderer-approval-receipts');
+  const { escapeHtml } = require('../renderer/shared/string-utils');
+  const open = (decision) => `<span class="tool-call-meta tool-call-approval-note" data-approval-decision="${decision}">`;
+  assert.equal(renderApprovalNote({ decision: 'allowed', approvalScope: 'once' }, escapeHtml), `${open('allowed')}<span aria-hidden="true">✓ </span>Allowed once</span>`);
+  assert.equal(renderApprovalNote({ decision: 'denied' }, escapeHtml, ''), `${open('denied')}Denied</span>`);
+  assert.equal(renderApprovalNote({ decision: 'allowed' }, escapeHtml, 'Allowed by <b>Dot</b> · 2:07 PM'),
+    `${open('allowed')}<span aria-hidden="true">✓ </span>Allowed by &lt;b&gt;Dot&lt;/b&gt; · 2:07 PM</span>`);
+});

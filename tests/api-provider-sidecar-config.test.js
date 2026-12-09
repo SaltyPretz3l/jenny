@@ -113,6 +113,7 @@ test('the managed sidecar initialize payload carries the descriptor in config an
   const config = buildManagedSidecarConfig(service);
   assert.equal(config.engine_type, 'api-provider');
   assert.equal(config.api_provider_descriptor.provider_id, 'openrouter');
+  assert.equal(config.api_provider_cache_ttl, '1h');
   assert.ok(!JSON.stringify(config).includes(KEY));
   assert.equal(buildManagedSidecarSecrets(service).api_provider_key, KEY);
 });

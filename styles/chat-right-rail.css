@@ -1,0 +1,387 @@
+/* styles/chat-right-rail.css - the Chat room's right rail and drawer (row 204).
+ *
+ * renderer/chat/renderer-chat-workbench.js lays #chatWorkbench out as a row: the workbench's split (Chats | the
+ * chat panes), the drawer's sash, the drawer (renderer-chat-right-drawer.js) and the 38px rail
+ * (renderer-chat-right-rail.js). A closed or folded drawer is `hidden`: 0px, never a strip beside the rail.
+ * Logical properties only; no side highlight bars: the active icon is a soft filled pill. */
+
+:root {
+  --chat-rail-width: 38px;
+  --drawer-header-height: 36px;
+}
+
+/* ── The rail ── */
+.chat-right-rail {
+  display: flex;
+  flex: 0 0 var(--chat-rail-width);
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  inline-size: var(--chat-rail-width);
+  min-block-size: 0;
+  padding-block: var(--space-2);
+  border-inline-start: 1px solid var(--line);
+  background: var(--bg-sidebar);
+  overflow: hidden;
+}
+
+.chat-right-rail-button {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  inline-size: 30px;
+  block-size: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.chat-right-rail-button:hover {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.chat-right-rail-button[aria-pressed="true"] {
+  background: var(--bg-surface-2);
+  color: var(--accent);
+}
+
+.chat-right-rail-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.chat-right-rail-divider {
+  flex: 0 0 1px;
+  inline-size: 18px;
+  margin-block: var(--space-1);
+  background: var(--line);
+}
+
+.chat-right-rail-spacer {
+  flex: 1 1 auto;
+}
+
+/* A count sits on the icon's top end corner; a dot just inside it. */
+.chat-right-rail-badge {
+  position: absolute;
+  inset-block-start: 1px;
+  inset-inline-end: 0;
+  min-inline-size: 14px;
+  padding-inline: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface-2);
+  color: var(--text-secondary);
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+  line-height: 14px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.chat-right-rail-dot {
+  position: absolute;
+  inset-block-start: 5px;
+  inset-inline-end: 5px;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.chat-right-rail-dot[data-tone="warn"] {
+  background: var(--status-fg-warning);
+}
+
+.chat-right-rail-dot[data-tone="danger"] {
+  background: var(--status-fg-danger);
+}
+
+.chat-right-rail-dot[data-pulse="true"],
+.chat-right-rail-badge[data-pulse="true"] {
+  animation: chat-right-rail-pulse var(--motion-duration-pulse) var(--motion-ease-standard) infinite;
+}
+
+@keyframes chat-right-rail-pulse {
+  50% { opacity: 0.45; }
+}
+
+/* ── The drawer ── */
+.chat-right-drawer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  min-block-size: 0;
+  background: var(--view-panel-bg, var(--bg-panel));
+  overflow: hidden;
+}
+
+.chat-right-drawer[hidden] {
+  display: none;
+}
+
+.chat-right-drawer[data-animate="true"] {
+  transition: flex-basis var(--motion-duration-fast) var(--motion-ease-standard);
+}
+
+/* Narrow room: a user open shows the drawer over the chat, at the rail's edge. */
+.chat-right-drawer[data-overlay="true"] {
+  position: absolute;
+  z-index: var(--z-raised);
+  inset-block: 0;
+  inset-inline-end: var(--chat-rail-width);
+  max-inline-size: calc(100% - var(--chat-rail-width) - 16px);
+  border-inline-start: 1px solid var(--line);
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-float);
+}
+
+.chat-right-drawer-header {
+  display: flex;
+  flex: 0 0 var(--drawer-header-height);
+  align-items: center;
+  gap: var(--space-1);
+  min-inline-size: 0;
+  padding-inline: var(--space-3) var(--space-1);
+  border-block-end: 1px solid var(--line);
+}
+
+.chat-right-drawer-title {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-right-drawer-controls {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+}
+
+.chat-right-drawer-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 26px;
+  block-size: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.chat-right-drawer-action:hover {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.chat-right-drawer-action[aria-pressed="true"] {
+  background: var(--bg-surface-2);
+  color: var(--accent);
+}
+
+.chat-right-drawer-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* A view with its own header keeps the end controls over the row (renderer-chat-right-drawer.js sets
+   data-own-header while that view's panel is on screen); its header reserves --chat-drawer-controls-inline-size. */
+.chat-right-drawer[data-own-header="true"] > .chat-right-drawer-header {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  flex: none;
+  block-size: var(--drawer-header-height);
+  padding-inline: 0 var(--space-1);
+  border: 0;
+}
+
+.chat-right-drawer[data-own-header="true"] .chat-right-drawer-title {
+  display: none;
+}
+
+/* ── The one header row of each panel in the drawer (spec section 5) ──
+   Artifacts, Changes, Runs, Terminal, Live, Browser and File: the side panel's 36px row. Project: its head row
+   (name, Tasks | Notes); the side panel's row stays hidden there (chat-workbench.css). A helper's page in Runs: the
+   monitor's back row. Activity: its own head. Each is one 36px row that leaves the drawer's controls their room. */
+.chat-right-drawer[data-own-header="true"] .artifact-review-panel > .artifact-panel-header,
+.chat-right-drawer[data-own-header="true"] .artifact-review-panel .project-tab-head,
+.chat-right-drawer[data-own-header="true"] .artifact-review-panel .subagent-monitor-header,
+.chat-right-drawer[data-own-header="true"] .chat-context-panel .activity-panel-header {
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  block-size: var(--drawer-header-height);
+  min-block-size: var(--drawer-header-height);
+  padding-block: 0;
+  padding-inline-end: calc(var(--chat-drawer-controls-inline-size, 0px) + var(--space-2));
+}
+
+/* The drawer's Collapse, Close and Wide replace a panel's own: its Close (Activity's text Close; the side panel's
+   is already gone in every workbench host) and Live's Wide. Workspace and Board keep theirs. */
+.chat-right-drawer .chat-context-panel .activity-panel-header [data-activity-action="close"],
+.chat-right-drawer .artifact-review-panel .artifact-panel-close,
+.chat-right-drawer .artifact-review-panel .lv-wide-btn {
+  display: none;
+}
+
+/* Live: the drawer's label is gone, so its row names it ("Live", the side panel's title) and its buttons sit at the end. */
+.chat-right-drawer[data-own-header="true"] .artifact-review-panel[data-artifact-review-mode="live"] .artifact-panel-header-primary {
+  display: flex;
+  flex: 0 1 auto;
+}
+
+.chat-right-drawer .artifact-review-panel .lv-bar {
+  justify-content: flex-end;
+}
+
+.chat-right-drawer .artifact-review-panel .lv-bar .lv-spacer {
+  display: none;
+}
+
+/* Two panes: "From <chat>" sits under the row. Where the row is deeper in the panel (a helper's page) the line
+   comes first, so it keeps clear of the drawer's controls. */
+.chat-right-drawer[data-own-header="true"] .artifact-review-panel > .side-panel-owner-line:first-child {
+  padding-inline-end: calc(var(--chat-drawer-controls-inline-size, 0px) + var(--space-2));
+}
+
+.chat-right-drawer-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.chat-right-drawer .chat-drawer-host[data-wb-view="panel"]:not([hidden]),
+.chat-right-drawer .chat-drawer-host[data-wb-view="activity"]:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── The drawer's sash ── */
+.chat-right-sash {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 1px;
+  background: var(--line);
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.chat-right-sash::before {
+  content: "";
+  position: absolute;
+  inset: 0 calc(var(--wb-sash-hit) / -2);
+}
+
+.chat-right-sash:hover,
+.chat-right-sash[data-dragging="true"] {
+  background: var(--accent);
+}
+
+.chat-right-sash:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+}
+
+/* While the sash drags nothing animates and nothing in the drawer steals the pointer (iframes, xterm). */
+.chat-workbench:has(.chat-right-sash[data-dragging="true"]) {
+  cursor: col-resize;
+  user-select: none;
+}
+
+.chat-workbench:has(.chat-right-sash[data-dragging="true"]) .chat-right-drawer {
+  transition: none;
+}
+
+.chat-workbench:has(.chat-right-sash[data-dragging="true"]) .chat-right-drawer-body {
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-right-rail-button,
+  .chat-right-drawer[data-animate="true"] {
+    transition: none;
+  }
+
+  .chat-right-rail-dot[data-pulse="true"],
+  .chat-right-rail-badge[data-pulse="true"] {
+    animation: none;
+  }
+}
+
+/* ── Row 206: Session is a column of its own, the detail pane sits beside it ──
+   Docked columns are flat: a hairline at their start edge, no tray, no shadow. */
+.chat-session-column {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  min-block-size: 0;
+  border-inline-start: 1px solid var(--line);
+  background: var(--view-panel-bg, var(--bg-panel));
+  overflow: hidden;
+}
+
+.chat-session-column[hidden],
+.chat-right-drawer-spacer[hidden] {
+  display: none;
+}
+
+/* Narrow room: Session over the chat, at the rail's edge, like the detail pane's overlay. */
+.chat-session-column[data-overlay="true"] {
+  position: absolute;
+  z-index: var(--z-raised);
+  inset-block: 0;
+  inset-inline-end: var(--chat-rail-width);
+  max-inline-size: calc(100% - var(--chat-rail-width) - 16px);
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-float);
+}
+
+/* Maximize: the pane lies over the chat and Session, from the chat's start edge (set by the script) to the rail.
+   Its spacer keeps its place in the row, so nothing underneath is laid out again. */
+.chat-right-drawer[data-maximized="true"] {
+  position: absolute;
+  z-index: var(--z-raised);
+  inset-block: 0;
+  inset-inline: var(--chat-detail-start, 0px) var(--chat-rail-width);
+  border-inline-start: 1px solid var(--line);
+  background: var(--bg-panel);
+}
+
+.chat-right-drawer-spacer {
+  min-inline-size: 0;
+}
+
+/* "Jenny is waiting for you", in a maximized pane's header, with Back to chat beside it. */
+.chat-right-drawer-waiting {
+  margin-inline-end: var(--space-1);
+  color: var(--status-fg-warning);
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.chat-right-drawer-back-to-chat {
+  margin-inline-end: var(--space-1);
+  white-space: nowrap;
+}

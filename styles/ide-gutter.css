@@ -1,15 +1,46 @@
 /* styles/ide-gutter.css - git change-bars in the Monaco gutter (lines-decorations
- * lane) for the active editor. Reuses the shared git state palette vars so the
+ * lane) for every visible editor. Reuses the shared git state palette vars so the
  * strip re-themes with every palette, exactly like the tree git decorations in
  * ide-source-control.css. Monaco sizes the decoration element inline, so the
  * width/height overrides below are intentional (!important) to paint a thin bar
- * rather than fill the whole margin cell. */
+ * rather than fill the whole margin cell. The bar sits 5px into the lane, clear of
+ * the line numbers and left of the folding chevron; Monaco's folding click ignores
+ * the first 4px of an element, so a click on the bar (or its widened hit area)
+ * never folds. Square ends keep a multi-line hunk one unbroken rail (Monaco paints
+ * one element per visual line). */
 
 .ide-gutter-change {
+  z-index: 5;
   width: 3px !important;
-  margin-left: 2px; /* rtl:physical */
-  pointer-events: none;
-  border-radius: 1px;
+  margin-left: 5px; /* rtl:physical */
+  border-radius: 0;
+  cursor: pointer;
+  transition: box-shadow 120ms ease;
+}
+
+/* A 2px wider hit area on the line-number side, so the 3px bar is easy to click.
+ * Hover widens the bar to 5px the same way, towards the line numbers (a shadow, so
+ * the element and its click offsets stay where the folding check expects them). */
+.ide-gutter-change::before {
+  position: absolute;
+  inset-block: 0;
+  left: -2px; /* rtl:physical */
+  width: calc(100% + 2px);
+  content: '';
+}
+
+.ide-gutter-change--added:hover {
+  box-shadow: -2px 0 0 var(--state-success);
+}
+
+.ide-gutter-change--modified:hover {
+  box-shadow: -2px 0 0 var(--state-warning);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ide-gutter-change {
+    transition: none;
+  }
 }
 
 .ide-gutter-change--added {
@@ -21,14 +52,25 @@
 }
 
 /* Deleted lines (no longer in the buffer): a small red boundary marker drawn
- * with borders on a zero-size box, sitting at the line where the deletion was. */
+ * with borders on a zero-size box, centred on the seam above the line now at the
+ * deletion point. At the top of the file it stays inside line 1; a deletion past
+ * the last line marks that line's bottom edge instead. */
 .ide-gutter-change--deleted {
   width: 0 !important;
   height: 0 !important;
   border-top: 4px solid transparent;
   border-bottom: 4px solid transparent;
-  border-left: 5px solid var(--state-danger); /* rtl:physical */
-  border-radius: 0;
+  border-left: 4px solid var(--state-danger); /* rtl:physical */
+  transform: translateY(-4px);
+}
+
+.ide-gutter-change--deleted-top {
+  transform: none;
+}
+
+.ide-gutter-change--deleted-below {
+  inset-block-end: -4px;
+  transform: none;
 }
 
 /* Line-bookmark glyph (separate glyph-margin lane, separate decoration-id array
@@ -42,6 +84,63 @@
   margin-left: 3px; /* rtl:physical */
   clip-path: polygon(15% 0, 85% 0, 85% 100%, 50% 68%, 15% 100%);
   cursor: pointer;
+}
+
+/* Row 224 C6: a debugger breakpoint, a small filled circle in the glyph margin (the lane the
+ * bookmark uses). Hollow while a running program has not accepted it. The paused line is
+ * tinted across the editor and into the gutter. */
+/* Drawn as a gradient centred in Monaco's glyph cell (which sets the cell's own size), so the
+ * circle sits mid-line at any line height. */
+.ide-breakpoint-glyph {
+  background: radial-gradient(circle at center, var(--state-danger) 0 4.5px, transparent 5px);
+  cursor: pointer;
+}
+
+.ide-breakpoint-glyph--unverified {
+  background: radial-gradient(circle at center, transparent 0 3px, var(--state-danger) 3.25px 4.5px, transparent 5px);
+}
+
+.ide-debug-current-line,
+.ide-debug-current-line-margin {
+  background: color-mix(in srgb, var(--state-warning) 16%, transparent);
+}
+
+@media (forced-colors: active) {
+  /* System colours keep the change kinds apart without the palette: added solid,
+   * modified dashed, deleted the boundary marker. */
+  .ide-gutter-change--added,
+  .ide-gutter-change--modified {
+    width: 0 !important;
+    forced-color-adjust: none;
+    background: none;
+    box-shadow: none;
+    border-left: 3px solid Highlight; /* rtl:physical */
+  }
+
+  .ide-gutter-change--modified {
+    border-left-style: dashed; /* rtl:physical */
+    border-left-color: CanvasText; /* rtl:physical */
+  }
+
+  .ide-gutter-change--deleted {
+    forced-color-adjust: none;
+    border-left-color: CanvasText; /* rtl:physical */
+  }
+
+  .ide-breakpoint-glyph {
+    background: radial-gradient(circle at center, CanvasText 0 4.5px, transparent 5px);
+    forced-color-adjust: none;
+  }
+
+  .ide-breakpoint-glyph--unverified {
+    background: radial-gradient(circle at center, transparent 0 3px, CanvasText 3.25px 4.5px, transparent 5px);
+  }
+
+  .ide-debug-current-line,
+  .ide-debug-current-line-margin {
+    background: color-mix(in srgb, Highlight 25%, transparent);
+    outline: 1px solid Highlight;
+  }
 }
 
 /* Row 82 G2: the quick diff peek a click on a change bar opens

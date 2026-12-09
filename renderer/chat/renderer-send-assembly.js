@@ -167,7 +167,6 @@
           run_mode: runModeProjection.runMode,
           plan_mode: runModeProjection.planMode,
           context_preferences: {
-            history_scope: runtimePreferences.contextPreferences.historyScope,
             include_personality: runtimePreferences.contextPreferences.includePersonality !== false,
             include_memory: runtimePreferences.contextPreferences.includeMemory !== false, memory_opt_out: runtimePreferences.contextPreferences.memoryOptOut === true,
           },

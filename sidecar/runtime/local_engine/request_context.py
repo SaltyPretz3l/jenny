@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Iterable
+
+from sidecar.ai.feature_flags import prompt_cache_key_enabled
 
 
 @dataclass(frozen=True)
@@ -317,6 +320,26 @@ def bind_chat_request_context(
     )
     if (context := current_request_context(engine)) is not None:
         context.update(getattr(request_context, "performance_request_fields", lambda: {})())
+        context["session_id"] = str(getattr(request_context, "session_id", "") or "").strip()
+        context["prompt_cache_key"] = prompt_cache_key_enabled(runtime_config)
+
+
+def conversation_cache_key(engine: Any) -> str | None:
+    """A stable key per conversation for a provider's prompt cache (row 230), or ``None``.
+
+    OpenAI routes the requests that share it to the same cache, so a chat's next turn and
+    its compaction summary read what the last request wrote. It is a hash: no session id
+    leaves the machine. A sub-agent mixes in its own id, since its prefix differs.
+    """
+    context = current_request_context(engine) or {}
+    if context.get("prompt_cache_key") is False:  # JENNY_ENABLE_PROMPT_CACHE_KEY=0
+        return None
+    session = str(context.get("session_id") or "").strip()
+    if not session:
+        return None
+    agent = str(context.get("agent_id") or "").strip()
+    digest = hashlib.sha256(f"jenny-prompt-cache|{session}|{agent}".encode()).hexdigest()
+    return f"jenny-{digest[:40]}"
 
 
 def clear_chat_request_context(engine: Any, *, request_id: str) -> None:

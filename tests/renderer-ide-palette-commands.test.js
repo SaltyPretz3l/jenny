@@ -478,3 +478,50 @@ test('P4 G2 rows: Toggle Inline Blame and Go to Next / Previous Change', async (
   await runRow(registry, 'ide:git-previous-change', repoCtx);
   assert.deepEqual(moves, [1, -1]);
 });
+
+/* ---- Row 224 B5: targets ---------------------------------------------------------------------- */
+
+function fakeTargets(active) {
+  const calls = { build: 0, start: 0, pick: 0 };
+  return {
+    calls,
+    buildActive: async () => { calls.build += 1; return active; },
+    startActive: async () => { calls.start += 1; return active; },
+    openPicker: async () => { calls.pick += 1; return true; },
+  };
+}
+
+test('Ctrl+Shift+B builds the active target, and falls back to the build script when none is active', async () => {
+  const withActive = fakeTargets(true);
+  const first = setup({ targets: withActive });
+  await runRow(first.registry, 'ide:run-build-task');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(withActive.calls.build, 1);
+  assert.equal(first.calls.build, undefined, 'the package.json build is not run');
+  assert.match(first.registry.get('ide:run-build-task').description, /active target/i);
+  assert.match(first.registry.get('ide:run-build-task').description, /package\.json/);
+
+  const none = fakeTargets(false);
+  const second = setup({ targets: none });
+  await runRow(second.registry, 'ide:run-build-task');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(none.calls.build, 1);
+  assert.equal(second.calls.build, true, 'no active target: today\'s build script or picker');
+});
+
+test('Targets: Run Active Target and Targets: Pick Target list only with the targets module, with no default key', async () => {
+  const targets = fakeTargets(true);
+  const { registry } = setup({ targets });
+  assert.equal(registry.get('ide:run-active-target').label, 'Targets: Run Active Target');
+  assert.equal(registry.get('ide:pick-target').label, 'Targets: Pick Target');
+  assert.deepEqual(registry.get('ide:run-active-target').keys || [], []);
+  assert.deepEqual(registry.get('ide:pick-target').keys || [], []);
+  await runRow(registry, 'ide:run-active-target');
+  await runRow(registry, 'ide:pick-target');
+  assert.deepEqual(targets.calls, { build: 0, start: 1, pick: 1 });
+
+  const bare = setup({});
+  const ids = bare.registry.list({ ctx: FILE_CTX }).map((row) => row.id);
+  assert.ok(!ids.includes('ide:run-active-target') && !ids.includes('ide:pick-target'));
+  assert.ok(ids.includes('ide:run-build-task'), 'the build row still lists without targets');
+});

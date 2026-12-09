@@ -112,6 +112,25 @@ test('factsSince composes from the runtime snapshot, the directory and the contr
   assert.deepEqual(facts.items.map((item) => item.kind), ['schedule_missed']);
 });
 
+// Row 186: a request stored for the owner makes its chat "waiting now", though its turn is only paused.
+test('factsSince counts a stored approval request as a chat waiting on the user', () => {
+  const { handle, backendService } = harness();
+  const chat = { id: 'sess_wait', title: 'Overnight summary', project_id: 'project_general', updated_at: '2026-11-02T03:02:00.000Z' };
+  const primary = { id: PRIMARY, title: 'Jenny', session_role: 'primary', project_id: 'project_general', updated_at: chat.updated_at };
+  backendService.sessionStore.listSessions = () => [primary, chat];
+  backendService.sessionStore.listSessionRecords = () => [primary, chat].map((summary) => ({ ...summary, active_turn: null }));
+  backendService.sessionStore.getSessionSummary = (id) => (id === chat.id ? chat : null);
+  const waiting = () => handle.factsSince({ since: '2026-11-02T06:00:00.000Z', until: '2026-11-02T12:00:00.000Z' })
+    .items.filter((item) => item.kind === 'waiting_now').map((item) => item.session_id);
+  assert.deepEqual(waiting(), []);
+  backendService.listParkedApprovals = () => ({ ok: true, parked: [{ parked_id: 'parked_1', session_id: chat.id }] });
+  assert.deepEqual(waiting(), [chat.id]);
+  backendService.listParkedApprovals = () => ({ ok: true, parked: [{ parked_id: 'parked_1', session_id: chat.id, status: 'approved' }] });
+  assert.deepEqual(waiting(), [], 'an answered request no longer waits on the owner');
+  backendService.listParkedApprovals = () => ({ ok: false, code: 'CMP-APPROVAL-0014', reason: 'unavailable' });
+  assert.deepEqual(waiting(), []);
+});
+
 test('engine check: Ollama resident list first, model_loaded otherwise, never ready before the sidecar', async () => {
   const resident = harness({ resident: [{ name: 'qwen3:8b', size: 1 }] });
   assert.equal(await engineReady(resident), true);

@@ -4,7 +4,7 @@
  *
  * A connected team is a channel: the frame (`frameHtml`) holds the left column
  * (switcher and connection, "Wants to join" for people set aside, Channels,
- * Online and Offline), and the main area's regions: the channel header, the
+ * People), and the main area's regions: the channel header, the
  * banner line, the join notice, the timeline and the composer. The controller
  * (renderer-team-tab.js) writes the frame once per shown channel and then
  * patches the column's head and lists, the header and the banner from
@@ -15,7 +15,7 @@
  *
  * Direct messages (slice 2d renderer, owner picks 2026-11-12, mockup team-dm): the column's
  * "Direct messages" label (with a New message plus for a member who may start one) and one row per conversation
- * between Channels and Online; a direct conversation's header (the other people's names, a presence dot for one
+ * between Channels and Projects; a direct conversation's header (the other people's names, a presence dot for one
  * person, the standing line "The team's host can read direct messages." in the sub line's place); the New message
  * view's header and its region in place of the timeline and composer.
  *
@@ -35,12 +35,12 @@
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('../shell/renderer-settings-team-strings'), require('../shell/renderer-settings-team-view'),
       require('../shell/renderer-settings-team-owner-view'), require('./renderer-team-chat-store'), require('./renderer-team-channels'), require('./renderer-team-gpus'),
-      require('./renderer-team-pins'), require('./renderer-team-project-column'), require('./renderer-team-server'), require('./renderer-team-channel-menu'));
+      require('./renderer-team-pins'), require('./renderer-team-project-column'), require('./renderer-team-server'), require('./renderer-team-channel-menu'), require('./renderer-team-list-rail'));
     return;
   }
   root.rendererTeamTabView = factory(root.rendererSettingsTeamStrings, root.rendererSettingsTeamView, root.rendererSettingsTeamOwnerView,
-    root.rendererTeamChatStore, root.rendererTeamChannels, root.rendererTeamGpus, root.rendererTeamPins, root.rendererTeamProjectColumn, root.rendererTeamServer, root.rendererTeamChannelMenu);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (words, settingsView, ownerView, chatStore, channels, gpus, pins, projectColumn, serverPage, channelMenu) {
+    root.rendererTeamChatStore, root.rendererTeamChannels, root.rendererTeamGpus, root.rendererTeamPins, root.rendererTeamProjectColumn, root.rendererTeamServer, root.rendererTeamChannelMenu, root.rendererTeamListRail);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (words, settingsView, ownerView, chatStore, channels, gpus, pins, projectColumn, serverPage, channelMenu, rail) {
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
@@ -51,7 +51,7 @@
   const TONES = { online: 'success', connecting: 'warning', reconnecting: 'warning', offline: 'danger' };
   const PANEL_ID = 'teamTabPanel';
   const SVG = (paths) => '<svg viewBox="0 0 16 16" aria-hidden="true">' + paths + '</svg>';
-  const CHEVRON = SVG('<path d="m4.5 6.5 3.5 3.5 3.5-3.5"/>');
+  const CHEVRON = projectColumn.CHEVRON;
   const BACK = SVG('<path d="M9.5 3.5L5 8l4.5 4.5"/>');
   const SEARCH = SVG('<circle cx="7" cy="7" r="4"/><path d="M10 10l3.5 3.5"/>');
   const BELL = SVG('<path d="M4 11V7.5a4 4 0 0 1 8 0V11l1 1.5H3zM6.5 14h3"/>');
@@ -62,6 +62,11 @@
   const MUTED = '<svg class="team-row__muted" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 11V7.5a4 4 0 0 1 8 0V11l1 1.5H3zM2.5 2.5l11 11"/></svg>';
 
   function inv() { return globalThis.inventory || {}; }
+  // Row 223 Phase 4: the header's Catch me up (renderer-team-catch-up.js, resolved when used: it loads before the tab view).
+  function catchUpButton(vm) {
+    const module_ = globalThis.rendererTeamCatchUp || (typeof require === 'function' ? require('./renderer-team-catch-up') : null);
+    return module_ ? module_.channelButton(vm) : '';
+  }
   const withAttrs = channels.withAttrs;
 
   function notifyText(level) {
@@ -103,14 +108,25 @@
 
   // ------------------------------------------------------------ left column
 
-  function panelHead(vm) {
-    const name = words.teamName(vm.team);
+  // Row 218 (finding 9): this PC's own server, stopped, has no name from a connection; its saved name stands in.
+  function namedTeam(team, host) {
+    if (!team || team.team_name || !host || host.team_id !== team.team_id || !host.team_name) return team;
+    return Object.assign({}, team, { team_name: host.team_name });
+  }
+
+  // `framed`: the head of the team's frame, which ends with "Hide the list" (a gate's head has no list to hide). A connected
+  // team's state goes into the switch button's words; in any other state the status row stays, so a problem is never in a tooltip.
+  function panelHead(vm, framed = false) {
+    const name = words.teamName(namedTeam(vm.team, vm.host));
+    const online = vm.team.state === 'online';
+    const state = words.connectionText(vm.team.state);
     return '<div class="team-panel__head">' + inv().actionButton({
-      plain: true, className: 'team-switch', domId: 'teamTabSwitch', title: jt('team.tab.switch', 'Switch team'),
-      ariaLabel: jt('team.tab.switchLabel', '{team}, switch team', { team: name }), ariaHaspopup: 'menu', ariaExpanded: vm.menuOpen === true,
+      plain: true, className: 'team-switch', domId: 'teamTabSwitch', title: online ? jt('team.tab.switchState', 'Switch team · {state}', { state }) : jt('team.tab.switch', 'Switch team'),
+      ariaLabel: online ? jt('team.tab.switchLabelState', '{team}, {state}, switch team', { team: name, state }) : jt('team.tab.switchLabel', '{team}, switch team', { team: name }),
+      ariaHaspopup: 'menu', ariaExpanded: vm.menuOpen === true,
       dataset: { 'team-tab-action': 'switch' }, trustedHtml: '<span class="team-panel__title">' + escapeHtml(name) + '</span>' + CHEVRON,
-    }) + inv().statusRow({ tone: TONES[vm.team.state], message: words.connectionText(vm.team.state), compact: true, className: 'team-panel__host' })
-      + '</div>';
+    }) + (online ? '' : inv().statusRow({ tone: TONES[vm.team.state], message: state, compact: true, className: 'team-panel__host' }))
+      + (framed ? rail.hideHtml() : '') + '</div>';
   }
 
   // People set aside from the join notice (Later), with their own Admit and Decline.
@@ -134,17 +150,28 @@
   }
 
   // A channel row, or (`lead`, `name` and `title` given) a direct conversation's row with its presence dot or people count.
-  function channelRow(vm, channel, { lead = '<span class="team-row__glyph" aria-hidden="true">#</span>', name = vm.channelName(channel.channel_id), title = '#' + name, className = '' } = {}) {
-    const unread = channel.unread > 0 || channel.unread_capped === true;
+  // `meta` (text): a "Jump to" row for search: the word after the name, no unread pill or muted glyph, never the current row.
+  function channelRow(vm, channel, { lead = '<span class="team-row__glyph" aria-hidden="true">#</span>', name = vm.channelName(channel.channel_id), title = '#' + name, className = '', meta = '' } = {}) {
+    const unread = !meta && (channel.unread > 0 || channel.unread_capped === true);
     const count = unread ? '<span class="team-count"' + (channel.mention ? ' data-mention="true"' : '') + ' aria-hidden="true">'
       + (channel.unread_capped ? '99+' : escapeHtml(String(channel.unread))) + '</span>' : '';
-    const label = channelLabel(channel, title);
+    const label = meta ? title : channelLabel(channel, title);
     const button = inv().actionButton({
       plain: true, className: 'team-row team-row--link' + className, ariaLabel: label, title: label,
       dataset: { 'team-channel': channel.channel_id, unread: unread ? 'true' : 'false' },
-      trustedHtml: lead + '<span class="team-row__name" dir="auto">' + escapeHtml(name) + '</span>' + (channel.notify === 'none' ? MUTED : '') + count,
+      trustedHtml: lead + '<span class="team-row__name" dir="auto">' + escapeHtml(name) + '</span>' + (meta ? '<span class="team-row__meta" dir="auto">' + escapeHtml(meta) + '</span>' : (channel.notify === 'none' ? MUTED : '') + count),
     });
-    return withAttrs(button, { 'aria-current': channel.channel_id === vm.channelId ? 'true' : 'false' });
+    return withAttrs(button, { 'aria-current': !meta && channel.channel_id === vm.channelId ? 'true' : 'false' });
+  }
+
+  // The unread messages a folded heading shows: the sum over its rows, a capped row counting 100 ("more than 99").
+  function rolledUp(rows) {
+    return { unread: rows.reduce((sum, row) => sum + projectColumn.unreadOf(row), 0), mention: rows.some((row) => row.mention) };
+  }
+
+  // The direct conversation with exactly this one other person, or undefined.
+  function directWith(vm, memberId) {
+    return vm.directs.find((channel) => { const ids = channels.others(channel, vm.team.member_id); return ids.length === 1 && ids[0] === memberId; });
   }
 
   // The presence dot of a two-person conversation's other person (its fact as the tooltip), else ''. `named`: the
@@ -152,7 +179,7 @@
   function personDot(vm, ids, named = false) {
     if (ids.length !== 1) return '';
     const member = (vm.presence || []).find((m) => m.member_id === ids[0]) || null;
-    const presence = member && (member.state === 'online' || member.state === 'away') ? member.state : 'offline';
+    const presence = member && live(member) ? member.state : 'offline';
     const fact = escapeHtml(channels.presenceText(member, vm.lastSeen));
     return '<span class="team-dot" data-p="' + presence + '" title="' + fact + '"' + (named ? ' role="img" aria-label="' + fact + '"' : ' aria-hidden="true"') + '></span>';
   }
@@ -163,14 +190,15 @@
     if (!vm.directs.length && !vm.mayStart) return '';
     const add = jt('team.dm.heading', 'New message');
     const plus = vm.mayStart ? inv().actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: add, title: add, dataset: { 'team-tab-action': 'dm-new' }, trustedHtml: PLUS }) : '';
-    const rows = vm.directs.map((channel) => {
+    const folded = vm.listFolds.directs;
+    const rows = folded ? '' : vm.directs.map((channel) => {
       const ids = channels.others(channel, vm.team.member_id);
       const lead = personDot(vm, ids) || '<span class="team-row__glyph" aria-hidden="true">' + escapeHtml(String(ids.length + 1)) + '</span>';
       const name = vm.titleOf(channel.channel_id);
       return channelRow(vm, channel, { lead, name, title: name, className: ' team-dm-row' });
     }).join('') || '<p class="team-col-empty">' + escapeHtml(jt('team.dm.none', 'No direct messages yet.')) + '</p>';
-    return '<div class="team-directs" data-team-directs><h3 class="team-panel__label"><span>' + escapeHtml(jt('team.dm.label', 'Direct messages')) + '</span>'
-      + plus + '</h3>' + rows + '</div>';
+    return '<div class="team-directs" data-team-directs' + (folded ? ' data-folded="true"' : '') + '>'
+      + projectColumn.sectionHead({ key: 'directs', text: jt('team.dm.label', 'Direct messages'), folded, ...rolledUp(vm.directs), add: plus }) + rows + '</div>';
   }
 
   // "Channels" with its plus, #team and the live channels, then the folded group of archived ones (muted rows, a fold button
@@ -186,53 +214,94 @@
       trustedHtml: CHEVRON + '<span>' + escapeHtml(jt('team.channels.archivedFold', 'Archived · {count}', { count: gone.length })) + '</span>' })
       + (open ? gone.map((channel) => channelRow(vm, channel, { className: ' team-row--archived',
         title: jt('team.channels.row.archived', '{channel}, archived', { channel: '#' + vm.channelName(channel.channel_id) }) })).join('') : '') : '';
-    return '<div class="team-channels">' + overviewRow(vm) + '<h3 class="team-panel__label"><span>' + escapeHtml(jt('team.chat.channels', 'Channels')) + '</span>' + plus + '</h3>'
-      + vm.channels.map((channel) => channelRow(vm, channel)).join('') + fold + '</div>';
+    const folded = vm.listFolds.channels;
+    return '<div class="team-channels"' + (folded ? ' data-folded="true"' : '') + '>' + overviewRow(vm)
+      + projectColumn.sectionHead({ key: 'channels', text: jt('team.chat.channels', 'Channels'), folded, ...rolledUp(vm.channels), add: plus })
+      + (folded ? '' : vm.channels.map((channel) => channelRow(vm, channel)).join('') + fold) + '</div>';
   }
 
   function personName(vm, member) {
     return member.member_id === vm.team.member_id ? jt('settings.team.people.you', '{name} (you)', { name: chatStore.isolate(member.display_name) }) : member.display_name;
   }
 
-  // As built (1g-2): the roster without presence, until the chat's member list is in.
-  function rosterRow(vm, member) {
-    const fact = member.role === 'member' ? '' : words.roleText(member.role);
-    return '<li class="team-row team-row--member"><span class="team-row__name" dir="auto">' + escapeHtml(personName(vm, member)) + '</span>'
-      + '<span class="team-row__meta">' + escapeHtml(fact) + '</span></li>';
-  }
+  const live = (member) => member.state === 'online' || member.state === 'away';
 
-  // One quiet fact: away in words, when an offline member was last seen, else a role that is not Member.
-  function presenceRow(vm, member) {
+  // The dot (once presence is read), the name and the one quiet fact: away in words, when an offline person was last seen,
+  // else a role that is not Member. `known`: the chat's member list is in (the roster before it has no presence).
+  function personInner(vm, member, known) {
     let fact = member.role === 'member' ? '' : words.roleText(member.role);
-    if (member.state === 'away') fact = jt('team.chat.presence.away', 'away');
-    else if (member.state === 'offline' && member.last_seen_at) fact = vm.lastSeen(member.last_seen_at) || fact;
-    const presence = member.state === 'online' || member.state === 'away' ? member.state : 'offline';
-    return '<li class="team-row team-row--member"><span class="team-dot" data-p="' + presence + '" aria-hidden="true"></span>'
-      + '<span class="team-row__name" dir="auto">' + escapeHtml(personName(vm, member)) + '</span>'
-      + '<span class="team-row__meta">' + escapeHtml(fact) + '</span></li>';
+    if (known && member.state === 'away') fact = jt('team.chat.presence.away', 'away');
+    else if (known && member.state === 'offline' && member.last_seen_at) fact = vm.lastSeen(member.last_seen_at) || fact;
+    return (known ? '<span class="team-dot" data-p="' + (live(member) ? member.state : 'offline') + '" aria-hidden="true"></span>' : '')
+      + '<span class="team-row__name" dir="auto">' + escapeHtml(personName(vm, member)) + '</span><span class="team-row__meta">' + escapeHtml(fact) + '</span>';
   }
 
+  // A person's plain row (the Overview's, and this member's own); offline names are muted by `data-off`.
+  function personRow(vm, member, known) {
+    return '<li class="team-row team-row--member"' + (known && !live(member) ? ' data-off="true"' : '') + '>' + personInner(vm, member, known) + '</li>';
+  }
+
+  // The column's row for someone else: a button that opens the conversation with them. A member who may not start one
+  // gets it greyed with the reason when there is none yet. Its name also says the presence, so offline is never colour alone.
+  function personButton(vm, member, known) {
+    const blocked = !vm.mayStart && !directWith(vm, member.member_id);
+    const message = jt('team.people.message', 'Message {name}', { name: member.display_name });
+    const why = jt('team.people.messageBlocked', 'Read-only members cannot start a direct message.');
+    // The name says the presence, and the reason when the row is greyed (a tooltip alone is not read out).
+    const named = blocked ? projectColumn.withFacts(message, why) : known ? projectColumn.withFacts(message, channels.presenceText(member, vm.lastSeen)) : message;
+    return inv().actionButton({
+      plain: true, className: 'team-row team-row--link team-row--member', ariaLabel: named, disabled: blocked,
+      title: blocked ? why : message,
+      dataset: { 'team-tab-action': 'person-message', 'member-id': member.member_id }, trustedHtml: personInner(vm, member, known),
+    });
+  }
+  function personLink(vm, member, known) {
+    if (member.member_id === vm.team.member_id) return personRow(vm, member, known);
+    return '<li' + (known && !live(member) ? ' data-off="true"' : '') + '>' + personButton(vm, member, known) + '</li>';
+  }
+
+  // The people to draw: online (and away) first, then offline, each in `sortPeople`'s order; the roster alone before presence is read.
+  function peopleOf(vm) {
+    if (vm.presence) return sortPeople(vm.presence.filter(live)).concat(sortPeople(vm.presence.filter((member) => !live(member))));
+    return vm.people ? sortPeople(vm.people) : null;
+  }
+
+  // One People list under one heading ("N online", or how many there are before presence is read), foldable.
   function peopleHtml(vm) {
     const note = settingsView.note(vm.rosterError ? words.errorText(vm.rosterError) : '');
-    if (!vm.presence) {
-      const people = vm.people ? sortPeople(vm.people) : [];
-      return '<div class="team-people" data-team-people>' + label(jt('settings.team.people.heading', 'People'), vm.people ? people.length : null)
-        + '<ul class="team-list" data-team-people-list>' + people.map((member) => rosterRow(vm, member)).join('') + '</ul>' + note + '</div>';
-    }
-    const online = sortPeople(vm.presence.filter((m) => m.state === 'online' || m.state === 'away'));
-    const offline = sortPeople(vm.presence.filter((m) => !(m.state === 'online' || m.state === 'away')));
-    const group = (key, text, list) => (list.length ? label(text, list.length)
-      + '<ul class="team-list" data-team-presence="' + key + '">' + list.map((member) => presenceRow(vm, member)).join('') + '</ul>' : '');
-    return '<div class="team-people" data-team-people>' + group('online', jt('team.chat.online', 'Online'), online)
-      + group('offline', jt('team.chat.offline', 'Offline'), offline) + note + '</div>';
+    const people = peopleOf(vm);
+    const known = Boolean(vm.presence);
+    const online = known ? people.filter(live).length : 0;
+    const fact = known ? jt('team.people.online', '{count} online', { count: online }) : people ? String(people.length) : '';
+    const folded = vm.listFolds.people;
+    return '<div class="team-people" data-team-people' + (folded ? ' data-folded="true"' : '') + '>'
+      + projectColumn.sectionHead({ key: 'people', text: jt('settings.team.people.heading', 'People'), folded, fact })
+      + (folded ? '' : '<ul class="team-list" data-team-people-list>' + (people || []).map((member) => personLink(vm, member, known)).join('') + '</ul>') + note + '</div>';
+  }
+
+  // "Jump to" in the search (row 221 D4 A): the names this list holds, each with the list's own row for it: the
+  // channels, the projects with their channels and conversations, then the other people. Matched on this PC; a row
+  // is drawn (`html()`) only when its name matches.
+  function jumpNames(vm) {
+    const row = (channel, options) => channelRow(vm, channel, options);
+    const known = Boolean(vm.presence);
+    const where = jt('team.search.whereChannel', 'Channel');
+    return [
+      ...vm.channels.map((channel) => {
+        const name = '#' + vm.channelName(channel.channel_id);
+        return { name, html: () => row(channel, { meta: where, title: projectColumn.withFacts(name, where) }) };
+      }),
+      ...projectColumn.jumpEntries(vm.projects, { channelRow: row }),
+      ...(peopleOf(vm) || []).filter((member) => member.member_id !== vm.team.member_id).map((member) => ({ name: String(member.display_name || ''), html: () => personButton(vm, member, known) })),
+    ];
   }
 
   // The column's lists, below its head and search region (search replaces them while it holds text).
-  // Slice 4e: the team's GPUs (renderer-team-gpus.js) sit between the conversations and the people.
+  // Slice 4e: the team's GPUs (renderer-team-gpus.js) sit before the people, and both under one thin line (row 221).
   function panelHtml(vm) {
     return wantsHtml(vm) + channelsHtml(vm) + directsHtml(vm)
-      + projectColumn.sectionHtml(vm.projects, { channelRow: (channel, options) => channelRow(vm, channel, options) })
-      + gpus.sectionHtml(vm.gpus, label) + peopleHtml(vm);
+      + projectColumn.sectionHtml(vm.projects, { channelRow: (channel, options) => channelRow(vm, channel, options), folded: vm.listFolds.projects })
+      + '<div class="team-aside">' + gpus.sectionHtml(vm.gpus, label) + peopleHtml(vm) + '</div>';
   }
 
   // ------------------------------------------------------------ the Overview
@@ -259,16 +328,15 @@
       : owner ? jt('team.ov.subBy', '{team} · hosted by {owner}', { team: name, owner: owner.display_name }) : name;
     const back = jt('team.chat.back', 'Back to the list');
     return '<header class="team-head">' + inv().actionButton({ plain: true, className: 'team-icon-btn team-back', ariaLabel: back, title: back, dataset: { 'team-tab-action': 'back' }, trustedHtml: BACK })
-      + '<h2 class="team-head__name">' + escapeHtml(jt('team.ov.title', 'Overview')) + '</h2><span class="team-head__sub">' + escapeHtml(where) + '</span>'
+      + rail.showHtml(vm.team.team_id) + '<h2 class="team-head__name">' + escapeHtml(jt('team.ov.title', 'Overview')) + '</h2><span class="team-head__sub">' + escapeHtml(where) + '</span>'
       + '<div class="team-head__actions">' + tabButton('open-settings', jt('team.tab.teamSettings', 'Team settings')) + '</div></header>';
   }
 
   // The Overview's People rows (the same dot, name and quiet fact as the column's), online first; null before any list is read.
   function peopleRows(vm) {
-    const live = (member) => member.state === 'online' || member.state === 'away';
-    const members = vm.presence ? sortPeople(vm.presence.filter(live)).concat(sortPeople(vm.presence.filter((member) => !live(member)))) : vm.people ? sortPeople(vm.people) : null;
+    const members = peopleOf(vm);
     if (!members) return null;
-    return members.map((member) => ({ key: member.member_id, html: withAttrs(vm.presence ? presenceRow(vm, member) : rosterRow(vm, member), { 'data-ov-key': member.member_id }) }));
+    return members.map((member) => ({ key: member.member_id, html: withAttrs(personRow(vm, member, Boolean(vm.presence)), { 'data-ov-key': member.member_id }) }));
   }
 
   // ------------------------------------------------------------ main area
@@ -279,12 +347,14 @@
     return jtn('team.chat.subPeople', vm.memberCount, {}, 'Everyone on this team · {count} person', 'Everyone on this team · {count} people');
   }
 
-  // The New message or New channel view's header: its name and Close (Esc does the same).
+  // The New message or New channel view's header: its name (a project's New channel view names the project) and Close (Esc does the same).
   function newHeadHtml(vm) {
     const back = jt('team.chat.back', 'Back to the list');
     const close = jt('team.dm.close', 'Close (Esc)');
+    const title = vm.channelId !== channels.NEW_CHANNEL ? jt('team.dm.heading', 'New message') : vm.newProject
+      ? jt('team.psub.newHead', 'New channel in {project}', { project: vm.newProject.name || jt('team.psub.thisProject', 'this project') }) : jt('team.channels.new', 'New channel');
     return '<header class="team-head">' + inv().actionButton({ plain: true, className: 'team-icon-btn team-back', ariaLabel: back, title: back, dataset: { 'team-tab-action': 'back' }, trustedHtml: BACK })
-      + '<h2 class="team-head__name">' + escapeHtml(vm.channelId === channels.NEW_CHANNEL ? jt('team.channels.new', 'New channel') : jt('team.dm.heading', 'New message')) + '</h2><div class="team-head__actions">'
+      + rail.showHtml(vm.team.team_id) + '<h2 class="team-head__name">' + escapeHtml(title) + '</h2><div class="team-head__actions">'
       + inv().actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: close, title: close, dataset: { 'team-tab-action': 'dm-close' }, trustedHtml: CLOSE }) + '</div></header>';
   }
 
@@ -305,15 +375,23 @@
     return jt('team.channels.archivedBy', 'Archived {date} by {name}', { date: words.dateText(at, true), name: memberName(vm, by) });
   }
 
+  // A project channel's or sub-channel's audience (row 223 F5): who can read it is the project's members, not the team.
+  function audienceLine(vm, row) {
+    const project = vm.channelProject;
+    if (!project || !project.name || !Array.isArray(row.audience)) return subLine(vm);
+    return jtn('team.psub.audience', row.audience.length, { project: project.name }, 'Everyone in {project} · {count} person', 'Everyone in {project} · {count} people');
+  }
+
   // The sub line of a channel: the archived note, the topic, then who is in it. Untrusted text is escaped.
   function channelSub(vm) {
     const row = vm.row;
-    if (!row || (row.kind !== 'team' && row.kind !== 'channel')) return escapeHtml(subLine(vm));
+    const inProject = Boolean(row) && (row.kind === 'project' || row.kind === 'project_sub');
+    if (!row || (row.kind !== 'team' && row.kind !== 'channel' && !inProject)) return escapeHtml(subLine(vm));
     const parts = [];
     const archived = archivedLine(vm, row);
     if (archived) parts.push(escapeHtml(archived));
     if (row.topic) parts.push('<span class="team-head__topic" dir="auto">' + escapeHtml(row.topic) + '</span>');
-    parts.push(escapeHtml(subLine(vm)));
+    parts.push(escapeHtml(inProject ? audienceLine(vm, row) : subLine(vm)));
     return parts.join(' · ');
   }
 
@@ -340,11 +418,11 @@
     const back = vm.searching ? jt('team.search.back', 'Back to the results') : jt('team.chat.back', 'Back to the list');
     const search = jt('team.search.allButton', 'Search messages (Ctrl+F)'); // it searches every channel, as Ctrl+F does
     const options = jt('team.channels.menu.label', 'Channel options');
-    const manage = !vm.direct && vm.row && (vm.row.kind === 'team' || vm.row.kind === 'channel') ? inv().actionButton({ plain: true, className: 'team-icon-btn', domId: channelMenu.BUTTON_ID,
+    const manage = !vm.direct && vm.row && (vm.row.kind === 'team' || vm.row.kind === 'channel' || vm.row.kind === 'project' || vm.row.kind === 'project_sub') ? inv().actionButton({ plain: true, className: 'team-icon-btn', domId: channelMenu.BUTTON_ID,
       ariaLabel: options, title: options, ariaHaspopup: 'menu', ariaExpanded: Boolean(vm.channelUi && vm.channelUi.menuOpen), dataset: { 'team-tab-action': 'channel-menu' }, trustedHtml: channelMenu.DOTS }) : '';
     return '<header class="team-head">' + inv().actionButton({
       plain: true, className: 'team-icon-btn team-back', ariaLabel: back, title: back, dataset: { 'team-tab-action': 'back' }, trustedHtml: BACK,
-    }) + headName(vm) + '<div class="team-head__actions">' + pins.buttonHtml(vm) + inv().actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: search, title: search,
+    }) + rail.showHtml(vm.team.team_id) + headName(vm) + '<div class="team-head__actions">' + catchUpButton(vm) + pins.buttonHtml(vm) + inv().actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: search, title: search,
         dataset: { 'team-tab-action': 'search' }, trustedHtml: SEARCH }) + inv().actionButton({
         plain: true, className: 'team-icon-btn', domId: 'teamNotifyButton', ariaLabel: bell, title: bell, ariaHaspopup: 'menu',
         ariaExpanded: vm.notifyOpen === true, dataset: { 'team-tab-action': 'notify' }, trustedHtml: vm.notify === 'none' ? BELL_OFF : BELL, disabled: vm.notifyReady === false,
@@ -392,7 +470,7 @@
   // from the team is shown. A pending team adds one line with this device's key, from main, never from the host.
   function stateContent(vm) {
     const team = vm.team;
-    const name = words.teamName(team || { team_name: vm.host && vm.host.team_name });
+    const name = words.teamName(namedTeam(team, vm.host) || { team_name: vm.host && vm.host.team_name });
     const settings = tabButton('open-settings', jt('team.tab.openSettings', 'Open Team settings'));
     // E64: Force local holds this team (or, with no team row, the server here): the owner's state line, no composer.
     if (vm.state === 'force_local' || (!team && vm.host && vm.host.force_local === true)) return { heading: words.forceLocalText(), copy: '', button: settings };
@@ -447,5 +525,5 @@
     return '<div class="team-shell" data-team-state="' + escapeHtml(vm.state) + '"' + (column ? '' : ' data-column="none"') + '>' + column + stateHtml(vm) + '</div>';
   }
 
-  return { shellHtml, frameHtml, panelHeadHtml: panelHead, panelHtml, headHtml, bannerHtml, hostWords, isWhole, teamFact, notifyText, peopleRows };
+  return { shellHtml, frameHtml, panelHeadHtml: (vm) => panelHead(vm, true), panelHtml, headHtml, bannerHtml, hostWords, isWhole, teamFact, notifyText, peopleRows, channelRow, directWith, jumpNames };
 });

@@ -512,3 +512,16 @@ test('darwin never takes the sidecar VRAM path even when the sidecar is ready', 
   assert.equal(directProbeCalls, 1);
   assert.equal(sample.utilPercent, 37, 'the ioreg Metal utilization must survive');
 });
+
+// Row 204 (D7): the stats payload carries the shared used / total reading (additive: usedMb and totalMb stay).
+test('getCurrentSystemStatsPayload: the GPU sample gains adapterMemory from the shared reading; unavailable gains none', async () => {
+  const MiB = 1024 ** 2;
+  const probe = async () => ({ available: true, usedMb: 30106, totalMb: 32563, utilAvailable: false, source: 'nvidia-smi' });
+  const controller = makeController({ probeGpuTelemetry: probe });
+  assert.equal('adapterMemory' in controller.getCurrentSystemStatsPayload().gpuMemory, false, 'nothing sampled yet');
+  await controller.refreshGpuMemorySample({ force: true });
+  const gpuMemory = controller.getCurrentSystemStatsPayload().gpuMemory;
+  assert.deepEqual(gpuMemory.adapterMemory, { used_bytes: 30106 * MiB, total_bytes: 32563 * MiB });
+  assert.equal(gpuMemory.usedMb, 30106, 'the existing fields stay');
+  assert.equal(gpuMemory.totalMb, 32563);
+});

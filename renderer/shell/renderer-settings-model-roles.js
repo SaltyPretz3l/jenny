@@ -78,16 +78,19 @@
       const defaultItems = withCurrent(listed.filter((entry) => !entry.cloud).map((entry) => ({ value: entry.id, label: name(entry.id) })), value);
       const rows = [{
         id: 'modelRoleDefault', key: 'default', label: jt('settings.roles.default.label', 'New chats'),
-        help: jt('settings.roles.default.help', 'The model a chat set to Default runs on. Always a model on this PC.'),
+        help: jt('settings.roles.default.helpWhenNothingLoaded', 'The model a chat set to Default runs on when no model is loaded on this PC. Always a model on this PC.'),
         options: value ? defaultItems : [{ value: '', label: jt('settings.roles.default.none', 'No model chosen'), disabled: true }, ...defaultItems], value,
         line: !value ? { html: '' } : canon(loaded) === canon(value) ? line(jt('settings.roles.default.loaded', '{model} is loaded now.', { model: MARK }), name(value))
-          : line(jt('settings.roles.default.later', 'Jenny loads {model} with the next message in a Default chat.', { model: MARK }), name(value)),
+          // A Default chat runs on the model loaded on this PC first (owner 2026-12-04).
+          : canon(fallback) === canon(loaded) ? line(jt('settings.roles.default.loadedOther', 'Default chats use {model} while it stays loaded.', { model: MARK }), name(loaded))
+            : line(jt('settings.roles.default.later', 'Jenny loads {model} with the next message in a Default chat.', { model: MARK }), name(value)),
       }, {
         id: 'modelRoleJenny', key: 'jenny', label: jt('settings.roles.jenny.label', "Jenny's own chat"),
         help: jt('settings.roles.jenny.help', 'The model the Jenny chat always uses, whatever other chats use.'),
         options: choices(jt('settings.chat.models.jenny.first', "Follow the chat's picker"), snap.model), value: String(snap.model || ''), unavailable: !ready,
         line: !ready ? unavailable : snap.model ? line(jt('settings.roles.jenny.pinned', 'Every Jenny chat turn runs on {model}.', { model: MARK }), name(snap.model))
-          : !own && fallback ? line(jt('settings.roles.jenny.follows', 'Now: {model}, your default.', { model: MARK }), name(fallback)) : { html: '' },
+          : !own && fallback ? line(canon(fallback) === canon(preferred) || !preferred ? jt('settings.roles.jenny.follows', 'Now: {model}, your default.', { model: MARK })
+            : jt('settings.roles.jenny.followsLoaded', 'Now: {model}, the model loaded on this PC.', { model: MARK }), name(fallback)) : { html: '' },
       }, {
         id: 'modelRoleCheck', key: 'check', label: jt('settings.roles.check.label', 'Scheduled checks'),
         help: jt('settings.roles.check.help', "A check that comes due loads this model and runs on it. Models under 7B can't run checks."),

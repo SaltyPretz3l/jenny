@@ -7,6 +7,8 @@
 // errors never cross the bridge as a stack, message or path.
 const { registerIpcInvokeHandlers } = require('../ipc-contract');
 const { NINFER_ARTIFACT_ID, NINFER_CONTEXT_SIZES } = require('../shell-config-engines');
+const { isRecord: isPlainObject } = require('../value-utils');
+const { coordinatorReason, engineActionFor, stopPayload } = require('./managed-engine-ipc');
 
 const REASON = /^[a-z][a-z0-9_]{0,99}$/u;
 const SPEC_TYPES = Object.freeze({ artifactId: 'string', contextSize: 'number', mtp: 'boolean', vision: 'boolean' });
@@ -21,7 +23,6 @@ const WATCHDOG_BOUNDS = Object.freeze({ maxWatts: [100, 1000], maxTempC: [40, 11
 const fail = (reason) => { throw Object.assign(new Error(reason), { reason }); };
 const safeReason = (reason, fallback = 'ninfer_operation_failed') => (
   typeof reason === 'string' && REASON.test(reason) ? reason : fallback);
-const isPlainObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
 // Known keys only, each of its declared type; unknown keys are dropped.
 function pick(payload, types) {
@@ -62,6 +63,9 @@ function registerNinferIpc(ipcMain, { backendService, authorization, log = () =>
   const config = () => backendService.configService;
   const pins = () => (Array.isArray(runtime()?.artifacts?.artifacts) ? runtime().artifacts.artifacts : []);
   let setupRunning = false;
+
+  // start / stop / restart run as one coordinated engine transition (managed-engine-ipc.js).
+  const engineAction = engineActionFor(backendService, 'ninfer', manager);
 
   // Validation before delegation: an artifact id must look like one, a context
   // size must be one of the pin's windows and watchdog thresholds must sit in
@@ -108,10 +112,10 @@ function registerNinferIpc(ipcMain, { backendService, authorization, log = () =>
     let result;
     try {
       if ((await availability()).eligible !== true) result = { ok: false, reason: 'ninfer_unavailable' };
-      else result = await run(validate(payload));
+      else result = await run(validate(payload), payload);
       result = result?.ok === false ? { ...result, reason: safeReason(result.reason) } : { ...result, ok: true };
     } catch (error) {
-      result = { ok: false, reason: safeReason(error?.reason) };
+      result = { ok: false, reason: safeReason(error?.reason ?? coordinatorReason(error)) };
     }
     return finish(method, result);
   };
@@ -193,9 +197,13 @@ function registerNinferIpc(ipcMain, { backendService, authorization, log = () =>
     'ninfer.setup': action('setup', noPayload, setup),
     'ninfer.cancelSetup': action('cancel_setup', noPayload, cancelSetup),
     'ninfer.remove': action('remove', removeOptions, remove),
-    'ninfer.start': action('start', specPayload, async (spec) => statusResult(await manager().ensureRunning(spec))),
-    'ninfer.stop': action('stop', noPayload, async () => ({ ok: true, status: await manager().stop() })),
-    'ninfer.restart': action('restart', specPayload, async (spec) => statusResult(await manager().restart(spec))),
+    'ninfer.start': action('start', specPayload, async (spec, payload) => statusResult(
+      await engineAction('start', payload, (target) => target.ensureRunning(spec)))),
+    'ninfer.stop': action('stop', stopPayload, async (_spec, payload) => ({
+      ok: true, status: await engineAction('stop', payload, (target) => target.stop()),
+    })),
+    'ninfer.restart': action('restart', specPayload, async (spec, payload) => statusResult(
+      await engineAction('restart', payload, (target) => target.restart(spec)))),
     'ninfer.dismissSuggestion': action('dismiss_suggestion', noPayload, () => {
       config().updateNinferSettings({ suggestionDismissed: true });
       return { ok: true };

@@ -27,6 +27,7 @@ const {
 const { requireBoundedInteger } = require('../resource-limits');
 const { REVOKE_EVENT_KINDS } = require('./membership-events');
 const { createPreambleListener } = require('./preamble-listener');
+const { singleReceiveMs } = require('./project-file-single-route');
 const { actionForRoute } = require('./operation-registry');
 const { createRouteGuard } = require('./route-guard');
 const { safeLogger } = require('./safe-logger');
@@ -166,8 +167,9 @@ function createTeamHttpServer(context) {
     const dispatchReturned = retainResponseAdmission(response, () => { active -= 1; }, writeTimeoutMs);
     const { socket } = request;
     inFlight.set(socket, request);
-    // The whole request must arrive within the request timeout, however slowly it trickles.
-    const receiveDeadline = setTimeout(() => { if (!request.complete) socket.destroy(); }, limits.requestTimeoutMs);
+    // The whole request must arrive within the request timeout, however slowly it trickles (one whole file gets longer).
+    const receiveDeadline = setTimeout(() => { if (!request.complete) socket.destroy(); },
+      singleReceiveMs(request, limits.requestTimeoutMs));
     receiveDeadline.unref();
     response.once('close', () => {
       clearTimeout(receiveDeadline);
@@ -200,7 +202,9 @@ function createTeamHttpServer(context) {
     } finally { dispatchReturned(); }
   }
 
-  const server = http.createServer({ maxHeaderSize: limits.maxHeaderBytes, requestTimeout: limits.requestTimeoutMs,
+  // Node's own request timer is off: it never runs on a server that does not listen (see the header), and the receive
+  // deadline above is the one bound, which differs by route.
+  const server = http.createServer({ maxHeaderSize: limits.maxHeaderBytes, requestTimeout: 0,
     headersTimeout: Math.min(15_000, limits.requestTimeoutMs), keepAliveTimeout: 5_000 },
   (request, response) => { void dispatch(request, response); });
   server.maxRequestsPerSocket = 1000;

@@ -70,6 +70,10 @@ async function executeResolvedTool(executor, call, context, {
       artifactService: scopedServices ? scopedServices.artifactService || null : executor._artifactService,
       worktreeService: scopedServices ? scopedServices.worktreeService || null : executor._worktreeService,
       automationService: scopedServices ? scopedServices.automationService || null : executor._automationService,
+      // Discovery bound to the session's project root; there is no unscoped fallback.
+      workspaceTargetsService: scopedServices ? scopedServices.workspaceTargetsService || null : null,
+      // The language servers of exactly the session's project root (row 224 C8c); no unscoped fallback.
+      workspaceLspService: scopedServices ? scopedServices.workspaceLspService || null : null,
       workspacePresentationService: scopedServices
         ? executor._workspacePresentationService?.forSessionAuthority?.(
           trustedExecution.authority, trustedExecution.sessionId

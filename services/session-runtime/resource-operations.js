@@ -11,6 +11,10 @@ const { stableJson } = require('./contracts');
 const { createSandboxPreparation, assertSandboxPreparation } = require('./sandbox-resources');
 
 const API_VERSION = '2026-10-15';
+// Records stay until the request ends (settlement evidence, duplicate-id refusal),
+// so this bounds one request's lifetime admissions, not concurrency. It must stay
+// well above a turn's tool calls (MAX_CONTINUATION_TOOL_CALL_LIMIT, 1090).
+const MAX_REQUEST_OPERATIONS = 4096;
 const TOKEN = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,255}$/u;
 const COMMON_KEYS = ['api_version', 'authority_revision', 'kind', 'operation_id', 'phase',
   'request_id', 'schema_version', 'session_id'];
@@ -71,14 +75,14 @@ function getHeldToolResourceLease(binding, operationId) {
 
 class ToolResourceOperations {
   constructor({ broker, pathResolver, executionAuthority, binding, sandboxCommands = false,
-    maxOperations = 256, onSettled = null, continuationEnabled = false, log = null } = {}) {
+    maxOperations = MAX_REQUEST_OPERATIONS, onSettled = null, continuationEnabled = false, log = null } = {}) {
     const trusted = getTrustedExecutionBinding(binding);
     if (!broker || typeof broker.tryAcquire !== 'function' || typeof broker.release !== 'function'
       || typeof broker.confirmCleanup !== 'function' || !pathResolver
       || typeof pathResolver.resolve !== 'function' || !executionAuthority
       || typeof executionAuthority.checkRuntimeOperation !== 'function'
       || typeof executionAuthority.requireCurrent !== 'function' || !trusted
-      || !Number.isSafeInteger(maxOperations) || maxOperations < 1 || maxOperations > 4096
+      || !Number.isSafeInteger(maxOperations) || maxOperations < 1 || maxOperations > MAX_REQUEST_OPERATIONS
       || (onSettled !== null && typeof onSettled !== 'function')
       || typeof continuationEnabled !== 'boolean' || (log !== null && typeof log !== 'function')
       || gateways.has(binding)) {
@@ -463,6 +467,7 @@ class ToolResourceOperations {
   }
 
   _maybeUnregister() {
+    if (!this.closed) return;
     const pending = [...this.operations.values()].some(record => (
       record.state === 'active' || record.state === 'quarantined'
     ));
@@ -475,6 +480,7 @@ class ToolResourceOperations {
 }
 
 module.exports = {
+  MAX_REQUEST_OPERATIONS,
   ToolResourceOperations,
   getHeldToolResourceLease,
   getToolResourceOperations,

@@ -8,6 +8,7 @@ sidecar restart when the daemon is temporarily unreachable.
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -362,3 +363,56 @@ def _parse_utc_timestamp(value: str) -> datetime | None:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.astimezone(timezone.utc)
+
+# The daemon version is remembered for the daemon session: discovery stamps the cache with it
+# and used to re-read /api/version every time. It is forgotten when the daemon is unreachable
+# (a restart passes through that) and expires after a few minutes. Kept in this module, which
+# the server already loads at startup, so discovery adds nothing to the import graph.
+_VERSION_TTL_SECONDS = 600.0
+_versions: dict[str, tuple[float, str]] = {}
+
+
+def recall_daemon_version(base_url: str) -> str | None:
+    entry = _versions.get(base_url)
+    if entry is None:
+        return None
+    remembered_at, version = entry
+    if time.monotonic() - remembered_at >= _VERSION_TTL_SECONDS:
+        del _versions[base_url]
+        return None
+    return version
+
+
+def remember_daemon_version(base_url: str, version: str) -> None:
+    _versions[base_url] = (time.monotonic(), version)
+
+
+def forget_daemon_version(base_url: str | None = None) -> None:
+    """Forget one daemon's version, or every one (tests) when no URL is given."""
+    if base_url is None:
+        _versions.clear()
+    else:
+        _versions.pop(base_url, None)
+
+
+def resolve_ollama_manifest_library_dir(models_dir: str | None = None) -> Path | None:
+    raw_dir = str(models_dir or "").strip()
+    candidate_roots: list[Path] = []
+    if raw_dir:
+        candidate_roots.append(Path(raw_dir).expanduser())
+    candidate_roots.append(Path.home() / ".ollama" / "models")
+    candidate_roots.append(Path.home() / "AppData" / "Local" / "Ollama" / "models")
+
+    candidate_paths: list[Path] = []
+    for root in candidate_roots:
+        candidate_paths.extend(
+            [
+                root / "manifests" / "registry.ollama.ai" / "library",
+                root / "registry.ollama.ai" / "library",
+            ]
+        )
+
+    for path in candidate_paths:
+        if path.is_dir():
+            return path
+    return None

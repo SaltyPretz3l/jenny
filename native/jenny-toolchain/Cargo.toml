@@ -1,0 +1,60 @@
+[package]
+name = "jenny-toolchain"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+description = "Workspace IDE toolchain helper for Jenny: environment capture, target discovery and language-server supervision behind a line-JSON channel (row 224)"
+license = "MIT"
+publish = false
+
+[lib]
+name = "jenny_toolchain"
+path = "src/lib.rs"
+
+[[bin]]
+name = "jenny-toolchain"
+path = "src/main.rs"
+
+# A stand-in language server for the tests in `tests/lsp.rs`. It is built with the crate so
+# the tests can start it by path; the packaging script copies `jenny-toolchain` only.
+[[bin]]
+name = "fake-lsp"
+path = "tests/support/fake_lsp.rs"
+test = false
+doc = false
+
+# A stand-in debug adapter and debuggee for `tests/dap.rs`, built the same way.
+[[bin]]
+name = "fake-dap"
+path = "tests/support/fake_dap.rs"
+test = false
+doc = false
+
+# A stand-in dev container CLI and docker for `tests/devcontainer.rs`, built the same way.
+[[bin]]
+name = "fake-devcontainer"
+path = "tests/support/fake_devcontainer.rs"
+test = false
+doc = false
+
+[dependencies]
+tokio = { version = "~1.54", features = ["rt", "io-util", "io-std", "sync", "time"] }
+serde_json = "~1.0"
+toml = { version = "~1.2", default-features = false, features = ["parse", "serde", "std"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_JobObjects",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+opt-level = 3

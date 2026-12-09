@@ -310,7 +310,7 @@ test('P5 real builders render reasoning and tool rows somewhere in the corpus', 
 });
 
 // GIP-1: the settled tool row the real builders produce must carry the call's
-// generated artifact, beside the header and outside the inert body, both when
+// generated artifact (its Open button on the header line), outside the inert body, both when
 // projected from messages and when hydrated from persisted turn events.
 test('P6 06-inline-artifacts: the real tool row renders its generated artifact outside the row body', () => {
   const scenario = loadScenario('06-inline-artifacts');
@@ -321,7 +321,7 @@ test('P6 06-inline-artifacts: the real tool row renders its generated artifact o
         const { dom, host } = createMarkupHost(realRowRenderer.buildTurnRowListMarkup(
           turn.rows, scenario.messages, { turnRows: turn.rows, transcriptView },
         ));
-        host.querySelectorAll('.inv-artifact-card[data-artifact-id="artifact_plan_06"]').forEach((card) => {
+        host.querySelectorAll('.tool-call-artifact-open[data-artifact-id="artifact_plan_06"]').forEach((card) => {
           cards.push({ inBody: Boolean(card.closest('.tool-call-row-body')), inRow: Boolean(card.closest('.tool-call-row')) });
         });
         dom.window.close();

@@ -40,19 +40,17 @@ const INVOKE_METHODS = ['join', 'status', 'leave', 'removeTeam', 'members', 'inv
   // Reactions, pins, edit history and pinned messages.
   'chatReact', 'chatPin', 'chatEdits', 'chatPins',
   // Slice 2d: open a direct conversation; slice 2c renderer: chat attachments.
-  'chatDmOpen', 'chatChannelCreate', 'chatChannelUpdate', 'chatChannelArchive', 'chatChannelDelete', 'chatUpload', 'chatUploadCancel', 'chatAttachPick', 'chatAttachmentImage', 'chatAttachmentText', 'chatAttachmentCopy', 'chatAttachmentSave', 'chatAttachmentReveal',
+  'chatDmOpen', 'chatChannelCreate', 'chatChannelUpdate', 'chatChannelArchive', 'chatChannelDelete', 'chatPsubCreate', 'chatPromote', 'chatCatchUp', 'chatCatchUpCancel', 'chatJennyPrefs', 'chatBriefGet', 'chatBriefSet', 'chatBriefRun', 'chatUpload', 'chatUploadCancel', 'chatAttachPick', 'chatAttachmentImage', 'chatAttachmentText', 'chatAttachmentCopy', 'chatAttachmentSave', 'chatAttachmentReveal',
   // Slice 5-3: the reconnect code.
   'teamReconnectCode', 'hostReconnectCode',
   // Slice 5-5b: the host's internet joining setting; slice 6-7: the host's model relay setting.
-  'hostInternet', 'hostModelRelay', 'hostFileTools', 'hostPoolContext',
+  'hostInternet', 'hostModelRelay', 'hostFileTools', 'hostStorage', 'hostPoolContext', 'hostPairOpen', 'hostPairReveal', 'hostPairCancel', 'pairPreview', // row 218: pairing
   // Slice 4e: this PC's GPU sharing, the team's GPUs, GPU use and the team model.
-  'shareStatus', 'shareSet', 'sharePause', 'shareStop', 'shareOllamaModels', 'gpuList', 'gpuUse', 'teamModelSet', ...LIFECYCLE, ...PROJECT_METHODS, 'projectFiles', 'projectFileRead', 'projectRegenerate', 'projectEditResend', 'projectBranch', 'projectAskTeammate', 'projectHandDriver', 'projectDraftGet', 'projectDraftSet', ...MODEL_METHODS, ...BOARD_METHODS];
+  'shareStatus', 'shareSet', 'sharePause', 'shareStop', 'shareOllamaModels', 'gpuList', 'gpuUse', 'teamModelSet', ...LIFECYCLE, ...PROJECT_METHODS, 'projectFiles', 'projectFileRead', 'projectRegenerate', 'projectEditResend', 'projectBranch', 'projectAskTeammate', 'projectSettingsGet', 'projectSettingsSet', 'projectBriefGet', 'projectDecisionsList', 'projectBriefSet', 'projectDecisionAdd', 'projectDecisionUpdate', 'projectDecisionArchive', 'projectDecisionDelete', 'projectDecisionRestore', 'projectCatchUp', 'projectCatchUpCancel', 'projectChangesList', 'projectChangeRevert', 'projectFileWrite', 'projectFileUpload', 'conversationResume', 'conversationStatus', 'search', 'conversationAttachmentImage', 'conversationAttachmentText', 'projectDraftGet', 'projectDraftSet', ...MODEL_METHODS, ...BOARD_METHODS]; // row 223 Phase 7: + conversationStatus, search (boardCardAdd is in BOARD_METHODS)
 // Slice 1f-2: the team host this Jenny runs, handled in main by services/team/host/.
-const HOST_INVOKE_METHODS = ['hostDeploy', 'hostStop', 'hostStatus', 'hostRecover', 'hostReconnectCode', 'hostInternet', 'hostModelRelay', 'hostFileTools', 'hostPoolContext', ...LIFECYCLE];
+const HOST_INVOKE_METHODS = ['hostDeploy', 'hostStop', 'hostStatus', 'hostRecover', 'hostReconnectCode', 'hostInternet', 'hostModelRelay', 'hostFileTools', 'hostStorage', 'hostPoolContext', 'hostPairOpen', 'hostPairReveal', 'hostPairCancel', ...LIFECYCLE];
 
-function kebab(name) {
-  return name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
-}
+const kebab = (name) => name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
 
 function fakeIpcMain() {
   const handlers = new Map();
@@ -124,7 +122,7 @@ test('each method maps to exactly one host operation from a fixed table', () => 
   assert.equal(Object.values(CHAT_OPERATIONS).includes('team.chat.sync'), false, 'sync is internal to main');
   assert.ok(Object.isFrozen(CHAT_OPERATIONS));
   assert.deepEqual([...HOST_METHODS], HOST_INVOKE_METHODS);
-  assert.deepEqual([...LOCAL_METHODS].sort(), ['join', 'removeTeam', 'status', 'teamReconnectCode']);
+  assert.deepEqual([...LOCAL_METHODS].sort(), ['join', 'pairPreview', 'removeTeam', 'status', 'teamReconnectCode']);
   const operations = Object.values(HOST_OPERATIONS);
   assert.equal(new Set(operations).size, operations.length, 'no two methods share an operation');
   for (const [method, operation] of Object.entries(HOST_OPERATIONS)) {
@@ -175,9 +173,7 @@ test('a bad payload is refused in main with zero host requests', async (t) => {
     ['members', { team_id: teamId, extra: 1 }],
     ['members', { team_id: 'team_../x' }],
     ['members', { team_id: `team_${'a'.repeat(65)}` }],
-    ['members', null],
-    ['members', 'team'],
-    ['members', [teamId]],
+    ['members', null], ['members', 'team'], ['members', [teamId]],
     ['rename', { team_id: teamId, name: 'x'.repeat(129) }],
     ['rename', { team_id: teamId, name: '' }],
     ['rename', { team_id: teamId }],
@@ -188,6 +184,10 @@ test('a bad payload is refused in main with zero host requests', async (t) => {
     ['join', { invite, display_name: 'x'.repeat(65), label: 'Desk' }],
     ['join', { invite, display_name: 'Olive', label: 'Desk', team_id: teamId }],
     ['join', { invite: 'x'.repeat(513), display_name: 'Olive', label: 'Desk' }],
+    // Row 218: an invite or a code, exactly one; a code of at most 40 characters; the pairing role and id.
+    ['join', { display_name: 'Olive', label: 'Desk' }], ['join', { invite, code: '123 456 789 012 345', display_name: 'Olive', label: 'Desk' }],
+    ['join', { code: 'jteam1_x', display_name: 'Olive', label: 'Desk' }], ['pairPreview', { code: '1'.repeat(41) }],
+    ['hostPairOpen', { role: 'owner' }], ['hostPairReveal', { pair_id: 'pair_XYZ' }],
     ['leave', { team_id: teamId, now: true }],
     ['status', { team_id: teamId }],
     ['removeTeam', {}],

@@ -320,7 +320,9 @@ def test_pipeline_reports_final_segment_exit_code_in_payload_and_metadata(
     assert result.metadata["completed_with_warnings"] is True
     assert body["semantic_note"] == (
         "The exit code reflects only the final segment of this chained command; "
-        "earlier segments may have failed. Check stderr."
+        "earlier segments may have failed. Check stderr. For a pass/fail check, run "
+        "the command on its own, without the pipe or filter, and search its output "
+        "afterwards."
     )
 
 

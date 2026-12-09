@@ -20,7 +20,9 @@ from typing import Any
 
 from sidecar.ai.engines.api_provider_http import (
     API_PROVIDER_LABEL,
+    OutputFit,
     ProviderHttpError,
+    is_openai_endpoint,
     raise_for_provider_status,
 )
 from sidecar.ai.engines.base import ModelModality
@@ -59,6 +61,9 @@ class ApiProviderResponsesEngine(ChatGPTSubscriptionEngine):
     _ENGINE_TYPE = "api-provider"
     _PROVIDER_LABEL = API_PROVIDER_LABEL
     MODEL_RESIDENCY = "remote"
+    # ``max_output_tokens`` is fitted to the room the prompt leaves (OutputFit), so the budget
+    # holds back only the answer floor, not the whole max output (row 230).
+    fits_output_to_window = True
 
     def __init__(
         self,
@@ -96,8 +101,10 @@ class ApiProviderResponsesEngine(ChatGPTSubscriptionEngine):
         self.model_name = ""
         self._PROVIDER_DISPLAY = str(admitted["label"])
         self._provider_id = str(admitted["provider_id"])
+        self._openai_endpoint = is_openai_endpoint(endpoint)
         self._limits = admitted_limits
         self._wire_model: str | None = None
+        self._output_fit = OutputFit()
 
     # -- capabilities -----------------------------------------------------
 
@@ -160,6 +167,10 @@ class ApiProviderResponsesEngine(ChatGPTSubscriptionEngine):
 
     # -- request shaping --------------------------------------------------
 
+    def _sends_prompt_cache_key(self) -> bool:
+        """Only OpenAI's own host is known to take ``prompt_cache_key``."""
+        return self._openai_endpoint
+
     def _finalize_payload(
         self,
         payload: dict[str, Any],
@@ -187,6 +198,11 @@ class ApiProviderResponsesEngine(ChatGPTSubscriptionEngine):
         requested = int(max_tokens or 0)
         cap = min(requested, limit) if requested > 0 else limit
         payload["max_output_tokens"] = max(_MIN_OUTPUT_TOKENS, cap)
+        self._output_fit.fit(
+            payload, self.get_model_context_length(), field="max_output_tokens"
+        )
+        # The public API rejects a smaller value, whatever the fit returned.
+        payload["max_output_tokens"] = max(_MIN_OUTPUT_TOKENS, int(payload["max_output_tokens"]))
         return payload
 
     def stream_with_tools(
@@ -203,6 +219,8 @@ class ApiProviderResponsesEngine(ChatGPTSubscriptionEngine):
         usage = result.usage
         if usage is None:
             return result
+        # The provider's whole-prompt count teaches the next request's fit.
+        self._output_fit.learn(getattr(usage, "last_request_input_tokens", 0))
         # The shared folding labels usage as ChatGPT; this one is the user's provider.
         usage = dataclasses.replace(usage, provider=API_PROVIDER_LABEL, model=self.model_name)
         return dataclasses.replace(result, usage=usage)

@@ -61,6 +61,8 @@
     // preview re-renders off this.
     const onModelChange = typeof deps?.onModelChange === 'function' ? deps.onModelChange : () => {};
     const onDocumentEdit = typeof deps?.onDocumentEdit === 'function' ? deps.onDocumentEdit : () => {};
+    // A secondary group editor started showing a file (row 82 G2: its change-bars).
+    const onGroupModelShown = typeof deps?.onGroupModelShown === 'function' ? deps.onGroupModelShown : () => {};
     // A click in the editor's glyph-margin lane (1-based line). The controller
     // routes it to the bookmark toggle; no-op on the textarea fallback path.
     const onGlyphMarginClick = typeof deps?.onGlyphMarginClick === 'function'
@@ -104,7 +106,11 @@
     });
     // Per-open-file bookkeeping lives in the document store (Monaco mode: docs
     // hold models + view states; fallback mode: plain string buffers).
-    const documents = editorDocuments.createEditorDocuments({ monacoUtils, onDirtyChange, onModelChange });
+    const documents = editorDocuments.createEditorDocuments({
+      monacoUtils, onDirtyChange, onModelChange,
+      // A definition preview the document took: the language servers hear of it now.
+      onAdoptModel: (model) => globalRef.rendererIdeLsp?.adopt?.(model),
+    });
     const {
       docs, docText, getAltVersionId, getDoc, getDocumentKind, getEol, getMtime,
       hasDocument, isDirty, languageForPath, syncDirty, withEol,
@@ -115,6 +121,7 @@
       isDisposed: () => disposalFence.isDisposed(), docs, getDoc, options, fonts, monacoUtils,
       onCursorActivity, getFocusedCursorInfo: () => getFocusedCursorInfo(), getFocusedPath: () => getFocusedPath(),
       dispatchActiveFileChanged: (path) => dispatchActiveFileChanged(path),
+      onModelShown: (path) => onGroupModelShown(path),
     });
     const {
       addEditorAction, createGroupEditor, releaseGroupEditor, triggerGoToLine, editorShowing,
@@ -461,6 +468,15 @@
       return setLaneDecorations(path, 'bookmarkDecorationIds', decorations);
     }
 
+    // Row 224 C6: debugger breakpoint glyphs and the paused-line tint, one lane each.
+    function setBreakpointDecorations(path, decorations) {
+      return setLaneDecorations(path, 'breakpointDecorationIds', decorations);
+    }
+
+    function setDebugLineDecorations(path, decorations) {
+      return setLaneDecorations(path, 'debugLineDecorationIds', decorations);
+    }
+
     // 1-based cursor line/column plus selected-character count for the
     // status bar. Monaco reports natively; the fallback derives from the
     // textarea's selection offsets.
@@ -488,6 +504,8 @@
     function markSaved(path, options) {
       if (getDoc(path)?.kind === 'document') { panes?.markDocumentSaved(path, { mtimeMs: options?.mtimeMs }); return; }
       documents.markSaved(path, options);
+      // Row 224 C8a: the language servers hear about saves (renderer-ide-lsp-wiring.js).
+      globalRef.dispatchEvent?.(new globalRef.CustomEvent('ide:file-saved', { detail: { path: String(path || '') } }));
     }
 
     function closeDocument(path) {
@@ -656,6 +674,8 @@
       formatActive: () => runFormat(monacoEditor),
       formatPath: (path) => runFormat(editorShowing(path)),
       showsPath: (path) => Boolean(editorShowing(path)), editorFor: (path) => editorShowing(path), // editorFor: row 82 G2 peek + blame
+      // Every file on screen in a text editor: the primary's, then each split group's.
+      getVisiblePaths: () => [...new Set([getDoc(activePath)?.model ? activePath : '', ...groupEditors.shownPaths()].filter(Boolean))],
       hasDocument,
       isDirty,
       isUsingMonaco,
@@ -672,6 +692,8 @@
       runAction,
       setEditorOptions,
       setBookmarkDecorations,
+      setBreakpointDecorations,
+      setDebugLineDecorations,
       setEol,
       setFollowDecorations: (path, decorations) => setLaneDecorations(path, 'followDecorationIds', decorations),
       setGutterDecorations,

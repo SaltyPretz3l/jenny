@@ -5,7 +5,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { addressParts, noteText, pageMessage, problemText, statusFor } = require('../renderer/chat/renderer-browser-use-status');
+const { addressParts, cueLabels, noteText, pageMessage, problemText, stageTone, statusFor } = require('../renderer/chat/renderer-browser-use-status');
 
 const page = (extra = {}) => ({ open: true, mode: 'model', url: 'https://a.example/', title: 'A', ...extra });
 
@@ -85,4 +85,29 @@ test('ad blocking being off never hides an approval, a step, a hold, a note, a f
   assert.equal(statusFor(page(off), { doneOffer: true }).text, 'Done with this page?');
   assert.equal(statusFor(page(off), { problem: 'No' }).text, 'No');
   assert.equal(statusFor(page({ ...off, failed: 'https://gone.example/' })).text, '');
+});
+
+test('the stage frame is cyan while Jenny works, amber while a step waits on the user or the user holds the page, and clear otherwise', () => {
+  assert.equal(stageTone(page({ busy: true })), 'active');
+  assert.equal(stageTone(page(), { streaming: true, lastStep: 'Scrolling' }), 'active', 'between steps the frame stays lit');
+  assert.equal(stageTone(page(), { streaming: true, lastStep: '' }), '');
+  assert.equal(stageTone(page(), { streaming: false, lastStep: 'Scrolling' }), '');
+  assert.equal(stageTone(page({ asking: true })), 'amber');
+  assert.equal(stageTone(page({ mode: 'user' })), 'amber');
+  assert.equal(stageTone(page({ mode: 'user', busy: true })), 'amber', 'the hold outranks a step');
+  assert.equal(stageTone(page()), '');
+  assert.equal(stageTone(page({ open: false, busy: true })), '');
+  assert.equal(stageTone(page({ failed: 'https://gone.example/', busy: true })), '');
+  assert.equal(stageTone(page({ crashed: true, asking: true })), '');
+  assert.equal(stageTone(undefined), '');
+});
+
+test('the page overlay words are the fixed set, each short enough for the main process to accept', () => {
+  const labels = cueLabels();
+  assert.deepEqual(Object.keys(labels).sort(), ['choosing', 'clicking', 'jenny', 'looking', 'opening', 'reading', 'scrollingDown', 'scrollingUp', 'searching', 'selected', 'typing', 'waitingForApproval', 'watching']);
+  for (const [key, value] of Object.entries(labels)) {
+    assert.equal(typeof value, 'string', key);
+    assert.ok(value.length > 0 && value.length <= 60, `${key} is ${value.length} characters`);
+  }
+  assert.equal(labels.opening, 'Opening {host}…', 'the host is filled in by the main process');
 });

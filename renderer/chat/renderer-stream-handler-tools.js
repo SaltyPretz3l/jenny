@@ -313,20 +313,14 @@
         publishToolStartImpulse({ sessionId: payload.sessionId, streamId: payload.streamId, timeStamp: payload.timeStamp });
       }
       const input = payload.input && typeof payload.input === 'object' ? payload.input : {};
-      // When the tool last started running: the sprite still shows a tool that settled within
-      // a frame. A reused call id that runs again gets a fresh stamp.
-      const isRunningStatus = (value) => value === 'running' || value === 'executing';
-      const ranAt = isRunningStatus(status) && !isRunningStatus(existingToolEntry?.status)
-        ? Date.now() : (existingToolEntry?.ranAt || 0);
       if (existingToolEntry) {
         existingToolEntry.toolName = String(payload.toolName || existingToolEntry.toolName || '');
         existingToolEntry.status = status;
-        existingToolEntry.ranAt = ranAt;
         existingToolEntry.input = Object.keys(input).length > 0 ? input : existingToolEntry.input;
         existingToolEntry.summary = summary || existingToolEntry.summary;
         if (boundaryAccepted) existingToolEntry.segmentBoundaryApplied = true;
       } else {
-        streamTools.push({ callId, toolName: String(payload.toolName || ''), status, input, summary, segmentBoundaryApplied: boundaryAccepted, ranAt });
+        streamTools.push({ callId, toolName: String(payload.toolName || ''), status, input, summary, segmentBoundaryApplied: boundaryAccepted });
       }
       state.toolCallsByStream.set(payload.streamId, streamTools);
       const activeMessages = [...getSessionMessages(payload.sessionId)];

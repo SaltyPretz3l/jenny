@@ -1,17 +1,26 @@
 /* styles/chat-workbench.css - the Chat room on the workbench (row 190).
  *
- * renderer/chat/renderer-chat-workbench.js mounts #chatWorkbench (an .ide-workbench) in the main stage where
- * #chatView was, and adopts the open-chat tab row and #chatView as its centre. The frame, the stacks, the
- * sash and the strips are the workbench's own (styles/ide-workbench.css); this file only fits the Chat
- * room's existing panels into their view hosts. html[data-chat-workbench="on"] marks the built room (the
+ * renderer/chat/renderer-chat-workbench.js mounts #chatWorkbench in the main stage where #chatView was: a row of
+ * the workbench's split (an .ide-workbench: Chats | the chat panes, with the open-chat tab row and #chatView as
+ * its centre), then the right drawer and the 38px rail (row 204, styles/chat-right-rail.css). The frame, the
+ * stacks, the sash and the strips are the workbench's own (styles/ide-workbench.css); this file only fits the
+ * Chat room's existing panels into their hosts. html[data-chat-workbench="on"] marks the built room (the
  * Chat room is built on first use and then stays mounted). */
 
 .chat-workbench {
   position: relative;
   z-index: 1;
+  display: flex;
   flex: 1 1 auto;
+  flex-direction: row;
   min-width: 0;
   min-height: 0;
+}
+
+/* The workbench's split takes what the drawer and the rail leave. */
+.chat-workbench > .chat-workbench-split {
+  flex: 1 1 0;
+  min-inline-size: 0;
 }
 
 /* The room shows only with the Chat view, like #chatView did. */
@@ -55,8 +64,9 @@ html[data-active-view]:not([data-active-view="chat"]) .chat-workbench {
   display: none;
 }
 
-/* Right: the side panel and the session rail fill their view's host; the workbench owns the width. The side
-   panel rules hold in every room: Workspace and Board host it in their own stacks (Wave 4). */
+/* Right: the side panel and the session rail fill their host (in Chat the drawer's, row 204); the workbench or the
+   drawer owns the width. The side panel rules hold in every room: Workspace and Board host it in their own stacks
+   (Wave 4). */
 .wb-view-host > .artifact-review-panel {
   grid-column: auto;
   grid-row: auto;
@@ -70,9 +80,10 @@ html[data-active-view]:not([data-active-view="chat"]) .chat-workbench {
 /* Row 195: one header per tab. The strip names the tab and closes it, so a tab whose own title row only repeated
    that name loses the row (Project; Runs while it shows the list: a run's own page keeps it for the way back), and
    no hosted panel keeps a second Close. Tabs whose row holds their own controls (Artifacts, Changes, File, Browser,
-   Terminal) keep it. The Artifacts footer shows for artifacts and files only. */
+   Terminal) keep it. The Artifacts footer shows for artifacts and files only. Row 204: Chat's drawer has no strip, so
+   there the Runs list keeps its row ("Runs") as its one header (styles/chat-right-rail.css). */
 .wb-view-host > .artifact-review-panel:is([data-artifact-review-mode="tasks"], [data-artifact-review-mode="notes"]) > .artifact-panel-header,
-.wb-view-host > .artifact-review-panel[data-artifact-review-mode="background_tasks"] > .artifact-panel-header:not(:has(.background-tasks-back)),
+.wb-view-host:not(.chat-drawer-host) > .artifact-review-panel[data-artifact-review-mode="background_tasks"] > .artifact-panel-header:not(:has(.background-tasks-back)),
 .wb-view-host > .artifact-review-panel .artifact-panel-close,
 .wb-view-host > .artifact-review-panel:not([data-artifact-review-mode="artifact"], [data-artifact-review-mode="file_preview"]) > .artifact-panel-status {
   display: none;
@@ -82,7 +93,7 @@ html[data-active-view]:not([data-active-view="chat"]) .chat-workbench {
   display: none;
 }
 
-/* Activity: its panel fills the optional tab while open; its old column in #chatView is gone. */
+/* Activity: its panel fills its drawer host while open; its old column in #chatView is gone. */
 .chat-workbench .wb-view-host > .chat-context-panel {
   position: static;
   grid-column: auto;
@@ -109,7 +120,7 @@ html[data-chat-workbench="on"] .chat-view > .chat-context-panel {
   flex-direction: column;
 }
 
-/* Two panes that cannot keep 360px each beside two folded stacks: the solver folds the second
+/* Two panes that cannot keep 360px each beside the rail and a folded Chats strip: the binding folds the second
    (renderer-chat-workbench.js decideSplit), as the old 1180px window rule did. */
 .chat-view[data-pane-count="2"][data-split-folded="true"] {
   grid-template-columns: minmax(0, 1fr) auto;

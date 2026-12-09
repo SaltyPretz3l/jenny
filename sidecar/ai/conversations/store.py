@@ -244,14 +244,18 @@ class ConversationStore:
     # -- sessions ------------------------------------------------------------
 
     def index_state(self) -> dict[str, Any]:
-        """Known sessions (by id, at most ``MAX_SESSIONS``) with their fingerprints."""
+        """Known sessions (by id, at most ``MAX_SESSIONS``) with fingerprint and project."""
         with self._lock:
             rows = self._connection.execute(
-                "SELECT session_id, fingerprint FROM sessions ORDER BY session_id LIMIT ?",
+                "SELECT session_id, fingerprint, project_id FROM sessions"
+                " ORDER BY session_id LIMIT ?",
                 (MAX_SESSIONS,),
             ).fetchall()
             return {
-                "sessions": [{"session_id": sid, "fingerprint": fp} for sid, fp in rows],
+                "sessions": [
+                    {"session_id": sid, "fingerprint": fp, "project_id": project}
+                    for sid, fp, project in rows
+                ],
                 "count": self._scalar("SELECT COUNT(*) FROM sessions"),
                 "message_count": self._scalar("SELECT COUNT(*) FROM messages"),
                 "vector_count": self._scalar("SELECT COUNT(*) FROM message_vectors"),

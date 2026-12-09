@@ -50,10 +50,12 @@
   const OLDER_PAGE = 50;
   const RETRY_MS = 10_000;
   const NOTIFY_LEVELS = new Set(['all', 'mentions', 'none']);
-  const CHANNEL_CALLS = new Set(['chatChannelCreate', 'chatChannelUpdate', 'chatChannelArchive', 'chatChannelDelete']);
+  const CHANNEL_CALLS = new Set(['chatChannelCreate', 'chatChannelUpdate', 'chatChannelArchive', 'chatChannelDelete', 'chatPsubCreate']);
   const TYPING_MS = 6_000;
   const LANDING_MS = 60_000;
   const SETTLED_KEEP = 100;
+  const JENNY_STATES = new Set(['waiting', 'reading', 'writing', 'done', 'failed']);
+  const JENNY_KEEP = 32;
 
   // A name inside a sentence keeps its own direction (U+2068 FIRST STRONG ISOLATE ... U+2069).
   function isolate(name) { return '\u2068' + String(name ?? '') + '\u2069'; }
@@ -76,13 +78,14 @@
       stateOf: (teamId) => stateOf(teamId), notify, noAnswer: teamStore.NO_ANSWER });
     const { markRead, markThreadRead, markUnread } = reads;
 
+    // `jenny`: `channel:root` -> the latest stream frame of her answer in that thread (row 223 Phase 3; oldest first, bounded).
     // `partials`: channel records pushed partially while the overview is out, merged over its answer.
     // `typing`: typing key -> member -> expiry; `threads`: the typing keys of watched threads; `landing`: entry id -> a settled post not yet drawn as its
     // message; `settled`: the message ids of posts settled here (a queued post never claims one of them).
     function fresh() {
       return { loaded: false, loading: false, retryAt: 0, error: null, channels: [], outbox: [], members: null, reactionEmoji: null,
         timelines: new Map(), reads: new Map(), threadReads: new Map(), partials: new Map(), pushes: { channels: 0, members: 0, outbox: 0 },
-        typing: new Map(), threads: new Set(), landing: new Map(), settled: new Set() };
+        typing: new Map(), threads: new Set(), landing: new Map(), settled: new Set(), jenny: new Map() };
     }
     function stateOf(teamId) { return teams.get(teamId) || null; }
     function ensure(teamId) { if (!teams.has(teamId)) teams.set(teamId, fresh()); return teams.get(teamId); }
@@ -147,7 +150,28 @@
       return function unwatch() {
         state.threads.delete(key);
         if (state.typing.delete(key)) armTyping();
+        const held = state.jenny.get(channelId + ':' + rootId);
+        if (held && held.state === 'failed') state.jenny.delete(channelId + ':' + rootId); // a failure stays until the thread closes
       };
+    }
+
+    // ---------------------------------------------------------------- Jenny's stream
+
+    // One frame of her answer (`jenny_stream`): the latest per thread is kept, oldest first and bounded; `done` of the held ask drops
+    // it (the stored reply arrives as a message); a failed one stays until a new ask there or the thread closes.
+    function onJenny(teamId, state, p) {
+      if (typeof p.channel_id !== 'string' || typeof p.root_id !== 'string' || !JENNY_STATES.has(p.state)) return;
+      const key = p.channel_id + ':' + p.root_id;
+      const held = state.jenny.get(key);
+      if (p.state === 'done' && (!held || held.ask_id !== p.ask_id)) return;
+      state.jenny.delete(key);
+      const str = (v) => (typeof v === 'string' ? v : null);
+      if (p.state !== 'done') {
+        state.jenny.set(key, { ask_id: p.ask_id, state: p.state, text: str(p.text) && p.text.slice(0, 20_000), position: Number.isSafeInteger(p.position) ? p.position : null,
+          served_by: str(p.served_by), reason: str(p.reason), message_id: str(p.message_id), at: Date.now() });
+        while (state.jenny.size > JENNY_KEEP) state.jenny.delete(state.jenny.keys().next().value);
+      }
+      notify({ team_id: teamId, type: 'jenny', channel_id: p.channel_id, root_id: p.root_id });
     }
 
     // ---------------------------------------------------------------- outbox
@@ -461,6 +485,9 @@
         case 'typing':
           onTyping(teamId, state, payload);
           return;
+        case 'jenny_stream':
+          onJenny(teamId, state, payload);
+          return;
         default:
       }
     }
@@ -527,6 +554,11 @@
     function threadCounts(teamId, channelId) { return reads.threadCounts(channel(teamId, channelId)); }
     // The reactions the host accepts, in its order, per team (the picker's list); null until the overview answers.
     function emoji(teamId) { const state = stateOf(teamId); return state && state.reactionEmoji ? state.reactionEmoji.slice() : null; }
+    // The latest stream frame of her answer in a thread (the root's id), or null.
+    function jennyFrame(teamId, channelId, rootId) {
+      const state = stateOf(teamId);
+      return (state && state.jenny.get(channelId + ':' + rootId)) || null;
+    }
     function settledId(teamId, messageId) { const state = stateOf(teamId); return Boolean(state && state.settled.has(messageId)); }
     function member(teamId, memberId) {
       const state = stateOf(teamId);
@@ -555,7 +587,7 @@
     }
 
     return { use, subscribe, sync, retryOverview, team, channel, timeline, member, typing, pending, emoji, settledId, mentionCount, openChannel,
-      closeChannel, loadOlder, loadNewer, trim, markRead, markThreadRead, markUnread, threadUnread, threadCounts, setNotify, manageChannel, nameOf, watchThread, dispose };
+      closeChannel, loadOlder, loadNewer, trim, markRead, markThreadRead, markUnread, threadUnread, threadCounts, setNotify, manageChannel, nameOf, watchThread, jennyFrame, dispose };
   }
 
   let shared = null;

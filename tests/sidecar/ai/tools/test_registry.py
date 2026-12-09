@@ -256,16 +256,21 @@ def test_build_default_registry_can_disable_edit_file(
     assert "edit_file" not in registry
 
 
-def test_build_default_registry_gates_lsp_tools() -> None:
-    disabled = build_default_registry(config={"tools_lsp_enabled": False})
-    enabled = build_default_registry(config={"tools_lsp_enabled": True})
+def test_build_default_registry_never_binds_the_lsp_tool() -> None:
+    """Row 224 C8c: `lsp` is Electron-owned (the editor's language-server host); no sidecar handler."""
+    for config in ({"tools_lsp_enabled": False}, {"tools_lsp_enabled": True}):
+        assert "lsp" not in build_default_registry(config=config)
+        assert "lsp" not in build_tool_bindings(config=config, configure=False)
 
-    assert "lsp" not in disabled
-    assert "lsp" in enabled
-    assert enabled["lsp"].input_schema["required"] == ["action", "path"]
-    assert "line" in enabled["lsp"].input_schema["properties"]
-    assert "include_declaration" in enabled["lsp"].input_schema["properties"]
-    assert enabled["lsp"].side_effecting is False
+
+def test_edit_and_write_are_bound_bare_whatever_the_lsp_settings() -> None:
+    """Row 224 C8b: edit errors come from the router (sidecar/ai/routing/edit_errors.py), not a wrap."""
+    from sidecar.ai.tools import registry as registry_module
+
+    for config in ({"tools_lsp_enabled": True}, {"tools_lsp_enabled": False}):
+        bindings = build_tool_bindings(config=config, configure=False)
+        assert bindings["edit_file"] is registry_module.edit_file_tool
+        assert bindings["write_file"] is registry_module.write_file_tool
 
 
 def test_build_default_registry_gates_knowledge_tools() -> None:
@@ -330,22 +335,6 @@ def test_knowledge_bindings_absent_when_flag_off() -> None:
         knowledge_roots_module.configure_knowledge_tools(None)
 
 
-def test_build_default_registry_does_not_probe_lsp_servers_when_disabled(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def _fail_detect_language_servers(**_kwargs: object) -> object:
-        raise AssertionError("disabled LSP tools should not probe language servers")
-
-    monkeypatch.setattr(
-        "sidecar.ai.tools.builtins.lsp.tools.detect_language_servers",
-        _fail_detect_language_servers,
-    )
-
-    registry = build_default_registry(config={"tools_lsp_enabled": False})
-
-    assert "lsp_definition" not in registry
-
-
 def test_tool_manifest_matches_batch4_git_and_read_file_contract() -> None:
     manifest_path = (
         Path(__file__).resolve().parents[4] / "services" / "tools" / "tool-manifest.json"
@@ -380,6 +369,8 @@ def test_tool_manifest_matches_batch4_git_and_read_file_contract() -> None:
         == "tools_workspace_manifest_enabled"
     )
     assert tools["lsp"]["tool_family"] == "code_intelligence"
+    assert tools["lsp"]["owner"] == "electron"
+    assert tools["lsp"]["surfaces"] == ["managed_sidecar"]
     assert tools["lsp"]["availability"]["config_flag"] == "tools_lsp_enabled"
     assert tools["lsp"]["availability"]["workspace_required"] is True
     assert set(tools["lsp"]["actions"]) == {
@@ -398,6 +389,11 @@ def test_tool_manifest_matches_batch4_git_and_read_file_contract() -> None:
     assert tools["automation_list"]["availability"]["config_flag"] == "tools_automations_enabled"
     assert tools["automation_list"]["read_only"] is True
     assert "automation_read" not in tools
+    # Row 224 B6: Electron-owned, read-only, flag-less target list (no sidecar handler).
+    assert tools["list_build_targets"]["tool_family"] == "workspace"
+    assert tools["list_build_targets"]["owner"] == "electron"
+    assert tools["list_build_targets"]["read_only"] is True
+    assert "config_flag" not in tools["list_build_targets"]["availability"]
 
 
 def test_build_default_registry_exposes_read_snapshot_contract_for_file_mutations(
@@ -431,6 +427,7 @@ def test_infer_tool_classification_helpers_cover_builtin_and_external_tools() ->
     assert infer_tool_family("worktree_list") == "git"
     assert infer_tool_family("worktree_create") == "git"
     assert infer_tool_family("automation_list") == "runtime"
+    assert infer_tool_family("list_build_targets") == "workspace"
     assert infer_tool_family("lsp") == "code_intelligence"
 
 

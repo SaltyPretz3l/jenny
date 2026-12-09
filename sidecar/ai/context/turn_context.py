@@ -18,8 +18,11 @@ so it carries no system authority: its heading says what it is, and nothing in
 the runtime grants a row privileges for carrying that heading.
 
 Default ON for local template engines (owner, 2026-10-01);
-``JENNY_ENABLE_TRAILING_TURN_CONTEXT=0`` restores the leading layout. Cloud
-lanes keep the leading layout.
+``JENNY_ENABLE_TRAILING_TURN_CONTEXT=0`` restores the leading layout. The
+Anthropic Messages API-key transport joins them (row 166 P2f), because its
+leading system text is a cached prefix; its wire demotes the row to user text.
+``JENNY_ENABLE_API_TRAILING_TURN_CONTEXT=0`` turns that lane alone back. Other
+cloud lanes keep the leading layout.
 """
 
 from __future__ import annotations
@@ -33,8 +36,10 @@ from sidecar.ai.context.runtime_message_markers import (
     MEMORY_RECALL_HEADING,
     REPOSITORY_DELTA_HEADING,
 )
+from sidecar.ai.engines.provider_descriptor_v6 import TRANSPORT_ANTHROPIC_MESSAGES
 
 TRAILING_TURN_CONTEXT_FLAG = "JENNY_ENABLE_TRAILING_TURN_CONTEXT"
+API_TRAILING_TURN_CONTEXT_FLAG = "JENNY_ENABLE_API_TRAILING_TURN_CONTEXT"
 TURN_CONTEXT_HEADING = "## Turn Context"
 # The last sentence points at the user's message: a small model asked "whats
 # this?" right after this row described the row instead of the attached image.
@@ -80,14 +85,22 @@ def _flag_set() -> bool:
 def trailing_turn_context_enabled(config: Any) -> bool:
     """True when this request should carry its per-turn context trailing.
 
-    Default ON (kill switch ``=0``) and limited to local template engines;
-    cloud engines have explicit cache breakpoints and keep the trusted leading
-    layout.
+    Default ON (kill switch ``=0``) for local template engines and the Anthropic
+    Messages API-key transport (its own kill switch too); other cloud engines
+    keep the leading layout.
     """
     if not _flag_set():
         return False
     engine_type = str(getattr(config, "engine_type", "") or "").strip().lower()
-    return engine_type in _LOCAL_TEMPLATE_ENGINE_TYPES
+    if engine_type in _LOCAL_TEMPLATE_ENGINE_TYPES:
+        return True
+    descriptor = getattr(config, "api_provider_descriptor", None)
+    transport = descriptor.get("transport") if isinstance(descriptor, Mapping) else None
+    return (
+        engine_type == "api-provider"
+        and transport == TRANSPORT_ANTHROPIC_MESSAGES
+        and read_environment_value(API_TRAILING_TURN_CONTEXT_FLAG, "1") != "0"
+    )
 
 
 def split_context_blocks(
@@ -227,6 +240,7 @@ def restore_turn_context_row(
 
 
 __all__ = [
+    "API_TRAILING_TURN_CONTEXT_FLAG",
     "LEADING_CONTEXT_BLOCK_KINDS",
     "TRAILING_RUNTIME_HEADINGS",
     "TRAILING_TURN_CONTEXT_FLAG",

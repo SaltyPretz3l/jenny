@@ -11,6 +11,7 @@
  */
 
 const { isResting } = require('./run-state');
+const { isPlainObject } = require('../value-utils');
 
 const RUN_VIEW_CHANNELS = Object.freeze({
   get: 'run-view:get',
@@ -31,12 +32,6 @@ const MAX_WORKTREE_CHARS = 1024;
 const MODES = Object.freeze(['ask', 'force']);
 const PLACES = Object.freeze(['front', 'behind']);
 const BAD_REQUEST = Object.freeze({ ok: false, reason: 'bad_request' });
-
-function isPlainObject(value) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
-}
 
 const idOk = (value) => typeof value === 'string' && value !== '' && value.length <= MAX_ID_CHARS;
 const worktreeOk = (value) => value === null || (typeof value === 'string' && value !== '' && value.length <= MAX_WORKTREE_CHARS);

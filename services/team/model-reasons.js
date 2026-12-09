@@ -20,6 +20,8 @@ const CLIENT = Object.freeze([
   'model_provenance_too_large', 'model_audience_invalid', 'model_read_failed', 'model_source_changed',
   // The receiver's module: a root named by an index this module did not answer, or no transfer to act on.
   'model_root_invalid', 'model_not_receiving',
+  // An offer that left the host's list before this PC heard why it ended.
+  'model_offer_ended',
 ]);
 
 // The host's model reasons, and the router's own refusals a model command can meet.

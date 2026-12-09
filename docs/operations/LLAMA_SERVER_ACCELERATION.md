@@ -98,7 +98,18 @@ profile) refuses acceleration because its allocation has zero slack.
   scan) resolves a GGUF per tag from four sources, in this order:
   `{userData}/models/<sanitized-tag>/` and `.jenny/models/<sanitized-tag>/`
   plus every folder added under Settings > Models > **GGUF folders**
-  (`managed.libraryRoots`, one level deep, `source: root`); the directory of a
+  (`managed.libraryRoots`, one level deep, `source: root`; a tag folder with no
+  model at its top level is read one subfolder down, the Hugging Face layout of
+  a quant per subfolder with the projector at the folder's root, through
+  `findModelFolders`, which the launch's `resolveGgufPath` shares: plain
+  subfolders only, at most 32, the first for a built-in root and each one for
+  a GGUF folder, row 205 S2; a hand-picked file takes the projector one level
+  up only from a folder named for a quant, `QUANT_FOLDER`; an entry's `ramBytes`
+  is the part of a split model held in system memory, a later shard whose
+  tensors are all embedding tables by `systemMemoryShardBytes`, which the add
+  card and the row's VRAM estimate leave out, row 205 F9; the Tune preflight
+  reads a not-yet-served model's trained window from the same file's header,
+  F17); the directory of a
   persisted/picked `modelPath` (`persisted`, always listed even when a root
   shares the tag); and, for an Ollama-installed tag with no entry yet,
   Ollama's own blob copy reported by the daemon (`/api/show` modelfile `FROM`
@@ -272,8 +283,9 @@ and a **Vision** row below it for a llama-server GGUF model (row 140, plan
 file, the MTP head built into the model, or a **Get drafter** / **Get vision**
 button with the download size and VRAM cost. A row whose gate blocks stays
 visible and disabled with the reason (kill switch, Local only, Ollama's copy,
-not in the list, folder rejected, not enough space, another download running,
-a file the launch rules would not pick beside the model, a name already taken).
+folder rejected, not enough space, another download running, a file the launch
+rules would not pick beside the model, a name already taken). A model the list
+does not know gets a Hugging Face repo box and **Look up** instead (below).
 
 - **Source.** Only `config/gguf-companions.json`: per base model a Hugging Face
   repo, a 40-hex `revision`, `repoPath`, `saveAs`, exact `bytes` and `sha256`
@@ -282,6 +294,25 @@ a file the launch rules would not pick beside the model, a name already taken).
   header's `general.base_model`, then its basename, then a separator-bounded
   base name in the file name (a fine-tune gets the base model's files with a
   "made for" note), then the file family.
+- **Hugging Face lookup (Step 5).** For a kind the catalog does not pin, the row
+  shows a repo box, pre-filled from the header when it names one
+  (`general.repo_url` and `general.basename`, for example
+  `unsloth/Qwen3.8-27B-GGUF`), and **Look up**. A model with no known projector
+  gets a Vision row only when its header suggests a repo. Main
+  (`services/gguf-companion-lookup.js`) sends one request,
+  `https://huggingface.co/api/models/<repo>?blobs=true` (no token or cookie, no
+  redirect, 8 MiB and 15 s caps), and reads only `sha` and each sibling's
+  `rfilename` and `lfs.{size,sha256}`, all checked by the catalog's own rules
+  (40-hex commit, at most two plain path segments, 64-hex sha256, 8 GiB drafter
+  and 4 GiB projector caps). It keeps the smallest `mtp-*.gguf` and the
+  smallest F16 `mmproj` (owner pick Q4); a drafter is looked up only for a
+  family that drafts with a separate file. A found file is offered as "Not
+  checked by Jenny", pinned to that commit and Hugging Face's sha256, saved
+  under a name the launch rules pair with the model (a generic `mmproj-F16.gguf`
+  becomes `mmproj-<basename>-F16.gguf`), and downloaded through the same gates
+  and placement as a catalog file. The answer is kept per model for 30 minutes;
+  a changed repo in the box turns **Get** back into **Look up**. The channel is
+  `llamaServer.lookupCompanion`. Local only and the kill switch ask nothing.
 - **Built-in head.** A GGUF whose header has `<arch>.nextn_predict_layers > 0`
   runs MTP without a drafter. The drafter is offered over it only when the
   catalog's `gainOverBuiltInPct` is at least 10 (Qwen3.8-27B: 10.8 %, measured
@@ -309,7 +340,7 @@ a file the launch rules would not pick beside the model, a name already taken).
   one counts as installed. A cancel after the last byte keeps the checked
   partial. Restart the server to load a new file; the row offers **Restart
   now** after an install it watched.
-- **Kill switch.** `JENNY_ENABLE_GGUF_COMPANIONS=0` disables both buttons.
+- **Kill switch.** `JENNY_ENABLE_GGUF_COMPANIONS=0` disables both buttons and the lookup.
   Local only disables them too (nothing is downloaded in that mode).
 - **Refreshing the list (maintainer).** For each file run
   `python scripts/dev/refresh_gguf_companions.py <repo> <revision> <repoPath> [--save-as NAME]`;
@@ -321,8 +352,10 @@ a file the launch rules would not pick beside the model, a name already taken).
   `hf_gated`, `not_found`, `content_range_mismatch`, `size_mismatch`,
   `byte_overflow`, `response_timeout`, `download_inactivity`,
   `sha256_mismatch`, `cancelled`, `download_failed`. Service: `disabled`,
-  `local_only`, `ollama_copy`, `not_in_catalog`, `folder_rejected`, `busy`,
-  `not_paired`, `name_taken`, `unknown_model`, `invalid_kind`.
+  `local_only`, `ollama_copy`, `folder_rejected`, `busy`, `not_paired`,
+  `name_taken`, `unknown_model`, `invalid_kind`. Lookup: `invalid_repo`,
+  `hf_gated`, `lookup_not_found`, `lookup_failed`, `lookup_none`, `in_catalog`,
+  `not_applicable`, `superseded`.
 
 ## Per-model llama-server builds
 
@@ -375,7 +408,10 @@ the bundled build, where its MTP speedup was measured.
 - **A build that cannot read the model** exits while loading. The lifecycle
   checks the first 2,000 stderr lines for the loader's own error lines,
   `gguf_*: tensor '<name>' has invalid ggml type <N>` (a quant type newer than
-  the build) or `llama_model_load: … unknown model architecture: '<arch>'`.
+  the build), `llama_model_load: … unknown model architecture: '<arch>'`, or
+  `llama_model_load: … error loading model vocabulary: unknown pre-tokenizer
+  type: '<name>'` (a tokenizer the build predates: Qwen4 on b12098, whose
+  library already carried the architecture's name, 2026-12-04).
   A line matches only when it starts with that function, after llama.cpp's
   optional timestamp and level letter, so a path or a metadata value that
   merely contains the phrase never does. The launch fails with
@@ -388,6 +424,11 @@ the bundled build, where its MTP speedup was measured.
   llama-server build can serve it. Captured case: bundled b10749 on the Bonsai 2 PQ2_0 file
   exits with code 1 in about 0.3 s, logging
   `tensor 'output.weight' has invalid ggml type 142`.
+  The buttons under such a failure ask `llamaServer.runtimeOptions` with
+  `afterFailedLoad`; main checks that its own last error is
+  `llama_server_model_unsupported`, names the build the load ran on, and "Get build
+  N" is offered when the catalog's build is newer than it, even though the
+  failed build's name check answered yes (row 205 D2). No automatic relaunch.
 - **Status and logs**: `getStatus().runtimeLabel` is `bundled`, `env`,
   `build <N>`, `custom` (no build number known), `unknown` (a reused server) or
   `''` (stopped). The executable path never leaves the main process. The

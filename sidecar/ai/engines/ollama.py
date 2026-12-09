@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import math
 import socket
 import threading
@@ -16,9 +15,6 @@ from typing import Any
 from sidecar.ai.config import _DEFAULT_MAX_OUTPUT_TOKENS
 from sidecar.ai.engines.base import BaseEngine, ModelModality
 from sidecar.ai.engines.http_utils import read_json_response
-from sidecar.ai.engines.ollama_abortable_post import (
-    AbortableRequest as _AbortableRequest,
-)
 from sidecar.ai.engines.ollama_abortable_post import (
     post_abort_scope as _post_abort_scope,
 )
@@ -44,7 +40,11 @@ from sidecar.ai.engines.ollama_metadata import (
 from sidecar.ai.engines.ollama_metadata import (
     resolve_template_diagnostics_payload as _resolve_template_diagnostics_helper,
 )
-from sidecar.ai.engines.ollama_residency import residency_held
+from sidecar.ai.engines.ollama_residency import (
+    canonical_ollama_tag,
+    residency_held,
+    same_ollama_tag,
+)
 from sidecar.ai.engines.ollama_shared import (
     _DEFAULT_REQUEST_TIMEOUT,
     _HEALTH_TIMEOUT,
@@ -65,13 +65,12 @@ from sidecar.ai.engines.ollama_telemetry import (
     forget_residency,
     release_residency,
 )
-from sidecar.runtime.diagnostics import emit_startup_audit_mark
+from sidecar.ai.engines.ollama_warmup import load_with_warmup
 from sidecar.runtime.local_engine.contracts import (
     normalize_local_runtime_source,
 )
 from sidecar.runtime.local_engine.load_failure import (
     clear_ollama_load_failure,
-    record_ollama_load_failure,
     set_ollama_load_failure_listener,
 )
 from sidecar.runtime.local_engine.messages import (
@@ -143,6 +142,7 @@ class OllamaEngine(_OllamaGenerationMixin, _OllamaTelemetryMixin, BaseEngine):
         *,
         host: str | None = None,
         request_timeout_seconds: int = _DEFAULT_REQUEST_TIMEOUT,
+        allow_auto_pull: bool = False,
         configured_context_length: int | None = None,
         profile_max_output_tokens: int | None = None,
         profile_thinking_headroom: int | None = None,
@@ -152,6 +152,9 @@ class OllamaEngine(_OllamaGenerationMixin, _OllamaTelemetryMixin, BaseEngine):
             int(request_timeout_seconds or _DEFAULT_REQUEST_TIMEOUT),
             30,
         )
+        # A model that is not installed is never pulled silently: the owner
+        # downloads it in Settings > Models unless the no-silent-pull rule is off.
+        self._allow_auto_pull = bool(allow_auto_pull)
         self.model_name: str | None = None
         self._ready = False
         self._vision = False
@@ -305,6 +308,11 @@ class OllamaEngine(_OllamaGenerationMixin, _OllamaTelemetryMixin, BaseEngine):
                 )
 
             if catalog_state == "absent":
+                if not getattr(self, "_allow_auto_pull", False):
+                    raise EngineConnectionError(
+                        f"Model '{name}' is not installed in Ollama. "
+                        "Download it in Settings > Models first."
+                    )
                 logger.info("Model '%s' not found locally, pulling...", name)
                 self._pull_model(name, progress_callback=progress_callback)
 
@@ -334,30 +342,26 @@ class OllamaEngine(_OllamaGenerationMixin, _OllamaTelemetryMixin, BaseEngine):
             # Claim shared residency only once the model is genuinely bound --
             # a failed probe must not leave a phantom holder wedging eviction.
             self._claim_residency()
-            report_model_state(
-                progress_callback,
-                state="model_ready",
-                model=name,
-                status="Model ready",
-            )
-            logger.info(
-                "OllamaEngine: model '%s' ready (max_output_tokens=%s).",
-                name,
-                self._max_output_tokens,
-            )
         except Exception as exc:
             self._record_capability_probe_failure(name, exc)
             raise
         self._record_capability_probe_success(name)
-        # Kick off an asynchronous warmup so Ollama loads the weights while
-        # the rest of the sidecar finishes booting. Without this, the first
-        # chat request pays the full model-load cost (~50 s for a ~3 GB
-        # q6_k quant), which the user sees as Jenny being frozen. The native
-        # Ollama app avoids this because its daemon keeps the last-used
-        # model hot across sessions; we replicate that by pre-touching the
-        # model here and letting Ollama's keep_alive (default 5 min) hold
-        # it in memory until the user types.
-        self._warmup_model_async(name)
+        # The weights are loaded on this thread before the model is reported
+        # ready, so a "Loaded" model is resident and the first chat does not
+        # block behind a background load. A cancel handle bound for this load
+        # (load_cancel) aborts it; a failure raises and releases the claim.
+        load_with_warmup(self, name, progress_callback=progress_callback)
+        report_model_state(
+            progress_callback,
+            state="model_ready",
+            model=name,
+            status="Model ready",
+        )
+        logger.info(
+            "OllamaEngine: model '%s' ready (max_output_tokens=%s).",
+            name,
+            self._max_output_tokens,
+        )
 
     def _warmup_coordination_lock(self) -> threading.Lock:
         lock = getattr(self, "_warmup_lock", None)
@@ -367,112 +371,6 @@ class OllamaEngine(_OllamaGenerationMixin, _OllamaTelemetryMixin, BaseEngine):
             self._warmup_generation = 0
             self._warmup_model = None
         return lock
-
-    def _warmup_model_async(self, name: str) -> threading.Thread:
-        """Fire a minimal generate request in a background thread to force
-        Ollama to load the model weights into memory immediately, in
-        parallel with the rest of sidecar boot. Fire-and-forget; a failure
-        is logged as a warning unless a model swap aborted it. Returns the
-        thread so tests can join it.
-        """
-
-        warmup_lock = self._warmup_coordination_lock()
-        stop = threading.Event()
-        with warmup_lock:
-            self._warmup_generation += 1
-            generation = self._warmup_generation
-            self._warmup_model = name
-            previous_stop = getattr(self, "_warmup_stop", None)
-            self._warmup_stop = stop
-        if previous_stop is not None:
-            previous_stop.set()
-
-        def _run() -> None:
-            started_at = time.monotonic()
-            try:
-                if stop.is_set():
-                    return
-                with warmup_lock:
-                    if (
-                        stop.is_set()
-                        or generation != self._warmup_generation
-                        or self._warmup_model != name
-                    ):
-                        return
-                    emit_startup_audit_mark(logger, "warmup-start", data={"model": name})
-                    # Publish the abort before sending, then re-check stop: the
-                    # canceller sets stop first and reads the abort second, so
-                    # one side always sees the other.
-                    request = _AbortableRequest()
-                    self._warmup_abort = request.abort
-                    _post_abort_scope.request = request
-                    try:
-                        if stop.is_set():
-                            return
-                        self._post(
-                            "/api/generate",
-                            {
-                                "model": name,
-                                "prompt": "",
-                                "stream": False,
-                                # Generate exactly one token so Ollama fully
-                                # materializes the compute graph but we don't
-                                # pay for real output. No keep_alive override
-                                # — let Ollama's server default (typically 5
-                                # min) hold the model hot. num_ctx must match
-                                # what chat requests will send: Ollama keys the
-                                # loaded runner on n_ctx, so a warmup at the tag
-                                # default forces a full second load when the
-                                # first chat arrives with the configured
-                                # context length.
-                                "options": self._apply_configured_num_ctx({"num_predict": 1}),
-                            },
-                            timeout=self._request_timeout_seconds,
-                        )
-                    finally:
-                        _post_abort_scope.request = None
-                        self._warmup_abort = None
-                    clear_ollama_load_failure(self)
-                duration_ms = int((time.monotonic() - started_at) * 1000)
-                logger.info(
-                    "OllamaEngine: warmup complete (model=%s, duration_ms=%d).",
-                    name,
-                    duration_ms,
-                )
-                emit_startup_audit_mark(
-                    logger,
-                    "warmup-end",
-                    duration_ms=duration_ms,
-                    data={"model": name},
-                )
-            except Exception as error:  # noqa: BLE001
-                duration_ms = int((time.monotonic() - started_at) * 1000)
-                # A warmup aborted by a model swap is routine; one that failed
-                # on its own means the model did not load and belongs in the
-                # log the user can read.
-                logger.log(
-                    logging.DEBUG if stop.is_set() else logging.WARNING,
-                    "OllamaEngine: warmup failed (model=%s, duration_ms=%d): %s",
-                    name,
-                    duration_ms,
-                    error,
-                )
-                record_ollama_load_failure(self, error, name, stop)
-                emit_startup_audit_mark(
-                    logger,
-                    "warmup-end",
-                    status="failure",
-                    duration_ms=duration_ms,
-                    data={"model": name, "error_type": type(error).__name__},
-                )
-
-        thread = threading.Thread(
-            target=_run,
-            name=f"ollama-warmup-{name}",
-            daemon=True,
-        )
-        thread.start()
-        return thread
 
     def _cancel_pending_warmup(self) -> None:
         stop = getattr(self, "_warmup_stop", None)
@@ -540,11 +438,13 @@ class OllamaEngine(_OllamaGenerationMixin, _OllamaTelemetryMixin, BaseEngine):
             return
         intentional_eviction = name is not None
         should_evict = True
-        if intentional_eviction and getattr(self, "_warmup_model", None) == target:
+        if intentional_eviction and same_ollama_tag(
+            getattr(self, "_warmup_model", None), target
+        ):
             self._cancel_pending_warmup()  # this eviction invalidates the warmup
         if intentional_eviction:
             claim = getattr(self, "_residency_claim", None)
-            if claim is not None and claim[1] == target:
+            if claim is not None and claim[1] == canonical_ollama_tag(target):
                 # The runner really is going away; leaving other counts behind
                 # would let a later release skip an eviction that is needed.
                 forget_residency(claim)
@@ -570,7 +470,7 @@ class OllamaEngine(_OllamaGenerationMixin, _OllamaTelemetryMixin, BaseEngine):
                 "a warmup request did not release the engine."
             )
         try:
-            if self._warmup_model == target:
+            if same_ollama_tag(self._warmup_model, target):
                 self._warmup_generation += 1
                 self._warmup_model = None
             self._post(

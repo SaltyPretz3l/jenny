@@ -111,11 +111,11 @@ test('one pane: the wrapper generates no box, so pane 0 lays out exactly as befo
   }
 });
 
-test('two panes: each pane is a grid with header, thread and composer rows', () => {
+test('two panes: each pane is a grid with header, thread, permission dock and composer rows', () => {
   assert.deepEqual(rule(PANES_CSS, `${TWO} > .chat-pane`), {
     display: 'grid',
     'grid-template-columns': 'minmax(0, 1fr)',
-    'grid-template-rows': 'auto minmax(0, 1fr) auto',
+    'grid-template-rows': 'auto minmax(0, 1fr) auto auto',
     'grid-row': '1 / -1',
     position: 'relative',
     'min-inline-size': '0',
@@ -126,9 +126,10 @@ test('two panes: each pane is a grid with header, thread and composer rows', () 
   for (const child of ['.hero-stage', '.chat-thread-stage']) {
     assert.deepEqual(rule(PANES_CSS, `${TWO} > .chat-pane > ${child}`), { 'grid-column': '1', 'grid-row': '2' });
   }
+  assert.deepEqual(rule(PANES_CSS, `${TWO} > .chat-pane > .approval-dock`), { 'grid-row': '3' });
   assert.deepEqual(rule(PANES_CSS, `${TWO} > .chat-pane > .composer-wrap`), {
     'grid-column': '1',
-    'grid-row': '3',
+    'grid-row': '4',
     'align-self': 'end',
     // No width rule of its own: --composer-width is the pane's measure (chat-panes.css .chat-pane).
     transform: 'none',

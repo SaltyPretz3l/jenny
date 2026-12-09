@@ -108,7 +108,7 @@ test('backend service sends only the default-off tools when toolPreferences are 
 
   const chatSendRequest = capturedRequests.find((entry) => entry.method === 'chat.send');
   assert.ok(chatSendRequest);
-  assert.deepEqual(chatSendRequest.params.tool_preferences, { disabled_tools: ['browser', 'computer'] });
+  assert.deepEqual(chatSendRequest.params.tool_preferences, { disabled_tools: ['browser', 'computer', 'lsp'] }); // lsp: no project grant here (row 224 C8c)
 });
 
 test('backend service forwards known false toolPreferences toggles and ignores unknown keys', async () => {
@@ -132,7 +132,7 @@ test('backend service forwards known false toolPreferences toggles and ignores u
   assert.ok(chatSendRequest);
   // Composer Chat panel (2026-09-30): per-chat switches travel as a deny-list only.
   assert.deepEqual(chatSendRequest.params.tool_preferences, {
-    disabled_tools: ['browser', 'computer', 'fetch_url', 'web_search'], // rows 114 and 196: browser and computer are off until a chat switches them on
+    disabled_tools: ['browser', 'computer', 'fetch_url', 'lsp', 'web_search'], // rows 114 and 196: browser and computer are off until a chat switches them on
   });
 });
 
@@ -155,5 +155,5 @@ test('backend service sends only the default-off browser deny when toolPreferenc
 
   const chatSendRequest = capturedRequests.find((entry) => entry.method === 'chat.send');
   assert.ok(chatSendRequest);
-  assert.deepEqual(chatSendRequest.params.tool_preferences, { disabled_tools: ['browser', 'computer'] });
+  assert.deepEqual(chatSendRequest.params.tool_preferences, { disabled_tools: ['browser', 'computer', 'lsp'] }); // lsp: no project grant here (row 224 C8c)
 });

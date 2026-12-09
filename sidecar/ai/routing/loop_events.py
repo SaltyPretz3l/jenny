@@ -329,6 +329,9 @@ class ContextCompactedEvent(LoopEvent):
     # Older messages the summarizer's own input omitted (CMC-008); unlike
     # input_complete, which is ingress completeness.
     summary_source_dropped_messages: int = 0
+    # Row 230: the compacted request landed at or under 60% of the trigger; false
+    # when the window is too small to free more room (the divider says so).
+    target_met: bool = True
     # Electron-only persistence input. Serialization intentionally excludes it
     # from canonical turn events and renderer forwarding.
     summary_message: dict[str, Any] | None = None

@@ -37,13 +37,29 @@ _MAX_TRACKED_RESIDENCIES = 64
 ResidencyKey = tuple[str, str, int]
 
 
+def canonical_ollama_tag(name: object) -> str:
+    """One key for every spelling of an Ollama tag.
+
+    Strips, lower-cases and drops a trailing ``:latest``, so ``Gemma4``,
+    ``gemma4`` and ``gemma4:latest`` are one model. Only comparisons and
+    residency keys use it; the name sent to Ollama stays as the caller gave it.
+    """
+    tag = str(name or "").strip().lower()
+    return tag.removesuffix(":latest")
+
+
+def same_ollama_tag(left: object, right: object) -> bool:
+    """True when two spellings name one Ollama model."""
+    return canonical_ollama_tag(left) == canonical_ollama_tag(right)
+
+
 def residency_key(host: object, model: object, num_ctx: object) -> ResidencyKey | None:
     """Normalize a residency triple, or ``None`` when it cannot be keyed.
 
     A blank model tag is unkeyable: there is no runner to refcount, so the
     caller must fall back to unconditional eviction.
     """
-    normalized_model = str(model or "").strip()
+    normalized_model = canonical_ollama_tag(model)
     if not normalized_model:
         return None
     normalized_host = str(host or "").strip()
@@ -179,7 +195,7 @@ def release_residency(key: ResidencyKey | None) -> bool:
 def residency_held(host: object, model: object) -> bool:
     """True when any engine holds a claim on ``model`` at ``host`` (any num_ctx)."""
     normalized_host = str(host or "").strip()
-    normalized_model = str(model or "").strip()
+    normalized_model = canonical_ollama_tag(model)
     return any(
         key[0] == normalized_host and key[1] == normalized_model and count > 0
         for key, count in residency_registry().snapshot().items()
@@ -195,9 +211,11 @@ def forget_residency(key: ResidencyKey | None) -> None:
 __all__ = [
     "OllamaResidencyRegistry",
     "ResidencyKey",
+    "canonical_ollama_tag",
     "claim_residency",
     "forget_residency",
     "release_residency",
     "residency_key",
     "residency_registry",
+    "same_ollama_tag",
 ]

@@ -541,3 +541,26 @@ def test_a_late_system_row_is_demoted_like_the_real_request() -> None:
 
     roles = [message["role"] for message in payload["messages"]]
     assert roles.count("system") == 1 and roles[0] == "system"
+
+
+@pytest.mark.parametrize(
+    "part",
+    [
+        {"type": "input_audio", "input_audio": {"data": "AAAA", "format": "wav"}},
+        {"type": "video_url", "video_url": {"url": "data:video/mp4;base64,AAAA"}},
+    ],
+    ids=["audio", "video"],
+)
+def test_an_audio_or_video_request_is_not_counted_and_makes_no_http_call(
+    part: dict[str, Any],
+) -> None:
+    server = _Server(_llama_routes())
+    payload = {
+        "model": "m",
+        "messages": [
+            {"role": "user", "content": [{"type": "text", "text": "what is this"}, part]}
+        ],
+    }
+    with _engine(server, props=True) as engine:
+        assert engine._exact_prompt_tokens(payload) is None
+    assert server.requests == []

@@ -180,6 +180,14 @@ def build_local_runtime_payload(
                 available=active_capabilities.get("vision") is True,
                 source=capability_sources.get("vision"),
             ),
+            "audio": build_capability_entry(
+                available=active_capabilities.get("audio") is True,
+                source=capability_sources.get("audio"),
+            ),
+            "video": build_capability_entry(
+                available=active_capabilities.get("video") is True,
+                source=capability_sources.get("video"),
+            ),
             "tool_calling": build_capability_entry(
                 available=_engine_supports_tool_calling(engine),
                 source=capability_sources.get("tool_calling"),

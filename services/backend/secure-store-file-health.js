@@ -4,16 +4,13 @@ const path = require('path');
 
 const { FileJsonStore } = require('./file-json-store');
 const { preserveCorruptFile, readWithRetry } = require('./corrupt-file-preserve');
+const { isRecord: isPlainObject } = require('../value-utils');
 
 const CREDENTIAL_FILE_DAMAGED_MESSAGE =
   'SecureStore: the credential file is damaged and was not overwritten.';
 const CREDENTIAL_FILE_UNREADABLE_DETAIL =
   'The credential file is unreadable and was left in place so it can be recovered.';
 const UNREADABLE_RECHECK_MS = 1000;
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 function consoleLogger(level, event, data) {
   try {

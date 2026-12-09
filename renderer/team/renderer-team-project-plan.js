@@ -80,13 +80,16 @@
     }
 
     const mayDecide = () => o.role() !== 'reader';
+    // Row 223 Phase 2: the plan's side-thread link under its card (the conversation's column words it; '' on the Board).
+    const threadFoot = (id) => (typeof o.threadFoot === 'function' ? String(o.threadFoot(id) || '') : '');
+    // Row 223 closeout (L74): a decided plan also shows the foot of its approval's own thread, there only when that thread has replies.
+    const approvalFoot = (id) => (typeof o.approvalFoot === 'function' && id ? String(o.approvalFoot(id) || '') : '');
     function on() {
       const base = o.snapshot();
       return overlay && overlay.base === base ? overlay.on : Boolean(base && base.session && base.session.plan_mode === true);
     }
     function gate() {
       if (!mayDecide()) return jt('team.plan.reader', 'Only writers and admins can change plan mode.');
-      if (!o.mayDrive()) return jt('team.plan.driving', '{name} is driving. You can change plan mode when you drive.', { name: column.clean(o.nameOf(o.driver()), 64) });
       if (waitingList().length) return jt('team.plan.waits', 'A plan is waiting for a decision. Decide it first.');
       return o.running() ? jt('team.plan.running', 'Changes apply from the next turn.') : '';
     }
@@ -173,7 +176,7 @@
       const build = jt('team.plan.buildIt', 'Build it');
       const why = o.running() ? jt('team.plan.buildWait', 'Wait for the turn to end.') : sendBlock();
       return '<div class="team-plan-act">' + column.button('plan-build-accepted', build, { variant: 'primary', disabled: Boolean(why) || busy.has('build'), title: why || build })
-        + (o.driver() === o.me() ? '' : who(jt('team.plan.buildDrives', 'Build it starts a turn as you and makes you the driver.'))) + '</div>';
+        + '</div>';
     }
     // A restored plan_document carries no decider; the conversation's approval receipts do. The approval id decides; a call id
     // (unique only within one request) is used only when no receipt carries the approval id.
@@ -192,9 +195,9 @@
     }
     function rowOf(doc, pop) {
       const pair = pairs().find((p) => p.doc && p.doc.id === doc.id);
-      if (pair) return pop ? receiptHtml(doc.plan, jt('team.plan.popWaits', 'Waiting for a decision')) : pendingHtml(pair.a, doc);
+      if (pair) return pop ? receiptHtml(doc.plan, jt('team.plan.popWaits', 'Waiting for a decision')) : pendingHtml(pair.a, doc) + threadFoot(doc.id);
       const rec = decisions.get(doc.plan.approval_id);
-      return doc.plan.state !== 'pending' || (rec && rec.kind) ? decidedHtml(doc, !pop) : '';
+      return doc.plan.state !== 'pending' || (rec && rec.kind) ? decidedHtml(doc, !pop) + (pop ? '' : threadFoot(doc.id) + approvalFoot(doc.plan.approval_id)) : '';
     }
     const inItem = (item, pop) => (item && item.kind === 'turn' ? docsOf(item.messages).map((d) => rowOf(d, pop)).join('') : '');
 
@@ -221,8 +224,7 @@
       if (!mayDecide() || o.running() || sendBlock() || busy.has('build') || !newest()) return;
       busy.add('build');
       redraw();
-      const driving = o.driver() === o.me() || (await o.takeover());
-      if (driving && (await setPlan(false))) await o.send(jt('team.plan.buildPrompt', 'Build the accepted plan.'));
+      if (await setPlan(false)) await o.send(jt('team.plan.buildPrompt', 'Build the accepted plan.'));
       busy.delete('build');
       redraw();
     }

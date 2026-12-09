@@ -36,7 +36,7 @@
     if (!raw.trim()) {
       return true;
     }
-    let stripped = raw.replace(/<!--[\s\S]*?-->/g, '');
+    let stripped = raw.replace(/<!--[\s\S]*?-->| data-approval-docked-card="[^"]*"/g, ''); // a docked card's row draws nothing (row 206)
     // The regex does not recurse: nested wrappers need more than one pass.
     let previous;
     do {
@@ -61,6 +61,7 @@
   // identity, streaming), keeping the layering one-directional. Rows are flat.
   function createTurnRowListUtils(deps) {
     const settings = deps || {};
+    const wordsMemo = {}; // row 206 C5: the chat this builder drew last (a change clears the words clock for the one it left)
     const escapeHtml = typeof settings.escapeHtml === 'function'
       ? settings.escapeHtml
       : (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
@@ -300,12 +301,17 @@
 
     // One tool row as a run member, read from its own open tag (status, error
     // and fold stamps) and its paired result (duration).
-    function readToolEntry(entry, toolCallUtils) {
+    function readToolEntry(entry, toolCallUtils, messageById) {
       const payload = entry.row && entry.row.payload && typeof entry.row.payload === 'object' ? entry.row.payload : {};
       const toolName = normalizeId(payload.tool_name);
       const toolTag = readToolRowOpenTag(entry.markup);
       const status = readMarkupAttribute(toolTag, 'data-tool-status') || normalizeId(payload.state);
       const resultPayload = entry.pairedToolResultRow && entry.pairedToolResultRow.payload || {};
+      // The step's own count of lines changed, read as its own row reads it (the stored result's metadata, refined by the row's).
+      const plain = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : null);
+      const resultMessage = messageById?.get?.(normalizeId(entry.pairedToolResultRow && entry.pairedToolResultRow.primary_message_id));
+      const metadata = { ...plain(resultMessage?.tool_result?.metadata), ...plain(resultPayload.metadata) };
+      const isError = readMarkupAttribute(toolTag, 'data-is-error') === 'true';
       return {
         payload,
         toolTag,
@@ -319,7 +325,8 @@
           tool: toolName,
           toolLabel: toolCallUtils.getToolDisplayName(toolName, payload.tool_display_name),
           status,
-          isError: readMarkupAttribute(toolTag, 'data-is-error') === 'true',
+          isError,
+          lines: toolCallUtils.toolRunMemberLines(toolName, status, isError, toolCallUtils.getToolLineCounts(toolName, metadata, status, isError)),
           durationMs: Number(resultPayload.duration_ms) || 0,
           label: toolCallUtils.formatToolCallSummary(toolName, parseToolInput(payload)),
           startedAtMs: toolCallUtils.isToolRunLiveStatus(status)
@@ -328,14 +335,14 @@
       };
     }
 
-    function describeRunEntry(entry, toolCallUtils, scope) {
+    function describeRunEntry(entry, toolCallUtils, scope, messageById) {
       const row = entry.row;
       const kind = normalizeId(row && row.kind);
       const openTag = entry.markup.slice(0, entry.markup.indexOf('>') + 1);
       const ledger = scope === 'ledger';
       if (kind === 'reasoning' || openTag.includes('data-row-visually-empty="true"') || (ledger && kind === 'tool_result')) return { role: 'transparent' };
       if (kind !== 'tool_call' && kind !== 'tool_step') return { role: 'break' };
-      const tool = readToolEntry(entry, toolCallUtils);
+      const tool = readToolEntry(entry, toolCallUtils, messageById);
       if (!toolCallUtils.isToolRunFoldable({ ...tool.fold, scope })) return { role: 'break' };
       // Under the heading only a step the user opened seeds its run open (Everything auto-expands).
       return {
@@ -354,21 +361,21 @@
 
     // The steps heading (row 192): tool-run-utils owns the member rules, the
     // model and the markup; this file lends it the row readers.
-    function buildWorkLedger(entries, renderOptions, messageById, toolCallUtils, runs) {
+    function buildWorkLedger(entries, renderOptions, messageById, toolCallUtils, runs, wordsHold) {
       if (typeof toolCallUtils.buildWorkLedger !== 'function') return null;
       return toolCallUtils.buildWorkLedger(entries, renderOptions, messageById, {
-        normalizeId, escapeHtml, readMarkupAttribute, buildToolRowKey: toolCallUtils.buildToolRowKey,
-        readToolEntry: (entry) => readToolEntry(entry, toolCallUtils),
+        normalizeId, escapeHtml, readMarkupAttribute, buildToolRowKey: toolCallUtils.buildToolRowKey, wordsHold,
+        readToolEntry: (entry) => readToolEntry(entry, toolCallUtils, messageById),
         getExpansion: (key) => globalThis.rendererTurnRowToolRenderUtils?.getToolRowExpansion?.(key),
       }, runs);
     }
 
-    function buildToolRunSummaryRowMarkup(run, descriptors, entries, renderOptions, toolCallUtils) {
+    function buildToolRunSummaryRowMarkup(run, descriptors, entries, renderOptions, toolCallUtils, scope, wordsHold) {
       const firstEntry = entries[run.members[0]];
       const turnId = normalizeId(firstEntry.row && firstEntry.row.turn_id);
       const runId = descriptors[run.members[0]].callId;
       const members = run.members.map((index) => descriptors[index].member);
-      const summary = toolCallUtils.summarizeToolRun(members);
+      const summary = toolCallUtils.summarizeToolRun(members, scope);
       const runKey = toolCallUtils.buildToolRowKey({
         sessionId: renderOptions.sessionId, turnId, rowId: 'tool_run', callId: runId,
       });
@@ -380,7 +387,7 @@
       if (seedOpen) toolRenderUtils?.setToolRowExpansion?.(runKey, true);
       const expanded = seedOpen || runOverride === true;
       const expandedText = expanded ? 'true' : 'false';
-      const inner = toolCallUtils.buildToolRunToggleInner(summary, { escapeHtml });
+      const inner = toolCallUtils.buildToolRunToggleInner(summary, { escapeHtml, scope, hold: wordsHold ? { ...wordsHold, slot: `run:${runId}` } : null });
       run.expanded = expanded;
       return {
         rowId: `${turnId}:tool_run:${runId}`,
@@ -392,25 +399,48 @@
       };
     }
 
+    // Row 206 C37: a turn that opens with a note (text before its first step, no thinking) draws its
+    // heading after the last such note, so the heading never lands above a row in view. Returns the
+    // entry index the heading comes before, or -1 for the top (every other turn).
+    function ledgerHeadingSlot(entries) {
+      const isStep = (entry) => ['tool_call', 'tool_step'].includes(normalizeId(entry.row && entry.row.kind));
+      const firstStep = entries.findIndex(isStep);
+      let slot = -1;
+      for (let index = 0; index < firstStep; index += 1) {
+        const { row, markup } = entries[index];
+        const kind = normalizeId(row && row.kind);
+        if (kind === 'reasoning') return -1;
+        if (kind === 'assistant_text' && normalizeId(row.assistant_phase) !== 'final_answer'
+          && !/^[^>]*data-assistant-lead-in="true"/.test(markup)) slot = index + 1;
+      }
+      return slot;
+    }
+
     // Joins the entries into the list body; a segment sink also gets one
     // segment per top-level child in order (heading, dividers, run summary,
     // stamped row), so the per-row reconcile sees the returned markup.
     function assembleToolRunMarkup(entries, renderOptions, segmentSink, messageById) {
       const answers = renderOptions.transcriptView === 'answers';
       const toolCallUtils = answers || (normalizeId(renderOptions.turnId) && renderOptions.projectionContext) ? resolveToolCallUtils() : null;
-      const descriptors = toolCallUtils ? entries.map((entry) => describeRunEntry(entry, toolCallUtils, answers ? 'run' : 'ledger')) : [];
+      const scope = answers ? 'run' : 'ledger';
+      const descriptors = toolCallUtils ? entries.map((entry) => describeRunEntry(entry, toolCallUtils, scope, messageById)) : [];
       const runs = toolCallUtils
         ? toolCallUtils.groupToolRuns(descriptors.map((descriptor, index) => ({
           role: descriptor.role,
           breakBefore: Boolean(entries[index].dividerMarkup),
         })))
         : [];
-      const summaries = runs.map((run) => buildToolRunSummaryRowMarkup(run, descriptors, entries, renderOptions, toolCallUtils));
+      // Row 206 C5: the heading and the run lines ask the turn's words clock in this lane too (null: not held).
+      if (renderOptions.projectionContext) globalThis.rendererTurnWordsClock?.noteBuilderSession?.(wordsMemo, renderOptions.sessionId);
+      const wordsHold = toolCallUtils && !answers && renderOptions.transcriptView !== 'everything' && renderOptions.projectionContext
+        ? globalThis.rendererTurnWordsClock?.describeTurnHold?.(entries, renderOptions) || null : null;
+      const summaries = runs.map((run) => buildToolRunSummaryRowMarkup(run, descriptors, entries, renderOptions, toolCallUtils, scope, wordsHold));
       // Runs exist outside Answers only under a heading; a turn with a run has a step, so it has one.
       const ledger = toolCallUtils && !answers
-        ? buildWorkLedger(entries, renderOptions, messageById, toolCallUtils, runs)
+        ? buildWorkLedger(entries, renderOptions, messageById, toolCallUtils, runs, wordsHold)
         : null;
-      if (ledger && segmentSink) segmentSink.push({ kind: 'row', id: ledger.rowId, markup: ledger.markup });
+      const headingSlot = ledger ? ledgerHeadingSlot(entries) : -1;
+      if (ledger && headingSlot < 0 && segmentSink) segmentSink.push({ kind: 'row', id: ledger.rowId, markup: ledger.markup });
       const summaryBefore = new Map();
       const stampByIndex = new Map(ledger && ledger.stampByIndex);
       const stamp = (index, attrs) => stampByIndex.set(index, stampByIndex.has(index) ? `${stampByIndex.get(index)} ${attrs}` : attrs);
@@ -431,14 +461,22 @@
         const attrs = stampByIndex.get(index);
         const summaryRow = summaryBefore.get(index) || null;
         const markup = attrs ? stampRowAttributes(entry.markup, attrs) : entry.markup;
+        const heading = ledger && index === headingSlot ? ledger : null;
         if (segmentSink) {
+          if (heading) segmentSink.push({ kind: 'row', id: heading.rowId, markup: heading.markup });
           segmentSink.push(...entry.dividers);
           if (summaryRow) segmentSink.push({ kind: 'row', id: summaryRow.rowId, markup: summaryRow.markup });
           segmentSink.push({ kind: 'row', id: buildRowId(entry.row), markup });
         }
-        return entry.dividerMarkup + (summaryRow ? summaryRow.markup : '') + markup;
+        return (heading ? heading.markup : '') + entry.dividerMarkup + (summaryRow ? summaryRow.markup : '') + markup;
       }).join('');
-      return ledger ? ledger.markup + body : body;
+      // Row 206 C3: the steady line, the last row of a running turn (renderer-steady-line.js decides if and what).
+      const steadyLine = toolCallUtils && !answers && renderOptions.turnLive === true
+        ? globalThis.rendererSteadyLine?.buildRow?.(entries, renderOptions, {
+          escapeHtml, readMarkupAttribute, messageById, readToolEntry: (entry) => readToolEntry(entry, toolCallUtils, messageById),
+        }) : null;
+      if (steadyLine && segmentSink) segmentSink.push({ kind: 'row', id: steadyLine.rowId, markup: steadyLine.markup });
+      return (ledger && headingSlot < 0 ? ledger.markup : '') + body + (steadyLine ? steadyLine.markup : '');
     }
 
     function buildTurnRowListMarkup(rows, messages, options) {

@@ -63,9 +63,9 @@ function registerConversationTransfer(ipcMain, { backendService, userDataPath, a
   return { dispose: async () => service?.dispose() };
 }
 function registerCloudModelsWithTransfer(ipcMain, options) {
-  const { app, backendService, shellConfigService, sendBridgeEvent, processRef, authorization, log, getMainLifecycle } = options;
+  const { app, backendService, shellConfigService, sendBridgeEvent, processRef, authorization, log, getMainLifecycle, usageHistory } = options;
   const cloud = registerCloudModels(ipcMain, { backendService, shellConfigService, sendBridgeEvent,
-    processRef, authorization, log, readLegacyPluginFacts: () => readRetiredChatgptPluginFacts({
+    processRef, authorization, log, usageHistory, readLegacyPluginFacts: () => readRetiredChatgptPluginFacts({
       userDataDir: app.getPath('userData'), log,
     }) });
   const transfer = registerConversationTransfer(ipcMain, { ...options, userDataPath: app.getPath('userData'),

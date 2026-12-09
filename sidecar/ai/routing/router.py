@@ -149,6 +149,8 @@ class ChatDecision:
     # reading (BudgetTracker.calibration_reading); the terminal usage block turns
     # it into the next turn's ``context_calibration``.
     context_calibration: dict[str, Any] | None = None
+    # Row 230: the cold-chat trim mark this turn sent with; chat.done's usage echoes it.
+    tool_trim_mark: str | None = None
 
 
 class AgentKernel:
@@ -605,6 +607,7 @@ class AgentKernel:
         prompt_cache_enabled: bool,
         runtime: LoopRuntime | None = None,
         purpose: str = "compaction_summary",
+        shared_prompt: tuple[Any, list[dict[str, Any]]] | None = None,
     ) -> Any:
         return _build_compaction_generate_fn_runtime(
             self,
@@ -613,6 +616,7 @@ class AgentKernel:
             prompt_cache_enabled=prompt_cache_enabled,
             runtime=runtime,
             purpose=purpose,
+            shared_prompt=shared_prompt,
         )
 
     # -- Self-evaluation retry helpers --------------------------------------
@@ -661,12 +665,14 @@ class AgentKernel:
         primary_system_text: str,
         vision_images: Sequence[Any] = (),
         vision_anchor_text: str | None = None,
+        audio_clips: Sequence[Any] = (),
     ) -> list[EngineMessage]:
         return _em.engine_messages(
             messages,
             primary_system_text=primary_system_text,
             vision_images=vision_images,
             vision_anchor_text=vision_anchor_text,
+            audio_clips=audio_clips,
         )
 
     def _approval_if_needed(

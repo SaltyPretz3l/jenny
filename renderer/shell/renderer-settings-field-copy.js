@@ -70,12 +70,6 @@
       sectionId: 'models',
       keywords: ['startup', 'launch', 'lazy', 'message', 'warm', 'vram'],
     },
-    contextHistoryScopeSelect: {
-      label: jt('settings.fieldCopy.contextHistoryScopeSelect.label', 'History scope'),
-      description: jt('settings.fieldCopy.contextHistoryScopeSelect.description', 'How much of this chat goes with each message. Jenny narrows it automatically if a request would not fit the model, and says so in the conversation.'),
-      sectionId: 'context',
-      keywords: ['memory', jt('settings.fieldCopy.contextHistoryScopeSelect.keywords.conversationHistory', 'conversation history'), jt('settings.fieldCopy.contextHistoryScopeSelect.keywords.howMuchHistory', 'how much history'), jt('settings.fieldCopy.contextHistoryScopeSelect.keywords.contextWindow', 'context window')],
-    },
     contextIncludePersonalityToggle: {
       label: jt('settings.fieldCopy.contextIncludePersonalityToggle.label', 'Personality and notes'),
       description: jt('settings.fieldCopy.contextIncludePersonalityToggle.description', 'Send your personality note, About you and long-term notes.'),

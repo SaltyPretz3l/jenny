@@ -32,6 +32,7 @@ const { normalizeSessionRole } = require('./primary-session');
 const { repairSessionForV27 } = require('./message-author');
 const { repairSessionForV28 } = require('./session-allowed-nodes');
 const { repairSessionForV29 } = require('../boards/board-turn-stamp');
+const { repairSessionForV30 } = require('./team-message-fields');
 const {
   createOfficialImagePluginSession,
   enforcePluginOperationMetadataBudget,
@@ -67,7 +68,8 @@ const STALE_PENDING_APPROVAL_TERMINAL_STATE = 'cancelled';
 // the bump keeps an older build from dropping the field and demoting the chat.
 // v27 adds the team user-message `author` (message-author.js), v28 the team `allowed_nodes` (session-allowed-nodes.js).
 // v29 adds the user-message `board_id`, the board a turn was sent from (services/boards/board-turn-stamp.js).
-const STORE_SCHEMA_VERSION = 29;
+// v30 adds the `team_message` row kind and the session's `team_status` / `team_pinned` (row 223, team-message-fields.js).
+const STORE_SCHEMA_VERSION = 30;
 // The highest schema version that lived in the legacy monolithic sessions.json
 // file. Anything <= this number triggers a monolithic -> split migration on
 // first read.
@@ -585,6 +587,7 @@ const SESSION_MIGRATION_STEPS = [
   [25, repairSessionForV25],
   [26, repairSessionForV26],
   [27, repairSessionForV27], [28, repairSessionForV28], [29, repairSessionForV29],
+  [30, repairSessionForV30],
 ];
 
 // v16 introduces `compaction_snapshot` (JCA-003 manual-compaction ownership).
@@ -853,7 +856,7 @@ module.exports = {
   repairSessionForV24,
   repairSessionForV25,
   repairSessionForV26,
-  repairSessionForV27, repairSessionForV28, repairSessionForV29,
+  repairSessionForV27, repairSessionForV28, repairSessionForV29, repairSessionForV30,
   migrateLegacyImageOperationMessage,
   repairStalePendingApprovalToolUse,
   summarizeMessage,

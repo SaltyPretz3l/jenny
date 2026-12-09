@@ -7,9 +7,10 @@
   root.rendererStreamActivityRow = factory(root.rendererStreamWaitingLine, root.rendererStreamActivityTyped);
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (waitingLine, activityTyped) {
   'use strict';
-  const { createChecklistScanner, scanChecklistArguments, describeToolInput, typedElapsedText } = activityTyped;
+  const { createChecklistScanner, scanChecklistArguments, describeToolInput, typedElapsedText, formatElapsedLabel } = activityTyped;
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
-  const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, params); };
+  // Row 206 C3: a turn with a steady line wears the typed words there (read late: it loads after this file).
+  const steadyLine = () => globalThis.rendererSteadyLine || (typeof require === 'function' ? require('./renderer-steady-line') : null);
   /* This module fills silent stream phases with an EPHEMERAL activity row at
      the tail of the live turn. Typed compaction/tool-input events upgrade the
      row with known details; the generic fallback covers untyped silence.
@@ -76,15 +77,6 @@
 
   function normalizeId(value) {
     return String(value == null ? '' : value).trim();
-  }
-
-  function formatElapsedLabel(ms) {
-    const value = Number(ms);
-    if (!Number.isFinite(value) || value < 0) return '';
-    const total = Math.floor(value / 1000);
-    const minutes = Math.floor(total / 60);
-    const seconds = total % 60;
-    return `${minutes}:${seconds < 10 ? '0' : ''}${seconds}`;
   }
 
   function defaultToolDisplayName(toolName) {
@@ -229,11 +221,19 @@
       retireTimer?.unref?.();
     }
 
+    const lineDoc = () => getChatTimeline()?.ownerDocument || null;
+    // The steady line takes the typed words (null: that state ended); no node is mounted for it here.
+    function handToLine(streamId, entry, show) {
+      steadyLine()?.setTyped?.(entry.sessionId, streamId, show ? activityTyped.describeTypedWords(entry, {
+        getToolDisplayName, locale: lineDoc()?.documentElement?.lang || undefined }) : null, lineDoc());
+    }
+
     // retire: the terminal's own render replaces the row, so it leaves through
     // the same hand-off as a tool start instead of shrinking the tail first.
     function untrack(streamId, retire) {
       const entry = tracked.get(streamId);
       if (entry) {
+        handToLine(streamId, entry, false);
         if (retire === true) retireNode(entry);
         else removeNode(entry);
         tracked.delete(streamId);
@@ -325,18 +325,7 @@
       let copy = currentCopy(entry, timestamp);
       let labelIsPath = false;
       if (entry.typed?.kind === 'compaction') {
-        name = entry.typed.phase === 'tool_loop'
-          ? jt('chat.streamActivity.compactingMidTask', 'Compacting context mid-task')
-          : jt('chat.streamActivity.compacting', 'Compacting context');
-        const parts = [
-          entry.typed.messageCount > 0
-            ? jtn('chat.streamActivity.summarizingOlderMessages', entry.typed.messageCount, { count: entry.typed.messageCount.toLocaleString() }, 'summarizing {count} older message', 'summarizing {count} older messages')
-            : '',
-          entry.typed.tokensBefore > 0
-            ? jt('chat.streamActivity.tokenCount', '{count} tokens', { count: entry.typed.tokensBefore.toLocaleString() })
-            : '',
-        ].filter(Boolean);
-        copy = parts.join(' · ') || jt('chat.streamActivity.summarizingOlderContext', 'summarizing older context…');
+        ({ name, copy } = activityTyped.describeCompaction(entry.typed));
       } else if (entry.typed?.kind === 'tool_input') {
         const described = describeToolInput(entry.typed, getToolDisplayName);
         name = described.name;
@@ -402,22 +391,29 @@
         }
         let show = entry.armed
           && (entry.typed || timestamp - entry.lastEventAt >= silenceThresholdMs);
+        // The pane that shows the chat draws its steady line, whichever pane it is.
+        const line = steadyLine()?.hasLine?.(entry.sessionId, lineDoc()) === true;
         if (show) {
           try {
             // The tool a reply waits for has not started: a row that still
             // reads running must not hide why nothing is happening.
-            show = (isSessionVisible(entry.sessionId) === true || Boolean(sessionTimelineOf(entry)))
+            show = (line || isSessionVisible(entry.sessionId) === true || Boolean(sessionTimelineOf(entry)))
               && (entry.sessionCompaction === true || waitingLine?.isWaiting(entry) === true
                 || hasBlockingToolState(entry.sessionId, streamId) !== true);
           } catch (_error) {
             show = false;
           }
         }
+        // A steady line already says the turn is working: no generic line beside it.
         if (show && !entry.typed && !entry.sessionCompaction && waitingLine?.isWaiting(entry) !== true
-          && timestamp - (entry.episodeStartedAt || entry.lastEventAt) < escalateMs && hasLiveStepsHeading(entry)) {
+          && (line || (timestamp - (entry.episodeStartedAt || entry.lastEventAt) < escalateMs && hasLiveStepsHeading(entry)))) {
           show = false;
         }
-        if (show) {
+        if (line) handToLine(streamId, entry, show);
+        // A wait keeps its own row and controls; the line yields its place to it.
+        if (line && waitingLine?.isWaiting(entry) !== true) {
+          removeNode(entry);
+        } else if (show) {
           ensureNode(streamId, entry, timestamp);
         } else {
           removeNode(entry);
@@ -527,6 +523,7 @@
       }
       // A wait for the model ends when main says so, not when a helper's event passes by (row 136).
       if (waitingLine?.isModelWait(entry)) return;
+      if (entry.typed) handToLine(streamId, entry, false);
       entry.typed = null;
       if (ARMING_TYPES.has(type)) entry.armed = true;
       // Any real event both resets the silence clock and dismisses a visible

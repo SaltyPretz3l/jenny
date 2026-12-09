@@ -3,7 +3,7 @@
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
-const { workerError, UUID, validateCommand } = require('./worker-protocol');
+const { workerError, UUID, validateCommand, validateEnv, decodeOutputChunks } = require('./worker-protocol');
 const { HOST_ERROR_CODES } = require('../backend/error-codes');
 
 // Application-owned admission and reconciliation. Never executes commands or
@@ -36,7 +36,7 @@ class ExecutionBroker {
     this.writeReceipt(this.filePath, { schema_version: 1, pending });
     this.receipt = { schema_version: 1, pending };
   }
-  async _statusUntil(predicate, timeoutMs = this.cleanupTimeoutMs, signal = null) {
+  async _statusUntil(predicate, timeoutMs = this.cleanupTimeoutMs, signal = null, afterStatus = null) {
     const deadline = this.now() + timeoutMs;
     do {
       if (signal?.aborted) throw workerError('sandbox_cancelled_before_admission');
@@ -47,6 +47,7 @@ class ExecutionBroker {
           'worker_result_invalid', 'worker_control_permissions_invalid', 'worker_key_invalid'].includes(error.reason)) throw error;
       }
       if (status) {
+        if (afterStatus) await afterStatus(status);
         const result = predicate(status);
         if (result) return result;
       }
@@ -63,7 +64,28 @@ class ExecutionBroker {
       this._log('host.sandbox_cancel_reconcile', { reason: error.reason || 'worker_transport_unavailable' });
     }
   }
-  async _settled(pending, timeoutMs = this.cleanupTimeoutMs) {
+  // Opt-in live view: after a status poll that shows the admitted job's incarnation still up, pull
+  // the output chunks after the last seen seq and hand them to onOutput in order. Any failure (an older
+  // worker answering unknown_operation, a transport fault, a throwing consumer) stops streaming for this
+  // job without touching settlement, which still comes from previous_result alone.
+  _outputPump(pending, onOutput) {
+    let afterSeq = 0;
+    let stopped = false;
+    return async (status) => {
+      if (stopped || status.incarnation !== pending.incarnation || !['running', 'recycling'].includes(status.phase)) return;
+      try {
+        const reply = await this.request('output', { incarnation: pending.incarnation, job_id: pending.job_id,
+          after_seq: afterSeq });
+        for (const chunk of decodeOutputChunks(reply)) {
+          afterSeq = chunk.seq;
+          onOutput({ seq: chunk.seq, stream: chunk.stream, bytes: chunk.bytes });
+        }
+        if (reply.done) stopped = true;
+      } catch { stopped = true; }
+    };
+  }
+  async _settled(pending, timeoutMs = this.cleanupTimeoutMs, onOutput = null) {
+    const afterStatus = onOutput ? this._outputPump(pending, onOutput) : null;
     return this._statusUntil((status) => {
       if (status.incarnation === pending.incarnation || status.phase !== 'ready' || status.job_id !== null) return null;
       const result = status.previous_result;
@@ -71,7 +93,7 @@ class ExecutionBroker {
         throw workerError('sandbox_receipt_mismatch');
       }
       return result;
-    }, timeoutMs);
+    }, timeoutMs, null, afterStatus);
   }
   async prepare() {
     if (this.closing) throw workerError('sandbox_closed');
@@ -93,15 +115,24 @@ class ExecutionBroker {
       busy: Boolean(this.active), workspace: this.workspace, network: 'none' };
   }
   execute(input, { signal = null, sessionId = '', streamId = '', jobId = null, expectedIncarnation = null,
-    beforeAdmission = null } = {}) {
+    beforeAdmission = null, onOutput = null, env = null } = {}) {
+    // onOutput({ seq, stream, bytes }) is optional: only a caller that supplies it makes the broker send
+    // `output` requests while the job runs; without it the worker sees exactly the requests it always did.
     const args = validateCommand(input);
+    // The job's extra variables ride the one submit request and are kept nowhere else:
+    // not in the persisted admission, the receipts or a log line.
+    let jobEnv = null;
+    if (env !== null) {
+      try { jobEnv = validateEnv(env); } catch (error) { return Promise.reject(error); }
+    }
     if ((jobId !== null && !UUID.test(jobId)) || (expectedIncarnation !== null && !UUID.test(expectedIncarnation))) {
       return Promise.reject(workerError('sandbox_identity_invalid'));
     }
     if (this.closing || this.blocked || !this.ready) return Promise.reject(workerError('sandbox_unavailable'));
     if (this.active) return Promise.reject(workerError('sandbox_busy', HOST_ERROR_CODES.CONFLICT));
     if (signal?.aborted) return Promise.reject(workerError('sandbox_cancelled_before_admission'));
-    const operation = { streamId, sessionId, jobId, expectedIncarnation, beforeAdmission, promise: null, pending: null };
+    const operation = { streamId, sessionId, jobId, expectedIncarnation, beforeAdmission, promise: null, pending: null, env: jobEnv,
+      onOutput: typeof onOutput === 'function' ? onOutput : null };
     this.active = operation;
     operation.promise = this._execute(args, signal, operation).finally(() => {
       if (this.active === operation) this.active = null;
@@ -127,7 +158,7 @@ class ExecutionBroker {
       this._log('host.sandbox_admitted', { job_id: pending.job_id, stream_id: operation.streamId });
       try {
         await this.request('submit', { ...pending, command: args.command, cwd: args.cwd, input_root: args.inputRoot,
-          timeout_seconds: args.timeoutSeconds });
+          timeout_seconds: args.timeoutSeconds, ...(operation.env ? { env: operation.env } : {}) });
       } catch {
         // The request may have crossed admission. Consume the incarnation even
         // if its current status looks idle; a delayed request cannot run later.
@@ -135,7 +166,7 @@ class ExecutionBroker {
         await this._cancel(pending);
       }
       if (signal?.aborted || this.closing || cancelRequested) await this._cancel(pending);
-      const result = await this._settled(pending, args.timeoutSeconds * 1000 + this.cleanupTimeoutMs);
+      const result = await this._settled(pending, args.timeoutSeconds * 1000 + this.cleanupTimeoutMs, operation.onOutput);
       this._persist(null);
       this._log('host.sandbox_settled', { job_id: pending.job_id, status: result.status });
       return { ...result, success: result.status === 'completed' && args.expectedExitCodes.includes(result.exit_code),

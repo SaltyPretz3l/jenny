@@ -97,7 +97,12 @@ test('rule answers are rebuilt field by field: an extra field dropped, a missing
   const extraRow = projectAnswer('team.project.rules.list', { ok: true, ...cases['team.project.rules.list'][0],
     rules: [{ ...RULE, path: 'C:\\host' }] });
   assert.equal(JSON.stringify(extraRow).includes('host'), false, 'a row is rebuilt too');
-  // Row 123 (team host file tools, D5): the host says its rules are paused while project files are on.
+  // Row 222: a rule says whether an admin has confirmed it (null: it waits); a host older than that says nothing.
+  const withRules = (rules) => projectAnswer('team.project.rules.list', { ok: true, ...cases['team.project.rules.list'][0], rules });
+  assert.deepEqual(withRules([{ ...RULE, confirmed_at: null }, { ...RULE, rule_seq: 2, confirmed_at: 12 }]).rules.map((r) => r.confirmed_at), [null, 12]);
+  assert.equal(Object.hasOwn(list.rules[0], 'confirmed_at'), false);
+  for (const wrong of ['yes', true, -1, 1.5]) assert.ok(invalid(withRules([{ ...RULE, confirmed_at: wrong }])), String(wrong));
+  // Row 123 (team host file tools, D5): a host older than row 222 says its rules are paused while project files are on.
   const paused = projectAnswer('team.project.rules.list', { ok: true, ...cases['team.project.rules.list'][0], paused: 'file_tools' });
   assert.equal(paused.paused, 'file_tools');
   assert.equal(Object.hasOwn(list, 'paused'), false, 'absent when not paused');

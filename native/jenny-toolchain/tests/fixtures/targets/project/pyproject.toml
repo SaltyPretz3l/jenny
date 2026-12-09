@@ -1,0 +1,16 @@
+[project]
+name = "demo"
+
+[project.scripts]
+demo = "demo.cli:main"
+
+[project.gui-scripts]
+demo-gui = "demo.gui:main"
+
+[tool.poetry.scripts]
+poetry-tool = "demo.p:main"
+
+[tool.pdm.scripts]
+serve = "python -m http.server"
+lint = { cmd = ["ruff", "check"] }
+multi = { composite = ["serve", "lint"] }

@@ -51,6 +51,7 @@
     // the build number at pick time; the renderer only ever displays it.
     draft.runtimePath = persisted?.runtimePath || '';
     draft.runtimeBuild = Number(persisted?.runtimeBuild) || 0;
+    draft.extraArgs = formatExtraArgs(persisted?.extraArgs); // row 205 S5b: the saved list as one line
     // A persisted/picked path names the directory whose drafter matters: take
     // the scanned entry for THAT path, else synthesize one with no drafter,
     // else fall back to the first entry scanned for the tag.
@@ -102,7 +103,7 @@
       draft: draft,
       baseline: {
         engine: draft.engine, mtp: draft.mtp, modelPath: draft.modelPath,
-        runtimePath: draft.runtimePath, runtimeBuild: draft.runtimeBuild,
+        runtimePath: draft.runtimePath, runtimeBuild: draft.runtimeBuild, extraArgs: draft.extraArgs,
       },
     };
   }
@@ -127,6 +128,8 @@
     if (draft.engine === 'llama-server' && draft.mtp !== base.mtp) dirty.push('mtp');
     if (draft.modelPath !== base.modelPath) dirty.push('modelPath');
     if (runtimeChanged(view, draft)) dirty.push('runtimePath');
+    // Only llama-server takes them: under Ollama the box is greyed and nothing is sent.
+    if (draft.engine === 'llama-server' && String(draft.extraArgs || '') !== String(base.extraArgs || '')) dirty.push('extraArgs');
     return dirty;
   }
 
@@ -317,6 +320,8 @@
     // The build goes only when it changed: an absent key keeps the saved one
     // (main's reconcile), '' clears it, and main records the build number itself.
     if (runtimeChanged(view, draft)) entry.runtimePath = String(draft.runtimePath || '');
+    // Extra arguments go only as main's dialog returned them, and only when the text changed.
+    if (Array.isArray(draft.extraArgsList) && engineDirtyFields(view, draft).includes('extraArgs')) entry.extraArgs = draft.extraArgsList;
     var perModel = {};
     perModel[view.key] = entry;
     var managed = { enabled: true, perModel: perModel };
@@ -336,6 +341,7 @@
       // Only a build the request sent is checked; an omitted one is main's to keep.
       && (!Object.prototype.hasOwnProperty.call(expected, 'runtimePath')
         || String(entry.runtimePath || '') === String(expected.runtimePath))
+      && (!expected.extraArgs || JSON.stringify(entry.extraArgs || []) === JSON.stringify(expected.extraArgs))
       // A picked build must come back too: an echo main did not take keeps the old number.
       && (!(Number(expectedBuild) > 0) || Number(entry.runtimeBuild) === Number(expectedBuild)));
   }
@@ -400,6 +406,29 @@
     return row({ key: key, wide: true, hidden: true, label: label, tip: tip });
   }
 
+  function extraArgs() {
+    return globalThis.rendererModelTuningExtraArgs || (typeof require === 'function' ? require('./renderer-model-tuning-extra-args') : null);
+  }
+
+  // The saved list as one line; a value with a space or a quote is quoted (main splits it back the same way).
+  function formatExtraArgs(list) {
+    return (Array.isArray(list) ? list : []).map(function (token) {
+      token = String(token);
+      if (!/[\s"']/.test(token)) return token;
+      if (token.indexOf('"') < 0) return '"' + token + '"';
+      return token.indexOf("'") < 0 ? "'" + token + "'" : token.split('"').map(function (part) { return '"' + part + '"'; }).join("'\"'");
+    }).join(' ');
+  }
+
+  // The engine choice shows or hides the llama-server rows and greys Extra arguments.
+  function syncEngineRows(host, view, draft) {
+    ['mtp', 'runtimePath'].forEach(function (key) {
+      var row = host?.querySelector?.('[data-model-tuning-row="' + key + '"]');
+      if (row) row.hidden = draft.engine !== 'llama-server';
+    });
+    extraArgs()?.paint(host, view, draft);
+  }
+
   // Tune drawer > Engine section markup (per-model engine choice + MTP + GGUF
   // picker). Pure: every dependency arrives through ctx so the drawer stays
   // the only owner of state and event wiring.
@@ -459,7 +488,13 @@
       })
       + companionRowHtml(row, 'vision', jt('models.library.tuning.companion.visionLabel', 'Vision'),
         jt('models.library.tuning.companion.visionTip', 'A projector file lets the model read images. It sits beside the model file and uses about 0.9 GB of VRAM.'))
-      + buildRuntimeRowHtml(ctx);
+      + buildRuntimeRowHtml(ctx)
+      // Row 205 S5b: filled and shown by renderer-model-tuning-extra-args.js once it loads.
+      + row({
+        key: 'extraArgs', wide: true, hidden: true, label: jt('models.library.tuning.extraArgs.label', 'Extra arguments'),
+        desc: jt('models.library.tuning.extraArgs.desc', 'Launch options from the model\'s own guide. Most models need none.'),
+        tip: jt('models.library.tuning.extraArgs.tip', 'Options passed to llama-server each time this model starts, after Jenny\'s own. Jenny shows changed options and asks before using them.'),
+      });
     return rows.sectionHtml(escapeHtml, jt('models.library.tuning.engineTitle', 'Engine'), ctx.statusText, body,
       ' data-model-tuning-engine');
   }
@@ -533,6 +568,9 @@
     buildManagedPatch: buildManagedPatch,
     formatGb: formatGb,
     loadRuntimeAuto: loadRuntimeAuto,
+    extraArgs: extraArgs,
+    formatExtraArgs: formatExtraArgs,
+    syncEngineRows: syncEngineRows,
     modelPathName: modelPathName,
     paintRuntimeValue: paintRuntimeValue,
     restartSucceededText: restartSucceededText,

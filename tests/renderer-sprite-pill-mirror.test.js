@@ -18,9 +18,11 @@ function liveMessages() {
   ];
 }
 
+// The turn waits for an approval: that form shows at once, where any other waits a second (row 206 D4).
 function startTurn(harness) {
   harness.setLifecycle(SESSION, 'streaming');
   harness.multiStream.streams.set(SESSION, 'stream-1');
+  harness.state.pendingToolApprovals.set('ap1', { approvalId: 'ap1', callId: 'c1', sessionId: SESSION });
 }
 
 function finishTurn(harness) {
@@ -28,6 +30,7 @@ function finishTurn(harness) {
   harness.multiStream.streams.delete(SESSION);
   harness.multiStream.finalized.add('stream-1');
   harness.multiStream.settled.add('stream-1');
+  harness.state.pendingToolApprovals.clear();
   harness.messages[1].status = 'complete';
 }
 
@@ -56,8 +59,8 @@ async function showingHarness() {
 test('the control takes the same form as the rail in the same pass', async () => {
   const harness = await showingHarness();
   pass(harness);
-  assert.equal(railActivity(harness), 'think');
-  assert.equal(pillActivity(harness), 'think');
+  assert.equal(railActivity(harness), 'approve');
+  assert.equal(pillActivity(harness), 'approve');
   close(harness);
 });
 
@@ -66,7 +69,7 @@ test('with the rail display-hidden the control still shows the turn and plays do
   harness.setLayerDisplay('none');
   pass(harness);
   assert.equal(harness.layer.dataset.suppressionReason, 'responsive_hidden');
-  assert.equal(pillActivity(harness), 'think', 'split view, IDE dock and phone widths keep the sprite');
+  assert.equal(pillActivity(harness), 'approve', 'split view, IDE dock and phone widths keep the sprite');
   finishTurn(harness);
   pass(harness);
   assert.equal(pillActivity(harness), 'done');
@@ -79,7 +82,7 @@ test('with an unmounted anchor row the control still shows the turn', async () =
   harness.dom.window.document.getElementById('timeline').replaceChildren();
   pass(harness);
   assert.equal(harness.layer.dataset.suppressionReason, 'missing_target');
-  assert.equal(pillActivity(harness), 'think');
+  assert.equal(pillActivity(harness), 'approve');
   close(harness);
 });
 
@@ -92,7 +95,7 @@ test('a control that appears mid-turn over a hidden rail picks the turn up on it
   harness.jumpButton.dataset.visible = 'true';
   await settle();
   harness.scheduler.flushNext();
-  assert.equal(pillActivity(harness), 'think');
+  assert.equal(pillActivity(harness), 'approve');
   close(harness);
 });
 
@@ -120,7 +123,7 @@ test('the open IDE dock counts as a live chat surface; another view resets the c
     harness.state.features.featureFlags.ide_chat_dock = true;
     harness.setLayerDisplay('none');
     pass(harness);
-    assert.equal(pillActivity(harness), 'think');
+    assert.equal(pillActivity(harness), 'approve');
     harness.state.ui.ideChatDockOpen = false;
     pass(harness);
     assert.equal(harness.layer.dataset.suppressionReason, 'inactive_view');
@@ -134,7 +137,7 @@ test('the open IDE dock counts as a live chat surface; another view resets the c
 test('a session change resets the control', async () => {
   const harness = await showingHarness();
   pass(harness);
-  assert.equal(pillActivity(harness), 'think');
+  assert.equal(pillActivity(harness), 'approve');
   harness.state.currentSessionId = 'session-2';
   pass(harness);
   assert.equal(pillActivity(harness), 'rest');

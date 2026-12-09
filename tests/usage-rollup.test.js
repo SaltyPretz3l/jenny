@@ -70,11 +70,11 @@ function sumDays(rollup) {
 
 test('constants and the empty rollup match the contract', () => {
   assert.equal(USAGE_ROLLUP_FILE, 'usage-rollup.json');
-  assert.equal(USAGE_ROLLUP_SCHEMA_VERSION, 1);
+  assert.equal(USAGE_ROLLUP_SCHEMA_VERSION, 2);
   assert.equal(MAX_ROLLUP_DAYS, 1830);
   assert.equal(MAX_MODELS_PER_DAY, 12);
   const empty = emptyRollup();
-  assert.equal(empty.schema_version, 1);
+  assert.equal(empty.schema_version, 2);
   assert.deepEqual(empty.days, {});
   assert.equal(empty.archived, null);
   assert.equal(empty.first_recorded_at, '');
@@ -285,7 +285,7 @@ test('normalizeRollup bounds untrusted content and never throws', () => {
     const rollup = normalizeRollup(raw);
     assert.deepEqual(rollup.days, {});
     assert.equal(rollup.archived, null);
-    assert.equal(rollup.schema_version, 1);
+    assert.equal(rollup.schema_version, 2);
   }
   const normalized = normalizeRollup({
     schema_version: 1,
@@ -377,7 +377,7 @@ test('the store seeds from retained rows only when the file is absent', () => {
     first.load([row({ record_id: 'seed-a' }), row({ record_id: 'seed-b', recorded_at: localIso(2026, 3, 11, 9) })]);
     assert.ok(fs.existsSync(file), 'the first load writes the seeded file');
     const written = JSON.parse(fs.readFileSync(file, 'utf8'));
-    assert.equal(written.schema_version, 1);
+    assert.equal(written.schema_version, 2);
     assert.equal(written.updated_at, '2026-03-12T12:00:00.000Z');
     assert.equal(written.first_recorded_at, localIso(2026, 3, 10, 9));
     assert.equal(sumDays(written).turns, 2);
@@ -467,4 +467,124 @@ test('clear() empties memory and the file; a write failure keeps the data', () =
     2,
     'a failed write keeps the in-memory count so the next write persists it',
   );
+});
+
+const CACHE_ROW = {
+  cache_read_input_tokens: 60000,
+  cache_creation_input_tokens: 30000,
+  cache_creation_1h_input_tokens: 30000,
+  cost_source: 'estimated',
+  cost_usd: 0.258,
+  model: 'api-provider/anth/claude-sonnet-5-5',
+  provider: 'api-provider',
+};
+
+test('cache counters and estimated spend sum per day and per model', () => {
+  let rollup = applyRowDelta(emptyRollup(), null, row({ record_id: 'stream:c1', ...CACHE_ROW }));
+  rollup = applyRowDelta(rollup, null, row({ record_id: 'stream:c2', ...CACHE_ROW, cost_usd: 0.1 }));
+  rollup = applyRowDelta(rollup, null, row({ record_id: 'stream:local', cost_source: 'local_zero', cost_usd: 0 }));
+  rollup = applyRowDelta(rollup, null, row({ record_id: 'stream:rep', model: 'cloud', cost_source: 'provider', cost_usd: 5 }));
+  const day = rollup.days[dayKey(2026, 3, 10)];
+  assert.equal(day.cache_read_input_tokens, 120000);
+  assert.equal(day.cache_creation_input_tokens, 60000);
+  assert.equal(day.cache_creation_1h_input_tokens, 60000);
+  assert.equal(day.estimated_cost_usd, 0.358, 'only rows whose cost_source is estimated add spend');
+  assert.equal(day.models[CACHE_ROW.model].estimated_cost_usd, 0.358);
+  assert.equal(Object.hasOwn(day.models.qwen, 'estimated_cost_usd'), false);
+  assert.equal(Object.hasOwn(day.models.cloud, 'estimated_cost_usd'), false);
+});
+
+test('an upsert of a cached turn applies only the difference for the new counters and spend', () => {
+  const first = row({ record_id: 'stream:u', ...CACHE_ROW });
+  const second = row({
+    record_id: 'stream:u',
+    ...CACHE_ROW,
+    cache_read_input_tokens: 90000,
+    cache_creation_input_tokens: 0,
+    cache_creation_1h_input_tokens: 0,
+    cost_usd: 0.1,
+  });
+  let rollup = applyRowDelta(emptyRollup(), null, first);
+  rollup = applyRowDelta(rollup, first, second);
+  const day = rollup.days[dayKey(2026, 3, 10)];
+  assert.equal(day.turns, 1);
+  assert.equal(day.cache_read_input_tokens, 90000);
+  assert.equal(day.cache_creation_input_tokens, 0);
+  assert.equal(day.estimated_cost_usd, 0.1);
+  assert.equal(day.models[CACHE_ROW.model].estimated_cost_usd, 0.1);
+  // Subtracting the last contribution leaves nothing behind, including float residue.
+  rollup = applyRowDelta(rollup, second, null);
+  assert.deepEqual(rollup.days, {});
+});
+
+test('estimated spend folds into (other) with the model and archives with the day', () => {
+  let rollup = emptyRollup();
+  const count = MAX_MODELS_PER_DAY + 2;
+  for (let index = 0; index < count; index += 1) {
+    for (let repeat = 0; repeat < count - index; repeat += 1) {
+      rollup = applyRowDelta(rollup, null, row({
+        record_id: `stream:${index}:${repeat}`,
+        model: `m${index}`,
+        cost_source: 'estimated',
+        cost_usd: 0.25,
+      }));
+    }
+  }
+  const day = rollup.days[dayKey(2026, 3, 10)];
+  let modelSpend = 0;
+  for (const entry of Object.values(day.models)) {
+    modelSpend += entry.estimated_cost_usd || 0;
+  }
+  assert.equal(Math.round(modelSpend * 1e6) / 1e6, day.estimated_cost_usd, 'folding preserves the spend total');
+  assert.ok(day.models['(other)'].estimated_cost_usd > 0);
+});
+
+test('a schema 1 file loads with the new counters at 0 and is rewritten at schema 2', () => {
+  withTempDir((userDataPath) => {
+    const file = path.join(userDataPath, USAGE_ROLLUP_FILE);
+    fs.writeFileSync(file, JSON.stringify({
+      schema_version: 1,
+      days: {
+        '2026-03-10': {
+          turns: 2,
+          total_tokens: 9,
+          hours: new Array(24).fill(0),
+          models: { qwen: { provider: 'ollama', turns: 2, total_tokens: 9 } },
+        },
+      },
+    }));
+    const store = createUsageRollupStore({ userDataPath });
+    store.load([]);
+    const day = store.snapshot().days['2026-03-10'];
+    assert.equal(day.turns, 2);
+    assert.equal(day.cache_read_input_tokens, 0);
+    assert.equal(day.estimated_cost_usd, 0);
+    assert.deepEqual(day.models.qwen, { provider: 'ollama', turns: 2, total_tokens: 9 });
+    const written = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(written.schema_version, 2);
+    assert.equal(written.days['2026-03-10'].turns, 2);
+  });
+});
+
+test('normalizeRollup bounds hostile spend and cache counter values', () => {
+  const rollup = normalizeRollup({
+    days: {
+      '2026-03-10': {
+        turns: 1,
+        cache_read_input_tokens: -3,
+        cache_creation_input_tokens: '7',
+        estimated_cost_usd: 'abc',
+        models: { qwen: { turns: 1, total_tokens: 1, estimated_cost_usd: -4 } },
+      },
+      '2026-03-11': { turns: 1, estimated_cost_usd: 1e30, models: { m: { turns: 1, estimated_cost_usd: 2.5000004 } } },
+    },
+  });
+  const first = rollup.days['2026-03-10'];
+  assert.equal(first.cache_read_input_tokens, 0);
+  assert.equal(first.cache_creation_input_tokens, 7);
+  assert.equal(first.estimated_cost_usd, 0);
+  assert.equal(Object.hasOwn(first.models.qwen, 'estimated_cost_usd'), false);
+  assert.ok(Number.isFinite(rollup.days['2026-03-11'].estimated_cost_usd));
+  assert.ok(rollup.days['2026-03-11'].estimated_cost_usd <= 1e12);
+  assert.equal(rollup.days['2026-03-11'].models.m.estimated_cost_usd, 2.5);
 });

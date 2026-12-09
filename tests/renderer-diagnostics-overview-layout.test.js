@@ -79,6 +79,8 @@ function measure() {
     issues: box('#diagnosticsIssueList'), attention: box('#diagnosticsAttention'),
     dividerHidden: document.getElementById('diagnosticsOverviewDivider').hidden,
     horizontalOverflow: document.documentElement.scrollWidth > innerWidth,
+    groupTops: [...document.querySelectorAll('#diagnosticsRuntimeInventory > .diagnostics-group')]
+      .map((node) => Math.round(node.getBoundingClientRect().top)),
   };
 }
 
@@ -101,7 +103,13 @@ test('overview layout: metrics stay visible across issue growth, widths, text si
           assert.equal(m.dividerHidden, true, label);
           assert.ok(m.performance.top > m.runtime.top, label);
           assert.ok(m.overview.scroll > m.overview.client, label);
+          // Row 215 D1 A: stacked at full width, Runtime's three groups share one row; below 1100 px, one column.
+          assert.equal(m.groupTops.length, 3, label);
+          if (viewport.width >= 1100) assert.equal(new Set(m.groupTops).size, 1, label);
+          else assert.ok(m.groupTops[0] < m.groupTops[1] && m.groupTops[1] < m.groupTops[2], label);
         } else {
+          // Beside Performance, Runtime is one column of groups.
+          assert.ok(m.groupTops[0] < m.groupTops[1] && m.groupTops[1] < m.groupTops[2], label);
           assert.equal(m.stacked, 'false', label);
           assert.equal(m.dividerHidden, false, label);
           assert.ok(Math.abs(m.runtime.top - m.performance.top) <= 1, label);

@@ -715,3 +715,19 @@ def test_approval_terminal_log_fields_none_falls_back_to_denied() -> None:
     event, message = rd._approval_terminal_log_fields("")
     assert event == "sidecar.runtime.chat_send.approval_denied"
     assert "denied" in message
+
+
+def test_accept_version_gate_swallows_a_notification_and_passes_a_request() -> None:
+    from sidecar.protocol import API_VERSION
+    from sidecar.runtime.request_dispatch_handlers import _accept_version_gate, _reply
+
+    params = {"accept_version": API_VERSION}
+    notification = _accept_version_gate("models.list", None, params, True)
+    assert notification == _reply(True, None)
+    assert notification.response is None and notification.shutdown_requested is False
+
+    assert _accept_version_gate("models.list", 7, params, True) is None
+
+    mismatch = _accept_version_gate("models.list", 7, {"accept_version": "0.0.0"}, True)
+    assert mismatch is not None and mismatch.response is not None
+    assert "error" in mismatch.response

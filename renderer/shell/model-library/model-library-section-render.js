@@ -55,6 +55,7 @@
   function runningMeta(card) {
     if (isHosted(card)) return jt('settings.models.running.hosted', 'Cloud · {provider} · runs on the provider\'s servers', { provider: String(card.engineType) });
     var parts = [engineName(card)];
+    if (card.servedFile) parts.unshift(jt('settings.models.running.servedFile', 'Started from a file path · chats call it {model}', { model: String(card.displayName || card.tag || '') }));
     if (contextLabel(card.contextLength)) parts.push(jt('settings.models.running.context', '{n} context', { n: contextLabel(card.contextLength) }));
     if (card.mtp && card.mtp.enabled === true) parts.push(jt('settings.models.running.mtp', 'MTP'));
     if (card.servingPaused === true) parts.push(jt('models.library.pausedForImageRender', 'Paused for an image render'));
@@ -125,7 +126,7 @@
     var idle = !shown && !modelId;
     var bar = hardware.detected === true && vramMb > 0 && !hosted && (Boolean(shown) || idle);
     var disabled = activation.status === 'running';
-    var name = shown ? String(shown.displayName || shown.tag || shown.key || '') : modelId;
+    var name = shown ? String(shown.servedFile || shown.displayName || shown.tag || shown.key || '') : modelId;
     var tag = shown ? String(shown.tag || shown.key || '') : modelId;
     var head;
     if (loading) {
@@ -268,6 +269,8 @@
         actions: d.actions, pulls: d.currentPulls(), activation: d.activationState(),
         // Slice 6-7: model sharing (model-library-share-section.js), when the team assets loaded it.
         shareOf: share() ? share().shareOf : null, before: share() ? share().before(view) : [],
+        // Row 205: a pasted Hugging Face address lists its versions (model-library-hf.js); the no-match line offers Add GGUF file….
+        hfRows: d.hf && d.hf() ? d.hf().rowsFor(view.query) : null, canAddGguf: d.accelerationFlagEnabled(),
       };
     }
 
@@ -286,7 +289,7 @@
         + d.inventoryTextField({
           id: 'modelLibrarySearch',
           value: view.query,
-          placeholder: jt('settings.models.library.searchPlaceholder', 'Search your models, or paste an Ollama tag or Hugging Face address'),
+          placeholder: jt('settings.models.library.searchGetPlaceholder', 'Search your models, or paste an Ollama tag or Hugging Face address to get one'),
           ariaLabel: jt('settings.models.library.searchAria', 'Search or add models'),
           className: 'mlib-search',
           dataset: { 'model-library-section-input': 'search' },
@@ -368,8 +371,9 @@
       var help = vram
         ? jt('settings.models.library.vramNeededHelp', 'How much of this card\'s {vram} the model needs at its context size. A number with ~ is an estimate; a plain number was measured the last time the model ran.', { vram: vram })
         : jt('settings.models.library.vramNeededHelpNoCard', 'How much video memory the model needs at its context size. A number with ~ is an estimate; a plain number was measured the last time the model ran.');
+      var at = d.hf && d.hf() ? d.hf().headingContext() : ''; // a listed Hugging Face repo's reference context
       return '<span aria-hidden="true"></span><span class="mrow-cols-fit">'
-        + escapeHtml(jt('settings.models.library.vramNeeded', 'VRAM needed')) + ' '
+        + escapeHtml(at ? jt('settings.models.library.hf.vramNeededAt', 'VRAM needed at {context}', { context: at }) : jt('settings.models.library.vramNeeded', 'VRAM needed')) + ' '
         + d.inventoryActionButton({
           plain: true,
           className: 'settings-field-detail inv-tooltip-pin',
@@ -444,12 +448,12 @@
       if (!target) return;
       var rowFocus = captureRowFocus(target);
       var parts = ensureScaffold(target);
-      var cols = colsHtml();
+      var built = viewModule.buildLibraryItems(modelView(), itemOptions());
+      var cols = colsHtml(); // after the items, which say whether a Hugging Face list shows
       if (cols !== parts.colsHtml) {
         parts.cols.innerHTML = cols;
         parts.colsHtml = cols;
       }
-      var built = viewModule.buildLibraryItems(modelView(), itemOptions());
       paintList(parts.list, built.items);
       renderChips(built.model.counts);
       restoreRowFocus(target, rowFocus);

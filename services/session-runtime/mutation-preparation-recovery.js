@@ -3,11 +3,20 @@ const { assertRuntimeContinuationProtocol } = require('./inference-protocol');
 const { isTerminalTombstone } = require('./terminal-retention-contract');
 const { stableJson } = require('./contracts');
 const { hydrateRuntimeContinuation } = require('../backend/runtime-continuation-resume');
+const fs = require('node:fs');
 const { performance } = require('node:perf_hooks');
 const MAX_REQUESTS = 16;
 const RECOVERY_BUDGET_MS = 15000;
 
-async function reconcileMutationPreparations(service, runtime, { now = () => performance.now() } = {}) {
+// A bound folder the owner has since deleted has nothing to reconcile; asking
+// the sidecar only logs a failure at every startup. Other stat errors still ask.
+function workspaceRootGone(rootPath) {
+  try { fs.statSync(rootPath); return false; }
+  catch (error) { return error?.code === 'ENOENT' || error?.code === 'ENOTDIR'; }
+}
+
+async function reconcileMutationPreparations(service, runtime,
+  { now = () => performance.now(), rootGone = workspaceRootGone } = {}) {
   const process = service.sidecarClient?.process;
   const deadline = now() + RECOVERY_BUDGET_MS;
   let candidates;
@@ -32,6 +41,7 @@ async function reconcileMutationPreparations(service, runtime, { now = () => per
       || (['failed', 'cancelled'].includes(work.status) && !['pause', 'cancel'].includes(work.control_request?.kind))
       || (work.status === 'paused' && !work.checkpoint_ref && (work.recovery?.kind !== 'restart_paused'
         || work.recovery.previous_status !== 'running'))) continue;
+    if (rootGone(work.authority.root_path)) { result.blocked++; continue; }
     try {
       if (service.sidecarClient.process !== process) throw new Error('mutation_recovery_process_changed');
       assertRuntimeContinuationProtocol(service.sidecarClient);

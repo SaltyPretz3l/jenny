@@ -52,7 +52,6 @@ from sidecar.runtime.harness_snapshot import (
     HarnessSnapshotBuilder,
     _normalize_tool_name,
     _safe_section,
-    _sanitize_lsp_unavailable_reason,
     _section_error_payload,
 )
 from tests.sidecar.ai.memory.memory_v9_helpers import save_row
@@ -159,77 +158,6 @@ def test_normalize_tool_name_resolves_alias() -> None:
 def test_normalize_tool_name_passthrough_for_unknown() -> None:
     """Line 104: unknown name passes through unchanged."""
     assert _normalize_tool_name("my_custom_tool") == "my_custom_tool"
-
-
-# ---------------------------------------------------------------------------
-# _lsp_language_status None result (line 175)
-# ---------------------------------------------------------------------------
-
-
-def test_lsp_language_status_none_result_returns_unavailable(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Line 175: when detect_language_servers returns None for a language, the
-    None branch of _lsp_language_status fires with the hard-coded fallback reason."""
-    user_data = tmp_path / "user-data"
-    user_data.mkdir()
-    ms = MemoryStore(user_data / "sidecar-memory.db")
-    try:
-        monkeypatch.setattr(
-            "sidecar.runtime.harness_snapshot.detect_language_servers",
-            lambda **_kw: {},  # empty → both languages will be None
-            raising=False,
-        )
-        builder = HarnessSnapshotBuilder(
-            config=RuntimeConfig(
-                engine_type="mock",
-                model="mock-v1",
-                tools_workspace_root=None,
-                electron_state_root=str(user_data),
-                memory_db_path=str(user_data / "sidecar-memory.db"),
-                tools_lsp_enabled=False,
-            ),
-            router=SimpleNamespace(tools_status={}, tool_schemas=[]),
-            engine=_StubEngine(),
-            mcp_client=_StubMcp(),
-            memory_store=ms,
-            context_builder=ContextBuilder(None),
-        )
-        snapshot = builder.inspect(sections=["runtime"])
-        lsp = snapshot["runtime"]["lsp"]
-        for lang_entry in lsp["languages"]:
-            assert lang_entry["status"] == "unavailable"
-            assert lang_entry["command_present"] is False
-            assert lang_entry["configured_command_present"] is False
-            assert lang_entry["reason"] == "No language server is available for this language"
-    finally:
-        ms.close()
-
-
-# ---------------------------------------------------------------------------
-# _sanitize_lsp_unavailable_reason edge cases (lines 190, 194)
-# ---------------------------------------------------------------------------
-
-
-def test_sanitize_lsp_unavailable_reason_empty_reason() -> None:
-    """Line 190: empty reason string returns the standard fallback message."""
-    from sidecar.ai.tools.builtins.lsp.manager import LSPUnavailableResult
-
-    result = LSPUnavailableResult(language="python", reason="")
-    output = _sanitize_lsp_unavailable_reason(result)
-    assert output == "No language server is available for this language"
-
-
-def test_sanitize_lsp_unavailable_reason_truncates_long_redacted_reason() -> None:
-    """Line 194: reason longer than 200 chars after redaction is truncated and
-    gets an ellipsis appended."""
-    from sidecar.ai.tools.builtins.lsp.manager import LSPUnavailableResult
-
-    long_reason = "pyserver-startup-error: " + "a" * 300
-    result = LSPUnavailableResult(language="python", reason=long_reason, configured_command=None)
-    output = _sanitize_lsp_unavailable_reason(result)
-    assert output.endswith("...")
-    assert len(output) <= 203  # 200 stripped chars + "..."
 
 
 # ---------------------------------------------------------------------------

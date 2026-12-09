@@ -537,8 +537,8 @@
 
     function beginRename(body, noteId) {
       const tab = findTab(body, noteId);
-      // Every v2 tab is wrapped (buildTabsHtml); the legacy path has no tabs, so
-      // beginRename is unreachable there. Bail if either is somehow missing.
+      // Every tab is wrapped (buildTabsHtml). Bail if the wrap or the field
+      // primitive is somehow missing.
       const wrap = tab?.closest?.('.dashboard-scratchpad__tab-wrap');
       if (!wrap || !textField) {
         return;
@@ -736,14 +736,6 @@
         if (!actions || !target?.closest) {
           return;
         }
-        // Legacy single-note "Turn into open loop" button.
-        if (target.closest('[data-scratchpad-to-loop]')) {
-          const textarea = body.querySelector('#homeScratchpadInput');
-          void actions.promoteToLoop(textarea ? textarea.value : '').then((result) => {
-            setNote(body, result?.error || jt('dashboard.widgets.scratchpad.savedToOpenLoops', 'Saved to Open Loops.'), Boolean(result?.error));
-          });
-          return;
-        }
         const editBtn = target.closest('[data-scratchpad-edit]');
         if (editBtn) {
           beginRename(body, editBtn.dataset.scratchpadEdit);
@@ -877,30 +869,6 @@
 
     // ---- render ------------------------------------------------------------
 
-    function renderLegacy(body, scratchpad) {
-      const text = String(getActiveNote(scratchpad)?.text ?? '');
-      if (!body.querySelector('#homeScratchpadInput')) {
-        body.innerHTML = '<div class="dashboard-scratchpad">'
-          + buildFieldHtml(text)
-          + '<div class="dashboard-scratchpad__footer">'
-          + '<span class="dashboard-scratchpad__note" data-scratchpad-note aria-live="polite"></span>'
-          + actionButton({
-            variant: 'ghost',
-            size: 'sm',
-            label: jt('dashboard.widgets.scratchpad.turnIntoOpenLoop', 'Turn into open loop'),
-            dataset: { 'scratchpad-to-loop': '1' },
-          })
-          + '</div>'
-          + '</div>';
-        return;
-      }
-      const textarea = body.querySelector('#homeScratchpadInput');
-      if (textarea && body.ownerDocument.activeElement !== textarea && textarea.value !== text) {
-        textarea.value = text;
-        autosizeField(textarea);
-      }
-    }
-
     function renderMulti(body, scratchpad) {
       const activeNote = getActiveNote(scratchpad);
       if (!activeNote) {
@@ -992,10 +960,10 @@
           lastConfigActiveId = scratchpad?.activeNoteId;
           localActiveId = null;
         }
+        // The saved config always carries at least one note (home-config-schema),
+        // so a scratchpad with none is not loaded yet: draw nothing until it is.
         if (getNotes(scratchpad).length > 0) {
           renderMulti(body, scratchpad);
-        } else {
-          renderLegacy(body, scratchpad);
         }
       },
       dispose() {

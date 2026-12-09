@@ -387,8 +387,9 @@ class TranscriptPhaseCollector {
       summarySourceDroppedMessages: Number.isFinite(summarySourceDroppedMessages)
         ? Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, Math.floor(summarySourceDroppedMessages))) : 0,
       summaryPersisted: Boolean(source.summaryPersisted),
+      targetMet: source.targetMet !== false,
       historyScopeFallback: String(source.historyScopeFallback || '').trim().slice(0, 40),
-      summaryExcerpt: String(source.summaryExcerpt || '').trim().slice(0, 1200),
+      summaryExcerpt: String(source.summaryExcerpt || '').trim().slice(0, 8000),
       ...(Number.isFinite(Date.parse(occurredAt)) ? { occurredAt } : {}),
     };
     this.slice.contextCompactions.push(stored);

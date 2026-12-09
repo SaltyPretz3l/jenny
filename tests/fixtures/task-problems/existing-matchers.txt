@@ -1,0 +1,16 @@
+src/b.ts:3:9 - error TS2304: Cannot find name 'foo'.
+src/c.ts(7,1): warning TS6133: 'x' is declared but never used.
+
+/home/dev/proj/src/app.js
+   3:10  error    'unused' is defined but never used  no-unused-vars
+  12:1   warning  Unexpected console statement        no-console
+
+✖ 2 problems (1 error, 1 warning)
+E       assert 2 == 3
+tests/test_math.py:8: AssertionError
+Traceback (most recent call last):
+  File "/home/dev/proj/app/jobs.py", line 7, in run
+    load()
+ValueError: bad input
+TypeError: boom
+    at main (/home/dev/proj/src/server.js:42:13)

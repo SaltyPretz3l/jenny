@@ -1,43 +1,51 @@
-/* styles/chat-session-rail-performance.css - row 59 checkpoint 6.
-   The rail's Performance section and the Session toggle's compact readout. Tokens only; logical
-   properties; the section reuses the rail's head/body/disclosure rules (chat-session-rail.css). */
+/* styles/chat-session-rail-performance.css - row 59 checkpoint 6, reshaped by row 204 (D7).
+   The rail's Performance section: a 2x2 grid of last-turn numbers (or one quiet line), then one graphics
+   memory cue (amber alert, amber note, or a quiet line). Tokens only; logical properties; the section
+   reuses the rail's head/body/disclosure rules (chat-session-rail.css). No transitions, so nothing to
+   turn off for reduced motion. */
 
 .session-rail-performance[hidden] {
   display: none;
 }
 
-/* Labels never shrink below their text; a long value wraps under, end-aligned. */
-.session-rail-perf-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-4);
+/* Four cells, two across. A label never shrinks below its text; a long value wraps under it. */
+.session-rail-perf-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.session-rail-perf-cell {
+  display: grid;
+  align-content: start;
+  gap: var(--space-1);
   box-sizing: border-box;
-  min-block-size: 28px;
-  padding-block: var(--space-1);
-  padding-inline: var(--space-2);
+  min-inline-size: 0;
+  padding-block: var(--space-3);
+  padding-inline: var(--space-4);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-2);
   color: var(--text-secondary);
   font-size: var(--font-size-footnote);
 }
 
 .session-rail-perf-label {
-  flex: none;
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
   white-space: nowrap;
 }
 
 .session-rail-perf-value {
   display: inline-flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
   gap: var(--space-2);
   min-inline-size: 0;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
-  text-align: end;
   overflow-wrap: anywhere;
 }
 
-.session-rail-perf-row[data-tone="muted"] .session-rail-perf-value {
+.session-rail-perf-cell[data-tone="muted"] .session-rail-perf-value {
   color: var(--text-muted);
 }
 
@@ -46,16 +54,67 @@
   font-size: var(--font-size-caption);
 }
 
-/* Host scope, not this chat's: a dashed rule separates it from the per-request rows. */
-.session-rail-perf-scope {
-  display: grid;
-  gap: var(--space-1);
-  margin-block-start: var(--space-2);
-  padding-block-start: var(--space-3);
+/* No turn numbers yet: one quiet line, never a wall of dashes. */
+.session-rail-perf-quiet {
+  margin: 0;
   padding-inline: var(--space-2);
-  border-block-start: 1px dashed var(--line);
+  color: var(--text-muted);
+  font-size: var(--font-size-footnote);
+  line-height: 1.45;
+}
+
+/* Graphics memory: a quiet note, or an amber alert while a calibrated warning is active. */
+.session-rail-perf-note,
+.session-rail-perf-alert {
+  display: grid;
+  gap: var(--space-2);
+  margin-block-start: var(--space-4);
+  padding-inline: var(--space-2);
   color: var(--text-muted);
   font-size: var(--font-size-caption);
   line-height: 1.45;
   overflow-wrap: anywhere;
+}
+
+.session-rail-perf-note-text {
+  margin: 0;
+}
+
+.session-rail-perf-note[data-tone="warn"] .session-rail-perf-note-text {
+  color: var(--status-fg-warning);
+}
+
+.session-rail-perf-alert {
+  padding-block: var(--space-3);
+  padding-inline: var(--space-4);
+  border: 1px solid var(--state-warning-border);
+  border-radius: var(--radius-sm);
+  background: var(--state-warning-bg);
+  color: var(--text-primary);
+}
+
+.session-rail-perf-alert-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.session-rail-perf-alert-text {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  color: var(--status-fg-warning);
+  font-size: var(--font-size-footnote);
+}
+
+.session-rail-perf-details > summary {
+  cursor: pointer;
+  color: var(--text-muted);
+}
+
+.session-rail-perf-detail-line {
+  margin: 0;
+  margin-block-start: var(--space-1);
+  font-variant-numeric: tabular-nums;
 }

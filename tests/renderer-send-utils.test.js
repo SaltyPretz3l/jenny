@@ -32,6 +32,24 @@ test('audio-only send surfaces a composer notice instead of silently no-oping', 
   assert.equal(harness.state.attachments.queued.length, 1);
 });
 
+test('audio-only send notice is painted: the composer status controller repaints a notice keyed to the session', async (t) => {
+  const { createComposerV2StatusController } = require('../renderer/chat/renderer-composer-v2-status');
+  const harness = createControllerHarness(buildMessageSequence());
+  t.after(() => harness.restore());
+  harness.state.attachments.queued = [{ id: 'audio_1', kind: 'audio', displayName: 'clip.wav', mimeType: 'audio/wav', sizeBytes: 2048, durationMs: 1200 }];
+  await harness.controller.startPromptSend('', {});
+  assert.equal(harness.calls.composerNotices.length, 1);
+  const { message, options } = harness.calls.composerNotices[0];
+  // The real status controller paints an unkeyed notice only when something else re-renders the host; this branch has none.
+  let paints = 0;
+  const uiState = { ui: {}, attachments: { queued: [] } };
+  const status = createComposerV2StatusController({ state: uiState,
+    callbacks: { appendClientLog() {}, getRendererElapsedMs: () => 0, renderComposerStatusNotice: () => { paints += 1; } } });
+  status.setComposerStatusNotice(message, options);
+  assert.equal(uiState.ui.composerStatusNotice, message);
+  assert.ok(paints >= 1, 'the audio-only notice must be painted into the notice host');
+});
+
 test('handleRegenerateMessage blocks replay when the source turn has text attachments', async (t) => {
   const harness = createControllerHarness([
     {

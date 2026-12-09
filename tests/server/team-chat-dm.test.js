@@ -305,8 +305,10 @@ test('migration: a version 1 store loads, a conversation is opened, the channel 
   await fx.postOk(first);
   // Put the team channel back as version 1 wrote it: no participants key.
   const old = fx.readDoc('chan_team/channel.json');
-  // Row 173's profile keys came with version 3; version 1 had none of them either.
-  for (const key of ['participants', 'name', 'topic', 'created_by', 'changes', 'profile_rev']) delete old[key];
+  // Row 173's profile keys came with version 3, row 223's project_id with version 4 and row 226's Jenny settings with
+  // version 5; version 1 had none of them.
+  for (const key of ['participants', 'name', 'topic', 'created_by', 'changes', 'profile_rev', 'project_id', 'jenny',
+    'jenny_log']) delete old[key];
   old.schema_version = 1;
   fx.writeDoc('chan_team/channel.json', old);
   const store = fx.openStore();
@@ -336,7 +338,7 @@ test('a channel document of a newer version, or with participants it may not car
   const original = Object.fromEntries([dm, 'chan_team', 'chan_project_p1'].map((id) => [id, fx.readDoc(`${id}/channel.json`)]));
   const both = ['member_alice', 'member_bob'];
   const cases = [
-    ['a newer version', dm, { schema_version: 4 }, 'team_chat_schema_unsupported'],
+    ['a newer version', dm, { schema_version: CHANNEL_SCHEMA_VERSION + 1 }, 'team_chat_schema_unsupported'],
     ['a participant who is not in the id', dm, { participants: ['member_alice', 'member_carol'] }, 'team_chat_store_failed'],
     ['participants out of order', dm, { participants: ['member_bob', 'member_alice'] }, 'team_chat_store_failed'],
     ['one participant', dm, { participants: ['member_alice'] }, 'team_chat_store_failed'],

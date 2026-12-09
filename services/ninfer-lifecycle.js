@@ -34,6 +34,9 @@ const { spawnOffMainThread } = require('./ninfer-spawn-worker');
 const { sanitizeSpawnEnv } = require('./backend/sanitize-spawn-env');
 const { forceKillProcessTreeSync, verifyProcessExitedSync } = require('./backend/sidecar-shutdown');
 const { isPortOpen, isProcessAlive, wait, waitForPortToClose } = require('./backend/process-utils');
+const {
+  adaptivePollIntervalMs, awaitForcedExit, createExitSignal, stopChildConfirmed,
+} = require('./managed-server-process');
 const { requestWithTimeout } = require('./http-fetch-util');
 const {
   buildPidRecordCommand,
@@ -185,12 +188,13 @@ async function waitForNinferHealth({
   healthUrl,
   apiKey = '',
   timeoutMs = DEFAULT_READINESS_TIMEOUT_MS,
-  pollIntervalMs = DEFAULT_READINESS_POLL_INTERVAL_MS,
+  pollIntervalMs,
   abortSignal = null,
   childExitedRef = { exited: false },
   fetchImpl = globalThis.fetch,
 } = {}) {
-  const deadline = Date.now() + timeoutMs;
+  const startedAt = Date.now();
+  const deadline = startedAt + timeoutMs;
   const headers = apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined;
   while (Date.now() < deadline) {
     if (abortSignal && abortSignal.aborted) throw lifecycleError('readiness_aborted');
@@ -209,7 +213,7 @@ async function waitForNinferHealth({
       if (error && (error.reason === 'readiness_aborted' || error.reason === 'child_exited_before_ready')) throw error;
       /* not listening yet */
     }
-    await wait(pollIntervalMs);
+    await wait(Number.isFinite(pollIntervalMs) ? pollIntervalMs : adaptivePollIntervalMs(Date.now() - startedAt));
   }
   return false;
 }
@@ -271,12 +275,13 @@ async function launchOnce(spec, deps) {
       if (PINNED_MEMORY_FAILURE.test(line)) pinnedMemoryFailure = true;
     },
   });
-  const childExitedRef = { exited: false };
+  const exitSignal = createExitSignal();
+  const childExitedRef = exitSignal.ref;
   // `stopped` records the request (for exit logging); `settled` only once the
   // exit is confirmed, so an unconfirmed force-kill stays retryable.
   const stopState = { stopped: false, settled: false };
   child.on('exit', (code, signal) => {
-    childExitedRef.exited = true;
+    exitSignal.mark();
     clearOwnedPidFile(pidPath, child.pid);
     log(code === 0 || stopState.stopped ? 'INFO' : 'WARN', 'ninfer.server.exited', {
       pid: child.pid || 0, code, signal: String(signal || ''), requested: stopState.stopped,
@@ -286,12 +291,16 @@ async function launchOnce(spec, deps) {
     }
   });
   child.on('error', (error) => {
-    childExitedRef.exited = true;
+    exitSignal.mark();
     log('ERROR', 'ninfer.server.spawn_error', { code: String(error && error.code || 'spawn_failed') });
   });
 
   const healthUrl = `http://${NINFER_HOST}:${port}/health`;
   const killArgs = { pidPath, log, platform, spawnSyncImpl, isProcessAliveImpl, childExitedRef };
+  const childGone = () => !isProcessAliveImpl(child.pid);
+  const forcedExitConfirmed = () => awaitForcedExit({
+    exitSignal, isGone: childGone, log, kind: 'ninfer', pid: child.pid,
+  });
   let ready;
   try {
     ready = await waitForNinferHealth({
@@ -301,7 +310,7 @@ async function launchOnce(spec, deps) {
   } catch (error) {
     log('WARN', 'ninfer.server.readiness_failed', { reason: String(error.reason || error.message) });
     const killConfirmed = forceKillAndClear({ pid: child.pid, reason: 'readiness_failed', ...killArgs });
-    if (!killConfirmed) error.cleanupUnconfirmed = true;
+    if (!(killConfirmed && await forcedExitConfirmed())) error.cleanupUnconfirmed = true;
     if (error.reason === 'child_exited_before_ready') {
       if (!pinnedMemoryFailure) await stderrSettled(child, STDERR_SETTLE_TIMEOUT_MS);
       if (pinnedMemoryFailure) error.pinnedMemory = true;
@@ -311,30 +320,25 @@ async function launchOnce(spec, deps) {
   if (!ready) {
     log('WARN', 'ninfer.server.readiness_timeout', { pid: child.pid || 0, port, timeoutMs: readinessTimeoutMs });
     const killConfirmed = forceKillAndClear({ pid: child.pid, reason: 'readiness_timeout', ...killArgs });
-    throw lifecycleError('ninfer_readiness_timeout', killConfirmed ? {} : { cleanupUnconfirmed: true });
+    const cleanupConfirmed = killConfirmed && await forcedExitConfirmed();
+    throw lifecycleError('ninfer_readiness_timeout', cleanupConfirmed ? {} : { cleanupUnconfirmed: true });
   }
   log('INFO', 'ninfer.server.ready', { pid: child.pid || 0, port });
 
   async function stop({ timeoutMs = DEFAULT_GRACEFUL_STOP_TIMEOUT_MS } = {}) {
     if (stopState.settled) return { confirmed: true };
     stopState.stopped = true;
-    if (childExitedRef.exited || !child.pid) {
-      clearOwnedPidFile(pidPath, child.pid);
-      stopState.settled = true;
-      return { confirmed: true };
-    }
     const pid = child.pid;
-    try { child.kill(); } catch (_error) { /* already exited */ }
-    const deadline = Date.now() + Math.max(Number(timeoutMs) || DEFAULT_GRACEFUL_STOP_TIMEOUT_MS, 500);
-    while (Date.now() < deadline) {
-      if (childExitedRef.exited || !isProcessAliveImpl(pid)) {
-        clearOwnedPidFile(pidPath, pid);
-        stopState.settled = true;
-        return { confirmed: true };
-      }
-      await wait(100);
-    }
-    const confirmed = forceKillAndClear({ pid, reason: 'stop_timeout', ...killArgs });
+    const { confirmed } = await stopChildConfirmed({
+      child,
+      exitSignal,
+      timeoutMs: Number(timeoutMs) || DEFAULT_GRACEFUL_STOP_TIMEOUT_MS,
+      forceKill: () => forceKillAndClear({ pid, reason: 'stop_timeout', ...killArgs }),
+      isGone: childGone,
+      log,
+      kind: 'ninfer',
+    });
+    if (confirmed) clearOwnedPidFile(pidPath, pid);
     stopState.settled = confirmed;
     return { confirmed };
   }
@@ -381,7 +385,7 @@ async function startNinferServer({
   lmHeadDraft = DEFAULT_LM_HEAD_DRAFT,
   kvDtype = '',
   readinessTimeoutMs = DEFAULT_READINESS_TIMEOUT_MS,
-  readinessPollIntervalMs = DEFAULT_READINESS_POLL_INTERVAL_MS,
+  readinessPollIntervalMs, // unset: waitForNinferHealth polls adaptively
   portReleaseTimeoutMs = DEFAULT_PORT_RELEASE_TIMEOUT_MS,
   abortSignal = null,
   onExit = null,

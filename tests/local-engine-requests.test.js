@@ -192,7 +192,7 @@ test('runtime submission reads stored context preferences from the session summa
 
   assert.equal(result, 'RUNTIME_STREAM');
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].normalizedPreferences.context_preferences.history_scope, 'fresh');
+  assert.equal('history_scope' in calls[0].normalizedPreferences.context_preferences, false);
   assert.equal(calls[0].normalizedPreferences.context_preferences.include_memory, false);
 });
 

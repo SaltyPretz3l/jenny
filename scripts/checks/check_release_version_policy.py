@@ -51,6 +51,23 @@ TEAM_BRIDGE_BUILD_MARKERS = (
     "npm run release:windows",
 )
 
+# The toolchain helper binary ships as resources/sidecar/jenny-toolchain on every OS, so
+# each job that runs electron-builder builds it first (the pack:/release: scripts embed it).
+TOOLCHAIN_BUILD_MARKERS = (
+    "build_toolchain.py",
+    "npm run build:toolchain",
+    "npm run pack:",
+    "npm run release:windows",
+)
+
+# The Remote Control phone page (build/remote/) is a build output that electron-builder.yml
+# packs through a glob; a job that skips its build ships an app with no phone page and no error.
+REMOTE_PWA_BUILD_MARKERS = (
+    "npm run build:remote-pwa",
+    "npm run pack:",
+    "npm run release:windows",
+)
+
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
@@ -61,6 +78,7 @@ REQUIRED_SCRIPTS = {
     "build:launcher": "python scripts/packaging/build_native_launcher.py",
     "build:team-bridge": "python scripts/packaging/build_team_bridge.py",
     "build:computer-helper": "python scripts/packaging/build_computer_helper.py",
+    "build:toolchain": "python scripts/packaging/build_toolchain.py",
     "build:file-access": "python scripts/packaging/build_file_access.py",
     "build:sketch": "node scripts/build/build-sketch.js",
     "build:sketch:force": "node scripts/build/build-sketch.js --force",
@@ -68,35 +86,35 @@ REQUIRED_SCRIPTS = {
         "npm run build:preload && npm run build:sketch && "
         "npm run check:python-runtime-bundle && "
         "npm run check:media-site && "
-        "npm run build:sidecar && npm run build:launcher && npm run build:team-bridge && npm run build:computer-helper && "
+        "npm run build:sidecar && npm run build:launcher && npm run build:team-bridge && npm run build:computer-helper && npm run build:toolchain && "
         "npm run build:file-access && npm run sbom:sidecar && "
-        "npm exec -- electron-builder --dir "
+        "npm run build:remote-pwa && npm exec -- electron-builder --dir "
         "--config electron-builder.yml --publish never"
     ),
     "pack:release": (
         "npm run build:preload:force && npm run build:sketch:force && "
         "npm run check:python-runtime-bundle && "
         "npm run check:media-site && "
-        "npm run build:sidecar && npm run build:launcher && npm run build:team-bridge && npm run build:computer-helper && "
+        "npm run build:sidecar && npm run build:launcher && npm run build:team-bridge && npm run build:computer-helper && npm run build:toolchain && "
         "npm run build:file-access && npm run sbom:sidecar && "
-        "npm exec -- electron-builder "
+        "npm run build:remote-pwa && npm exec -- electron-builder "
         "--config electron-builder.yml --publish never"
     ),
     "pack:linux": (
         "npm run build:preload:force && npm run build:sketch:force && "
         "npm run check:python-runtime-bundle && "
         "npm run check:media-site && "
-        "npm run build:sidecar && npm run build:team-bridge && npm run build:computer-helper && npm run sbom:sidecar && "
-        "npm exec -- electron-builder --linux "
+        "npm run build:sidecar && npm run build:team-bridge && npm run build:computer-helper && npm run build:toolchain && npm run sbom:sidecar && "
+        "npm run build:remote-pwa && npm exec -- electron-builder --linux "
         "--config electron-builder.yml --publish never"
     ),
     "release:windows": (
         "npm run build:preload:force && npm run build:sketch:force && "
         "npm run check:python-runtime-bundle && "
         "npm run check:media-site && "
-        "npm run build:sidecar && npm run build:launcher && npm run build:team-bridge && npm run build:computer-helper && "
+        "npm run build:sidecar && npm run build:launcher && npm run build:team-bridge && npm run build:computer-helper && npm run build:toolchain && "
         "npm run build:file-access && npm run sbom:sidecar && "
-        "npm exec -- electron-builder --win "
+        "npm run build:remote-pwa && npm exec -- electron-builder --win "
         "--config electron-builder.yml --publish never"
     ),
     "release:smoke": "python scripts/packaging/smoke_packaged_flow.py",
@@ -347,11 +365,13 @@ def _builder_follows(run: str, markers: tuple[str, ...], builder_start: int) -> 
 def _validate_job_build_order(
     workflow_path: str, job_name: str, steps: list[dict[str, object]]
 ) -> list[str]:
-    """Each electron-builder call needs the preload and sketch bundles and the team bridge first."""
+    """Each electron-builder call needs the preload and sketch bundles, the phone page, the team bridge and the toolchain helper first."""
     violations: list[str] = []
     preload_built = False
     sketch_built = False
+    remote_built = False
     bridge_built = False
+    toolchain_built = False
     for step in steps:
         run = str(step.get("run") or "")
         for builder in re.finditer("electron-builder", run):
@@ -362,6 +382,21 @@ def _validate_job_build_order(
                     f"{workflow_path} job {job_name!r} packages the app "
                     "without a preceding team bridge build "
                     "('python scripts/packaging/build_team_bridge.py')"
+                )
+            if not toolchain_built and not _builder_follows(
+                run, TOOLCHAIN_BUILD_MARKERS, builder.start()
+            ):
+                violations.append(
+                    f"{workflow_path} job {job_name!r} packages the app "
+                    "without a preceding toolchain helper build "
+                    "('python scripts/packaging/build_toolchain.py')"
+                )
+            if not remote_built and not _builder_follows(
+                run, REMOTE_PWA_BUILD_MARKERS, builder.start()
+            ):
+                violations.append(
+                    f"{workflow_path} job {job_name!r} runs electron-builder "
+                    "without a preceding 'npm run build:remote-pwa' command"
                 )
             if not sketch_built and not _builder_follows(
                 run, SKETCH_BUILD_MARKERS, builder.start()
@@ -378,7 +413,9 @@ def _validate_job_build_order(
             )
         preload_built = preload_built or any(marker in run for marker in PRELOAD_BUILD_MARKERS)
         sketch_built = sketch_built or any(marker in run for marker in SKETCH_BUILD_MARKERS)
+        remote_built = remote_built or any(marker in run for marker in REMOTE_PWA_BUILD_MARKERS)
         bridge_built = bridge_built or any(marker in run for marker in TEAM_BRIDGE_BUILD_MARKERS)
+        toolchain_built = toolchain_built or any(marker in run for marker in TOOLCHAIN_BUILD_MARKERS)
     return violations
 
 

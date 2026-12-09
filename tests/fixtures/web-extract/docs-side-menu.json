@@ -1,0 +1,21 @@
+{
+  "description": "ARIA role attributes on plain divs (banner, navigation, main, complementary, contentinfo); a 70 link side menu, an On this page table of contents, code blocks and an options table; the mobile menu is hidden.",
+  "expect": "main",
+  "article": true,
+  "keep": [
+    "A retry policy tells Quillstream what to do when a handler raises an error",
+    "invoices.set_retry(RetryPolicy(max_attempts=5, backoff=\"exponential\", initial_delay=2.0))",
+    "Upper limit that no calculated delay may exceed, even with jitter applied.",
+    "If the handler raised an error marked as permanent, the task goes straight to the dead letter queue without further attempts.",
+    "Always add some jitter to an exponential policy that runs on several workers.",
+    "A rising dead letter count with a flat attempt count usually means a deploy introduced a permanent error."
+  ],
+  "drop": [
+    "On this page",
+    "Quillstream Docs uses analytics cookies to learn which pages help and which do not.",
+    "Hardening checklist",
+    "Writing a backend",
+    "Edit this page on GitHub",
+    "Copyright 2026 Quillstream Labs. Documentation is released under the Open Docs licence."
+  ]
+}

@@ -263,12 +263,20 @@ async function beginFreedTally(service, sessionId, { assetPaths = [], payloadPat
   };
 }
 
+// Row 186: a deleted chat's stored approval requests go with it. An unreadable record file holds none.
+function purgeParkedApprovals(service, sessionId) {
+  const store = service.parkedDecisions;
+  if (!store || store.available() !== true || !store.removeForSession(sessionId)) return;
+  try { service.onParkedApprovalsChanged?.([sessionId]); } catch (_error) { /* live notice only */ }
+}
+
 // `runStep` is cleanupDeletedSession's runDeleteCleanupStep (passed in so this
 // module does not import backend-sessions).
 async function runSessionPurges(service, sessionId, cleanupErrors, runStep, tally) {
   const steps = [
     ['repo_anchors', purgeRepoAnchors],
     ['job_outputs', purgeJobOutputs],
+    ['parked_approvals', purgeParkedApprovals],
   ];
   for (const [step, purge] of steps) {
     await runStep(service, sessionId, cleanupErrors, step, () => purge(service, sessionId, tally));

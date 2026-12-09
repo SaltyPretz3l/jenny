@@ -44,7 +44,7 @@ test('number, select, segmented and text rows link their help text; single contr
   const dom = new JSDOM('<!doctype html><body></body>');
   t.after(() => dom.window.close());
   const doc = dom.window.document;
-  const rows = ['autoApproveStreakCapInput', 'contextHistoryScopeSelect', 'safetyModeSelect', 'webSearchSearxngUrlField'].map((id) => descriptors.getSettingDescriptor(id));
+  const rows = ['autoApproveStreakCapInput', 'editorAutoSaveModeSelect', 'safetyModeSelect', 'webSearchSearxngUrlField'].map((id) => descriptors.getSettingDescriptor(id));
   doc.body.innerHTML = rows.map((d) => binding.renderSettingRow(d, d.default, { inventory })).join('');
   assert.deepEqual(rows.map((d) => d.control), ['optionalNumber', 'select', 'segmented', 'text']);
   for (const d of rows) {

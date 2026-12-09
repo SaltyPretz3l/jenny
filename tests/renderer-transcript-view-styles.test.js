@@ -215,3 +215,144 @@ for (const [label, id, property, value, needle] of [
     }
   });
 }
+
+/* ── Row 206 C2 / C10: the heading, a run line and finished thinking are one quiet shape outside Answers ── */
+
+const toolCallUtils = require('../renderer/chat/tool-call-utils');
+
+const NOT_ANSWERS = '.chat-timeline:not([data-transcript-view="answers"])';
+const THINKING = '.chat-timeline[data-transcript-view="thinking"]';
+const parseRules = (css) => [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+  .map((match) => ({ selector: match[1].trim().replace(/\s+/g, ' '), body: match[2].replace(/\s+/g, ' ').trim() }));
+const machineryRules = parseRules(fs.readFileSync(path.join(__dirname, '..', 'styles', 'chat-machinery.css'), 'utf8'));
+
+/** The one machinery rule whose selector contains `needle` and body `declaration`; every part of it starts with `scope`. */
+function quietRule(needle, declaration, scope = THINKING) {
+  const hits = machineryRules.filter((rule) => rule.selector.includes(needle) && rule.body.includes(declaration));
+  assert.equal(hits.length, 1, `exactly one rule for ${needle} { ${declaration} }`);
+  assert.ok(hits[0].selector.split(',').every((part) => part.trim().startsWith(scope)), `${needle} is scoped to ${scope}`);
+  return hits[0].selector;
+}
+
+function recordMarkup() {
+  const steps = [
+    { tool: 'edit_file', status: 'completed', lines: { additions: 2, deletions: 1 } },
+    { tool: 'run_command', status: 'errored', isError: true },
+    { tool: 'run_command', status: 'denied' },
+  ];
+  const toggle = (inner) => `<div class="tool-run-row"><div class="tool-run-toggle">${inner}</div></div>`;
+  const heading = `<div class="chat-row" data-row-kind="work_ledger" data-ledger-drawn="true"><div class="tool-run-row work-ledger"><div class="tool-run-toggle">${
+    toolCallUtils.buildWorkLedgerToggleInner(toolCallUtils.summarizeWorkLedger(steps, { live: false }))}</div></div></div>`;
+  const list = `<div class="turn-row-list">${heading}${toggle(toolCallUtils.buildToolRunToggleInner(toolCallUtils.summarizeToolRun(steps, 'ledger'), { scope: 'ledger' }))}</div>`;
+  return {
+    thinking: timelineDocument('thinking', list),
+    everything: timelineDocument('everything', list),
+    answers: timelineDocument('answers', `<div class="turn-row-list">${toggle(toolCallUtils.buildToolRunToggleInner(toolCallUtils.summarizeToolRun(steps)))}</div>`),
+  };
+}
+
+test('thinking: the heading and a run line are the words, then the chevron, with no dot; Answers keeps its dot and its layout', () => {
+  const { thinking, everything, answers } = recordMarkup();
+  assert.equal(thinking.querySelectorAll('.tool-run-toggle').length, 2);
+  assert.equal(thinking.querySelectorAll('.status-dot').length, 0, 'no leading dot under the heading');
+  assert.equal(answers.querySelectorAll('.status-dot').length, 1, 'an Answers run keeps its dot');
+  const chevronAfterWords = quietRule('.tool-call-status-cluster', 'flex-direction: row-reverse');
+  assert.equal(thinking.querySelectorAll(chevronAfterWords).length, 2, 'the heading and the run line');
+  assert.equal(answers.querySelectorAll(chevronAfterWords).length, 0);
+  assert.equal(everything.querySelectorAll(chevronAfterWords).length, 0, 'Everything keeps its layout');
+  assert.match(machineryRules.find((rule) => rule.selector === chevronAfterWords).body, /margin-inline-start: 0/);
+  const sentence = quietRule('.tool-run-row .tool-run-summary', 'flex: 0 1 auto');
+  assert.equal(thinking.querySelectorAll(sentence).length, 2);
+  assert.equal(answers.querySelectorAll(sentence).length, 0);
+  const time = quietRule('.tool-run-row .tool-result-duration', 'opacity: 0');
+  assert.equal(answers.querySelectorAll(time).length, 0, 'Answers shows its time as before');
+  assert.equal(everything.querySelectorAll(time).length, 0, 'and so does Everything');
+  assert.equal(machineryRules.filter((rule) => rule.selector.includes('.tool-run-row') && /visibility:\s*hidden/.test(rule.body)).length, 0, 'opacity, not visibility, so screen readers keep the time');
+  assert.equal(answers.querySelectorAll('.tool-run-notrun').length, 0, 'an Answers run says no not-run words');
+  assert.match(answers.querySelector('.tool-run-summary').textContent, /ran 2 commands/i, 'and counts every step, as it did');
+});
+
+test('thinking: the sentence is one line that ends in an ellipsis; lines changed, failures and not-run words are never cut', () => {
+  const base = machineryRules.filter((rule) => rule.selector.split(',').some((part) => part.trim() === '.tool-run-summary'));
+  assert.ok(base.some((rule) => /white-space: nowrap/.test(rule.body) && /text-overflow: ellipsis/.test(rule.body)), 'the base summary cuts with an ellipsis');
+  assert.equal(machineryRules.filter((rule) => /\.work-ledger\b[^,]*\.tool-run-summary/.test(rule.selector) && /white-space: normal/.test(rule.body)).length, 0, 'the heading no longer wraps');
+  assert.equal(machineryRules.filter((rule) => rule.selector.includes('.work-ledger-lead') || rule.selector.includes('.work-ledger-sep')).length, 0);
+  const { thinking, everything, answers } = recordMarkup();
+  for (const [cls, detail] of [['tool-run-lines', 'flex: none'], ['tool-run-notrun', 'flex: none']]) {
+    const selector = quietRule(`.${cls}`, detail, NOT_ANSWERS);
+    assert.equal(thinking.querySelectorAll(selector).length >= 2, true, cls);
+    assert.equal(everything.querySelectorAll(selector).length >= 2, true, `${cls} is styled wherever the heading draws it`);
+    assert.equal(answers.querySelectorAll(selector).length, 0, cls);
+  }
+  assert.ok(machineryRules.some((rule) => rule.selector.split(',').some((part) => part.trim() === '.tool-run-failed') && /flex: none/.test(rule.body)));
+  // Tones: lines changed use the status colours, and only a timeout reads in the warning tone.
+  assert.ok(machineryRules.some((rule) => rule.selector.includes('.tool-run-lines-add') && rule.body.includes('color: var(--tl-status-ok)')));
+  assert.ok(machineryRules.some((rule) => rule.selector.includes('.tool-run-lines-del') && rule.body.includes('color: var(--tl-status-error)')));
+  assert.ok(machineryRules.some((rule) => rule.selector.includes('[data-not-run="timedOut"]') && rule.body.includes('color: var(--tl-status-warn)')));
+});
+
+test('Answers: no rule that reaches an Answers run row reorders it, hides its dot or its time, or pulls it left', () => {
+  const { answers } = recordMarkup();
+  const nodes = [...answers.querySelectorAll('.tool-run-toggle, .tool-run-toggle > *, .tool-call-status-cluster > *')];
+  assert.ok(nodes.length > 4);
+  for (const rule of machineryRules) {
+    if (!nodes.some((node) => { try { return node.matches(rule.selector); } catch (_error) { return false; } })) continue;
+    assert.doesNotMatch(rule.body, /row-reverse|visibility|display: none|margin-inline-start: calc\(-1/, rule.selector);
+  }
+});
+
+test('a turn whose heading is not drawn yet takes no room; the rule is for the heading row alone', () => {
+  const selector = railRule('[data-row-kind="work_ledger"][data-ledger-drawn="false"]', 'display: none');
+  const document = timelineDocument('thinking', '<div class="chat-row" data-row-kind="work_ledger" data-ledger-drawn="false"></div>'
+    + '<div class="chat-row" data-row-kind="work_ledger" data-ledger-drawn="true"></div><div class="chat-row" data-row-kind="tool_run"></div>');
+  assert.equal(document.querySelectorAll(selector).length, 1);
+  assert.equal(timelineDocument('everything', '<div class="chat-row" data-row-kind="work_ledger" data-ledger-drawn="false"></div>').querySelectorAll(selector).length, 0, 'Everything shows its heading from the first step');
+});
+
+test('finished thinking is one muted line: the name is hidden and the chevron follows the words; a live thought and Answers are untouched', () => {
+  const renderer = makeReasoningRenderer();
+  const view = (name, live, transcriptView) => timelineDocument(transcriptView, `<div class="turn-row-list">${reasoningWidget(renderer, name, live, transcriptView)}</div>`);
+  const settled = view('settled', false, 'thinking');
+  assert.ok(settled.querySelector('.reasoning-row-block[data-reasoning-status="complete"] .reasoning-row-name'), 'the fixture renders a finished thought with a name');
+  for (const [needle, declaration] of [
+    ['.reasoning-row-name', 'display: none'],
+    ['.reasoning-row-main', 'flex: 0 1 auto'],
+    ['.reasoning-row-status-cluster', 'row-reverse'],
+  ]) {
+    const selector = machineryRules.filter((rule) => rule.selector.includes('[data-reasoning-status="complete"]') && rule.selector.includes(needle) && rule.body.includes(declaration));
+    assert.equal(selector.length, 1, `${needle} { ${declaration} }`);
+    assert.ok(selector[0].selector.split(',').every((part) => part.trim().startsWith(`${THINKING} .turn-row-list `)), 'inside the row list, in the Thinking view');
+    assert.ok(settled.querySelectorAll(selector[0].selector).length >= 1, `${needle} reaches a finished thought`);
+    assert.equal(view('live', true, 'thinking').querySelectorAll(selector[0].selector).length, 0, 'a live thought is not touched');
+    assert.equal(view('answers', false, 'answers').querySelectorAll(selector[0].selector).length, 0, 'Answers is not touched');
+    assert.equal(view('everything', false, 'everything').querySelectorAll(selector[0].selector).length, 0, 'Everything keeps the name, which carries the time');
+  }
+});
+
+test('tool-run row audit: no state-gated flicker in Thinking, full hover/focus width, uniform line gap, reduced motion, RTL counts', () => {
+  // Thinking summary stays muted in every state (live, waiting, ok, failed) so sequential tool calls never flicker.
+  assert.equal(
+    machineryRules.filter((rule) => rule.selector.includes('[data-tool-run-state="ok"]') && rule.selector.includes('.tool-run-summary')).length,
+    0,
+    'Thinking summary color must not gate on data-tool-run-state="ok"'
+  );
+  quietRule('.tool-run-row .tool-run-summary', 'color: var(--text-muted)');
+  quietRule('.tool-run-row .tool-run-toggle:hover .tool-run-summary', 'color: var(--text-secondary)');
+  quietRule('.tool-run-row .tool-run-toggle:focus-visible .tool-run-summary', 'color: var(--text-secondary)');
+  quietRule('.tool-run-row .tool-run-toggle', 'width: calc(100% + var(--space-3))');
+  quietRule('.tool-run-row .tool-run-toggle:hover .tool-result-duration', 'opacity: 1');
+  quietRule('.tool-run-row .tool-run-toggle:focus-visible .tool-result-duration', 'opacity: 1');
+  assert.ok(machineryRules.some((rule) => rule.selector === '.tool-run-summary' && rule.body.includes('transition: color var(--transition-fast)')));
+  assert.ok(machineryRules.some((rule) => rule.selector.includes('.tool-run-toggle:hover .tool-run-summary') && rule.selector.includes('.tool-run-toggle:focus-visible .tool-run-summary') && rule.body.includes('color: var(--text-primary)')));
+  const linesRule = machineryRules.find((rule) => rule.selector.includes('.tool-run-lines') && rule.body.includes('flex: none'));
+  assert.ok(linesRule && !linesRule.body.includes('margin-inline-start'), 'column-gap owns spacing before .tool-run-lines');
+  const machineryCss = fs.readFileSync(path.join(__dirname, '..', 'styles', 'chat-machinery.css'), 'utf8');
+  const reducedBlocks = [...machineryCss.matchAll(/@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n\}/g)].map((m) => m[1]).join('\n');
+  assert.match(reducedBlocks, /\.tool-run-summary,/);
+  assert.match(reducedBlocks, /\.tool-run-row \.tool-result-duration,/);
+  const foundationCss = fs.readFileSync(path.join(__dirname, '..', 'styles', 'foundation.css'), 'utf8');
+  const rtlBlock = /\[dir="rtl"\] :is\(([\s\S]*?)\)\s*\{\s*direction:\s*ltr;/.exec(foundationCss);
+  assert.ok(rtlBlock, 'RTL LTR-isolation block exists in foundation.css');
+  assert.match(rtlBlock[1], /\.tool-run-lines\b/);
+  assert.match(rtlBlock[1], /\.tool-call-line-counts\b/);
+});

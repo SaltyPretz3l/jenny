@@ -114,7 +114,7 @@ test('(b) metadata, artifacts, attachments, findings and paths never reach the p
   const rows = projectTurnTree({ messages }).turns.flatMap((t) => projectTurnRows(t.events, { deterministicRowId: true }));
   const raw = parse(doc, createTurnRowRenderUtils({ escapeHtml, renderMarkdown: markdown })
     .buildTurnRowListMarkup(rows, messages, { turnRows: rows, transcriptView: 'everything', sessionId: 's' }));
-  for (const selector of ['[data-chat-path]', '.inv-artifact-card', '[data-review-findings]', '.tool-test-progress']) {
+  for (const selector of ['[data-chat-path]', '[data-inv-artifact-action]', '[data-review-findings]', '.tool-test-progress']) {
     assert.ok(raw.querySelector(selector), 'the unfiltered chain draws ' + selector);
   }
   assert.ok(anyInvAttribute(raw));
@@ -186,7 +186,7 @@ test('(e) the frame follows the contract and the header buttons call onAction, d
   assert.equal(aside.getAttribute('data-turn-id'), TURN);
   assert.equal(host.querySelector('.team-turn-pop__title b').textContent, 'Jenny\u2019s work');
   assert.equal(host.querySelector('.team-turn-pop__title span').getAttribute('dir'), 'auto');
-  assert.equal(host.querySelector('.team-turn-pop__foot').textContent, 'Reply in the conversation. Everyone here sees this turn.');
+  assert.equal(host.querySelector('.team-turn-pop__foot').hidden, true, 'no note: no foot (who reads the turn is the line under the box)');
   const stop = host.querySelector('button.btn.btn--sm.team-turn-pop__stop[data-pop-action="stop"]');
   assert.match(stop.textContent, /Stop/);
   assert.ok(stop.querySelector('svg'));
@@ -570,4 +570,20 @@ test('(t) a compaction notice is one fixed quiet line at its place; none without
   assert.ok(rows.indexOf('system_notice') > rows.indexOf('user_bubble') && rows.indexOf('system_notice') < rows.lastIndexOf('assistant_text'), 'between the prompt and the answer');
   p.render(model(toLocalMessages(editTurn([['write_file', { path: 'a.txt', content: 'x' }]], 'dc'))));
   assert.equal(host.querySelector('.team-turn-pop__compact'), null);
+});
+
+test('(u) row 221: a tool with no result is running while its turn runs and interrupted once it ended; `decorate` runs after every draw, also one a reader toggled', () => {
+  const { host, p } = mount();
+  const live = require('../renderer/team/renderer-team-turn-adapter').liveToolMessages([{ id: 'call_live', name: 'read_file', state: 'running' }], [], TURN, 0);
+  const seen = [];
+  const decorate = (el) => seen.push(el.querySelectorAll('.tool-call-row').length);
+  const status = () => host.querySelector('.tool-call-row[data-tool-call-id="call_live"]').getAttribute('data-tool-status');
+  p.render(model(live, { live: true, decorate }));
+  assert.deepEqual([status(), seen], ['running', [1]]);
+  host.querySelector('[data-tool-row-toggle]').click();
+  assert.deepEqual(seen, [1, 1], 'the panel drew its rows again and the notes were put back');
+  p.render(model(live, { decorate }));
+  assert.deepEqual([status(), seen.length], ['interrupted', 3]);
+  p.render(model(live));
+  assert.equal(seen.length, 3, 'a model without one is drawn as before');
 });

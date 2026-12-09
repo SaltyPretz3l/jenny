@@ -64,11 +64,20 @@ function parseServerBuild(versionText) {
   };
 }
 
+// True when the build has `--load-mode` and lists `dio` among its values (both on the option's
+// own lines, never a prose mention): an older build has neither and gets no load-mode argument.
+function parseSupportsDirectLoad(helpText) {
+  if (typeof helpText !== 'string' || !helpText) return false;
+  const option = helpText.match(/^[ \t]*(?:-lm,[ \t]+)?--load-mode\b[^\n]*\n((?:[ \t]+[^\n]*\n?){0,16})/m);
+  return Boolean(option) && /^[ \t]+- dio:/m.test(option[1]);
+}
+
 function failedResult(token) {
   return {
     ok: false,
     specTypes: [],
     supportsMtp: false,
+    supportsDirectLoad: false,
     build: 0,
     commit: '',
     reason: `probe_failed:${token}`,
@@ -149,6 +158,7 @@ function probedResult(helpText, versionText) {
     ok: true,
     specTypes,
     supportsMtp: specTypes.includes('draft-mtp'),
+    supportsDirectLoad: parseSupportsDirectLoad(helpText),
     build,
     commit,
     reason: 'probed',
@@ -228,6 +238,7 @@ module.exports = {
   supportsPrefillProgress,
   parseSpecTypeValues,
   parseServerBuild,
+  parseSupportsDirectLoad,
   peekCapabilities,
   probeCapabilities,
   probeCapabilitiesAsync,

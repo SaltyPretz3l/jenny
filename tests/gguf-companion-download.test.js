@@ -85,6 +85,8 @@ function service(dir, overrides = {}) {
     isLocalOnly: overrides.isLocalOnly || (() => false),
     platform: process.platform,
     ...(overrides.fsImpl ? { fsImpl: overrides.fsImpl } : {}),
+    ...(overrides.lookupFiles ? { lookupFiles: overrides.lookupFiles } : {}),
+    ...(overrides.now ? { now: overrides.now } : {}),
   });
 }
 
@@ -136,7 +138,7 @@ test('a built-in head offers the drafter only when it was measured at least 10% 
   assert.equal(unmeasured.drafter.gainOverBuiltInPct, null);
 });
 
-test('gates: kill switch, Ollama copy, Local only, not in the catalog', async (t) => {
+test('gates: kill switch, Ollama copy, Local only, not in the catalog (a lookup)', async (t) => {
   const { dir } = fixture(t);
   assert.equal((await service(dir, { isEnabled: () => false }).status(TAG)).drafter.reason, 'disabled');
   assert.equal((await service(dir, { entry: { source: 'ollama' } }).status(TAG)).drafter.reason, 'ollama_copy');
@@ -145,8 +147,11 @@ test('gates: kill switch, Ollama copy, Local only, not in the catalog', async (t
   assert.equal(localOnly.drafter.state, 'unavailable');
   assert.equal(localOnly.drafter.reason, 'local_only');
   const unlisted = await service(dir, { header: { architecture: 'llama', kv: {} } }).status(TAG);
-  assert.equal(unlisted.drafter.reason, 'not_in_catalog');
-  assert.equal(unlisted.projector, null);
+  assert.equal(unlisted.drafter.state, 'lookup');
+  assert.equal(unlisted.drafter.repo, '');
+  assert.equal(unlisted.projector, null, 'no repo suggested and none looked up: no Vision row');
+  const unlistedLocal = await service(dir, { header: { architecture: 'llama', kv: {} }, isLocalOnly: () => true }).status(TAG);
+  assert.equal(unlistedLocal.drafter.reason, 'local_only');
   const refused = await service(dir, { isLocalOnly: () => true }).install({ ...TAG, kind: 'drafter' });
   assert.deepEqual(refused, { ok: false, reason: 'local_only' });
 });
@@ -324,7 +329,7 @@ test('production wiring: the real catalogs load, Local only comes from saved set
   });
   assert.equal(typeof svc.status, 'function');
   assert.deepEqual([...handlers.keys()].sort(),
-    ['llama-server:cancel-companion', 'llama-server:companion-status', 'llama-server:install-companion']);
+    ['llama-server:cancel-companion', 'llama-server:companion-status', 'llama-server:install-companion', 'llama-server:lookup-companion']);
   // The fixture's model file is not a GGUF, so the file family matches the seed's Qwen entry.
   const offered = await handlers.get('llama-server:companion-status')({}, TAG);
   assert.equal(offered.drafter.state, 'available');
@@ -341,13 +346,16 @@ test('IPC handlers: authorization, payload clean-up and thrown errors', async ()
   const fakeService = {
     status: async (payload) => { seen.push(payload); return { ok: true }; },
     install: async () => { throw Object.assign(new Error('x'), { reason: 'folder_rejected' }); },
+    lookup: async (payload) => { seen.push(payload); return { ok: true, found: false }; },
     cancel: () => ({ ok: true }),
   };
   registerGgufCompanionIpcHandlers(ipcMainLike, { service: fakeService, authorization: { authorize: (event) => event.trusted === true } });
   const call = (suffix, event, payload) => handlers.get(`llama-server:${suffix}`)(event, payload);
   assert.equal((await call('companion-status', { trusted: false }, {})).authorized, false);
   await call('companion-status', { trusted: true }, { tag: 'Q', modelPath: 5, kind: 'drafter', extra: 'x' });
-  assert.deepEqual(seen[0], { tag: 'Q', modelPath: '', kind: 'drafter' });
+  assert.deepEqual(seen[0], { tag: 'Q', modelPath: '', kind: 'drafter', repo: '' });
+  await call('lookup-companion', { trusted: true }, { tag: 'Q', kind: 'projector', repo: `o/${'r'.repeat(600)}` });
+  assert.equal(seen[1].repo.length, 512);
   assert.deepEqual(await call('install-companion', { trusted: true }, {}), { ok: false, reason: 'folder_rejected' });
   assert.deepEqual(await call('cancel-companion', { trusted: true }), { ok: true });
 });
@@ -378,4 +386,123 @@ test('a cancel that lands after the last byte keeps the checked partial and plac
   assert.equal(fs.existsSync(finalPath), false);
   assert.deepEqual(fs.readFileSync(finalPath + PARTIAL_SUFFIX), DRAFTER_BODY, 'the next try resumes from it');
   assert.equal((await svc.status(TAG)).drafter.state, 'available', 'a cancel records no failure');
+});
+
+// ---- Step 5: the Hugging Face lookup for a model the catalog does not list ----
+
+const HUB_HEADER = { architecture: 'llama', kv: { 'general.repo_url': 'https://huggingface.co/unsloth', 'general.basename': 'Qwen3.8-27B' } };
+const HUB_REPO = 'unsloth/Qwen3.8-27B-GGUF';
+const hubDrafter = { repo: HUB_REPO, revision: REV, repoPath: 'MTP/mtp-Qwen3.8-27B-Q4_0.gguf', name: 'mtp-Qwen3.8-27B-Q4_0.gguf', bytes: DRAFTER_BODY.length, sha256: sha(DRAFTER_BODY) };
+const hubProjector = { repo: HUB_REPO, revision: REV, repoPath: 'mmproj-F16.gguf', name: 'mmproj-F16.gguf', bytes: PROJECTOR_BODY.length, sha256: sha(PROJECTOR_BODY) };
+
+test('an unlisted model suggests its repo; what a lookup finds is offered from Hugging Face and installed pinned', async (t) => {
+  const { dir } = fixture(t);
+  const asked = [];
+  const calls = [];
+  const svc = service(dir, {
+    header: HUB_HEADER, download: fakeDownload({ calls }),
+    lookupFiles: async (repo) => { asked.push(repo); return { ok: true, repo: HUB_REPO, revision: REV, drafter: hubDrafter, projector: hubProjector }; },
+  });
+  const before = await svc.status(TAG);
+  assert.equal(before.drafter.state, 'lookup');
+  assert.equal(before.drafter.repo, HUB_REPO);
+  assert.equal(before.projector.state, 'lookup', 'a suggested repo gives an unlisted model its Vision row');
+  assert.deepEqual(await svc.lookup({ ...TAG, kind: 'projector', repo: HUB_REPO }), { ok: true, found: true });
+  assert.deepEqual(asked, [HUB_REPO]);
+  const after = await svc.status(TAG);
+  assert.equal(after.projector.state, 'available');
+  assert.equal(after.projector.source, 'huggingface');
+  assert.equal(after.projector.repo, HUB_REPO);
+  assert.equal(after.projector.fileName, 'mmproj-Qwen3.8-27B-F16.gguf', 'a generic projector is saved under a name that names the model');
+  assert.equal(after.projector.fineTune, false);
+  assert.equal(after.drafter.state, 'available', 'the other kind gains what the same answer found');
+  assert.equal(after.drafter.fileName, 'mtp-Qwen3.8-27B-Q4_0.gguf');
+  assert.deepEqual(await svc.install({ ...TAG, kind: 'projector' }), { ok: true });
+  await svc.whenIdle();
+  assert.equal(calls[0].url, `https://huggingface.co/${HUB_REPO}/resolve/${REV}/mmproj-F16.gguf`);
+  assert.equal(calls[0].sha256, sha(PROJECTOR_BODY));
+  assert.deepEqual(fs.readFileSync(path.join(dir, 'mmproj-Qwen3.8-27B-F16.gguf')), PROJECTOR_BODY);
+});
+
+test('lookup gates and answers: Local only asks nothing, misses and failures show, a found file stays, an answer expires', async (t) => {
+  const { dir } = fixture(t);
+  let local = false;
+  let clock = 0;
+  let answer = { ok: false, reason: 'lookup_not_found', repo: 'o/r-GGUF' };
+  const asked = [];
+  const svc = service(dir, {
+    header: HUB_HEADER, isLocalOnly: () => local, now: () => clock,
+    lookupFiles: async (repo) => { asked.push(repo); return answer; },
+  });
+  local = true;
+  assert.deepEqual(await svc.lookup({ ...TAG, kind: 'drafter', repo: 'o/r-GGUF' }), { ok: false, reason: 'local_only' });
+  assert.equal(asked.length, 0);
+  const greyed = (await svc.status(TAG)).projector;
+  assert.deepEqual([greyed.state, greyed.reason], ['unavailable', 'local_only'], 'Local only greys the Vision row, never hides it');
+  local = false;
+  assert.deepEqual(await svc.lookup({ ...TAG, kind: 'kind' }), { ok: false, reason: 'invalid_kind' });
+  assert.deepEqual(await svc.lookup({ ...TAG, kind: 'drafter', repo: 'o/r-GGUF' }), { ok: false, reason: 'lookup_not_found' });
+  const missing = (await svc.status(TAG)).drafter;
+  assert.deepEqual([missing.state, missing.reason, missing.repo], ['lookup', 'lookup_not_found', 'o/r-GGUF']);
+  answer = { ok: true, repo: 'o/r-GGUF', revision: REV, drafter: null, projector: hubProjector };
+  assert.deepEqual(await svc.lookup({ ...TAG, kind: 'drafter', repo: 'o/r-GGUF' }), { ok: true, found: false });
+  let now = await svc.status(TAG);
+  assert.equal(now.drafter.reason, 'lookup_none');
+  assert.equal(now.projector.state, 'available');
+  answer = { ok: true, repo: 'o/r-GGUF', revision: REV, drafter: hubDrafter, projector: null };
+  assert.deepEqual(await svc.lookup({ ...TAG, kind: 'drafter', repo: 'o/r-GGUF' }), { ok: true, found: true });
+  now = await svc.status(TAG);
+  assert.equal(now.drafter.state, 'available');
+  assert.equal(now.projector.state, 'available', 'a later answer without one does not take a found file away');
+  clock += 31 * 60 * 1000;
+  now = await svc.status(TAG);
+  assert.deepEqual([now.drafter.state, now.drafter.reason, now.drafter.repo], ['lookup', '', HUB_REPO]);
+  const pinned = service(dir, { lookupFiles: async () => { throw new Error('never asked'); } });
+  assert.deepEqual(await pinned.lookup({ ...TAG, kind: 'drafter', repo: HUB_REPO }), { ok: false, reason: 'in_catalog' });
+});
+
+test('the newer lookup wins and the older one reports superseded', async (t) => {
+  const { dir } = fixture(t);
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const svc = service(dir, {
+    header: HUB_HEADER,
+    lookupFiles: async (repo, { signal }) => {
+      if (repo === 'first/R-GGUF') await gate;
+      return signal.aborted ? { ok: false, reason: 'lookup_failed', repo } : { ok: true, repo, revision: REV, drafter: hubDrafter, projector: null };
+    },
+  });
+  const first = svc.lookup({ ...TAG, kind: 'drafter', repo: 'first/R-GGUF' });
+  await new Promise((resolve) => setImmediate(resolve));
+  const second = await svc.lookup({ ...TAG, kind: 'drafter', repo: 'second/R-GGUF' });
+  release();
+  assert.deepEqual(await first, { ok: false, reason: 'superseded' });
+  assert.deepEqual(second, { ok: true, found: true });
+  assert.equal((await svc.status(TAG)).drafter.repo, HUB_REPO);
+});
+
+test('a sharded model saves its projector without the shard suffix, and the launch pairing still finds it', async (t) => {
+  const { dir } = fixture(t);
+  const first = 'Qwen3.8-27B-UD-Q6_K-00001-of-00002.gguf';
+  fs.writeFileSync(path.join(dir, first), 'model');
+  fs.writeFileSync(path.join(dir, 'Qwen3.8-27B-UD-Q6_K-00002-of-00002.gguf'), 'model');
+  fs.rmSync(path.join(dir, 'Qwen3.8-27B-UD-Q6_K.gguf'));
+  const { resolveProjectorPath } = require('../services/llama-server-gguf-files');
+  const svc = service(dir, {
+    header: { architecture: 'llama', kv: {} }, // no basename: the name comes from the file
+    entry: { mainGguf: first },
+    lookupFiles: async () => ({ ok: true, repo: HUB_REPO, revision: REV, drafter: null, projector: hubProjector }),
+  });
+  assert.deepEqual(await svc.lookup({ ...TAG, kind: 'projector', repo: HUB_REPO }), { ok: true, found: true });
+  const row = (await svc.status(TAG)).projector;
+  assert.equal(row.state, 'available');
+  assert.equal(row.fileName, 'mmproj-Qwen3.8-27B-UD-Q6_K-F16.gguf');
+  assert.deepEqual(await svc.install({ ...TAG, kind: 'projector' }), { ok: true });
+  await svc.whenIdle();
+  assert.ok(fs.existsSync(path.join(dir, 'mmproj-Qwen3.8-27B-UD-Q6_K-F16.gguf')));
+  assert.equal(
+    path.basename(resolveProjectorPath({ modelPath: path.join(dir, first) })),
+    'mmproj-Qwen3.8-27B-UD-Q6_K-F16.gguf',
+    'the launch side pairs the saved projector with the first shard'
+  );
 });

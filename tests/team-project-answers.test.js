@@ -16,7 +16,13 @@ const S = 'sess_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const M = 'member_aaaaaaaaaaaaaaaaaaaaaa';
 const SNAPSHOT = { cursor: 1, session: { session_id: S, title: 'T', revision: 'boot:1', plan_mode: false }, messages: [],
   message_count: 0, has_more: false, active_turn: null, pending_approvals: [], pending_questions: [] };
-const LEASE = { member_id: M, expires_at: 5 };
+const Q = 'q_0123456789ABCDEFGHJKMNPQRS';
+const R = 'thr_0123456789ABCDEFGHJKMNPQRS';
+const AT = '2026-12-07T10:00:00.000Z';
+const SUMMARY = { root_id: 'msg_1', root_kind: 'message', reply_count: 2, last_reply_at: AT };
+const REPLY = { id: R, author: { kind: 'member', member_id: M }, text: 'on this', created_at: AT, edited_at: null, edits: [], reactions: {}, deleted: null };
+const DELETED = { ...REPLY, id: 'thr_0123456789ABCDEFGHJKMNPQRT', text: '', deleted: { by: M, at: AT } };
+const THREAD = { root_id: 'msg_1', root_kind: 'message', created_at: AT, reply_count: 1, last_reply_at: AT, replies: [REPLY, DELETED] };
 
 // operation -> [a valid answer body, a key to remove, a wrong-typed value for it, a list key and its row, its cap].
 // The shown lists (projects, unjoined, conversations) are tested apart: they drop a bad row instead (gate fault F1).
@@ -37,8 +43,6 @@ const CASES = {
   'sessions.rename': [{ revision: 'boot:2' }, 'revision', null],
   'sessions.preferences': [{ revision: 'boot:2', session: { session_id: S, title: 'T' } }, 'revision', 7],
   'chat.send': [{ revision: 'boot:2', turn_id: 'turn_1' }, 'revision', 1],
-  'control.acquire': [{ lease: LEASE }, 'lease', null],
-  'control.heartbeat': [{ lease: LEASE }, 'lease', { expires_at: 'soon' }],
   'approval.resolve': [{ revision: 'boot:2' }, 'revision', {}],
   'questions.answer': [{ revision: 'boot:2' }, 'revision', []],
   'questions.decline': [{ revision: 'boot:2' }, 'revision', false],
@@ -46,7 +50,20 @@ const CASES = {
   'team.project.regenerate': [{ session_id: S, stream_id: 'stream_1', revision: 'boot:2' }, 'session_id', 'sess bad'],
   'team.project.edit_resend': [{ session_id: S, revision: 'boot:2' }, 'revision', 2],
   'team.project.branch': [{ session_id: S, revision: 'boot:1' }, 'session_id', null],
-  'team.project.hand_driver': [{ member_id: M }, 'member_id', 'device_x'],
+  // Row 223 Phase 1: a teammate's message and the shared Next up queue (ids and counts only).
+  'team.project.message.post': [{ message_id: 'msg_1', revision: 'boot:2' }, 'message_id', 5],
+  'team.project.message.edit': [{ message_id: 'msg_1', revision: 'boot:2' }, 'revision', 7],
+  'team.project.message.delete': [{ message_id: 'msg_1', revision: 'boot:2' }, 'message_id', null],
+  'team.project.message.react': [{ message_id: 'msg_1', revision: 'boot:2' }, 'revision', {}],
+  'team.project.queue.edit': [{ queue_id: Q, size: 2, revision: 'boot:2' }, 'queue_id', 'q_bad'],
+  'team.project.queue.remove': [{ queue_id: Q, size: 1, revision: 'boot:2' }, 'size', -1],
+  'team.project.queue.reorder': [{ queue_id: Q, size: 2, revision: 'boot:2' }, 'revision', 7],
+  // Row 223 Phase 2: side-threads (ids and counts; a read carries the thread).
+  'team.project.thread.read': [{ rev: 3, threads: [SUMMARY] }, 'rev', 'x', ['threads', SUMMARY, 500]],
+  'team.project.thread.post': [{ root_id: 'msg_1', reply_id: R, reply_count: 1, rev: 4 }, 'reply_count', -1],
+  'team.project.thread.edit': [{ root_id: 'msg_1', reply_id: R, reply_count: 1, rev: 5 }, 'reply_id', 'thr_bad'],
+  'team.project.thread.delete': [{ root_id: 'msg_1', reply_id: R, reply_count: 0, rev: 6 }, 'root_id', 'has space'],
+  'team.project.thread.react': [{ root_id: 'msg_1', reply_id: R, reply_count: 1, rev: 7 }, 'rev', 1.5],
 };
 const invalid = (answer) => answer.ok === false && answer.error.reason === 'team_answer_invalid';
 
@@ -101,10 +118,13 @@ test('F1: General is dropped silently from the projects list; a bad row is dropp
 
 test('the empty answers and a refusal: closed, rebuilt, the reason checked', () => {
   for (const operation of ['team.project.delete', 'team.project.members.add', 'team.project.leave', 'sessions.delete',
-    'chat.cancel', 'control.release', 'team.project.ask']) {
+    'chat.cancel', 'team.project.ask', 'team.project.typing']) {
     assert.deepEqual(projectAnswer(operation, { ok: true, anything: 1 }), { ok: true }, operation);
   }
   assert.ok(invalid(projectAnswer('team.nothing', { ok: true })), 'an operation with no row');
+  for (const gone of ['team.project.hand_driver', 'control.acquire', 'control.heartbeat', 'control.release']) {
+    assert.ok(invalid(projectAnswer(gone, { ok: true, member_id: M })), `the driver seat is gone: no ${gone} row`);
+  }
   const refused = projectAnswer('chat.send', { ok: false, error: { code: 'CMP-HOST-0003', reason: 'bad reason <marker> x', extra: 1 } });
   assert.deepEqual(refused, { ok: false, error: { code: 'CMP-HOST-0003', reason: 'team_unavailable' } });
 });
@@ -122,13 +142,18 @@ test('a snapshot rebuilds its parts: an unknown author is dropped, the lease los
 const EVENTS = {
   chat_stream: [{ session_id: S, stream_id: 'stream_1', event: { type: 'started' } }, 'stream_id', 5],
   session_changed: [{ session_id: S, revision: 'boot:2', reason: 'renamed' }, 'session_id', 'sess bad'],
-  control_changed: [{ session_id: S, member_id: M, expires_at: 3 }, 'session_id', null],
   decision_changed: [{ session_id: S, stream_id: 'stream_1', approval_id: 'approval_1', approved: true }, 'stream_id', {}],
   approval_unattended: [{ session_id: S, stream_id: 'stream_1', approval_id: 'approval_1', prompter_member_id: null },
     'approval_id', 7],
   // Row 175 F13 (D8).
   teammate_asked: [{ session_id: S, project_id: P, asker_member_id: M, asked_member_id: M, approval_id: 'approval_1' },
     'asker_member_id', 'Alice'],
+  // Row 223 Phase 1: who is typing, the queue changed, the GPU wait moved.
+  team_conv_typing: [{ session_id: S, member_id: M, at: '2026-12-07T10:00:00.000Z' }, 'member_id', 'Alice'],
+  team_conv_queue_changed: [{ session_id: S, size: 1 }, 'size', -1],
+  team_conv_gpu_wait: [{ session_id: S, position: 2, member_id: M }, 'position', 0],
+  // Row 223 Phase 2: a side-thread changed (ids and counts).
+  team_conv_thread_changed: [{ session_id: S, root_id: 'turn:t1', root_kind: 'turn', reply_count: 2, last_reply_at: AT, rev: 5 }, 'reply_count', -1],
 };
 
 test('every conversation event: an extra field is dropped; a wrong type or a missing key refuses it', () => {
@@ -146,6 +171,35 @@ test('every conversation event: an extra field is dropped; a wrong type or a mis
   assert.equal(checkedEvent('team_secret', { session_id: S }), null, 'a type with no row');
   assert.deepEqual(checkedProjectChange({ project_id: P, reason: 'members', extra: 1 }), { project_id: P, reason: 'members' });
   assert.equal(checkedProjectChange({ project_id: P, reason: 'stolen' }), null);
+});
+
+test('row 223 Phase 2: the thread change event is ids and counts: a null last reply passes, any text key or a bad kind refuses it', () => {
+  const changed = { session_id: S, root_id: 'msg_1', root_kind: 'message', reply_count: 0, last_reply_at: null, rev: 9 };
+  assert.deepEqual(checkedEvent('team_conv_thread_changed', changed), changed);
+  for (const bad of [{ text: 'leak' }, { replies: [] }, { root_kind: 'row' }, { root_id: 'has space' }, { root_id: 'x'.repeat(513) }, { rev: -1 }, { last_reply_at: 5 }]) {
+    assert.equal(checkedEvent('team_conv_thread_changed', { ...changed, ...bad }), null, JSON.stringify(bad));
+  }
+});
+
+test('row 223 Phase 2: a thread read answers a list or one thread (a deleted reply kept as a stamp); a malformed answer is refused', () => {
+  const read = (body) => projectAnswer('team.project.thread.read', { ok: true, rev: 4, ...body });
+  assert.deepEqual(read({ threads: [{ ...SUMMARY, text: 'x' }] }), { ok: true, rev: 4, threads: [SUMMARY] });
+  assert.deepEqual(read({ thread: THREAD }), { ok: true, rev: 4, thread: THREAD });
+  assert.deepEqual(read({ thread: null }), { ok: true, rev: 4, thread: null });
+  const { reply_count: _count, ...noCount } = SUMMARY;
+  const reacted = { ...REPLY, reactions: { '\u{1F44D}': [M] }, edited_at: AT, edits: [{ text: 'old', edited_at: AT }] };
+  assert.deepEqual(read({ thread: { ...THREAD, replies: [reacted] } }).thread.replies, [reacted]);
+  const bad = [{ threads: [noCount] }, { threads: Array(501).fill(SUMMARY) }, { threads: [{ ...SUMMARY, root_kind: 'row' }] },
+    { thread: { ...THREAD, replies: [{ ...REPLY, device_id: 'device_x' }] } }, { thread: { ...THREAD, replies: [{ ...REPLY, author: { kind: 'member', member_id: M, x: 1 } }] } },
+    { thread: { ...THREAD, replies: Array(201).fill(REPLY) } }, { thread: { ...THREAD, replies: [{ ...REPLY, text: 'x'.repeat(32_001) }] } },
+    { thread: { ...THREAD, replies: [{ ...REPLY, text: '' }] } }, { thread: { ...THREAD, replies: [{ ...DELETED, text: 'still here' }] } },
+    { thread: { ...THREAD, replies: [{ ...DELETED, edits: [{ text: 'old', edited_at: AT }] }] } },
+    { thread: { ...THREAD, replies: [{ ...REPLY, edits: Array(11).fill({ text: 'old', edited_at: AT }) }] } },
+    { thread: { ...THREAD, replies: [{ ...REPLY, edits: [{ text: 'old', edited_at: AT, x: 1 }] }] } },
+    { thread: { ...THREAD, replies: [{ ...REPLY, reactions: { ['k'.repeat(33)]: [M] } }] } }, { thread: { ...THREAD, replies: [{ ...REPLY, reactions: { up: ['device_x'] } }] } },
+    { thread: { ...THREAD, replies: [{ ...REPLY, reactions: { up: [M, M] } }] } }, { thread: { ...THREAD, replies: [{ ...REPLY, id: 'thr_bad' }] } },
+    { thread: { ...THREAD, replies: [{ ...REPLY, author: { kind: 'jenny', member_id: M } }] } }, { thread: 'x' }];
+  for (const one of bad) assert.ok(invalid(read(one)), JSON.stringify(one).slice(0, 90));
 });
 
 test('countedEvent reads only a count\'s fields and answers null for any other kind', () => {
@@ -359,5 +413,83 @@ test('a regenerate or edit and resend answer drops the lease generation the host
   for (const operation of ['team.project.regenerate', 'team.project.edit_resend']) {
     const body = { session_id: S, stream_id: 'stream_1', revision: 'boot:2' };
     assert.deepEqual(projectAnswer(operation, { ok: true, ...body, control_generation: 7 }), { ok: true, ...body }, operation);
+  }
+});
+
+test('row 223: a send answer may say it queued, with its queue id and place; each is checked and none is required', () => {
+  const sent = { ok: true, revision: 'boot:2', turn_id: 'turn_1' };
+  const queued = { ok: true, revision: 'boot:2', queued: true, queue_id: Q, position: 2 };
+  assert.deepEqual(projectAnswer('chat.send', { ...queued, extra: 1 }), queued);
+  assert.deepEqual(projectAnswer('chat.send', sent), sent, 'an older host sends none of them');
+  for (const bad of [{ queued: 'yes' }, { queue_id: 'q_bad' }, { queue_id: 7 }, { position: 0 }, { position: 1.5 }]) {
+    assert.ok(invalid(projectAnswer('chat.send', { ...queued, ...bad })), JSON.stringify(bad));
+  }
+});
+
+test('row 223: the queue and GPU wait events keep their fields; a queue event lists at most eight dropped ids', () => {
+  const changed = { session_id: S, size: 3, dropped: [Q] };
+  assert.deepEqual(checkedEvent('team_conv_queue_changed', { ...changed, device_id: 'device_x' }), changed);
+  assert.deepEqual(checkedEvent('team_conv_queue_changed', { session_id: S, size: 0 }), { session_id: S, size: 0 });
+  for (const dropped of [Array(9).fill(Q), ['q_bad'], 'x']) assert.equal(checkedEvent('team_conv_queue_changed', { ...changed, dropped }), null);
+  assert.deepEqual(checkedEvent('team_conv_gpu_wait', { session_id: S, position: null, member_id: null }),
+    { session_id: S, position: null, member_id: null }, 'the wait ended');
+  assert.equal(checkedEvent('team_conv_gpu_wait', { session_id: S, position: 1, member_id: 'device_x' }), null);
+  assert.equal(checkedEvent('team_conv_typing', { session_id: S, member_id: M, at: 'x'.repeat(41) }), null);
+  const asked = { session_id: S, project_id: P, asker_member_id: M, asked_member_id: M };
+  assert.deepEqual(checkedEvent('teammate_asked', { ...asked, message_id: 'msg_1' }), { ...asked, message_id: 'msg_1' }, 'a mention names its message');
+  assert.equal(checkedEvent('teammate_asked', { ...asked, message_id: 7 }), null);
+});
+
+test('row 223 Phase 2: the snapshot keeps the thread summaries (500 at most) and defaults them to none', () => {
+  const read = (extra) => projectAnswer('sessions.snapshot', { ok: true, snapshot: { ...SNAPSHOT, ...extra } });
+  assert.deepEqual(read({}).snapshot.threads, [], 'an older host sends none');
+  assert.deepEqual(read({ threads: [{ ...SUMMARY, text: 'x' }] }).snapshot.threads, [SUMMARY]);
+  assert.equal(read({ threads: Array(500).fill(SUMMARY) }).snapshot.threads.length, 500);
+  for (const bad of [{ threads: Array(501).fill(SUMMARY) }, { threads: [{ ...SUMMARY, reply_count: undefined }] }, { threads: [{ ...SUMMARY, root_kind: 'row' }] }, { threads: 'x' }]) {
+    assert.ok(invalid(read(bad)), JSON.stringify(bad).slice(0, 80));
+  }
+});
+
+test('row 223: the snapshot keeps the Next up queue (eight at most) and the GPU wait, and defaults them when absent', () => {
+  const entry = (i = 1, over = {}) => ({ queue_id: Q, member_id: M, prompt: 'then this', board_id: null, attachment_ids: ['att_1'],
+    created_at: '2026-12-07T10:00:00.000Z', position: i, ...over });
+  const read = (extra) => projectAnswer('sessions.snapshot', { ok: true, snapshot: { ...SNAPSHOT, ...extra } });
+  const older = read({});
+  assert.deepEqual([older.snapshot.queue, older.snapshot.gpu_wait], [[], null], 'an older host sends neither');
+  const kept = read({ queue: [{ ...entry(1), secret: 'x' }, entry(2, { board_id: 'board_1' })], gpu_wait: { position: 2, member_id: M, extra: 1 } });
+  assert.deepEqual(kept.snapshot.queue, [entry(1), entry(2, { board_id: 'board_1' })]);
+  assert.deepEqual(kept.snapshot.gpu_wait, { position: 2, member_id: M });
+  assert.deepEqual(read({ gpu_wait: null }).snapshot.gpu_wait, null);
+  assert.deepEqual(read({ gpu_wait: { position: 1, member_id: null } }).snapshot.gpu_wait, { position: 1, member_id: null });
+  assert.equal(read({ queue: Array.from({ length: 8 }, (_v, i) => entry(i + 1)) }).snapshot.queue.length, 8);
+  for (const bad of [{ queue: Array.from({ length: 9 }, (_v, i) => entry(i + 1)) }, { queue: [entry(1, { queue_id: 'q_bad' })] },
+    { queue: [entry(1, { position: 0 })] }, { queue: [entry(1, { member_id: 'device_x' })] }, { queue: [entry(1, { prompt: 'x'.repeat(32_001) })] },
+    { queue: [entry(1, { attachment_ids: Array(9).fill('att_1') })] }, { queue: [{ ...entry(1), prompt: undefined }] }, { queue: 'x' },
+    { gpu_wait: { position: 0, member_id: null } }, { gpu_wait: { position: 1 } }, { gpu_wait: { position: 1, member_id: 'x' } }, { gpu_wait: 3 }]) {
+    assert.ok(invalid(read(bad)), JSON.stringify(bad).slice(0, 80));
+  }
+});
+
+test('row 223 L73: a reply carries at most four checked files; an unknown key or a bad field refuses the read; a stub carries none', () => {
+  const read = (body) => projectAnswer('team.project.thread.read', { ok: true, rev: 4, ...body });
+  const FILE = { id: `tfile_${'a'.repeat(32)}`, kind: 'text', display_name: 'notes.txt', mime_type: 'text/plain', size_bytes: 12 };
+  const PIC = { ...FILE, id: `tfile_${'b'.repeat(32)}`, kind: 'image', display_name: 'shot.png', mime_type: 'image/png' };
+  const carrying = (attachments, reply = REPLY) => ({ thread: { ...THREAD, replies: [{ ...reply, attachments }] } });
+  assert.deepEqual(read(carrying([FILE, PIC])).thread.replies[0].attachments, [FILE, PIC]);
+  const bad = [[{ ...FILE, path: 'C:/x' }], [{ ...FILE, id: 'attachment_1' }], [{ ...FILE, mime_type: 'application/pdf' }], [{ ...FILE, kind: 'image' }],
+    [{ ...FILE, display_name: 'a\u2028b' }], [{ ...FILE, display_name: 'a\u0085b' }], [{ ...FILE, display_name: '' }], [{ ...FILE, size_bytes: 0 }],
+    [{ ...FILE, size_bytes: 4 * 1024 * 1024 + 1 }], [{ ...FILE, size_bytes: undefined }], Array(5).fill(FILE), 'x'];
+  for (const one of bad) assert.ok(invalid(read(carrying(one))), JSON.stringify(one).slice(0, 90));
+  assert.ok(invalid(read(carrying([FILE], DELETED))), 'a deleted reply keeps no files');
+});
+
+test('row 223 L73: conversationThreadPost takes the staged ids conversationSend takes, and nothing else', () => {
+  const { validatePayload } = require('../services/team/ipc-methods');
+  const base = { team_id: 'team_aaaaaaaaaaaaaaaaaaaaaa', project_id: P, session_id: S, root_id: 'msg_1', root_kind: 'message', text: 'hi' };
+  assert.equal(validatePayload('conversationThreadPost', base).ok, true);
+  assert.deepEqual(validatePayload('conversationThreadPost', { ...base, attachment_ids: ['attachment_1', 'image_2'] }).value.attachment_ids,
+    ['attachment_1', 'image_2']);
+  for (const ids of [[], ['a', 'a'], ['has space'], Array.from({ length: 9 }, (_, index) => `a${index}`), 'a1']) {
+    assert.equal(validatePayload('conversationThreadPost', { ...base, attachment_ids: ids }).ok, false, JSON.stringify(ids));
   }
 });

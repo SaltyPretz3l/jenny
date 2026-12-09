@@ -479,12 +479,24 @@
     if (!models.length || provenance.some((item) => !String(item.model_used || '').trim())) {
       models.push(jt('chat.footer.modelUnknown', 'Model unknown'));
     }
-    return { prefix, succeeded, terminalTime, formattedTime, models: models.join(', '), duration: formatTurnDuration(turnMessages || [message], terminalTime) };
+    return { prefix, succeeded, terminalTime, formattedTime, models: models.join(', '), duration: formatTurnDuration(turnMessages || [message], terminalTime, turn) };
   }
 
-  // Row 192: time taken, first assistant message to terminal time, in the steps heading's format.
-  function formatTurnDuration(messages, terminalTime) {
-    const elapsed = Date.parse(terminalTime) - Math.min(...messages.map((item) => Date.parse(item?.timestamp)).filter(Number.isFinite));
+  // Row 192: time taken, the turn's first model output to terminal time, in the steps heading's format.
+  // A message is stamped when it finishes, so its phases' start times (and the turn's own events) are
+  // read too: the first thought otherwise falls outside the count. The prompt event is left out: a
+  // regenerated turn keeps its original prompt's time.
+  function formatTurnDuration(messages, terminalTime, turn) {
+    const starts = [];
+    for (const item of messages) {
+      starts.push(item?.timestamp);
+      for (const phase of Array.isArray(item?.phases) ? item.phases : []) starts.push(phase?.started_at);
+      for (const phase of Array.isArray(item?.reasoning_phases) ? item.reasoning_phases : []) starts.push(phase?.startedAt);
+    }
+    for (const event of Array.isArray(turn?.events) ? turn.events : []) {
+      if (event?.kind !== 'user_prompt') starts.push(event?.started_at);
+    }
+    const elapsed = Date.parse(terminalTime) - Math.min(...starts.map((value) => Date.parse(value)).filter(Number.isFinite));
     const utils = globalThis.toolCallUtils || (typeof require === 'function' ? require('./tool-call-utils') : null);
     return elapsed > 0 ? utils?.formatToolRunDuration?.(elapsed) || '' : '';
   }

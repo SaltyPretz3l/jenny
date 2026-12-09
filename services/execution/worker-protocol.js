@@ -19,7 +19,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 const ERROR = /^[a-z_]{1,80}$/u;
 const PHASES = new Set(['starting', 'ready', 'running', 'recycling']);
 const RESULTS = new Set(['completed', 'cancelled', 'timed_out', 'output_limit', 'interrupted', 'failed']);
-const OPERATIONS = new Set(['status', 'submit', 'cancel']);
+const OPERATIONS = new Set(['status', 'submit', 'cancel', 'output']);
+// Live output is a pull: one response carries at most this much raw data, never more than a chunk's worth.
+const MAX_OUTPUT_PULL_BYTES = 64 * 1024;
+const OUTPUT_STREAMS = new Set(['stdout', 'stderr']);
 
 function workerError(reason, code = HOST_ERROR_CODES.UNAVAILABLE) {
   return Object.assign(new Error(reason), { code, reason });
@@ -70,6 +73,46 @@ function validateExitCodes(value) {
   return [...value];
 }
 
+// The project's `.env` variables one job may be given (row 224 slice 0.2b). The same
+// bounds as the worker's protocol.py; a request with a full command and a full
+// environment stays under MAX_REQUEST_BYTES.
+const MAX_ENV_VARS = 64;
+const MAX_ENV_VALUE_BYTES = 4 * 1024;
+const MAX_ENV_BYTES = 32 * 1024;
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/u;
+
+function validateEnv(value) {
+  const names = record(value) ? Object.keys(value) : [];
+  if (names.length < 1 || names.length > MAX_ENV_VARS) throw workerError('sandbox_env_invalid', HOST_ERROR_CODES.INVALID);
+  let total = 0;
+  for (const name of names) {
+    const item = value[name];
+    if (!ENV_NAME.test(name) || typeof item !== 'string' || item.includes('\0')
+      || Buffer.byteLength(item, 'utf8') > MAX_ENV_VALUE_BYTES) throw workerError('sandbox_env_invalid', HOST_ERROR_CODES.INVALID);
+    total += name.length + Buffer.byteLength(item, 'utf8');
+  }
+  if (total > MAX_ENV_BYTES) throw workerError('sandbox_env_invalid', HOST_ERROR_CODES.INVALID);
+  return { ...value };
+}
+
+// What fits of a set of variables, or null for none: one that does not fit is left out, never cut.
+function fitEnv(vars) {
+  if (!record(vars)) return null;
+  const env = {};
+  let count = 0;
+  let total = 0;
+  for (const [name, item] of Object.entries(vars)) {
+    if (count >= MAX_ENV_VARS) break;
+    if (!ENV_NAME.test(name) || typeof item !== 'string' || item.includes('\0')) continue;
+    const size = name.length + Buffer.byteLength(item, 'utf8');
+    if (size - name.length > MAX_ENV_VALUE_BYTES || total + size > MAX_ENV_BYTES) continue;
+    env[name] = item;
+    count += 1;
+    total += size;
+  }
+  return count ? env : null;
+}
+
 function validateCommand(input) {
   if (!record(input)) throw workerError('sandbox_arguments_invalid', HOST_ERROR_CODES.INVALID);
   const allowed = ['command', 'cwd', 'inputRoot', 'timeoutSeconds', 'expectedExitCodes'];
@@ -102,13 +145,20 @@ function validateRequest(request) {
     ? ['schema_version', 'request_id', 'operation']
     : request.operation === 'submit'
       ? ['schema_version', 'request_id', 'operation', 'incarnation', 'job_id', 'command', 'cwd', 'input_root', 'timeout_seconds']
-      : ['schema_version', 'request_id', 'operation', 'incarnation', 'job_id'];
-  if (Object.keys(request).length !== required.length || Object.keys(request).some((key) => !required.includes(key))) {
+      : request.operation === 'output'
+        ? ['schema_version', 'request_id', 'operation', 'incarnation', 'job_id', 'after_seq']
+        : ['schema_version', 'request_id', 'operation', 'incarnation', 'job_id'];
+  // `env` is the one optional key, on submit only.
+  const keys = Object.keys(request).filter((key) => !(key === 'env' && request.operation === 'submit'));
+  if (keys.length !== required.length || keys.some((key) => !required.includes(key))) {
     throw workerError('worker_request_keys_invalid', HOST_ERROR_CODES.INVALID);
   }
   if (request.operation !== 'status'
     && (!UUID.test(request.incarnation) || !UUID.test(request.job_id))) {
     throw workerError('worker_request_identity_invalid', HOST_ERROR_CODES.INVALID);
+  }
+  if (request.operation === 'output' && !(Number.isSafeInteger(request.after_seq) && request.after_seq >= 0)) {
+    throw workerError('worker_request_after_seq_invalid', HOST_ERROR_CODES.INVALID);
   }
   if (request.operation === 'submit') {
     boundedText(request.command, 'command', MAX_COMMAND_BYTES);
@@ -116,6 +166,7 @@ function validateRequest(request) {
     validateCwd(request.cwd);
     validateCwd(request.input_root);
     validateTimeout(request.timeout_seconds);
+    if ('env' in request) validateEnv(request.env);
   }
   return request;
 }
@@ -178,6 +229,44 @@ function validateResult(value) {
   return value;
 }
 
+// Canonical base64 only: a re-encode must reproduce the text, so padding and alphabet tricks are refused.
+function decodeCanonicalBase64(text) {
+  if (typeof text !== 'string' || !text || text.length % 4 !== 0 || /[^A-Za-z0-9+/=]/u.test(text)) return null;
+  const bytes = Buffer.from(text, 'base64');
+  return bytes.toString('base64') === text ? bytes : null;
+}
+
+function outputInvalid() { return workerError('worker_output_invalid'); }
+
+function validateOutputResponse(value, request) {
+  if (!closed(value, ['schema_version', 'request_id', 'ok', 'job_id', 'chunks', 'next_seq', 'done'])
+    || value.job_id !== request.job_id || typeof value.done !== 'boolean'
+    || !Array.isArray(value.chunks) || !Number.isSafeInteger(value.next_seq)) throw outputInvalid();
+  let seq = request.after_seq;
+  let total = 0;
+  for (const chunk of value.chunks) {
+    if (!closed(chunk, ['seq', 'stream', 'data_b64']) || !Number.isSafeInteger(chunk.seq) || chunk.seq !== seq + 1
+      || !OUTPUT_STREAMS.has(chunk.stream)) throw outputInvalid();
+    const bytes = decodeCanonicalBase64(chunk.data_b64);
+    if (!bytes || bytes.length > MAX_OUTPUT_PULL_BYTES) throw outputInvalid();
+    total += bytes.length;
+    seq = chunk.seq;
+  }
+  if (total > MAX_OUTPUT_PULL_BYTES || value.next_seq !== seq) throw outputInvalid();
+  return value;
+}
+
+// The chunks of an output response that validateResponse accepted, as raw bytes in seq order. They are a
+// live view only: the final result stays authoritative and is never rebuilt from them.
+function decodeOutputChunks(response) {
+  if (!record(response) || !Array.isArray(response.chunks)) throw outputInvalid();
+  return response.chunks.map((chunk) => {
+    const bytes = closed(chunk, ['seq', 'stream', 'data_b64']) ? decodeCanonicalBase64(chunk.data_b64) : null;
+    if (!bytes || !Number.isSafeInteger(chunk.seq) || !OUTPUT_STREAMS.has(chunk.stream)) throw outputInvalid();
+    return { seq: chunk.seq, stream: chunk.stream, bytes };
+  });
+}
+
 function validateResponse(value, request) {
   if (!record(value) || value.schema_version !== PROTOCOL_VERSION
     || value.request_id !== request.request_id || typeof value.ok !== 'boolean') {
@@ -200,6 +289,8 @@ function validateResponse(value, request) {
       validateResult(value.previous_result);
       if (value.previous_result.incarnation === value.incarnation) throw workerError('worker_status_invalid');
     }
+  } else if (request.operation === 'output') {
+    validateOutputResponse(value, request);
   } else if (!closed(value, ['schema_version', 'request_id', 'ok', 'accepted']) || value.accepted !== true) {
     throw workerError('worker_acknowledgement_invalid');
   }
@@ -207,8 +298,9 @@ function validateResponse(value, request) {
 }
 
 module.exports = {
+  MAX_ENV_VARS, MAX_ENV_VALUE_BYTES, MAX_ENV_BYTES, validateEnv, fitEnv,
   PROTOCOL_VERSION, MAX_REQUEST_BYTES, MAX_OUTPUT_BYTES, MAX_RESPONSE_BYTES,
   MAX_COMMAND_BYTES, MAX_CWD_BYTES, MAX_CWD_DEPTH, CONTROLLER_KEY_BYTES,
-  UUID, PHASES, RESULTS, OPERATIONS, workerError, record, closed, validateCommand,
-  validateRequest, encodeEnvelope, decodeEnvelope, validateResponse, validateResult,
+  MAX_OUTPUT_PULL_BYTES, UUID, PHASES, RESULTS, OPERATIONS, workerError, record, closed, validateCommand,
+  validateRequest, encodeEnvelope, decodeEnvelope, validateResponse, validateResult, decodeOutputChunks,
 };

@@ -104,7 +104,8 @@ def _run(messages: list[dict[str, Any]], brain: SimpleNamespace | None = None) -
 
 @pytest.fixture(autouse=True)
 def _fresh_breaker(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(rdc, "_MANUAL_COMPACTION_BREAKER", CompactionCircuitBreaker())
+    breaker = CompactionCircuitBreaker()
+    monkeypatch.setattr(rdc, "_session_breaker", lambda _context: breaker)
 
 
 def test_single_round_over_threshold_is_not_needed_with_reason() -> None:
@@ -181,3 +182,80 @@ def test_compact_context_uses_the_budget_trackers_backend(
     _run(_one_turn(1, "short"))
 
     assert captured.get("backend") is not None, "estimate with the tracker backend, like chat.send"
+
+
+def test_manual_compaction_carries_the_policy_that_appends_touched_files(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Row 230 audit: the summary prompt says the touched-files list is appended after it;
+    # manual compaction passed no policy, so the list was silently dropped.
+    captured: dict[str, Any] = {}
+
+    def _fake_compact(messages: Any, budget: Any, **kwargs: Any) -> CompactionResult:
+        captured.update(kwargs)
+        return CompactionResult(
+            messages=list(messages), strategy="none", tokens_before=10, tokens_after=10
+        )
+
+    monkeypatch.setattr(rdc, "compact_context", _fake_compact)
+
+    _run(_one_turn(1, "short"))
+
+    policy = captured.get("policy")
+    assert policy is not None and policy.touched_files is True
+
+
+def test_compact_now_right_after_a_mid_turn_snapshot_pays_for_no_summary() -> None:
+    # Row 230 audit H4: Electron folds the snapshot's task pin into the summary row, so the
+    # payload holds no user row to cut at and nothing is summarised that could not be saved.
+    brain = _brain()
+    summary = "## Compacted Conversation Summary" + chr(10) + "Earlier work."
+    messages = [
+        {"role": "system", "content": summary},
+        *_read_round(1, "short output"),
+        *_read_round(2, "short output"),
+    ]
+
+    result = _run(messages, brain).response["result"]
+
+    assert result["compacted"] is False
+    assert brain.stack.router.summary_calls == 0
+
+
+def _reservation(monkeypatch: pytest.MonkeyPatch, **extra: Any) -> tuple[int, int]:
+    seen: list[tuple[Any, dict[str, Any]]] = []
+
+    def _fake_compact(messages: Any, budget: Any, **kwargs: Any) -> CompactionResult:
+        seen.append((budget, kwargs))
+        return CompactionResult(
+            messages=list(messages), strategy="none", tokens_before=10, tokens_after=10
+        )
+
+    monkeypatch.setattr(rdc, "compact_context", _fake_compact)
+    rdc.process_compact_method(
+        CHAT_COMPACT_METHOD,
+        7,
+        {"accept_version": API_VERSION, "session_id": "sess-f11",
+         "messages": _one_turn(1, "short"), **extra},
+        True,
+        _brain(),
+        LOGGER,
+    )
+    budget, kwargs = seen[0]
+    return int(budget.context_window), int(kwargs["reserved_tokens"])
+
+
+def test_manual_compaction_sizes_its_tail_for_the_next_requests_overhead(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Row 230 audit M6: the budget saw no system prompt or tools, so the kept tail could
+    # leave the very next send over its own compaction point. The reservation sizes the
+    # tail only: the summariser's request (no prompt, no tools) keeps the whole window.
+    window, sent = _reservation(monkeypatch, fixed_overhead_tokens=9_000)
+    _, unknown = _reservation(monkeypatch)
+    _, absurd = _reservation(monkeypatch, fixed_overhead_tokens=10_000_000)
+
+    assert sent == 9_000
+    assert window == _reservation(monkeypatch)[0], "the summariser's budget is not cut"
+    assert unknown == window // 4, "an unknown overhead holds back a quarter"
+    assert absurd == window // 2, "a client figure claims at most half the window"

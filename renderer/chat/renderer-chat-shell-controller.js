@@ -642,6 +642,7 @@
       }
       syncTurnElapsedClock();
       addCleanup(() => turnElapsedClock?.stop?.());
+      addCleanup(() => globalThis.rendererTurnWordsClock?.disposeSharedClock?.()); // row 206 C5: no held words or timer outlives the renderer
       addCleanup(() => composerTurnElapsedClock?.stop?.());
       addCleanup(() => unreadOrientationController?.dispose?.());
       chatEventBindings.bind();

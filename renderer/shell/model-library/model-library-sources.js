@@ -93,6 +93,10 @@
         drafterGguf: String(source.drafterGguf || '').trim(),
         sizeBytes: Number.isFinite(sizeBytes) && sizeBytes >= 0 ? sizeBytes : 0,
       };
+      // Row 205: the part of a split model held in system memory, never asked of the card.
+      if (Number.isFinite(source.ramBytes) && source.ramBytes > 0) normalized.ramBytes = source.ramBytes;
+      // Row 205 D3: the context main's first load of this file would use with no saved context.
+      if (Number.isSafeInteger(source.firstLoadContext) && source.firstLoadContext > 0) normalized.firstLoadContext = source.firstLoadContext;
       // Row 140: the GGUF's own MTP head (layer count), present only when the header was read.
       if (Number.isInteger(source.embeddedMtpLayers)) normalized.embeddedMtpLayers = source.embeddedMtpLayers;
       return normalized;
@@ -105,6 +109,7 @@
     return {
       state: String(source.state || '').trim().toLowerCase(),
       alias: String(source.alias || '').trim(),
+      modelPath: String(source.modelPath || '').trim(),
       port: Number.isInteger(port) && port >= 0 ? port : 0,
       accelerationMode: String(source.accelerationMode || '').trim().toLowerCase(),
       reused: source.reused === true,
@@ -202,17 +207,33 @@
     return String(source.engine_type || source.engineType || '').trim().toLowerCase() === 'ollama';
   }
 
-  function scannedSize(localGgufs, modelPath) {
+  function scannedEntry(localGgufs, modelPath) {
     var entries = Array.isArray(localGgufs) ? localGgufs : [];
     for (var i = 0; i < entries.length; i += 1) {
       var entry = objectOrEmpty(entries[i]);
       var size = Number(entry.sizeBytes);
       if (entry.mainGguf && Number.isFinite(size) && size > 0
         && sameModelPath(joinModelPath(entry.dir, entry.mainGguf), modelPath)) {
-        return size;
+        return entry;
       }
     }
-    return 0;
+    return null;
+  }
+
+  // Row 205 C7 (D2 A): a file the scan found that no saved entry points at gets a row until Load or Tune
+  // saves it, unless it is a helper, an Ollama file, or its name (or the one a save would give it) is taken.
+  function foundGgufs(input) {
+    var source = objectOrEmpty(input);
+    var perModel = objectOrEmpty(objectOrEmpty(source.managed).perModel);
+    var saved = Object.keys(perModel).map(function (key) { return objectOrEmpty(perModel[key]); });
+    var names = [].concat(source.ollamaTags || [], source.installed || []).map(entryTag).concat(saved.map(function (entry) { return entry.tag; }));
+    return (Array.isArray(source.localGgufs) ? source.localGgufs : []).filter(function (entry) {
+      var file = entry && entry.tag && entry.mainGguf ? joinModelPath(entry.dir, entry.mainGguf) : '';
+      var savedTag = file ? libraryTagFromPath(file) : '';
+      return Boolean(savedTag) && entry.source !== 'ollama' && entry.source !== 'library' && !OLLAMA_BLOB.test(entry.mainGguf) && !isAuxiliaryGguf(entry.mainGguf)
+        && !saved.some(function (item) { return sameModelPath(item.modelPath, file); })
+        && !names.some(function (name) { return sharesModelName(name, entry.tag) || sharesModelName(name, savedTag); });
+    });
   }
 
   // Library GGUFs as models.list rows, so a served alias and its projection
@@ -229,6 +250,15 @@
     var installed = Array.isArray(source.installed) ? source.installed : [];
     var catalog = Array.isArray(source.recommendations) ? source.recommendations : [];
     var rows = [];
+    function libraryRow(tag, scanned) {
+      var row = { id: tag, size: scanned ? Number(scanned.sizeBytes) : 0, engine_type: 'openai-compatible', available: true, libraryGguf: true };
+      if (scanned && scanned.ramBytes > 0) row.ramBytes = scanned.ramBytes;
+      if (ollamaTags.concat(installed, catalog).some(function (item) {
+        var other = entryTag(item);
+        return canonicalOllamaTag(other) === canonicalOllamaTag(tag) && managedModelKey(other) !== managedModelKey(tag);
+      })) row.ownCardKey = tag;
+      return row;
+    }
     Object.keys(perModel).forEach(function (storedKey) {
       var entry = objectOrEmpty(perModel[storedKey]);
       var tag = typeof entry.tag === 'string' ? entry.tag.trim() : '';
@@ -242,14 +272,37 @@
           return managedModelKey(other) === key && (isOllamaRow(item) || !isTwinTag(other, tag));
         });
       if (owned) return;
-      var row = { id: tag, size: scannedSize(source.localGgufs, modelPath), engine_type: 'openai-compatible', available: true, libraryGguf: true };
-      if (ollamaTags.concat(installed, catalog).some(function (item) {
-        var other = entryTag(item);
-        return canonicalOllamaTag(other) === canonicalOllamaTag(tag) && managedModelKey(other) !== key;
-      })) row.ownCardKey = tag;
-      rows.push(row);
+      rows.push(libraryRow(tag, scannedEntry(source.localGgufs, modelPath)));
     });
-    return rows;
+    return rows.concat(foundGgufs(source).map(function (entry) { return libraryRow(entry.tag, entry); }));
+  }
+
+  // Row 205: what the merge does not carry. A found file's card is a llama-server row flagged as found, and a
+  // llama-server library row shows the context main says its next load will use (the saved one, else D3's choice).
+  function decorateLibraryCards(merged, input) {
+    var source = objectOrEmpty(input);
+    var perModel = objectOrEmpty(objectOrEmpty(source.managed).perModel);
+    var found = foundGgufs(source);
+    (merged && Array.isArray(merged.cards) ? merged.cards : []).forEach(function (card) {
+      if (!card || card.libraryGguf !== true) return;
+      var tag = String(card.tag || '');
+      var entry = found.find(function (item) { return item.tag === tag; }) || null;
+      if (entry) Object.assign(card, { foundGguf: true, selectedEngine: 'llama-server' });
+      else entry = scannedEntry(source.localGgufs, objectOrEmpty(perModel[managedModelKey(tag)]).modelPath);
+      if (card.selectedEngine === 'llama-server' && entry && entry.firstLoadContext > 0) card.contextLength = entry.firstLoadContext;
+    });
+    return merged;
+  }
+
+  // A models.list a runtime action's picker refresh just fetched (model-library-runtime-actions.js
+  // resyncThen) is the forced library read's installed list: consumed once, and only while fresh.
+  var MODEL_LIST_HANDOFF_KEY = '__jennyModelListHandoff';
+  var MODEL_LIST_HANDOFF_MAX_AGE_MS = 500;
+  function takeHandedOffModelList(windowRef) {
+    var handoff = windowRef && windowRef[MODEL_LIST_HANDOFF_KEY];
+    if (!handoff) return null;
+    delete windowRef[MODEL_LIST_HANDOFF_KEY];
+    return Date.now() - Number(handoff.at) <= MODEL_LIST_HANDOFF_MAX_AGE_MS && handoff.list ? handoff.list : null;
   }
 
   function createModelLibrarySource(options) {
@@ -299,10 +352,12 @@
       var models = shell && shell.models;
       var offline = shell && shell.offline;
       var llamaServer = shell && shell.llamaServer;
+      var handedOffList = options && options.force === true ? takeHandedOffModelList(windowRef) : null;
       // Advisory per-model engine reads run only when the caller has the
       // llama_server_acceleration flag on (the Setup scene never asks).
       var loadPromise = Promise.all([
         isolate('installed', function () {
+          if (handedOffList) return handedOffList;
           return requireBridgeMethod(models, 'list', jt('models.library.sources.installedModels', 'Installed models'));
         }, null),
         isolate('ollamaTags', function () {
@@ -612,5 +667,6 @@
     sameModelPath: sameModelPath,
     sharesModelName: sharesModelName,
     projectLibraryGgufs: projectLibraryGgufs,
+    decorateLibraryCards: decorateLibraryCards,
   };
 });

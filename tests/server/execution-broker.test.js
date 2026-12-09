@@ -225,3 +225,112 @@ test('project input root is submitted and invalid roots never contact the worker
   }
   assert.equal(calls.length, count);
 });
+
+// A fake worker that keeps the admitted job running for a few status polls, then recycles to a new
+// incarnation holding the job's final result. `output` is served from `chunks` like the real pull.
+function runningWorker({ chunks = [], outputError = null, runningPolls = 3 } = {}) {
+  const seen = [];
+  const state = { jobId: null, polls: 0 };
+  const request = async (operation, fields) => {
+    seen.push({ operation, fields });
+    if (operation === 'submit') { state.jobId = fields.job_id; return { accepted: true }; }
+    if (operation === 'output') {
+      if (outputError) throw outputError;
+      const pending = chunks.filter((chunk) => chunk.seq > fields.after_seq);
+      return { job_id: fields.job_id, chunks: pending.map((chunk) => ({ seq: chunk.seq, stream: chunk.stream,
+        data_b64: Buffer.from(chunk.text).toString('base64') })),
+      next_seq: pending.length ? pending.at(-1).seq : fields.after_seq, done: false };
+    }
+    if (operation !== 'status') throw new Error('unexpected ' + operation);
+    if (!state.jobId) return ready();
+    state.polls += 1;
+    if (state.polls <= runningPolls) return { incarnation: OLD, phase: 'running', job_id: state.jobId, previous_result: null };
+    return ready(NEXT, terminal(state.jobId));
+  };
+  return { seen, request };
+}
+
+test('without onOutput the broker sends exactly the requests it always did', async (t) => {
+  const worker = runningWorker({ chunks: [{ seq: 1, stream: 'stdout', text: 'ignored' }] });
+  const broker = new ExecutionBroker({ userDataPath: fixture(t), request: worker.request, wait: async () => {} });
+  await broker.prepare();
+  const result = await broker.execute({ command: 'true' });
+  assert.equal(result.stdout, 'verified output');
+  assert.deepEqual(worker.seen.map((call) => call.operation),
+    ['status', 'status', 'submit', 'status', 'status', 'status', 'status']);
+});
+
+test('onOutput receives chunks in seq order across polls and settlement still uses the final result', async (t) => {
+  const worker = runningWorker({ chunks: [{ seq: 1, stream: 'stdout', text: 'one' },
+    { seq: 2, stream: 'stderr', text: 'two' }, { seq: 3, stream: 'stdout', text: 'three' }] });
+  const broker = new ExecutionBroker({ userDataPath: fixture(t), request: worker.request, wait: async () => {} });
+  await broker.prepare();
+  const received = [];
+  const result = await broker.execute({ command: 'true' }, {
+    onOutput: (chunk) => received.push([chunk.seq, chunk.stream, chunk.bytes.toString('utf8')]) });
+  assert.deepEqual(received, [[1, 'stdout', 'one'], [2, 'stderr', 'two'], [3, 'stdout', 'three']]);
+  const pulls = worker.seen.filter((call) => call.operation === 'output');
+  assert.deepEqual(pulls.map((call) => call.fields.after_seq), [0, 3, 3]);
+  assert.equal(pulls.every((call) => call.fields.incarnation === OLD && call.fields.job_id === result.job_id), true);
+  assert.equal(result.stdout, 'verified output');
+  assert.equal(result.cleanup_confirmed, true);
+  assert.equal(readReceipt(broker.filePath).pending, null);
+});
+
+test('an older worker or a failing output pull stops streaming quietly and the job still settles', async (t) => {
+  const failures = [Object.assign(new Error('unknown_operation'), { reason: 'unknown_operation' }),
+    Object.assign(new Error('worker_transport_timeout'), { reason: 'worker_transport_timeout' })];
+  for (const outputError of failures) {
+    const worker = runningWorker({ outputError });
+    const broker = new ExecutionBroker({ userDataPath: fixture(t), request: worker.request, wait: async () => {} });
+    await broker.prepare();
+    const received = [];
+    const result = await broker.execute({ command: 'true' }, { onOutput: (chunk) => received.push(chunk) });
+    assert.equal(worker.seen.filter((call) => call.operation === 'output').length, 1);
+    assert.deepEqual(received, []);
+    assert.equal(result.success, true);
+    assert.equal(result.cleanup_confirmed, true);
+  }
+  const worker = runningWorker({ chunks: [{ seq: 1, stream: 'stdout', text: 'x' }] });
+  const broker = new ExecutionBroker({ userDataPath: fixture(t), request: worker.request, wait: async () => {} });
+  await broker.prepare();
+  const result = await broker.execute({ command: 'true' }, { onOutput: () => { throw new Error('consumer fault'); } });
+  assert.equal(result.success, true);
+  assert.equal(worker.seen.filter((call) => call.operation === 'output').length, 1);
+});
+
+test('a job env rides the one submit and is in no receipt; a bad one never contacts the worker', async (t) => {
+  let state = ready();
+  const calls = [];
+  const directory = fixture(t);
+  // The shared broker as the desktop sandbox builds it; the hosted adapter refuses an env (below).
+  const { ExecutionBroker: SharedBroker } = require('../../services/execution/execution-broker');
+  const { writeJson } = require('../../services/host/durable-json');
+  const broker = new SharedBroker({ userDataPath: directory, readReceiptImpl: readReceipt, writeReceiptImpl: writeJson, request: async (operation, fields) => {
+    calls.push({ operation, fields });
+    if (operation === 'submit') state = ready(state.incarnation === OLD ? NEXT : OLD,
+      { ...terminal(fields.job_id), incarnation: state.incarnation });
+    return state;
+  } });
+  await broker.prepare();
+  await broker.execute({ command: 'true' }, { env: { APP_ENV: 'value-that-must-not-be-stored' } });
+  const submits = calls.filter((call) => call.operation === 'submit');
+  assert.deepEqual(submits[0].fields.env, { APP_ENV: 'value-that-must-not-be-stored' });
+  assert.equal(calls.filter((call) => call.operation !== 'submit').some((call) => 'env' in (call.fields || {})), false);
+  await broker.execute({ command: 'true' });
+  assert.equal('env' in calls.findLast((call) => call.operation === 'submit').fields, false);
+  const stored = fs.readdirSync(directory, { recursive: true })
+    .map((name) => path.join(directory, String(name))).filter((file) => fs.statSync(file).isFile())
+    .map((file) => fs.readFileSync(file, 'utf8')).join('\n');
+  assert.equal(stored.includes('value-that-must-not-be-stored'), false);
+  const count = calls.length;
+  for (const env of [{}, { 'BAD NAME': '1' }, { A: 1 }, 'A=1']) {
+    await assert.rejects(broker.execute({ command: 'true' }, { env }), /sandbox_env_invalid/);
+  }
+  const hosted = new ExecutionBroker({ userDataPath: fixture(t), request: async (operation, fields) => { calls.push({ operation, fields }); return ready(); } });
+  await hosted.prepare();
+  const before = calls.length;
+  await assert.rejects(hosted.execute({ command: 'true' }, { env: { APP_ENV: 'dev' } }), /sandbox_env_invalid/);
+  assert.equal(calls.length, before);
+  assert.equal(calls.length > count, true);
+});

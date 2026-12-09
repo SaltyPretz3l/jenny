@@ -7,7 +7,9 @@
 // it is a full team directory: projectRole, projectState and activeMemberIds over
 // rows shaped { project_id: { state, members: { member_id: role } } }. Without
 // `projects` it holds project_1, where the owner is admin, both members write and
-// the read-only member reads.
+// the read-only member reads. `extraActors` (name -> { member_id, device_id, role, state }) adds more devices to the
+// live table and to `actors` (tests/server/helpers/team-collab-cast.js builds the multi-member cast on it); a name or a
+// device id that is already taken throws, so the seed stays as it is.
 
 const PRINCIPALS = Object.freeze(['owner', 'member', 'read_only', 'pending', 'invite', 'revoked']);
 
@@ -26,8 +28,13 @@ const DEFAULT_PROJECTS = Object.freeze({
   project_1: { members: { member_owner: 'admin', member_a: 'writer', member_b: 'writer', member_ro: 'reader' } },
 });
 
-function createTeamDirectoryFixture({ projects = DEFAULT_PROJECTS } = {}) {
+function createTeamDirectoryFixture({ projects = DEFAULT_PROJECTS, extraActors = {} } = {}) {
   const live = new Map(Object.values(SEED).map((actor) => [actor.device_id, { ...actor }]));
+  const extras = Object.entries(extraActors).map(([name, actor]) => {
+    if (Object.hasOwn(SEED, name) || live.has(actor.device_id)) throw new Error(`team_fixture_extra_actor_taken:${name}`);
+    live.set(actor.device_id, { ...actor });
+    return [name, { ...actor }];
+  });
   let degraded = false;
   const rows = new Map(Object.entries(projects).map(([id, row]) => [id,
     { state: row.state || 'active', members: new Map(Object.entries(row.members || {})) }]));
@@ -60,7 +67,7 @@ function createTeamDirectoryFixture({ projects = DEFAULT_PROJECTS } = {}) {
   return {
     directory,
     // Plain copies. The authorizer never trusts these objects' role or state.
-    actors: Object.fromEntries(Object.entries(SEED).map(([name, actor]) => [name, { ...actor }])),
+    actors: Object.fromEntries([...Object.entries(SEED).map(([name, actor]) => [name, { ...actor }]), ...extras]),
     setRole(deviceId, role) { live.get(deviceId).role = role; },
     setState(deviceId, state) { live.get(deviceId).state = state; },
     remove(deviceId) { live.delete(deviceId); },

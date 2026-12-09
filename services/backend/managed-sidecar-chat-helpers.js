@@ -15,12 +15,14 @@ const {
   fingerprintCompactionPrefix,
 } = require('./session-compaction-snapshot');
 const { buildPreparedMessages } = require('./chat-stream-reasoning');
+const { teamSpeakersFor } = require('./team-speakers');
 const { buildResumePayload } = require('../session-recovery-service');
 const { requestToolPreferences } = require('./backend-service-utils');
 const { withDirectoryToolGate } = require('./session-directory-tool-gate');
 const { withPrimarySettingsToolGate } = require('./primary-settings-tool-gate');
 const { withRunViewToolGate } = require('./run-view-tool-gate');
 const { withComputerToolGate } = require('./computer-use-tool-gate');
+const { withLspToolGate } = require('./lsp-tool-gate');
 const { APPLICATION_TURN_DIGEST, narrowDigestToolPreferences } = require('./application-turns');
 const { admitSessionHandoffForTurn } = require('./session-handoff-context');
 const { admitSessionMailForTurn } = require('./session-mail-admission');
@@ -316,7 +318,6 @@ function recordProviderDiagnosticPhases(service, providerDiagnostics) {
 
 function buildLeanContextPreferences() {
   return {
-    history_scope: 'fresh',
     include_personality: false,
     include_memory: false,
     include_git_context: false,
@@ -325,8 +326,10 @@ function buildLeanContextPreferences() {
   };
 }
 
+// `narrowedHistory` is the narrowing this turn chose before frame fitting (a resumed checkpoint's
+// recorded scope, the lean debug option), or null for the whole session.
 function buildAutomaticCompactionSendContext({
-  contextPreferences,
+  narrowedHistory = null,
   featureFlags,
   frameOutcome,
   canonicalSessionMessages,
@@ -334,11 +337,14 @@ function buildAutomaticCompactionSendContext({
 }) {
   const messages = Array.isArray(canonicalSessionMessages) ? canonicalSessionMessages : [];
   const historyScopeFallback = frameOutcome?.historyScopeFallback || null;
+  // No prior-history requirement here: a session's first turn has none, yet its
+  // tool loop can still write a summary worth keeping (its boundary is the covered
+  // call, not this prefix). The preflight path, which replaces only this prefix,
+  // checks for an empty one itself (compaction-midturn-snapshot.js).
   return {
-    eligible: contextPreferences?.history_scope === 'session'
+    eligible: !narrowedHistory
       && featureFlags?.context_compaction === true
-      && !historyScopeFallback
-      && messages.length > 0,
+      && !historyScopeFallback,
     boundaryMessageId: String(messages.at(-1)?.id || '').trim(),
     boundaryMessageCount: messages.length,
     boundaryFingerprint: fingerprintCompactionPrefix(messages),
@@ -361,24 +367,45 @@ function emitManagedHistoryScopeNarrowing(service, frameOutcome, eventBase) {
   });
 }
 
-function buildImageAttachmentSendParams(imageAttachments) {
-  const list = Array.isArray(imageAttachments) ? imageAttachments : [];
-  if (!list.length) {
+function imageSendEntry(entry) {
+  return {
+    id: String(entry.id || '').trim(),
+    kind: 'image',
+    displayName: String(entry.displayName || '').trim(),
+    mimeType: String(entry.mimeType || '').trim(),
+    sizeBytes: Math.max(Number(entry.sizeBytes || 0), 0),
+    width: Math.max(Number(entry.width || 0), 0),
+    height: Math.max(Number(entry.height || 0), 0),
+    assetPath: String(entry.assetPath || '').trim(),
+    sourceKind: String(entry.sourceKind || 'file').trim() || 'file',
+  };
+}
+
+// Audio carries no transcript text on the wire: the sidecar reads the managed WAV itself.
+function audioSendEntry(entry) {
+  return {
+    id: String(entry.id || '').trim(),
+    kind: 'audio',
+    displayName: String(entry.displayName || '').trim(),
+    mimeType: String(entry.mimeType || 'audio/wav').trim() || 'audio/wav',
+    sizeBytes: Math.max(Number(entry.sizeBytes || 0), 0),
+    durationMs: Math.max(Number(entry.durationMs || 0), 0),
+    assetPath: String(entry.assetPath || '').trim(),
+    sourceKind: String(entry.sourceKind || 'file').trim() || 'file',
+  };
+}
+
+function buildMediaAttachmentSendParams(imageAttachments, audioAttachments) {
+  const images = Array.isArray(imageAttachments) ? imageAttachments : [];
+  const audio = Array.isArray(audioAttachments) ? audioAttachments : [];
+  if (!images.length && !audio.length) {
     return {};
   }
-  return {
-    attachments: list.map((entry) => ({
-      id: String(entry.id || '').trim(),
-      kind: 'image',
-      displayName: String(entry.displayName || '').trim(),
-      mimeType: String(entry.mimeType || '').trim(),
-      sizeBytes: Math.max(Number(entry.sizeBytes || 0), 0),
-      width: Math.max(Number(entry.width || 0), 0),
-      height: Math.max(Number(entry.height || 0), 0),
-      assetPath: String(entry.assetPath || '').trim(),
-      sourceKind: String(entry.sourceKind || 'file').trim() || 'file',
-    })),
-  };
+  return { attachments: [...images.map(imageSendEntry), ...audio.map(audioSendEntry)] };
+}
+
+function buildImageAttachmentSendParams(imageAttachments) {
+  return buildMediaAttachmentSendParams(imageAttachments, []);
 }
 
 // Emits the per-turn preflight summary and context-assembly percentile. Its
@@ -396,6 +423,7 @@ function emitManagedTurnPerformanceSummary(service, {
   preparedMessages,
   textAttachments,
   imageAttachments,
+  audioAttachments = [],
   requestToolPreferences,
   normalizedDebugOptions,
   sessionTimingStartedAt,
@@ -418,7 +446,6 @@ function emitManagedTurnPerformanceSummary(service, {
     mode: effectiveMode,
     engineType,
     model,
-    history_scope: contextPreferences.history_scope,
     include_personality: contextAssemblyBreakdown?.includedPersonality === true,
     include_memory: contextPreferences.include_memory !== false,
     include_git_context: contextPreferences.include_git_context !== false,
@@ -426,6 +453,7 @@ function emitManagedTurnPerformanceSummary(service, {
     system_message_count: preparedMessages.filter((message) => message?.role === 'system').length,
     text_attachment_count: textAttachments.length,
     image_attachment_count: imageAttachments.length,
+    audio_attachment_count: audioAttachments.length,
     tool_preferences_present: Boolean(requestToolPreferences),
     debug_options: normalizedDebugOptions || {},
     ms_pre_flight_total: Math.max(performanceSummaryEmittedAt - sessionTimingStartedAt, 0),
@@ -478,8 +506,8 @@ function managedToolPreferenceInput(toolPreferences, {
   if (handoffPreparation) return { enabled_tools: ['complete_session_handoff'], disabled_tools: [], disabled_tool_families: [] };
   const normalized = requestToolPreferences(toolPreferences, { catalog, session, applicationTurn });
   const target = { sessionId, session };
-  const gated = service ? withComputerToolGate(service, withRunViewToolGate(service, target,
-    withPrimarySettingsToolGate(service, target, withDirectoryToolGate(service, target, normalized)), { engine: false })) : normalized;
+  const gated = service ? withLspToolGate(service, target, withComputerToolGate(service, withRunViewToolGate(service, target,
+    withPrimarySettingsToolGate(service, target, withDirectoryToolGate(service, target, normalized)), { engine: false }))) : normalized;
   return applicationTurn === APPLICATION_TURN_DIGEST ? narrowDigestToolPreferences(gated) : gated;
 }
 
@@ -513,7 +541,7 @@ function admitTurnContextRows(service, {
 // wins over the legacy per-kind flags.
 function deriveManagedTurnHistory(service, {
   sessionId, sessionMessages, userMessageId, sessionSummary, checkpointHistory, prompt,
-  textAttachments, skillInvocation, imagePromptPin, contextPreferences, sessionMessageContext, sessionHandoffContext, wireKinds,
+  textAttachments, skillInvocation, imagePromptPin, narrowedHistory, sessionMessageContext, sessionHandoffContext, wireKinds,
 }) {
   const kinds = wireKinds || { sessionMessages: sessionMessageContext === true, sessionHandoff: sessionHandoffContext === true };
   const canonicalSessionMessages = checkpointHistory?.canonicalHistoryMessages || sessionMessages
@@ -532,7 +560,9 @@ function deriveManagedTurnHistory(service, {
     ? checkpointHistory.preparedMessages.filter((message) => message?.role !== 'context'
       || (message.kind === 'session_handoff' ? kinds.sessionHandoff : kinds.sessionMessages))
     : buildPreparedMessages(preparedHistoryMessages, prompt, {
-      attachments: textAttachments, skillInvocation, imagePromptPin, contextPreferences, ...kinds,
+      attachments: textAttachments, skillInvocation, imagePromptPin, historyScopeFallback: narrowedHistory, ...kinds,
+      // Row 223: on a team host every earlier message carries its speaker (team-speakers.js).
+      speakers: teamSpeakersFor(service, sessionSummary?.project_id),
     });
   return { canonicalSessionMessages, compactedHistory, preparedHistoryMessages, preparedMessages };
 }
@@ -552,6 +582,7 @@ module.exports = {
   CLOUD_ENGINE_TYPES,
   buildAutomaticCompactionSendContext,
   buildImageAttachmentSendParams,
+  buildMediaAttachmentSendParams,
   buildLeanContextPreferences,
   createChatStreamWatchdog,
   createModelWaitClock,

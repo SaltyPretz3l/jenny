@@ -1,6 +1,7 @@
 'use strict';
 
 const { redactSecretLikeText, redactSensitiveLikeText } = require('./tool-loop-input-sanitization');
+const { isRecord } = require('../value-utils');
 
 const MAX_SUMMARY_CHARS = 1000;
 const MAX_FIELD_CHARS = 300;
@@ -376,8 +377,9 @@ function normalizeBudget(value) {
   if (!isRecord(value)) return {};
   const result = {};
   for (const [key, maximum] of Object.entries({
-    max_steps: 32,
-    iterations_used: 32,
+    // Helper rounds: the max_sub_agent_loop_iterations ceiling (sidecar/ai/config.py).
+    max_steps: 200,
+    iterations_used: 200,
     tool_results_used: 10000,
     max_runtime_ms: MAX_RUNTIME_MS,
     elapsed_ms: MAX_RUNTIME_MS,
@@ -386,7 +388,7 @@ function normalizeBudget(value) {
     tasks_started: 3,
     tasks_completed: 3,
     tasks_partial: 3,
-    max_total_steps: 32,
+    max_total_steps: 600, // three helpers at the 200-round ceiling
     effective_max_total_runtime_ms: MAX_RUNTIME_MS,
     max_total_runtime_ms: MAX_RUNTIME_MS,
     parent_synthesis_reserve_ms: 600000,
@@ -470,10 +472,6 @@ function optionalInteger(value, minimum, maximum) {
 function boundedInteger(value, fallback, minimum, maximum) {
   const normalized = optionalInteger(value, minimum, maximum);
   return normalized == null ? fallback : normalized;
-}
-
-function isRecord(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 module.exports = {

@@ -219,7 +219,7 @@ test('a tier B override reaches raw_config', () => {
 test('cloud twins are never emitted with narrower bounds than their local twin', () => {
   // config.py explicitly forbids narrowing the cloud profile to match local.
   const pairs = [
-    ['cloudMaxToolsPerTurn', 500],
+    ['cloudMaxToolsPerTurn', 1000],
     ['cloudMaxChatLoopIterations', 1000],
     ['cloudMaxTaskLoopIterations', 1000],
   ];

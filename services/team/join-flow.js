@@ -52,6 +52,7 @@ const { parseInvite } = require('../../server/team/invites');
 const { BRIDGE_OWN_REFUSALS, cleanAddresses, createRefusalWindow, createWaits, openLink } = require('./bridge-link');
 const { resolveHostName, withHostName } = require('./host-name');
 const { loadClientFile, removeMembership, teamDirExists, withRoute } = require('./client-file');
+const { keyringReasonOf } = require('./relay-token-store');
 const { TeamError, VERSION_REASONS, failureAnswer, failureOf, invalidRequest, teamFailure } = require('./team-errors');
 
 // `host_cooldown` on the invite's own key is the bridge repeating the host's refusal of that invite.
@@ -285,8 +286,8 @@ function createJoin(deps) {
     if (!url) return null;
     try {
       return { url, token: deviceKeys.loadRelayToken(parsed.team_id) };
-    } catch {
-      throw new JoinStop(teamFailure('DEVICE_KEY_UNAVAILABLE', 'team_relay_token_unavailable'));
+    } catch (error) {
+      throw new JoinStop(teamFailure('DEVICE_KEY_UNAVAILABLE', keyringReasonOf(error) ?? 'team_relay_token_unavailable'));
     }
   }
 
@@ -296,8 +297,8 @@ function createJoin(deps) {
     try {
       if (parsed.relay_token !== null) deviceKeys.saveRelayToken(parsed.team_id, parsed.relay_token);
       else deviceKeys.removeRelayToken(parsed.team_id);
-    } catch {
-      throw new JoinStop(stop());
+    } catch (error) {
+      throw new JoinStop(stop(error));
     }
   }
 
@@ -321,8 +322,8 @@ function createJoin(deps) {
     const refused = admit(teamId) || halt?.();
     if (refused) return refused;
     if (!deviceKeys.available()) {
-      return teamFailure('DEVICE_KEY_UNAVAILABLE', parsed.relay_token !== null
-        ? 'team_relay_token_unavailable' : 'team_device_key_unavailable');
+      return teamFailure('DEVICE_KEY_UNAVAILABLE', deviceKeys.unavailableReason?.() ?? (parsed.relay_token !== null
+        ? 'team_relay_token_unavailable' : 'team_device_key_unavailable'));
     }
     try {
       if (teamDirExists(userDataPath, teamId)) return invalidRequest('team_already_joined');
@@ -347,7 +348,8 @@ function createJoin(deps) {
     try {
       // Before anything is redeemed: a token this Jenny cannot keep stops the join with nothing redeemed.
       if (parsed.relay_token !== null) {
-        keepRelayToken(parsed, () => teamFailure('DEVICE_KEY_UNAVAILABLE', 'team_relay_token_unavailable'));
+        keepRelayToken(parsed, (error) => teamFailure('DEVICE_KEY_UNAVAILABLE',
+          keyringReasonOf(error) ?? 'team_relay_token_unavailable'));
       }
       const joined = await redeemAndVerify(parsed, seed, displayName, label, extraAddresses, inviteRelay(parsed), halt);
       if (joined.state !== 'pending' && joined.state !== 'active') throw new JoinStop(teamFailure('CONNECTION_FAILED', 'team_join_refused'));
@@ -386,7 +388,9 @@ function createJoin(deps) {
     const parsed = parseInvite(invite);
     if (!parsed.ok) return inviteRefusal(parsed);
     const teamId = parsed.team_id;
-    if (!deviceKeys.available()) return teamFailure('DEVICE_KEY_UNAVAILABLE', 'team_device_key_unavailable');
+    if (!deviceKeys.available()) {
+      return teamFailure('DEVICE_KEY_UNAVAILABLE', deviceKeys.unavailableReason?.() ?? 'team_device_key_unavailable');
+    }
     const problem = checkFile(teamId);
     if (problem) return invalidRequest(problem);
     const halted = halt?.();

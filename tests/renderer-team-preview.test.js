@@ -291,3 +291,55 @@ test('a project-files ask shows the tree in the column; an attachment after it r
   assert.equal(h.view.q('.team-ftree'), null);
   assert.equal(names(h), 'notes.txt');
 });
+
+// Home's "Upload a file" opens this column: a writer gets the Files pane's own New file and Upload buttons there, a
+// reader gets them switched off with the reason (the role is read from the project store on every draw).
+test('a project-files column lets a writer upload and tells a reader why not', async (t) => {
+  const project = 'project_' + 'a'.repeat(12);
+  const held = globalThis.rendererTeamProjectStore;
+  let role = 'writer';
+  globalThis.rendererTeamProjectStore = { getProjectStore: () => ({ project: (teamId, id) => (teamId === OTHER && id === project ? { id, role } : null) }) };
+  t.after(() => { if (held === undefined) delete globalThis.rendererTeamProjectStore; else globalThis.rendererTeamProjectStore = held; });
+  const h = await opened(t, { projectFiles: { ok: true, entries: [{ path: 'a.txt', size: 3, kind: 'file' }], next_cursor: null, total: 1, capped: false } });
+  const open = () => h.view.q('.team-msg').dispatchEvent(new h.window.CustomEvent('team:file-preview', { bubbles: true, detail: { kind: 'project-files', teamId: OTHER, projectId: project, projectName: 'Site' } }));
+  open();
+  await flush();
+  const upload = () => column(h).querySelector('[data-team-files-action="upload-file"]');
+  assert.ok(upload(), 'the upload button is drawn');
+  assert.equal(upload().disabled, false);
+  ask(h, file(1, 'notes.txt'));
+  await flush();
+  role = 'reader';
+  open();
+  await flush();
+  assert.equal(upload().disabled, true);
+  assert.equal(upload().title, 'Only writers can edit files in Site.');
+});
+
+// Row 221 C5: a project conversation's work panel and this column share the right-hand side, one at a time.
+test('a team:work-panel event (the work panel opening) closes the preview column', async (t) => {
+  const h = await opened(t, {});
+  ask(h, file(1, 'notes.txt'));
+  await flush();
+  assert.equal(shellOf(h).dataset.preview, 'side');
+  h.view.q('.team-msg').dispatchEvent(new h.window.CustomEvent('team:work-panel', { bubbles: true, detail: { open: true } }));
+  await flush();
+  assert.deepEqual([column(h).hidden, shellOf(h).dataset.preview], [true, undefined]);
+  h.view.q('.team-msg').dispatchEvent(new h.window.CustomEvent('team:work-panel', { bubbles: true, detail: { open: true } }));
+  assert.deepEqual([column(h).hidden, shellOf(h).dataset.preview], [true, undefined], 'with no column open it does nothing');
+});
+
+// Row 223 Phase 7: a file link with a line (`@file:14`) opens the column's file at that line, marked.
+test('a project-files ask with a path and a line opens that file with the line marked', async (t) => {
+  const project = 'project_' + 'a'.repeat(12);
+  const h = await opened(t, { projectFiles: { ok: true, entries: [{ path: 'a.txt', size: 7, kind: 'file' }], next_cursor: null, total: 1, capped: false },
+    projectFileRead: { ok: true, path: 'a.txt', size: 7, text: 'a\nb\nc\nd', truncated: false, binary: false } });
+  if (!h.window.Element.prototype.scrollIntoView) h.window.Element.prototype.scrollIntoView = () => {};
+  h.view.q('.team-msg').dispatchEvent(new h.window.CustomEvent('team:file-preview',
+    { bubbles: true, detail: { kind: 'project-files', teamId: OTHER, projectId: project, projectName: 'Site', path: 'a.txt', line: 3 } }));
+  await flush();
+  await flush();
+  const row = column(h).querySelector('[data-preview-line="3"]');
+  assert.ok(row, 'the file shows as source lines');
+  assert.equal(row.classList.contains('is-cited'), true);
+});

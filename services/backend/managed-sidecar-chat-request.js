@@ -3,6 +3,7 @@
 // options, the runtime-operation handler and the provider-auth-retrying send.
 const { applyRuntimeChildSendFields } = require('../session-runtime/child-capabilities');
 const { buildPreparedMessages } = require('./chat-stream-reasoning');
+const { teamSpeakersFor } = require('./team-speakers');
 const { API_VERSION } = require('./sidecar-client');
 const { buildRequestReasoningEffortField } = require('./backend-managed-reasoning');
 const {
@@ -20,6 +21,7 @@ const {
   waitForManagedInitialization,
 } = require('./managed-sidecar-chat-reconnect');
 const { noteRuntimeInferenceSettlement } = require('./managed-sidecar-terminal-cleanup');
+const { invalidateOllamaLiveness, withOllamaLivenessCache } = require('./ollama-lazy-start');
 const { buildManagedSidecarChatSendOptions } = require('./electron-tool-bridge');
 const {
   createTurnEffectProbe,
@@ -30,7 +32,7 @@ const {
   projectCanonicalSessionMessagesForSend,
 } = require('./chat-send-frame-budget');
 const {
-  buildImageAttachmentSendParams,
+  buildMediaAttachmentSendParams,
   buildAutomaticCompactionSendContext,
   createModelWaitClock,
   createModelWaitNotice,
@@ -72,12 +74,13 @@ async function ensureManagedEnginesReadyForChat(service, {
     streamId,
     traceId: requestTraceId,
   });
-  await ensureManagedOllamaReadyForChat(service, {
+  // A healthy Ollama answer holds for 5 s (ollama-lazy-start.js): not one /api/tags probe per turn.
+  await withOllamaLivenessCache(service, engineType, () => ensureManagedOllamaReadyForChat(service, {
     engineType,
     sessionId: resolvedSessionId,
     streamId,
     traceId: requestTraceId,
-  });
+  }));
   await ensureManagedEngineNotFallbackForChat(service, {
     sessionId: resolvedSessionId,
     streamId,
@@ -89,7 +92,7 @@ function buildManagedChatSendParams(service, {
   resolvedSessionId, requestId, turnId, requestTraceId, promotionLogger, lockdownRequest,
   sessionSummary, sessionMessages, normalizedPreferences, toolContext, safetyPolicy, activeTurnLease,
   sessionStartDate, effectiveMode, normalizedInteractiveResponse, preparedMessages, canonicalSessionMessages,
-  exchangeTitle, requestedModel, requestedEngine, imageAttachments, memoryPolicy, contextBlocks,
+  exchangeTitle, requestedModel, requestedEngine, imageAttachments, audioAttachments, memoryPolicy, contextBlocks,
   requestToolPreferences, sessionHandoffPreparation, requestApprovalMode, engineType, normalizedDebugOptions,
   skillInvocation, executionAuthority,
 }) {
@@ -124,9 +127,10 @@ function buildManagedChatSendParams(service, {
     canonical_session_messages: projectCanonicalSessionMessagesForSend(canonicalSessionMessages), // Wire-only: keep local full for transcript queries, recall, compaction, and telemetry.
     session_title: String(sessionSummary?.title || exchangeTitle || '').trim(),
     ...buildRequestReasoningEffortField(service, normalizedPreferences.reasoning_effort, requestedModel, requestedEngine),
-    ...buildImageAttachmentSendParams(imageAttachments),
+    ...buildMediaAttachmentSendParams(imageAttachments, audioAttachments),
     ...(interruptedTurnReceipts ? { interrupted_turn_receipts: interruptedTurnReceipts } : {}),
     memory_policy: memoryPolicy, ...require('./session-context-usage').contextCalibrationSendField(sessionSummary),
+    ...require('./session-context-usage').toolTrimSendFields(sessionSummary),
     ...(contextBlocks?.length ? { context_blocks: contextBlocks } : {}),
     ...(requestToolPreferences ? { tool_preferences: requestToolPreferences } : {}), ...(sessionHandoffPreparation ? { handoff_preparation: sessionHandoffPreparation } : {}),
     approval_mode: requestApprovalMode,
@@ -141,7 +145,7 @@ async function sendManagedChatTurnRequest(service, {
   controller, runtime, runtimeContinuation, runtimeOperationGateway, runtimeBudgetRequired,
   runtimeAssertCurrent, runtimeOnInferenceSettlement, turnEventCollector, chatSendParams,
   executionAuthority, checkpointHistory, canonicalSessionMessages, compactedHistory, preparedHistoryMessages,
-  contextPreferences, sessionSummary, prompt, textAttachments, skillInvocation, imagePromptPin, wireKinds,
+  narrowedHistory, sessionSummary, prompt, textAttachments, skillInvocation, imagePromptPin, wireKinds,
   resolvedSessionId, streamId, requestId, requestTraceId, userMessageId, toolContext, normalizedPreferences,
   streamWatchdog, activeTurnLease, engineType, author = null,
 }) {
@@ -161,13 +165,14 @@ async function sendManagedChatTurnRequest(service, {
   try {
     const continuationSend = createManagedContinuationSend({ service, runtimeContinuation, controller, activateCanonical: runtime.activateCanonicalContinuation,
       gateway: runtimeOperationGateway, collector: turnEventCollector, executionAuthority, canonicalSessionMessages,
-      contextPreferences, compactedHistory, sessionSummary, traceId: requestTraceId });
+      narrowedHistory, compactedHistory, sessionSummary, traceId: requestTraceId });
     applyRuntimeChildSendFields(chatSendParams, executionAuthority, runtimeOperationGateway, continuationSend, runtimeBudgetRequired);
     // Frame fitting trims canonical history first, then whole history rounds.
     const frameFit = fitChatSendParamsToFrameBudgetWithOutcome(chatSendParams, {
-      rebuildMessages: checkpointHistory ? undefined : (historyScope) => buildPreparedMessages(preparedHistoryMessages, prompt, {
+      rebuildMessages: checkpointHistory ? undefined : (historyScopeFallback) => buildPreparedMessages(preparedHistoryMessages, prompt, {
         attachments: textAttachments, skillInvocation, imagePromptPin, ...wireKinds,
-        contextPreferences: { ...contextPreferences, history_scope: historyScope },
+        historyScopeFallback,
+        speakers: teamSpeakersFor(service, sessionSummary?.project_id),
       }),
       // The helper reports an irreducible frame at ERROR.
       log: (level, event, payload) => service._emitServiceLog(level, event, {
@@ -180,7 +185,7 @@ async function sendManagedChatTurnRequest(service, {
     const boundedChatSendParams = frameFit.params;
     const continuationBoundary = continuationSend?.bindFrame(frameFit);
     runtime.setAutomaticCompactionContext(buildAutomaticCompactionSendContext({
-      contextPreferences,
+      narrowedHistory,
       featureFlags: service.featureFlags,
       frameOutcome: frameFit.outcome,
       canonicalSessionMessages,
@@ -234,6 +239,10 @@ async function sendManagedChatTurnRequest(service, {
     });
     sent = true;
     return { result, boundedChatSendParams, continuationBoundary };
+  } catch (error) {
+    // A transport error on an Ollama turn: the next turn probes the daemon again.
+    if (String(engineType || '').trim().toLowerCase() === 'ollama') invalidateOllamaLiveness(service.ollamaManager);
+    throw error;
   } finally {
     modelWait.close();
     turnRoute?.release({ ok: sent });

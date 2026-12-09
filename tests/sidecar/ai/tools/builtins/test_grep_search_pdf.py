@@ -26,6 +26,8 @@ from sidecar.ai.tools.builtins.filesystem_content import read_media_file
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.ai.tools.workspace import WorkspaceGuard
 
+pytestmark = pytest.mark.usefixtures("legacy_grep_output")
+
 
 @pytest.fixture(autouse=True)
 def _isolated(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from sidecar.ai.config import parse_runtime_config
 from sidecar.ai.routing import tool_quota_state
 from sidecar.ai.routing.loop_runtime import LoopRuntime
 from sidecar.ai.routing.quota_runtime import (
@@ -15,6 +16,7 @@ from sidecar.ai.routing.quota_runtime import (
     restore_runtime_quota,
 )
 from sidecar.ai.routing.tool_quota_state import decode_quota_state, encode_quota_state
+from sidecar.ai.routing.tool_quotas import ToolQuotaPolicy, ToolQuotaRegistry
 from sidecar.ai.tools.models import ToolCallRequest
 
 
@@ -90,3 +92,26 @@ def test_state_encoding_rejects_noncanonical_duplicate_or_extra_fields():
     invalid["provider_cooldowns"] = []
     with pytest.raises(ValueError, match="shape_invalid"):
         encode_quota_state(invalid)
+
+
+def test_quota_state_parked_before_the_budget_raise_is_refused_under_the_new_policy():
+    # A plan or checkpoint parked on the old policy (web 30, code 16, session 2000) still decodes,
+    # but restoring it under today's defaults is a policy change: refused, never silently adopted.
+    old_policy = ToolQuotaPolicy(
+        max_web_tool_calls_per_turn=30,
+        max_code_intelligence_tool_calls_per_turn=16,
+        max_tool_calls_per_session=2_000,
+    )
+    parked = encode_quota_state(ToolQuotaRegistry(old_policy).snapshot())
+
+    assert decode_quota_state(parked)["policy"] == {
+        "web_per_turn": 30, "code_per_turn": 16, "session_calls": 2_000, "cooldown_ms": 30_000,
+    }
+    config = parse_runtime_config({})
+    with pytest.raises(ValueError, match="quota_policy_changed"):
+        restore_runtime_quota(LoopRuntime(request_id="parked"), config, parked)
+    runtime = LoopRuntime(request_id="parked-registry")
+    runtime.quota_registry = ToolQuotaRegistry(old_policy)
+    runtime.quota_discipline_enabled = True
+    with pytest.raises(ValueError, match="quota_policy_changed"):
+        initialize_runtime_quota(runtime, config, enabled=True)

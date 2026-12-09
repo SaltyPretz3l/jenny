@@ -44,6 +44,8 @@ _ENV_PASSTHROUGH_KEYS = (
     "JENNY_SIDECAR_MEDIA_SITE_DIR",
     "JENNY_SIDECAR_PDF_ADDON_DIR",
     "JENNY_TESSDATA_DIR",
+    # The profile log folder Electron sets (row 216), so builtin-tools.log follows sidecar.log.
+    "JENNY_SIDECAR_LOG_DIR",
     "TESSDATA_PREFIX",
     "SYSTEMROOT",
     "COMSPEC",

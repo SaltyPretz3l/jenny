@@ -16,10 +16,10 @@ from sidecar.ai.error_codes import (
     CMP_LOOP_TOOL_INTERRUPTED,
     CMP_TOOL_POLICY_DENIED,
 )
-from sidecar.ai.execution_policy import desktop_policy_is_enforced
 from sidecar.ai.feature_flags import FEATURE_SHELL_HEAD_TAIL_OUTPUT as _HEAD_TAIL
 from sidecar.ai.feature_flags import is_default_on_flag_enabled as _default_on
 from sidecar.ai.routing import delegate as _delegate
+from sidecar.ai.routing import edit_errors as _edit_errors
 from sidecar.ai.routing import harness_helpers as _harness_helpers
 from sidecar.ai.routing import loop_events as _loop_events
 from sidecar.ai.routing import resource_pressure as _resource_pressure
@@ -39,16 +39,9 @@ from sidecar.ai.routing.tool_resolution import contract_entry_for_call
 from sidecar.ai.tools import assembly as _tools_assembly
 from sidecar.ai.tools import plan_artifact_policy as _plan_artifact_policy
 from sidecar.ai.tools import read_only_command_grant as _read_only
-from sidecar.ai.tools import tool_actions as _tool_actions
 from sidecar.ai.tools.builtins import shell_security as _shell_security
 from sidecar.ai.tools.catalog import BUILTIN_MCP_SERVER_NAME
-from sidecar.ai.tools.policy import (
-    POLICY_DECISION_ASK,
-    POLICY_DECISION_AUTO,
-    POLICY_DECISION_DENY,
-    ToolPolicyDecision,
-    tool_policy_call_key,
-)
+from sidecar.ai.tools.policy import ToolPolicyDecision
 from sidecar.runtime import operation_ledger as _operation_ledger
 from sidecar.runtime.chat_models import TerminalChatStateError
 from sidecar.runtime.electron_tool_bridge import (
@@ -56,12 +49,7 @@ from sidecar.runtime.electron_tool_bridge import (
     execute_electron_tool,
 )
 from sidecar.runtime.tool_execution_support import (
-    CMP_LOOP_INVALID_TOOL_CALL,
-    CMP_MODE_TOOL_BLOCKED,
-    CMP_TOOL_COMMAND_BLOCKED,
-    CMP_TOOL_DISABLED,
     FEATURE_SHELL_SECURITY,
-    CommandVerdict,
     MCPError,
     ToolCallRequest,
     ToolExecutionFailure,
@@ -244,272 +232,37 @@ def approval_if_needed(
     execution_context: Any | None = None,
 ) -> ApprovalRequest | None:
     # Keep every check per-call for tool_loop_recovery.approval_with_recovery.
+    # The phases live in tool_execution_approval, imported on the first call.
+    from sidecar.ai.routing import tool_execution_approval as _approval
+
     mod = _router()
     ApprovalRequest_ = mod.ApprovalRequest
 
     for call in calls:
         live_run_mode = current_live_run_mode_state()
+        # The snapshot carries into later calls of this batch that see no live run mode.
         if live_run_mode is not None:
             approval_mode, read_only = live_run_mode.snapshot()
-        assert_valid_tool_call(call)
-        if call.tool_id == "tool_search":
-            continue
-        if kernel._is_direct_deferred_tool_call(call, resolution_context):
-            continue
-        if call.tool_id in request_disabled_tools:
-            continue
-        scan_tool_arguments(call.arguments, tool_name=call.tool_id)
-        entry, descriptor = contract_entry_for_call(kernel, tool_contract, call.tool_id)
-        if entry is not None and not entry.available:
-            continue
-        if descriptor is None:
-            if call.tool_id == "run_command" and not kernel._config.tools_shell_enabled:
-                raise ToolExecutionFailure(
-                    code=CMP_TOOL_DISABLED,
-                    message="shell tool is disabled by configuration",
-                    retryable=False,
-                )
-            raise ToolExecutionFailure(
-                code=CMP_LOOP_INVALID_TOOL_CALL,
-                message=f"model requested unknown tool '{call.tool_id}'",
-                retryable=False,
-            )
-        _route_policy_runtime.require_desktop_tool_dispatch(descriptor, kernel._config)
-        if descriptor.name == "run_command" and not kernel._config.tools_shell_enabled:
-            raise ToolExecutionFailure(
-                code=CMP_TOOL_DISABLED,
-                message="shell tool is disabled by configuration",
-                retryable=False,
-            )
-        desktop_bridge_command = (
-            desktop_policy_is_enforced(kernel._config)
-            and descriptor.name == "run_command"
-            and getattr(descriptor, "server_name", "") == "electron_tool_bridge"
-        )
-        # Row 102: a read-only command is not side-effecting for the mode and unattended gates.
-        shell_classification = _read_only.candidate_classification(
-            kernel, call, descriptor, execution_context
-        )
-        read_only_command = _read_only.is_read_only_command(
-            kernel._config, descriptor, shell_classification
-        )
-        call_side_effecting = _tool_actions.effective_side_effecting(
-            descriptor, call.arguments
-        ) and not read_only_command
-        plan_artifact_write = _plan_artifact_policy.is_plan_artifact_write_eligible(
-            descriptor,
-            call.tool_id,
-            call.arguments,
+        request = _approval._approval_for_call(
+            kernel,
+            call,
+            approval_request_type=ApprovalRequest_,
+            live_run_mode=live_run_mode,
+            mode=mode,
+            mode_allows_side_effecting=mode_allows_side_effecting,
+            require_approval=require_approval,
+            approvals_pre_granted=approvals_pre_granted,
+            resolution_context=resolution_context,
+            tool_contract=tool_contract,
             plan_mode=plan_mode,
             read_only=read_only,
+            request_disabled_tools=request_disabled_tools,
+            policy_decisions_by_call=policy_decisions_by_call,
+            approval_mode=approval_mode,
+            execution_context=execution_context,
         )
-        if read_only and call_side_effecting and not plan_artifact_write:
-            continue
-        if call_side_effecting and not mode_allows_side_effecting and not plan_artifact_write:
-            raise ToolExecutionFailure(
-                code=CMP_MODE_TOOL_BLOCKED,
-                message=f"side-effecting tools are disabled in '{mode}' mode",
-                retryable=False,
-            )
-        # Electron performs the authoritative sandbox admission and explicit
-        # approval for bridge-owned run_command.  Sidecar must not prompt a
-        # second time or apply its host-shell classifier to that call.
-        if desktop_bridge_command:
-            continue
-        hosted_approval = _route_policy_runtime.hosted_approval_request(
-            kernel._config, approvals_pre_granted, ApprovalRequest_, call, descriptor, mode
-        )
-        if hosted_approval is not None:
-            return hosted_approval
-        if shell_classification is None:  # a non-candidate is classified only past the exits
-            shell_classification = classify_run_command_for_approval(
-                kernel, call, descriptor_name=descriptor.name, execution_context=execution_context
-            )
-        request_safety = _route_policy_runtime.current_request_safety()
-        paranoid_mode = (
-            _route_policy_runtime.resolve_safety_mode(request_safety, kernel._config) == "paranoid"
-        )
-        if shell_classification and shell_classification.verdict is CommandVerdict.BLOCKED:
-            raise ToolExecutionFailure(
-                code=CMP_TOOL_COMMAND_BLOCKED,
-                message=f"command blocked by security classifier: {shell_classification.reason}",
-                retryable=False,
-            )
-        policy_decision = (policy_decisions_by_call or {}).get(tool_policy_call_key(call))
-        if policy_decision is not None:
-            if policy_decision.decision == POLICY_DECISION_DENY:
-                raise ToolExecutionFailure(
-                    code=CMP_TOOL_POLICY_DENIED,
-                    message=f"tool denied by policy: {policy_decision.reason}",
-                    retryable=False,
-                )
-        auto_run = approval_mode == "auto_run" and not paranoid_mode
-        strict_auto = auto_run and is_feature_flag_enabled(
-            kernel._config.feature_flags or {}, _shell_security.FEATURE_STRICT_AUTO_RUN,
-        )
-        # Row 184 W4 (D2): on Auto, Python inside the project folder and a delete of a file this
-        # turn wrote skip their mandatory card; strict auto and paranoid keep it.
-        auto_scoped = (
-            auto_run and not strict_auto
-            and _admission.auto_runs_without_card(
-                descriptor.name, call.arguments, execution_context,
-            )
-        )
-        plan_mode_only = _tools_assembly.mode_only_tool(descriptor)
-        # Python is resource-contained but deliberately not a filesystem or
-        # network sandbox. Outside Auto's project-folder scope every initial
-        # Python execution remains approval-gated, even for an AUTO policy rule.
-        if (
-            _admission.runs_python(descriptor.name, call.arguments)
-            and not approvals_pre_granted
-            and not auto_scoped
-        ):
-            return _route_policy_runtime.build_approval_request(
-                ApprovalRequest_, call, descriptor,
-                mode=mode,
-                reason="Python execution always requires approval.",
-                policy_decision=policy_decision,
-            )
-        # Raw shell rm always asks; typed equivalents must too, or auto_run
-        # could route around the file-safety gate.
-        if (
-            descriptor.name in _admission.ALWAYS_ASK_DESTRUCTIVE_TOOLS
-            and not approvals_pre_granted
-            and not auto_scoped
-        ):
-            return _route_policy_runtime.build_approval_request(
-                ApprovalRequest_, call, descriptor,
-                mode=mode,
-                reason=_route_policy_runtime.destructive_tool_approval_reason(
-                    descriptor.name, call.arguments,
-                ),
-                # The UI must not offer to persist an always-allow rule this gate never honours.
-                policy_decision=None,
-            )
-        always_card = descriptor.name in _route_policy_runtime.ALWAYS_ASK_CARD_TOOLS
-        if always_card and not approvals_pre_granted:
-            return _route_policy_runtime.build_approval_request(
-                ApprovalRequest_, call, descriptor,
-                mode=mode,
-                reason=_route_policy_runtime.always_ask_card_reason(descriptor.name),
-                policy_decision=None,
-            )
-        if read_only_command and not auto_run and _read_only.approval_grant_applies(
-            policy_decision, paranoid=paranoid_mode
-        ):
-            continue  # not counted toward the Auto streak cap
-        if (
-            policy_decision is not None
-            and policy_decision.decision == POLICY_DECISION_ASK
-            and not approvals_pre_granted
-            and (plan_mode_only or not auto_run)
-        ):
-            return _route_policy_runtime.build_approval_request(
-                ApprovalRequest_, call, descriptor,
-                mode=mode,
-                reason=f"Tool policy requires approval: {policy_decision.reason}",
-                policy_decision=policy_decision,
-            )
-        raw_shell_command = _shell_security.shell_command_for_tool(
-            descriptor.name,
-            call.arguments,
-        )
-        shell_uses_powershell = _shell_security.shell_command_uses_powershell(
-            descriptor.name,
-            call.arguments,
-        )
-        destructive_executable = (
-            _shell_security.find_destructive_executable(
-                raw_shell_command,
-                powershell=shell_uses_powershell,
-            )
-            if raw_shell_command is not None
-            else None
-        )
-        if destructive_executable is not None and not approvals_pre_granted:
-            return _route_policy_runtime.build_approval_request(
-                ApprovalRequest_, call, descriptor,
-                mode=mode,
-                reason=(
-                    "This command can delete or overwrite files "
-                    f"({destructive_executable}). Approve to continue."
-                ),
-                policy_decision=policy_decision,
-            )
-        if (
-            strict_auto
-            and shell_classification is not None
-            and shell_classification.verdict is CommandVerdict.NEEDS_APPROVAL
-            and not approvals_pre_granted
-        ):
-            return _route_policy_runtime.build_approval_request(
-                ApprovalRequest_, call, descriptor,
-                mode=mode,
-                reason=(
-                    f"The requested shell command needs approval: "
-                    f"{shell_classification.reason}"
-                ),
-                policy_decision=policy_decision,
-            )
-        if auto_run:
-            streak_request = _route_policy_runtime.streak_cap_request(
-                live_run_mode,
-                _route_policy_runtime.resolve_streak_cap(request_safety, kernel._config),
-                call, descriptor, mode,
-            )
-            if streak_request is not None:
-                return streak_request
-            continue
-        if (paused_request := _route_policy_runtime.paused_unattended_approval_request(
-            live_run_mode, call_side_effecting, call, descriptor, mode
-        )) is not None:
-            return paused_request
-        if (
-            policy_decision is not None
-            and policy_decision.decision == POLICY_DECISION_AUTO
-            and not paranoid_mode
-        ):
-            _route_policy_runtime.record_auto_approval(live_run_mode)
-            continue
-        if shell_classification is not None:
-            if (
-                shell_classification.verdict is CommandVerdict.NEEDS_APPROVAL
-                and not paranoid_mode
-                and not approvals_pre_granted
-            ):
-                return _route_policy_runtime.build_approval_request(
-                    ApprovalRequest_, call, descriptor,
-                    mode=mode,
-                    reason=(
-                        f"The requested shell command needs approval: "
-                        f"{shell_classification.reason}"
-                    ),
-                    policy_decision=policy_decision,
-                )
-            if shell_classification.verdict is CommandVerdict.ALLOWED and not paranoid_mode:
-                continue
-        should_confirm = (
-            paranoid_mode
-            or (
-                call_side_effecting
-                and kernel._config.tools_confirm_side_effects
-                and require_approval
-            )
-        )
-        if should_confirm and not approvals_pre_granted:
-            reason = "The model requested a side-effecting MCP tool call."
-            if paranoid_mode:
-                reason = "Paranoid safety mode requires approval for every tool call."
-            if shell_classification is not None:
-                reason = (
-                    f"The requested shell command needs approval: {shell_classification.reason}"
-                )
-            return _route_policy_runtime.build_approval_request(
-                ApprovalRequest_, call, descriptor,
-                mode=mode,
-                reason=reason,
-                policy_decision=policy_decision,
-            )
+        if request is not None:
+            return request
     return None
 
 
@@ -770,6 +523,11 @@ def execute_tool(
             error, call=call, runtime=runtime, request_id=request_id
         ) from error
     _ask_user_wait.credit_browser_consent_wait(runtime, call, descriptor, result)
+    # Row 224 C8b: a builtin write's result gains the file's language-server errors (never raises).
+    result = _edit_errors.add_edit_errors(
+        result, call=call, descriptor=descriptor, runtime=runtime, request_id=request_id,
+        session_id=session_id, config=kernel._config,
+    )
     result_tool_name = str(result.tool_name or call.tool_id or "")
     sanitized_output, router_output_truncated = bounded_tool_output(
         result.output,

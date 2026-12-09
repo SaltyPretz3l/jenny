@@ -45,7 +45,7 @@ const SENDS = new Set(['modelOffer', 'modelAccept', 'modelReceiveRetry', 'modelR
 const aborted = () => Object.assign(new Error('aborted'), { code: 'aborted' });
 
 function createModelTeam({
-  teamId, manager, userDataPath, discovery, roots, hasher, isHeld = () => false, push = () => {}, log = () => {},
+  teamId, manager, userDataPath, storageRoot = userDataPath, discovery, roots, hasher, isHeld = () => false, push = () => {}, log = () => {},
   clock = Date.now, timers = { setTimeout, clearTimeout, setInterval, clearInterval }, options = {},
 }) {
   const partBytes = options.partBytes ?? L.partBytes;
@@ -302,7 +302,7 @@ function createModelTeam({
   });
   const incoming = createModelIncoming({
     teamId, transport, hasher, roots, discovery, command, self, nameOf, log: say, timers, clock,
-    defaultRoot: userDataPath ? path.join(userDataPath, 'models') : null,
+    defaultRoot: storageRoot ? path.join(storageRoot, 'models') : null, // row 216: the models folder is under the storage root
     receiveLimits: { ...(options.receiveLimits || {}), partBytes },
     onChange: changed,
     onProgress: (take) => progress('receive', transport.transferOf(take.offerId), take.offerId, take.doneBytes, take.totalBytes),
@@ -381,7 +381,7 @@ function createModelTeam({
         state: summary.state, reason: rowReason(summary.reason), offered_at: firstSeen.get(summary.offer_id) ?? null,
         transfer: take ? { transfer_id: transferId, state: take.state, reason: take.reason, queued: view?.queued === true,
           bytes_done: take.bytes_done, bytes_total: take.bytes_total, rate_bps: transferId ? meters.get(transferId)?.rate ?? 0 : 0,
-          root_index: take.root_index } : null,
+          root_index: take.root_index, offer_gone: take.offer_gone } : null,
       };
     });
     return { sharing, sharing_reason: sharingReason, online: isOnline(), rate_mb_per_second: rateMb, outgoing, incoming: incomingRows };

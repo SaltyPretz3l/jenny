@@ -100,6 +100,8 @@
       invalid_endpoint: jt('settings.apiProviders.errorEndpoint', 'Use an https address, or http only for a server on this computer or your local network.'),
       key_missing: jt('settings.apiProviders.errorKeyMissing', 'Save a key first.'),
       invalid_key: jt('settings.apiProviders.errorInvalidKey', 'That does not look like an API key: paste it without spaces or line breaks.'),
+      cache_ttl_unsupported: jt('settings.apiProviders.errorCacheUnsupported', 'Only Anthropic-format providers let Jenny choose how long the cache is kept.'),
+      credit_unsupported: jt('settings.apiProviders.errorCreditUnsupported', 'Jenny can estimate spend only for Anthropic-format providers.'),
       invalid_label: jt('settings.apiProviders.errorLabel', 'Give it a name of up to 64 characters.'),
       invalid_model: jt('settings.apiProviders.errorModel', 'That model ID is not valid.'),
       limit_reached: jt('settings.apiProviders.errorLimit', 'That is the most this list can hold. Turn something off first.'),
@@ -107,6 +109,47 @@
       invalid_response: jt('settings.apiProviders.errorResponse', "{provider}'s answer was not a model list.", { provider: name }),
       storage_unavailable: jt('settings.apiProviders.errorStorage', "This device's secure store is not available, so Jenny cannot keep a key."),
     })[code] || jt('settings.apiProviders.errorGeneric', 'Jenny could not complete that request. Try again.');
+  }
+
+  const MAX_USD = 1000000;
+
+  function locale() {
+    return globalThis.jennyI18n?.locale || undefined;
+  }
+
+  // "$35.83", always two decimals.
+  function money(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return '';
+    try {
+      return '$' + new Intl.NumberFormat(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
+    } catch (_error) {
+      return '$' + n.toFixed(2);
+    }
+  }
+
+  // "3 Dec": the day the figure was typed in, in the local time zone.
+  function shortDate(iso) {
+    const at = Date.parse(iso || '');
+    if (!Number.isFinite(at)) return '';
+    try {
+      return new Intl.DateTimeFormat(locale() || 'en-GB', { day: 'numeric', month: 'short' }).format(at);
+    } catch (_error) {
+      return new Date(at).toISOString().slice(0, 10);
+    }
+  }
+
+  // A dollar field's text: '' is "nothing" (value null), otherwise 0..1,000,000 with at most two decimals.
+  function parseUsd(text) {
+    const raw = String(text == null ? '' : text).trim().replace(/^\$\s*/, '');
+    if (!raw) return { ok: true, value: null };
+    if (!/^\d+(\.\d{1,2})?$/.test(raw)) return { ok: false, value: null };
+    const value = Number(raw);
+    return value <= MAX_USD ? { ok: true, value } : { ok: false, value: null };
+  }
+
+  function invalidAmountText() {
+    return jt('settings.apiProviders.creditInvalid', 'Enter an amount from $0 to $1,000,000, with at most two decimals.');
   }
 
   function createView({ inventory, textField, selectField }) {
@@ -169,7 +212,109 @@
       });
     }
 
-    function modelMeta(model) {
+    function consoleLink(instance) {
+      return inventory.actionButton({
+        id: 'apiProvidersOpenConsole', label: jt('settings.apiProviders.openConsole', 'Open Console'), plain: true,
+        className: 'cloud-models-link', title: jt('settings.apiProviders.openConsoleTitle', 'Opens the Console billing page in your browser'),
+        dataset: { instance: instance.id },
+      });
+    }
+
+    function moneyField(id, dataName, instance, options) {
+      return textField({
+        id, type: 'number', min: 0, max: MAX_USD, step: 0.01, className: 'api-providers-number api-providers-money',
+        ariaLabel: jt('settings.apiProviders.amountLabel', 'Amount in US dollars'), dataset: { [dataName]: instance.id }, ...options,
+      });
+    }
+
+    function cacheRow(instance, ui) {
+      const supported = instance.cacheTtlSupported === true;
+      const value = ui.cacheTtlPending?.[instance.id] || (instance.cacheTtl === '5m' ? '5m' : '1h');
+      const control = typeof inventory.segmentedControl === 'function'
+        ? inventory.segmentedControl({
+          id: 'apiProvidersCacheTtl', ariaLabel: jt('settings.apiProviders.cacheAria', 'Keep the prompt cache for'), value,
+          disabled: !supported, dataset: { 'api-provider-cache-ttl': instance.id },
+          options: [
+            { value: '1h', label: jt('settings.apiProviders.cache1h', '1 hour') },
+            { value: '5m', label: jt('settings.apiProviders.cache5m', '5 minutes') },
+          ],
+        })
+        : '';
+      return row({
+        id: 'apiProvidersCacheTtlRow', label: jt('settings.apiProviders.cacheLabel', 'Prompt cache'),
+        help: supported
+          ? jt('settings.apiProviders.cacheHelp', 'How long Anthropic keeps the start of a chat ready to reuse. 1 hour costs a little more to write, and keeps a pause of up to an hour cheap. 5 minutes suits quick back-and-forth.')
+          : jt('settings.apiProviders.cacheHelpOther', 'Only Anthropic-format providers let Jenny choose how long the cache is kept. This one keeps it its own way.'),
+        controlHtml: control, error: ui.errors[`${instance.id}:cache`] || '',
+      });
+    }
+
+    function creditControl(instance, ui) {
+      const credit = instance.credit;
+      if (instance.creditSupported !== true) {
+        return `<span class="api-providers-credit">${moneyField('apiProvidersCreditInput', 'api-provider-credit', instance,
+          { placeholder: jt('settings.apiProviders.amountPlaceholder', '$ amount'), disabled: true })}`
+          + `${button('apiProvidersCreditSave', jt('settings.apiProviders.creditSave', 'Save'), 'secondary', { disabled: true })}</span>`;
+      }
+      if (credit && ui.creditEditing !== instance.id) {
+        const low = credit.low === true || Boolean(credit.outAt);
+        return '<span class="api-providers-credit">'
+          + `<span class="api-providers-credit-value${low ? ' api-providers-credit-value--low' : ''}">`
+          + `${jt('settings.apiProviders.creditAbout', 'about {amount}', { amount: money(credit.estimateUsd) })}</span>`
+          + button('apiProvidersCreditUpdate', jt('settings.apiProviders.creditUpdate', 'Update…'), 'ghost', { dataset: { instance: instance.id } })
+          + `${consoleLink(instance)}</span>`;
+      }
+      return '<span class="api-providers-credit">'
+        + moneyField('apiProvidersCreditInput', 'api-provider-credit', instance, { placeholder: jt('settings.apiProviders.amountPlaceholder', '$ amount') })
+        + button('apiProvidersCreditSave', jt('settings.apiProviders.creditSave', 'Save'), 'secondary', { dataset: { instance: instance.id } })
+        + (credit ? button('apiProvidersCreditCancel', jt('settings.apiProviders.cancel', 'Cancel'), 'ghost', { dataset: { instance: instance.id } }) : '')
+        + `${consoleLink(instance)}</span>`;
+    }
+
+    function creditHelp(instance, ui) {
+      const credit = instance.credit;
+      if (instance.creditSupported !== true) {
+        return jt('settings.apiProviders.creditHelpOther', 'Jenny can estimate spend, and so the credit left, only for Anthropic-format providers.');
+      }
+      if (credit && ui.creditEditing !== instance.id) {
+        return jt('settings.apiProviders.creditHelpSet',
+          'An estimate: the {amount} you entered on {date}, less about {spent} Jenny has spent on this key since. Spending anywhere else on this account is not seen, so check the Console now and then.',
+          { amount: money(credit.amountUsd), date: shortDate(credit.setAt), spent: money(credit.spentUsd) });
+      }
+      return jt('settings.apiProviders.creditHelpUnset',
+        "Type the credit the Console's billing page shows, and Jenny estimates what is left as you use this key. Anthropic does not let apps read the balance.");
+    }
+
+    function creditRow(instance, ui) {
+      return row({
+        id: 'apiProvidersCredit', label: jt('settings.apiProviders.creditLabel', 'Credit left'),
+        help: creditHelp(instance, ui), controlHtml: creditControl(instance, ui), error: ui.errors[`${instance.id}:credit`] || '',
+      });
+    }
+
+    function warnRow(instance, ui) {
+      const credit = instance.credit;
+      const supported = instance.creditSupported === true;
+      const active = supported && Boolean(credit);
+      return row({
+        id: 'apiProvidersCreditWarn', label: jt('settings.apiProviders.warnLabel', 'Warn me below'),
+        help: !supported
+          ? jt('settings.apiProviders.warnHelpOther', 'Jenny can estimate spend only for Anthropic-format providers.')
+          : (credit
+            ? jt('settings.apiProviders.warnHelp', 'When the estimate drops below this, a chat on this key says so once a day.')
+            : jt('settings.apiProviders.warnHelpUnset', 'Set a credit figure first.')),
+        controlHtml: moneyField('apiProvidersCreditWarnInput', 'api-provider-warn', instance, {
+          value: active ? Number(credit.warnUsd).toFixed(2) : '', placeholder: jt('settings.apiProviders.warnPlaceholder', '$ 5.00'), disabled: !active,
+        }),
+        error: ui.errors[`${instance.id}:warn`] || '',
+      });
+    }
+
+    function costRows(instance, ui) {
+      return cacheRow(instance, ui) + creditRow(instance, ui) + warnRow(instance, ui);
+    }
+
+    function modelMeta(model, instance) {
       const limits = model.limits || {};
       const sources = limits.sources || {};
       const context = formatTokens(limits.context_length);
@@ -187,6 +332,9 @@
         + ` · ${escapeHtml(caps)}${cost} · `
         + inventory.actionButton({ id: 'apiProvidersLimits', label: jt('settings.apiProviders.limits', 'Limits…'), plain: true,
           className: 'cloud-models-link', dataset: { model: model.id } })
+        + ' · '
+        + inventory.actionButton({ id: 'apiProvidersTune', label: jt('settings.apiProviders.tune', 'Tune…'), plain: true,
+          className: 'cloud-models-link', dataset: { model: `api-provider/${instance.id}/${model.id}` } })
         + '</span>';
     }
 
@@ -203,13 +351,13 @@
         + '</div>';
     }
 
-    function modelRow(model, ui) {
+    function modelRow(model, ui, instance) {
       return `<div class="api-providers-model" data-api-model="${escapeHtml(model.id)}">`
         + inventory.checkbox({ id: '', checked: model.enabled === true, className: 'api-providers-model-check',
           ariaLabel: jt('settings.apiProviders.showInComposer', 'Show {model} in Composer', { model: model.id }),
           dataset: { 'api-model-toggle': model.id } })
         + `<span class="api-providers-model-id" title="${escapeHtml(model.id)}">${escapeHtml(model.id)}</span>`
-        + modelMeta(model)
+        + modelMeta(model, instance)
         + (ui.pinOpen === model.id ? pinRow(model) : '')
         + '</div>';
     }
@@ -249,7 +397,7 @@
         + '</div>';
       const body = models.length
         ? `<div class="api-providers-models-list" role="group" aria-label="${escapeHtml(jt('settings.apiProviders.modelsLabel', 'Models'))}">`
-          + models.map((model) => modelRow(model, ui)).join('') + '</div>'
+          + models.map((model) => modelRow(model, ui, instance)).join('') + '</div>'
         : `<p class="api-providers-empty">${escapeHtml(jt('settings.apiProviders.emptyList', 'Save the key, then Load models.'))}</p>`;
       const count = enabledCount(instance);
       const foot = '<div class="api-providers-models-foot"><span class="api-providers-grow">'
@@ -295,7 +443,7 @@
             ? `${transportLabel(instance.transport)} · ${authLabel(instance.authProfile)}`
             : jt('settings.apiProviders.endpointPreset', 'Set by the preset.'),
           controlHtml: `<span class="api-providers-host">${escapeHtml(instance.endpoint)}</span>` })
-        + keyRow(instance, ui) + error + modelList(instance, ui) + removeRow(instance, ui);
+        + keyRow(instance, ui) + error + costRows(instance, ui) + modelList(instance, ui) + removeRow(instance, ui);
     }
 
     function customForm(ui) {
@@ -371,5 +519,8 @@
     return { rowStatus, addStatus, instanceDrawer, addDrawer };
   }
 
-  return { createView, errorText, formatTokens, formatUsd, hostOf, CUSTOM_PRESET_ID, TRANSPORT_AUTH };
+  return {
+    createView, errorText, formatTokens, formatUsd, hostOf, CUSTOM_PRESET_ID, TRANSPORT_AUTH,
+    parseUsd, invalidAmountText,
+  };
 });

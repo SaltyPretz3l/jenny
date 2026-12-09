@@ -218,16 +218,18 @@ function createVramLoadPreflight({
    * Resolves { ok: true, reason } or { ok: false, reason: 'vram_in_use', message, requiredMb, freeMb, holders }.
    * Consulted only once the load is short, cheapest first: `admitIf()` (a reason to skip the check),
    * `creditMb()` (memory the load frees without naming a process), then `reclaimPids` (processes the
-   * load frees; a holder counts when one of them is in its parent chain).
+   * load frees; a holder counts when one of them is in its parent chain). `sampled` is a card sample
+   * (or its promise) the caller started alongside its own reads, from sampleDevice(); omitted, the
+   * check samples when it needs one.
    */
   async function check({
-    engine = '', model = '', requiredMb = 0, admitIf = null, creditMb = null, reclaimPids = [],
+    engine = '', model = '', requiredMb = 0, admitIf = null, creditMb = null, reclaimPids = [], sampled,
   } = {}) {
     try {
       if (!isEnabled()) return admit('disabled');
       const need = Math.ceil(Number(typeof requiredMb === 'function' ? requiredMb() : requiredMb) || 0);
       if (need <= 0) return admit('no_estimate', { engine });
-      let device = await sample();
+      let device = await (sampled === undefined ? sample() : sampled);
       if (!device) return admit('probe_unavailable', { engine });
       if (need > device.totalMb) return admit('exceeds_card', { engine, requiredMb: need, totalMb: device.totalMb });
       let credit = 0;
@@ -278,6 +280,7 @@ function createVramLoadPreflight({
   return {
     check,
     getLastRefusal: () => lastRefusal,
+    sampleDevice: sample,
   };
 }
 
@@ -311,15 +314,19 @@ function withVramPreflight(lifecycle, {
 } = {}) {
   const start = lifecycle?.[startKey];
   if (typeof start !== 'function') return lifecycle;
+  // The manager's own reading of the card for this launch (largestGpuDevice's device): the check
+  // reuses it instead of spawning nvidia-smi again.
+  const validDevice = (device) => Number(device?.totalMb) > 0 && Number.isFinite(Number(device?.usedMb));
   return {
     ...lifecycle,
-    [startKey]: async (options = {}) => {
+    [startKey]: async ({ cardSample, ...options } = {}) => {
       const preflight = getPreflight?.();
       if (preflight && !options.retainedApiKey) {
         const orphan = readPidFile(getPidFilePath(options.userDataPath, options.pidFileName || pidFileName)).pid;
         const verdict = await preflight.check({
           engine,
           model: modelOf(options),
+          ...(validDevice(cardSample) ? { sampled: cardSample } : {}),
           requiredMb: () => estimate(options),
           admitIf: async () => (options.adopt !== false && Number(options.port) > 0
             && await isPortAnswering(Number(options.port), options.host || '127.0.0.1') ? 'port_answering' : ''),
@@ -354,31 +361,100 @@ const tagKey = (name) => String(name || '').trim().toLowerCase().replace(/:lates
  * Ollama reports plus the context floor; the models Ollama holds now (it evicts
  * them) and the managed servers this load stops count as free.
  */
-async function checkOllamaLoad(service, model, { reclaimPids = [] } = {}) {
+async function checkOllamaLoad(service, model, { reclaimPids = [], ownCreditMb = null } = {}) {
   const preflight = service?.vramLoadPreflight;
   if (!preflight) return { ok: true, reason: 'no_preflight' };
-  const tags = await ollamaJson(service, '/api/tags');
+  // The card sample (an nvidia-smi spawn), the installed tags and the resident models are independent
+  // reads: they run together, not one after another (1,084 ms before anything was stopped).
+  const [tags, ps, sampled] = await Promise.all([
+    ollamaJson(service, '/api/tags'), ollamaJson(service, '/api/ps'), preflight.sampleDevice?.(),
+  ]);
   const hit = (tags?.models || []).find((entry) => tagKey(entry?.name || entry?.model) === tagKey(model));
   const weightsMb = hit ? (Number(hit.size) || 0) / MIB : 0;
   return preflight.check({
     engine: 'ollama',
     model,
     requiredMb: weightsMb > 0 ? weightsMb + LLAMA_FLOOR_MB : 0,
-    creditMb: async () => ((await ollamaJson(service, '/api/ps'))?.models || [])
-      .reduce((sum, entry) => sum + (Number(entry?.size_vram) || 0) / MIB, 0),
+    creditMb: async () => residentMbOf(ps) + (typeof ownCreditMb === 'function' ? Number(await ownCreditMb()) || 0 : 0),
     reclaimPids,
+    ...(sampled === undefined ? {} : { sampled }),
   });
+}
+
+// What Ollama holds on the card, from its /api/ps: a load that evicts it gets that memory back.
+function residentMbOf(ps) {
+  return (ps?.models || []).reduce((sum, entry) => sum + (Number(entry?.size_vram) || 0) / MIB, 0);
+}
+
+async function ollamaResidentMb(service) {
+  return residentMbOf(await ollamaJson(service, '/api/ps'));
+}
+
+/**
+ * A managed-server load (llama-server, NInfer), checked before anything is stopped: the managed
+ * servers it replaces (`reclaimPids`) and, when the chat engine is Ollama, the models Ollama holds
+ * count as free. The manager's own launch check stays as the guard for a direct start.
+ */
+async function checkManagedLoad(service, {
+  engine = '', model = '', requiredMb = 0, reclaimPids = [], evictsOllama = false, ownCreditMb = null,
+} = {}) {
+  const preflight = service?.vramLoadPreflight;
+  if (typeof preflight?.check !== 'function') return { ok: true, reason: 'no_preflight' };
+  const own = typeof ownCreditMb === 'function' ? ownCreditMb : null;
+  return preflight.check({
+    engine, model, requiredMb, reclaimPids,
+    creditMb: evictsOllama || own
+      ? async () => (evictsOllama ? await ollamaResidentMb(service) : 0) + (own ? Number(await own()) || 0 : 0)
+      : null,
+  });
+}
+
+/**
+ * What Jenny's own managed servers that a load stops hold, as a lazy credit for `check`: the launch
+ * estimators applied to each live (ready or starting, not reused) server's status, so a switch
+ * between two models that do not fit side by side needs no process scan. 0 for anything that cannot
+ * be estimated; the lifecycle's check after the stop is still the real one. Strata's status does not
+ * carry its pack path, so it is not credited.
+ */
+function ownServersCreditMb(service, { llama = null, ninfer = null } = {}, fsImpl = fs) {
+  const live = (manager) => {
+    try {
+      const status = manager?.getStatus?.();
+      return status && (status.state === 'ready' || status.state === 'starting') && status.reused !== true ? status : null;
+    } catch (_error) {
+      return null;
+    }
+  };
+  return async () => {
+    let total = 0;
+    try {
+      const server = live(llama);
+      if (server) total += estimateLlamaServerMb({ modelPath: server.modelPath, projectorPath: server.mmproj }, fsImpl);
+    } catch (_error) { /* not estimable: the process scan decides */ }
+    try {
+      const server = live(ninfer);
+      const located = server?.artifactId ? await service?.ninferRuntime?.artifacts?.resolveArtifactPath?.(server.artifactId) : null;
+      if (located?.ok === true) {
+        total += estimateNinferMb({
+          artifactPath: located.path, contextSize: server.contextSize, vision: server.vision, mtp: server.mtp,
+        }, fsImpl);
+      }
+    } catch (_error) { /* not estimable: the process scan decides */ }
+    return Math.max(total, 0);
+  };
 }
 
 module.exports = {
   TOLERANCE_MB,
   VRAM_REFUSAL_REASON,
+  checkManagedLoad,
   checkOllamaLoad,
   createVramLoadPreflight,
   estimateLlamaServerMb,
   estimateNinferMb,
   estimateStrataMb,
   liveRunOf,
+  ownServersCreditMb,
   refusalMessageForStatus,
   vramRefusalError,
   withVramPreflight,

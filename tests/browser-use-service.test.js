@@ -30,7 +30,7 @@ test('the first navigate opens a page and returns it; the view is placed from th
   const { failed, note, pending_url: pendingUrl, can_back: canBack, can_forward: canForward, zoom, find, signed_in: signedIn, ...state } = harness.service.getState('chat-a');
   assert.deepEqual({ failed, note, pendingUrl, canBack, canForward, zoom, find, signedIn }, { failed: '', note: null, pendingUrl: '', canBack: false, canForward: false, zoom: 1, find: null, signedIn: false });
   assert.deepEqual(state, {
-    open: true, mode: 'model', url: 'https://example.com/', title: 'Example', loading: false, busy: false, action: '', target: '', crashed: false, user_touched: false, stopped_short: false, closed_reason: '', asking: false, waiting: false, ad_block: true, ad_block_by: '', sound: null,
+    open: true, mode: 'model', url: 'https://example.com/', title: 'Example', loading: false, busy: false, action: '', target: '', crashed: false, user_touched: false, stopped_short: false, action_cues: true, closed_reason: '', asking: false, waiting: false, ad_block: true, ad_block_by: '', sound: null,
   });
 });
 

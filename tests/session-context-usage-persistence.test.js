@@ -490,3 +490,24 @@ test('a turn that could not calibrate keeps the previous calibration; a new one 
   assert.deepEqual(store.getSession('sess-cal-carry').context_usage.calibration, fresher);
   store.dispose();
 });
+
+test('rebuildChatDoneUsage carries the three prompt-cache counters from raw_usage as top-level integers', () => {
+  const rebuilt = rebuildChatDoneUsage({
+    ...TERMINAL_USAGE,
+    raw_usage: {
+      cache_read_input_tokens: 60000,
+      cache_creation_input_tokens: 30000.9,
+      cache_creation_1h_input_tokens: -5,
+      cache_creation_5m_input_tokens: 99,
+    },
+  });
+  assert.equal(rebuilt.cache_read_input_tokens, 60000);
+  assert.equal(rebuilt.cache_creation_input_tokens, 30000);
+  assert.equal(rebuilt.cache_creation_1h_input_tokens, 0);
+  assert.equal(Object.hasOwn(rebuilt, 'raw_usage'), false, 'the raw dict itself is not forwarded');
+  assert.equal(Object.hasOwn(rebuilt, 'cache_creation_5m_input_tokens'), false);
+  const plain = rebuildChatDoneUsage({ ...TERMINAL_USAGE, raw_usage: 'not-a-dict' });
+  assert.equal(plain.cache_read_input_tokens, 0);
+  assert.equal(plain.cache_creation_input_tokens, 0);
+  assert.equal(plain.cache_creation_1h_input_tokens, 0);
+});

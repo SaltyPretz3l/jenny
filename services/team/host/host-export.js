@@ -29,7 +29,8 @@
 // never held whole. Nothing here logs a path or a name.
 //
 // Owner decision 2026-11-25: an aborted `signal` (hostExportCancel) stops the export between files, segments and
-// backup entries, removes the folder this export made, and answers `team_export_cancelled`.
+// backup entries, inside a large file and once the backup's key is derived (2026-11-29); it removes the folder this
+// export made, and answers `team_export_cancelled`.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -39,8 +40,10 @@ const {
   SEGMENT, copyTreeAsync, isRecord, isWithin, list, readJsonFile, realInside, removeTreeInsideAsync, tick, walkTreeAsync,
 } = require('./host-files');
 const { clearPendingExport, notePendingExport } = require('./host-sweep');
+const { STORE_DIRS } = require('../../../server/team/collab-contract');
 
 const SKIP_FILES = new Set(['.host.lock', 'team-ready.json']);
+const SNAPSHOTS_DIR = STORE_DIRS.project_snapshots; // the pre-edit copies are left out of backups
 const TEMP_FILE = /(?:\.tmp|\.journal\.tmp)$/u;
 const BACKUP_DIRS = ['profile', 'projects', 'trash'];
 // Top-level folders a team may not have yet (a team that never deleted a project has no trash/): an absent one is
@@ -192,7 +195,12 @@ async function backupEntriesOf(bases, limit) {
     entries.push({ rel: top, dir: true });
     const walked = await walkTreeAsync(base, {
       limit,
-      onDir: (rel) => { entries.push({ rel: `${top}/${rel.split(path.sep).join('/')}`, dir: true }); },
+      onDir: (rel) => {
+        // Row 223 Phase 6: the Changes tab's pre-edit copies are rebuilt as people work; never in a backup or export.
+        if (top === 'profile' && rel === SNAPSHOTS_DIR) return false;
+        entries.push({ rel: `${top}/${rel.split(path.sep).join('/')}`, dir: true });
+        return true;
+      },
       onFile: (rel, abs, size) => {
         const name = path.basename(rel);
         if (SKIP_FILES.has(name) || TEMP_FILE.test(name)) return;
@@ -267,7 +275,7 @@ async function exportTeam({ root, picked, userDataPath, ownerId, setting, secret
     const manifest = { schema: 1, team_name: teamName, team_id: doc?.team?.team_id ?? null, exported_at: now,
       key: secrets.seed.toString('base64url'), relay_token: secrets.relayToken ?? null,
       setting: { name: teamName, direct_port: setting.direct_port ?? null, internet: setting.internet ?? null } };
-    await writeBackup({ target: path.join(out, `${safeName(teamName, 'Team')}.jennyteam`), password, manifest, entries: haltingEntries(source.entries, halt) });
+    await writeBackup({ target: path.join(out, `${safeName(teamName, 'Team')}.jennyteam`), password, manifest, entries: haltingEntries(source.entries, halt), halt });
     const bytes = (await walkTreeAsync(out)).bytes;
     halt(); // a cancel before the answer removes even a finished copy
     clearPendingExport(userDataPath);

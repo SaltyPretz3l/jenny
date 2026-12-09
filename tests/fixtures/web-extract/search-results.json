@@ -1,0 +1,12 @@
+{
+  "description": "A site search results page: ten results (title link, URL line, one-sentence snippet) between a filters sidebar and pagination, in ARIA-role markup with no main or article; no single block is the content, so main or full are both acceptable if every result survives.",
+  "expect": "any",
+  "article": false,
+  "keep": [
+    "Report a missed bin collection",
+    "Replacement bins are free if yours is damaged or stolen, and a larger recycling bin can be requested for bigger households.",
+    "Three centres are open seven days a week and accept household waste, rubble, electrical goods and mattresses.",
+    "If you cannot move your bins to the kerb because of age or disability, the crew can collect them from your door."
+  ],
+  "drop": []
+}

@@ -15,13 +15,10 @@ const { mountSessionRail } = rails;
 test('rows open details through the C3 API for the pane\u2019s own session, naming that pane', async () => {
   const f = await docked({ sessionId: 'sess_a' });
   const click = (selector) => { const node = f.doc.querySelector(selector); node.click(); return node; };
-  const project = click('[data-rail-surface="environment"]');
-  assert.deepEqual(f.detail.calls.at(-1), { surface: 'environment', ownerSessionId: 'sess_a', opener: project, pane: f.pane });
-  f.head('context').click();
-  await flush();
-  const context = click('[data-rail-surface="context"]');
-  assert.equal(f.detail.calls.at(-1).surface, 'context');
-  assert.equal(f.detail.calls.at(-1).opener, context);
+  // Row 204: Project and Context have their own controls in the rail; no row asks a composer popover to open.
+  assert.equal(f.doc.querySelector('[data-rail-surface="environment"], [data-rail-surface="context"]'), null);
+  f.doc.querySelector('[data-rail-project]').click();
+  assert.deepEqual(f.detail.calls, []);
   const run = click('[data-rail-run]');
   assert.deepEqual(f.detail.calls.at(-1), { surface: 'background_tasks', ownerSessionId: 'sess_a', opener: run, pane: f.pane }, 'an unwired run opens the task detail');
   assert.equal(f.detail.calls.every((call) => call.ownerSessionId === 'sess_a' && call.pane === f.pane), true);
@@ -33,7 +30,7 @@ test('the owner is the pane\u2019s session even after the session changes', asyn
   const f = await docked({ sessionId: 'sess_a' });
   f.changeSession('sess_b');
   await flush();
-  f.doc.querySelector('[data-rail-surface="environment"]').click();
+  f.doc.querySelector('[data-rail-run]').click();
   assert.equal(f.detail.calls.at(-1).ownerSessionId, 'sess_b');
   f.api.dispose();
 });
@@ -43,7 +40,7 @@ test('without the detail API a row click is a no-op, not an error', async () => 
   f.window.rendererChatWorkspaceDetail = undefined;
   const bare = createFixture({ bridge: createBridge() });
   await flush();
-  const row = bare.doc.querySelector('[data-rail-surface="environment"]');
+  const row = bare.doc.querySelector('[data-rail-run]');
   bare.detail.open = undefined;
   assert.doesNotThrow(() => row.click());
   assert.equal(bare.detail.calls.length, 0, 'nothing was opened');
@@ -58,17 +55,23 @@ test('untrusted strings are text, never markup', async () => {
       schema_version: 1, ok: true, workspace_view: bridge.view, coordination_revision: 0,
       summary: summaryFor(request.session_id, {
         environment: wrapper({ project_name: '<img src=x onerror="window.__pwn=1">', display_path: 'C:\\<b>bold</b>', branch: '"><script>window.__pwn=2</script>', worktree_id: null, execution_environment: 'local', run_mode: 'auto' }),
+        outputs: wrapper({ items: [{ artifact_id: 'art"x', display_name: '<img src=x onerror=1>', kind: 'script', availability: 'available' }], total_count: 1, next_cursor: null }),
       }),
     }),
   });
-  const runs = [{ id: 'chat:art"onclick="x', kind: 'helper', label: '<svg onload=alert(1)>', startedAt: 1, canStop: false }];
+  const runs = [{ id: 'chat:art"onclick="x', kind: 'helper', label: '<svg onload=alert(1)>', startedAt: 1, canStop: false },
+    { id: 'chat:kid', kind: 'linked', label: '<img src=x onerror=1>', startedAt: 1, canStop: false, sessionId: 'kid' }];
   const steps = [{ text: '<i onclick=alert(2)>step</i>', state: 'now' }];
-  const f = await docked({ bridge, mountOptions: { getRunningRows: () => runs, getChecklist: () => steps } });
+  const f = await docked({ bridge, mountOptions: { getRunningRows: () => runs, getChecklist: () => steps, stopRun: () => true } });
   const tray = f.doc.querySelector('.session-rail-tray');
   for (const tag of ['img', 'script', 'svg[onload]', 'b', 'i']) assert.equal(tray.querySelector(tag), null, tag);
   assert.equal(f.window.__pwn, undefined);
   assert.match(f.text('this_chat'), /<img src=x onerror="window.__pwn=1">/);
   assert.match(f.text('running_now'), /<svg onload=alert\(1\)>/);
+  assert.match(f.text('running_now'), /<img src=x onerror=1>/, 'a linked chat\u2019s label');
+  assert.equal(tray.querySelector('[data-rail-run-stop="chat:kid"]').getAttribute('aria-label'), 'Stop <img src=x onerror=1>', 'its Stop names it as text');
+  assert.match(f.text('outputs'), /<img src=x onerror=1>Script/);
+  assert.equal(tray.querySelector('[data-rail-surface="outputs"]').getAttribute('data-rail-resource'), 'art"x');
   assert.match(f.text('checklist'), /<i onclick=alert\(2\)>step<\/i>/);
   const row = tray.querySelector('[data-rail-run]');
   assert.equal(row.getAttribute('data-rail-run'), 'chat:art"onclick="x', 'the id round-trips as an attribute value');
@@ -91,11 +94,14 @@ test('a patch that replaces rows keeps focus on the same row', async () => {
 });
 
 test('keyboard: every control is a native button, reachable in DOM order', async () => {
-  const f = await docked();
+  const f = await docked({ mountOptions: { getRunModeControl: () => ({ setRunMode: () => true }) } });
   const tray = f.doc.querySelector('.session-rail-tray');
   const controls = [...tray.querySelectorAll('button')];
-  assert.ok(controls.length >= 7, 'three headers plus the rows');
-  assert.ok(controls.every((node) => node.type === 'button' && node.tabIndex === 0));
+  assert.ok(controls.length >= 7, 'four headers plus the rows');
+  // The Run mode segments are one roving tab stop: the pressed segment is reachable, the others by the arrow keys.
+  const stops = controls.filter((node) => node.getAttribute('role') !== 'radio');
+  assert.ok(stops.every((node) => node.type === 'button' && node.tabIndex === 0));
+  assert.deepEqual(controls.filter((node) => node.getAttribute('role') === 'radio').map((node) => node.tabIndex), [-1, 0, -1]);
   assert.ok(controls.every((node) => (node.textContent.trim() || node.getAttribute('aria-label'))), 'every control has an accessible name');
   f.api.dispose();
 });
@@ -255,4 +261,86 @@ test('off screen (isShown false): a change waits, unfetched, and the rail catche
     rails.configure({ isShown: null });
     fixture.controller.abort();
   }
+});
+
+/* Row 206 wave 3 (C21): Outputs and Changes route through the C3 API for this pane's session. */
+function changesBridge(counts) {
+  const bridge = createBridge({
+    respond: (request) => ({
+      schema_version: 1, ok: true, workspace_view: bridge.view, coordination_revision: 0,
+      summary: summaryFor(request.session_id, {
+        outputs: wrapper({ items: [{ artifact_id: 'art_1', display_name: 'flag-count.json', kind: 'document', availability: 'available' }, { artifact_id: 'art_2', display_name: 'old.png', kind: 'image', availability: 'missing' }], total_count: 5, next_cursor: null }),
+        changes: wrapper({ workspace_id: 'w1', scope: 'working_tree', file_count: 2, additions: counts.additions, deletions: 6, ref: 'main', head: 'abc' }),
+      }),
+    }),
+  });
+  return bridge;
+}
+
+test('Outputs: a row opens that output in the detail pane by its artifact id; an output whose file is gone is muted and disabled', async () => {
+  const f = await docked({ bridge: changesBridge({ additions: 17 }) });
+  assert.equal(f.value('outputs'), '5');
+  const [first, gone] = f.section('outputs').querySelectorAll('[data-rail-surface="outputs"]');
+  assert.equal(first.textContent, 'flag-count.jsonDocument');
+  first.click();
+  assert.deepEqual(f.detail.calls.at(-1), { surface: 'outputs', ownerSessionId: 'sess_a', opener: first, pane: f.pane, resourceRef: 'art_1' });
+  assert.deepEqual([gone.disabled, gone.title, gone.getAttribute('data-rail-resource')], [true, 'This output is no longer available.', 'art_2']);
+  f.api.dispose();
+});
+
+test('Changes: the row and Review open the working tree; the menu reviews, opens Git and opens This chat for Undo, then gives focus back', async () => {
+  const contextMenu = require('../renderer/inventory/context-menu.js');
+  const counts = { additions: 17 };
+  const f = await docked({ bridge: changesBridge(counts) });
+  f.window.inventoryContextMenu = contextMenu;
+  let git = 0;
+  f.detail.openInGit = () => { git += 1; return true; };
+  const section = () => f.section('changes');
+  assert.equal(section().querySelector('[data-rail-section]'), null, 'one row, no fold');
+  assert.equal(section().textContent.replace(/\s+/g, ' '), 'Changes+17 \u22126Review');
+  const review = section().querySelector('[data-row-key="changes:review"]');
+  review.click();
+  assert.deepEqual(f.detail.calls.at(-1), { surface: 'changes', ownerSessionId: 'sess_a', opener: review, pane: f.pane });
+  section().querySelector('[data-row-key="changes:main"]').click();
+  assert.deepEqual(Object.keys(f.detail.calls.at(-1)).sort(), ['opener', 'ownerSessionId', 'pane', 'surface'], 'the row: the working tree, no scope');
+  const caret = section().querySelector('[data-rail-changes-menu]');
+  assert.deepEqual([caret.getAttribute('aria-label'), caret.title, caret.getAttribute('aria-haspopup'), caret.getAttribute('aria-expanded')], ['More review actions', 'More review actions', 'menu', 'false']);
+  const items = () => [...f.doc.querySelectorAll('.inv-context-menu [role="menuitem"]')];
+  caret.click();
+  assert.deepEqual(items().map((node) => node.textContent), ['Review', 'Open in Git', 'Undo…']);
+  assert.equal(caret.getAttribute('aria-expanded'), 'true');
+  items()[2].click();
+  assert.deepEqual(f.detail.calls.at(-1), { surface: 'changes', scope: 'this_chat', ownerSessionId: 'sess_a', opener: caret, pane: f.pane });
+  assert.deepEqual([f.doc.activeElement, caret.getAttribute('aria-expanded')], [caret, 'false'], 'focus returns to the caret');
+  caret.click();
+  items()[1].click();
+  assert.equal(git, 1, 'Open in Git');
+  caret.click();
+  items()[0].click();
+  assert.deepEqual(f.detail.calls.at(-1), { surface: 'changes', ownerSessionId: 'sess_a', opener: caret, pane: f.pane }, 'Review: the working tree');
+  // A repaint that replaces the row while the menu is open closes the menu; the new caret takes the focus.
+  caret.click();
+  assert.equal(items().length, 3);
+  counts.additions = 18;
+  f.api.refresh();
+  await flush();
+  assert.equal(items().length, 0, 'no menu left pointing at a detached caret');
+  assert.equal(f.doc.activeElement, section().querySelector('[data-rail-changes-menu]'));
+  assert.notEqual(f.doc.activeElement, caret);
+  f.api.dispose();
+});
+
+test('focus survives a repaint on the gear and on a task\u2019s Stop (each keeps its own row key)', async () => {
+  let runs = [{ id: 'job:aaaaaaaaaaaa', kind: 'command', label: 'npm test', startedAt: 1, canStop: true }];
+  const f = await docked({ mountOptions: { getRunningRows: () => runs, openSettings: () => {} } });
+  const stop = f.doc.querySelector('[data-row-key="run:job:aaaaaaaaaaaa:stop"]');
+  stop.focus();
+  runs = [...runs, { id: 'chat:b', kind: 'helper', label: 'second', startedAt: 2, canStop: false }];
+  rails.syncHosts();
+  assert.equal(f.doc.activeElement, f.doc.querySelector('[data-row-key="run:job:aaaaaaaaaaaa:stop"]'));
+  f.doc.querySelector('[data-row-key="project:gear"]').focus();
+  f.api.refresh();
+  await flush();
+  assert.equal(f.doc.activeElement.getAttribute('data-row-key'), 'project:gear');
+  f.api.dispose();
 });

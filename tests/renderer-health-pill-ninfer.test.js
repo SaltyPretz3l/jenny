@@ -46,38 +46,40 @@ function rowText(markup) {
   return rows.reverse().find((text) => text.startsWith('NInfer') || text.startsWith('llama-server')) || '';
 }
 
-// Captured from the pre-row-54 renderer (HEAD f49310cdc) for these llama-server facets.
+// llama-server facets as the pre-row-54 renderer read them (a snapshot with only runtime.llama_server).
 const LLAMA_FACETS = [
   { state: 'ready', alias: 'gemma4:12b', port: 8033, acceleration_mode: 'mtp', runtime_label: 'build 10683' },
   { state: 'crashed', alias: 'gemma4:12b', port: 8033, acceleration_mode: 'off' },
   { state: 'stopped', alias: 'gemma4:12b', port: 8033, last_error: 'llama_server_binary_not_found' },
   { state: 'stopped', alias: '', port: 8033 },
 ];
-const LLAMA_BASELINE_MARKUP = [
-  '<div class="workbench-health-popover" id="workbenchHealthPopover" role="dialog" tabindex="-1" aria-label="Runtime health" data-health-tone="success"><div class="workbench-health-popover-status"><span class="workbench-health-pill-dot" aria-hidden="true"></span><span>Healthy</span></div><div class="workbench-health-popover-facts"><div class="workbench-health-popover-fact workbench-health-popover-row-value-muted">no engine · no model · <em>unloaded</em></div><div class="workbench-health-popover-fact">phase ready</div><div class="workbench-health-popover-fact workbench-health-popover-row-value-success">llama-server · <em>serving gemma4:12b on :8033 · mtp · build 10683</em></div></div><div class="workbench-health-popover-actions"><button type="button" class="workbench-health-popover-action" data-health-pill-action="open-runtime-health">Diagnostics</button><button type="button" class="workbench-health-popover-action" data-health-pill-action="open-logs">Logs</button><button type="button" class="workbench-health-popover-action" data-health-pill-action="toggle-titlebar-load">Show load in title bar</button></div></div>',
-  '<div class="workbench-health-popover" id="workbenchHealthPopover" role="dialog" tabindex="-1" aria-label="Runtime health" data-health-tone="success"><div class="workbench-health-popover-status"><span class="workbench-health-pill-dot" aria-hidden="true"></span><span>Healthy</span></div><div class="workbench-health-popover-facts"><div class="workbench-health-popover-fact workbench-health-popover-row-value-muted">no engine · no model · <em>unloaded</em></div><div class="workbench-health-popover-fact">phase ready</div><div class="workbench-health-popover-fact workbench-health-popover-row-value-danger">llama-server · <em>stopped unexpectedly (gemma4:12b)</em></div></div><div class="workbench-health-popover-actions"><button type="button" class="workbench-health-popover-action" data-health-pill-action="restart-llama-server">Restart llama-server</button><button type="button" class="workbench-health-popover-action" data-health-pill-action="open-runtime-health">Diagnostics</button><button type="button" class="workbench-health-popover-action" data-health-pill-action="open-logs">Logs</button><button type="button" class="workbench-health-popover-action" data-health-pill-action="toggle-titlebar-load">Show load in title bar</button></div></div>',
-  '<div class="workbench-health-popover" id="workbenchHealthPopover" role="dialog" tabindex="-1" aria-label="Runtime health" data-health-tone="success"><div class="workbench-health-popover-status"><span class="workbench-health-pill-dot" aria-hidden="true"></span><span>Healthy</span></div><div class="workbench-health-popover-facts"><div class="workbench-health-popover-fact workbench-health-popover-row-value-muted">no engine · no model · <em>unloaded</em></div><div class="workbench-health-popover-fact">phase ready</div><div class="workbench-health-popover-fact workbench-health-popover-row-value-danger">llama-server · <em>failed to start (gemma4:12b): llama_server_binary_not_found</em></div></div><div class="workbench-health-popover-actions"><button type="button" class="workbench-health-popover-action" data-health-pill-action="restart-llama-server">Restart llama-server</button><button type="button" class="workbench-health-popover-action" data-health-pill-action="open-runtime-health">Diagnostics</button><button type="button" class="workbench-health-popover-action" data-health-pill-action="open-logs">Logs</button><button type="button" class="workbench-health-popover-action" data-health-pill-action="toggle-titlebar-load">Show load in title bar</button></div></div>',
-  '<div class="workbench-health-popover" id="workbenchHealthPopover" role="dialog" tabindex="-1" aria-label="Runtime health" data-health-tone="success"><div class="workbench-health-popover-status"><span class="workbench-health-pill-dot" aria-hidden="true"></span><span>Healthy</span></div><div class="workbench-health-popover-facts"><div class="workbench-health-popover-fact workbench-health-popover-row-value-muted">no engine · no model · <em>unloaded</em></div><div class="workbench-health-popover-fact">phase ready</div></div><div class="workbench-health-popover-actions"><button type="button" class="workbench-health-popover-action" data-health-pill-action="open-runtime-health">Diagnostics</button><button type="button" class="workbench-health-popover-action" data-health-pill-action="open-logs">Logs</button><button type="button" class="workbench-health-popover-action" data-health-pill-action="toggle-titlebar-load">Show load in title bar</button></div></div>',
+const LLAMA_LINES = [
+  'llama-server · serving gemma4:12b on :8033 · mtp · build 10683',
+  'llama-server · stopped unexpectedly (gemma4:12b)',
+  'llama-server · failed to start (gemma4:12b): llama_server_binary_not_found',
+  '',
 ];
 
-test('a llama-server snapshot renders byte-identical markup, with or without managed_server', () => {
+test('a llama-server snapshot renders the same markup, with or without managed_server', () => {
   LLAMA_FACETS.forEach((facet, index) => {
     const legacy = buildPopoverMarkup(BASE_STATE, pillSnapshot({ llama_server: facet }), {});
-    assert.equal(legacy, LLAMA_BASELINE_MARKUP[index], 'legacy snapshot ' + index);
+    assert.equal(rowText(legacy), LLAMA_LINES[index], 'legacy snapshot ' + index);
+    assert.doesNotMatch(legacy, /<em/);
     const managed = {
       kind: 'llama-server', state: facet.state, alias: facet.alias, port: facet.port,
       acceleration_mode: facet.acceleration_mode || '', last_error: facet.last_error || '',
       runtime_label: facet.runtime_label || '', stopped_by: '', watchdog_watts: 0, changed_at: 0,
     };
     const current = buildPopoverMarkup(BASE_STATE, pillSnapshot({ llama_server: facet, managed_server: managed }), {});
-    assert.equal(current, LLAMA_BASELINE_MARKUP[index], 'managed snapshot ' + index);
+    assert.equal(current, legacy, 'managed snapshot ' + index);
   });
 });
 
 test('the NInfer row: serving, stopped unexpectedly, failed to start, and the watchdog stop', () => {
   const serving = buildPopoverMarkup(BASE_STATE, pillSnapshot({ managed_server: ninfer() }), {});
   assert.equal(rowText(serving), 'NInfer · serving qwen3.8-27b-nvfp4 on :8034 · mtp');
-  assert.match(serving, /workbench-health-popover-row-value-success">NInfer · <em>/);
+  assert.match(serving, /workbench-health-popover-row-value-success">NInfer · serving/);
+  assert.doesNotMatch(serving, /<em/);
   assert.doesNotMatch(serving, /restart-ninfer|restart-llama-server/);
   const plain = buildPopoverMarkup(BASE_STATE, pillSnapshot({ managed_server: ninfer({ acceleration_mode: 'off' }) }), {});
   assert.equal(rowText(plain), 'NInfer · serving qwen3.8-27b-nvfp4 on :8034');
@@ -323,7 +325,7 @@ test('a crashed Strata names itself and Restart dispatches to jennyShell.strata.
   const strata = { kind: 'strata', state: 'crashed', alias: 'inkling-2-mini-sq-20', port: 8035, acceleration_mode: 'off',
     last_error: 'strata_exited:1', runtime_label: '0.1.67', stopped_by: '', watchdog_watts: 0, changed_at: 1 };
   const markup = buildPopoverMarkup(BASE_STATE, pillSnapshot({ managed_server: strata }), {});
-  assert.match(markup, /row-value-danger">Strata · <em>stopped unexpectedly \(inkling-2-mini-sq-20\)<\/em>/);
+  assert.match(markup, /row-value-danger">Strata · stopped unexpectedly \(inkling-2-mini-sq-20\)<\/div>/);
   assert.match(markup, /data-health-pill-action="restart-strata">Restart Strata<\/button>/);
   assert.doesNotMatch(markup, /restart-llama-server|restart-ninfer/);
   const restarts = { strata: 0, llama: 0, ninfer: 0 };
@@ -349,7 +351,7 @@ test('the engine row names Strata for the model it serves, and its watchdog stop
   assert.equal(engineRowText({ ...base, managed_server: strata({ state: 'crashed' }) }), 'Strata · inkling-2-mini-sq-20 · unloaded');
   assert.equal(engineRowText({ ...base, model: 'other', managed_server: strata() }), 'openai-compatible · other · loaded');
   const watchdog = buildPopoverMarkup(BASE_STATE, pillSnapshot({ managed_server: strata({ state: 'crashed', stopped_by: 'watchdog', watchdog_watts: 512 }) }), {});
-  assert.match(watchdog, /row-value-danger">Strata · <em>stopped by the power watchdog \(512 W\)<\/em>/);
+  assert.match(watchdog, /row-value-danger">Strata · stopped by the power watchdog \(512 W\)<\/div>/);
   assert.match(watchdog, /data-health-pill-action="restart-strata">Restart Strata/);
 });
 

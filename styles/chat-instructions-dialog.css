@@ -1,0 +1,224 @@
+/* styles/chat-instructions-dialog.css - the Instructions dialog's detail pane and muted row (row 206 wave 7, C36,
+   renderer/features/renderer-instructions-dialog.js). The two-pane frame and the list belong to the shared master-detail
+   dialog (its footer slots and link included); this file holds what the Instructions detail adds. Calm: a heading, one meta
+   line, a row of actions and the text, with no cards. The detail pane is the one scroller. */
+.instr-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-inline-size: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-footnote);
+  line-height: 1.55;
+}
+
+.instr-detail-heading {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--font-size-body);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.instr-detail-meta {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+  overflow-wrap: anywhere;
+}
+
+/* A file's path: its own row under the facts line, one line in the mono face, with Copy path beside it. */
+.instr-path-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-4);
+  min-inline-size: 0;
+  font-size: var(--font-size-caption);
+}
+
+.instr-path {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-family: var(--font-family-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.instr-copy {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.instr-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.instr-action {
+  white-space: nowrap;
+}
+
+/* The text of a file or the personality, read-only: drawn as text and wrapped; the detail pane scrolls it. */
+.instr-detail-text {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  margin: 0;
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--surface-input-background);
+  color: var(--text-primary);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-caption);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The personality is prose, not a file: body face and size, no box. */
+.instr-detail-text.instr-detail-text--prose {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font-family: var(--font-family-body);
+  font-size: var(--font-size-body);
+  line-height: 1.55;
+}
+
+.instr-detail-text:focus-visible {
+  outline: 2px solid var(--focus-outline, var(--accent));
+  outline-offset: 2px;
+}
+
+.instr-detail-fine {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+}
+
+.instr-detail-note {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.instr-detail-note--error {
+  color: var(--state-danger);
+}
+
+.instr-detail-note:empty {
+  display: none;
+}
+
+.instr-note-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.instr-note-row[hidden],
+.instr-save-reason[hidden] {
+  display: none;
+}
+
+/* The unsaved bar: shown in place of Save and Cancel when a way out meets a changed draft. */
+.instr-unsaved {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--surface-input-background);
+}
+
+.instr-unsaved-text {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  margin: 0;
+  color: var(--text-primary);
+}
+
+/* Beside Save: why it is off when the text is past what Jenny reads. */
+.instr-save-reason {
+  color: var(--state-danger);
+  font-size: var(--font-size-caption);
+}
+
+/* Under the field: the size of the draft against the limit. */
+.instr-meter {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.instr-meter--over {
+  color: var(--state-danger);
+}
+
+/* Editing agentj.md: the dialog takes its full height, the detail pane is a column that fills it, and the field grows into
+   what is left so the meter under it stays in view. The pane's own scrolling is the fallback for a very short window. */
+.inv-help-overlay-dialog--wide:has(.instr-edit-field) {
+  block-size: min(80vh, 640px);
+}
+
+.inv-md-dialog__detail:has(.instr-edit-field) {
+  display: flex;
+  flex-direction: column;
+}
+
+.inv-md-dialog__detail:has(.instr-edit-field) > .instr-detail {
+  flex: 1 0 auto;
+}
+
+/* The agentj.md field: the label is the field's name for assistive technology, the heading above already says it. */
+.instr-edit-field {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1 1 0;
+  min-block-size: 160px;
+}
+
+.instr-edit-field .inv-text-field-label {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.instr-edit-field .inv-text-field-control {
+  inline-size: 100%;
+  min-inline-size: 0;
+  box-sizing: border-box;
+  block-size: 100%;
+  min-block-size: 160px;
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--surface-input-background);
+  color: var(--text-primary);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-caption);
+  line-height: 1.5;
+  resize: none;
+}
+
+.instr-edit-field .inv-text-field-control:focus-visible {
+  outline: 2px solid var(--focus-outline, var(--accent));
+  outline-offset: 1px;
+}
+
+/* The list row of an agentj.md that is not there: greyed, still selectable so Edit can create it. */
+.instr-row-missing,
+.instr-row-missing * {
+  color: var(--text-muted);
+}

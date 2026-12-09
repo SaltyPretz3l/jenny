@@ -39,7 +39,11 @@
 // Slice 6-7: `setModelRelay(n)` posts the owner's relay setting to the running host; the host's
 // `model_relay { flowing, passing }` is the snapshot's `relay` while running (null otherwise), told like a
 // verdict: at most once per `reachPushMs`, and only when it moved.
+//
+// Row 218: the host's `pair_state` and `pair_code` go to the `onPair` listeners as they come (host-pairing.js), nothing
+// is kept here; `sendPair` posts `pair_open`, `pair_reveal` or `pair_cancel` to the running host.
 
+const net = require('node:net');
 const path = require('node:path');
 
 const { MAX_RELAY_FLOWING, isOutbound } = require('../../../server/team/parent-channel');
@@ -73,6 +77,11 @@ const MAX_PASSING = 256;
 // Row 123 (file-tools-link.js): the worker's reason word and the running turns the host reports.
 const FILE_REASON = /^file_access_[a-z_]{1,48}$/u;
 const MAX_TURNS = 64;
+// Row 218 (pair-host.js): the pairing's words and shapes.
+const PAIR_STATES = Object.freeze(['open', 'handed_over', 'used', 'expired', 'cancelled', 'failed']);
+const PAIR_ID = /^pair_[0-9a-f]{16}$/u;
+const PAIR_REASON = /^[a-z0-9_]+$/u;
+const PAIR_ROLES = Object.freeze(['member', 'read_only']);
 
 const text = (value) => typeof value === 'string' && value.length > 0 && value.length <= MAX_TEXT;
 
@@ -99,6 +108,20 @@ function parseHostMessage(value) {
       return typeof value.on === 'boolean' && typeof value.available === 'boolean' && reasonOk
         && Number.isSafeInteger(value.turns) && value.turns >= 0 && value.turns <= MAX_TURNS ? Object.freeze({ ...value }) : null;
     }
+    case 'pair_state': {
+      const idOk = value.pair_id === null ? value.state === 'failed' : typeof value.pair_id === 'string' && PAIR_ID.test(value.pair_id);
+      const reasonOk = value.reason === null || (typeof value.reason === 'string' && value.reason.length <= 64 && PAIR_REASON.test(value.reason));
+      const ok = PAIR_STATES.includes(value.state) && idOk && reasonOk && (value.expires_at === null || Number.isSafeInteger(value.expires_at))
+        && Number.isSafeInteger(value.refused) && value.refused >= 0 && (value.network === null || (typeof value.network === 'string' && net.isIPv4(value.network)));
+      return ok ? Object.freeze({ ...value }) : null;
+    }
+    case 'pair_code': {
+      const codeOk = value.code === null || (typeof value.code === 'string' && /^\d{15}$/u.test(value.code));
+      const patternOk = value.pattern === null || (Array.isArray(value.pattern) && value.pattern.length === 16
+        && value.pattern.every((n) => Number.isSafeInteger(n) && n >= 0 && n <= 15));
+      return typeof value.pair_id === 'string' && PAIR_ID.test(value.pair_id) && codeOk && patternOk && (value.code === null) === (value.pattern === null)
+        ? Object.freeze({ ...value, pattern: value.pattern === null ? null : Object.freeze([...value.pattern]) }) : null;
+    }
     default: return Object.freeze({ type: value.type }); // stopped, owner_exists
   }
 }
@@ -117,6 +140,7 @@ function createHostSupervisor({ fork, entryPath, env = {}, bounds = {}, log = ()
   if (typeof fork !== 'function') throw new TypeError('createHostSupervisor requires fork.');
   const limits = { ...DEFAULT_BOUNDS, ...bounds };
   const listeners = new Set();
+  const pairListeners = new Set();
   const say = (level, event, fields) => { try { log(level, event, fields); } catch { /* best effort */ } };
   let state = { state: 'stopped', team_id: null, team_name: null, addresses: [], reason: null, reach: null, relay: null, files: null, since: now() };
   let run = null;
@@ -314,6 +338,13 @@ function createHostSupervisor({ fork, entryPath, env = {}, bounds = {}, log = ()
         if (current.failure || current.stopRequested || run !== current) return;
         setState({ files: { on: message.on, available: message.available, reason: message.reason, turns: message.turns } });
         return;
+      case 'pair_state': // row 218: told to host-pairing.js while this run is the live one
+      case 'pair_code':
+        if (current.failure || current.stopRequested || run !== current || state.state !== 'running') return;
+        for (const listener of [...pairListeners]) {
+          try { listener(message); } catch { /* a listener's failure is its own */ }
+        }
+        return;
       default:
         fail(current, message.reason);
     }
@@ -434,13 +465,6 @@ function createHostSupervisor({ fork, entryPath, env = {}, bounds = {}, log = ()
     return { child: Boolean(run), timers, childListeners: run ? run.detach.length : 0 };
   }
 
-  // Slice 5-6: tells the running host that its team is being deleted, so it can tell connected members first.
-  function notifyDeleting() {
-    if (!run || run.exited || state.state !== 'running') return false;
-    run.post({ type: 'team_deleting' });
-    return true;
-  }
-
   // Slice 6-7: the owner's relay setting for the running host, applied without a restart. False while not running.
   function setModelRelay(flowing) {
     if (!Number.isSafeInteger(flowing) || flowing < 0 || flowing > MAX_RELAY_FLOWING) return false;
@@ -448,7 +472,22 @@ function createHostSupervisor({ fork, entryPath, env = {}, bounds = {}, log = ()
     return run.post({ type: 'model_relay', flowing }) === true; // the log's `applied`: true only when it was sent
   }
 
-  return { start, stop, snapshot, mapped: () => mappedAddress, onState, resources, notifyDeleting, setModelRelay };
+  // Row 218: `pair_open { role }`, `pair_reveal { pair_id }` or `pair_cancel { pair_id }` for the running host; true only when sent.
+  function sendPair(message) {
+    const keys = message && typeof message === 'object' ? Object.keys(message) : [];
+    const ok = keys.length === 2 && (message.type === 'pair_open' ? PAIR_ROLES.includes(message.role)
+      : (message.type === 'pair_reveal' || message.type === 'pair_cancel') && typeof message.pair_id === 'string' && PAIR_ID.test(message.pair_id));
+    if (!ok || !run || run.exited || state.state !== 'running') return false;
+    return run.post({ ...message }) === true;
+  }
+
+  function onPair(listener) {
+    if (typeof listener !== 'function') throw new TypeError('onPair requires a function.');
+    pairListeners.add(listener);
+    return () => { pairListeners.delete(listener); };
+  }
+
+  return { start, stop, snapshot, mapped: () => mappedAddress, onState, resources, setModelRelay, sendPair, onPair };
 }
 
 module.exports = { createHostSupervisor };

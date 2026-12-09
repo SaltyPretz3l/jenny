@@ -221,7 +221,7 @@ function createTransferCore({ stagingRoot, clock, randomBytes, logger, limits } 
     return null;
   }
 
-  async function begin({ ownerId, files, maxTotalBytes } = {}) {
+  async function begin({ ownerId, files, maxTotalBytes, carried } = {}) {
     if (!ready()) return unavailable();
     if (typeof ownerId !== 'string' || !OWNER_ID.test(ownerId)) throw new TypeError('ownerId is invalid.');
     // A caller with no free slot is refused before the manifest pass, which
@@ -233,7 +233,7 @@ function createTransferCore({ stagingRoot, clock, randomBytes, logger, limits } 
       if (!Number.isSafeInteger(maxTotalBytes) || maxTotalBytes < 0) return invalid();
       quota = Math.min(quota, maxTotalBytes);
     }
-    const manifest = validateManifest(files, config);
+    const manifest = validateManifest(files, config, carried);
     if (!manifest.ok) return manifest;
     if (manifest.totalBytes > quota) return sizeLimit();
     const rootOk = await rootUnchanged();

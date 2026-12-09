@@ -6,12 +6,12 @@ import json
 import logging
 import os
 import time
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Iterable
 
 from sidecar.ai.config import RuntimeConfig, parse_runtime_config, resolve_background_runtime_root
 from sidecar.ai.container import BrainContainer
+from sidecar.ai.memory.datetime_utils import utc_now_iso_ms as utc_now_iso
 from sidecar.ai.tools.catalog import infer_tool_family
 from sidecar.ai.tools.registry import build_default_registry
 from sidecar.protocol import CHAT_TOKEN_METHOD, TOOL_RESULT_METHOD
@@ -26,10 +26,6 @@ MAX_SUMMARY_LENGTH = 2_000
 MAX_TEXT_LENGTH = 4_000
 MAX_TOKEN_LENGTH = 128
 MAX_ARTIFACTS = 20
-
-
-def utc_now_iso() -> str:
-    return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def bounded_text(value: Any, limit: int = MAX_TOKEN_LENGTH) -> str:

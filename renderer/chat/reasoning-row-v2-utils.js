@@ -45,9 +45,13 @@
   // Transcript view (renderer-transcript-view-utils.js): 'answers' never opens
   // a panel, even while streaming (the row is a header-only progress line);
   // 'everything' opens settled phases too; 'thinking' (default) is the rule below.
-  function shouldAutoExpandReasoningV2(status, { isStreaming = false, transcriptView = '' } = {}) {
+  // Row 206 C4: a thought of a turn that has a steady line (`onSteadyLine`: the Thinking view's
+  // running turn in a chat pane) is on that line, and its window opens on request, so the row
+  // never opens itself (an opened row stays opened). Other callers keep the streaming rule.
+  function shouldAutoExpandReasoningV2(status, { isStreaming = false, transcriptView = '', onSteadyLine = false } = {}) {
     if (transcriptView === 'answers') return false;
     if (transcriptView === 'everything') return true;
+    if (onSteadyLine) return false;
     if (isStreaming) return true;
     /* Settled reasoning, including errors, collapses because the error card owns the failure story;
        stored user expansion still overrides the default. */
@@ -102,6 +106,56 @@
       candidate = tailWindow.trim();
     }
     return candidate.length > charLimit ? `${candidate.slice(-(charLimit - 1))}…` : candidate;
+  }
+
+  // The first whole sentence of a one-line label (row 206 C10: a finished thought reads as its
+  // first sentence). A dot inside a word (save.rs, Builder::new) does not end a sentence, nor does
+  // an ellipsis, a common abbreviation (e.g., Dr.), or a stop before three words ("Okay.", "Hmm...",
+  // a "1." list marker): those read as no header at all. A label with no sentence end is kept
+  // whole, and a very long first sentence is cut at maxChars.
+  const SENTENCE_STOP = /(?<![.…])[.!?](?![.…])["'’”)\]»]*(?=\s|$)/gu;
+  const ABBREVIATION_END = /(?:^|[\s(])(?:e\.g|i\.e|etc|vs|cf|dr|mr|mrs|ms|st|no)\.$/iu;
+  const SENTENCE_WORD = /[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu;
+  function firstSentence(text, { maxChars = 240 } = {}) {
+    const source = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!source) return '';
+    let sentence = source;
+    for (const stop of source.matchAll(SENTENCE_STOP)) {
+      const candidate = source.slice(0, stop.index + stop[0].length);
+      if (ABBREVIATION_END.test(source.slice(0, stop.index + 1))) continue;
+      if ((candidate.match(SENTENCE_WORD) || []).length < 3) continue;
+      sentence = candidate;
+      break;
+    }
+    return sentence.length > maxChars ? `${sentence.slice(0, maxChars - 1)}…` : sentence;
+  }
+
+  const SENTENCE_END = /[.!?…]["'’”)\]»]*(?=\s|$)/gu;
+  // The last complete sentence of a thought, plain and on one line ('' until one exists), for the
+  // steady line (row 206 C3). A long thought is read at its last 4,000 characters only.
+  function lastWholeSentence(text) {
+    const source = String(text || '').slice(-4000);
+    let end = -1;
+    for (const match of source.matchAll(SENTENCE_END)) end = match.index + match[0].length;
+    if (end < 0) return '';
+    const strip = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null))?.stripInlineMarkdownLabel;
+    const pieces = source.slice(0, end).split(/(?<=[.!?…]["'’”)\]»]*)\s+|\n+/u);
+    for (let index = pieces.length - 1; index >= 0; index -= 1) {
+      const bare = pieces[index].replace(/^\s*(?:[-*+]|\d+[.)]|#+)\s+/u, '');
+      const sentence = (typeof strip === 'function' ? strip(bare) : bare).replace(/\s+/g, ' ').trim();
+      if (/\p{L}|\p{N}/u.test(sentence)) return sentence.length > 300 ? `${sentence.slice(0, 299)}…` : sentence;
+    }
+    return '';
+  }
+
+  // A thought as paragraphs for the steady line's window (row 206 C4): its blocks, trimmed, minus a
+  // block that only repeats the one before it (a summarizing engine can resend one progress line).
+  function thoughtParagraphs(text) {
+    const flat = (value) => value.replace(/\s+/g, ' ');
+    return String(text || '').split(/\n\s*\n/u).map((block) => block.trim()).reduce((kept, paragraph) => {
+      if (paragraph && !(kept.length && flat(kept[kept.length - 1]) === flat(paragraph))) kept.push(paragraph);
+      return kept;
+    }, []);
   }
 
   function deriveReasoningStatus(message, { isStreamingTail = false, phaseCompleted = false } = {}) {
@@ -215,6 +269,9 @@
     formatReasoningSecondaryMeta,
     formatReasoningDuration,
     buildReasoningPreview,
+    firstSentence,
+    lastWholeSentence,
+    thoughtParagraphs,
     deriveReasoningStatus,
   };
 });

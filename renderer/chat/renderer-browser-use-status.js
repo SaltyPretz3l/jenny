@@ -85,6 +85,33 @@
     return quiet(String(page.title || ''));
   }
 
+  /** The colour of the frame round the page: amber while a person's answer or hands are wanted, cyan while Jenny works. */
+  function stageTone(page, view) {
+    if (page?.open !== true || page.failed || page.crashed) return '';
+    if (page.asking === true || page.mode === 'user') return 'amber';
+    if (page.busy === true || (view?.streaming === true && typeof view.lastStep === 'string' && view.lastStep !== '')) return 'active';
+    return '';
+  }
+
+  /** The short words the page overlay shows. The main process refuses any over 60 characters and fills in {host}. */
+  function cueLabels() {
+    return {
+      jenny: jt('browserUse.cue.jenny', 'Jenny'),
+      clicking: jt('browserUse.cue.clicking', 'Clicking'),
+      typing: jt('browserUse.cue.typing', 'Typing'),
+      choosing: jt('browserUse.cue.choosing', 'Choosing'),
+      scrollingDown: jt('browserUse.cue.scrollingDown', '↓ Scrolling down'),
+      scrollingUp: jt('browserUse.cue.scrollingUp', '↑ Scrolling up'),
+      reading: jt('browserUse.cue.reading', 'Reading'),
+      searching: jt('browserUse.cue.searching', 'Searching'),
+      looking: jt('browserUse.cue.looking', 'Looking'),
+      watching: jt('browserUse.cue.watching', 'Watching…'),
+      opening: jt('browserUse.cue.opening', 'Opening {host}…'),
+      selected: jt('browserUse.cue.selected', 'Selected'),
+      waitingForApproval: jt('browserUse.cue.waitingForApproval', 'Waiting for approval'),
+    };
+  }
+
   const privacyLine = () => jt('browserUse.private', 'Private page. Sign-ins and site data are gone when it closes.');
 
   function hostOf(url) {
@@ -134,5 +161,5 @@
     }
   }
 
-  return { addressParts, noteText, pageMessage, privacyLine, problemText, statusFor, stepText };
+  return { addressParts, cueLabels, noteText, pageMessage, privacyLine, problemText, stageTone, statusFor, stepText };
 });

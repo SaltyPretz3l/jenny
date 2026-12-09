@@ -2,32 +2,29 @@
 
    Row 63: the composer context ring and the Session summary rail read ONE next-send estimate
    (the sidecar `context.preview`), so they cannot disagree. The rail publishes the preview its
-   summary carries, the ring's details popover publishes the one it loads, and the composer
-   refreshes it when a chat's inputs change; both surfaces render the same projection and the
-   same breakdown markup from here. 100% is the auto-compact point when the sidecar reports
-   one (`compact_at_tokens`), else the model window. */
+   summary carries, the composer's feed publishes the one it asks for when a chat's inputs
+   change, and the ring's glance (a docked pane) reads the shared one; every surface renders
+   the same projection and the same bar from here. Row 206 C25: 100% is the model's whole window (`capacity_tokens`) on every
+   surface; the auto-compact point (`compact_at_tokens`) is only the mark on the bar. The table
+   itself is renderer-context-table.js (lazy), looked up at call time through contextTable(). */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./renderer-context-usage-model'), require('../shared/string-utils'));
+    module.exports = factory(require('./renderer-context-usage-model'));
     return;
   }
-  root.rendererContextPreview = factory(root.rendererContextUsageModel, root.stringUtils);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (usage, stringUtils) {
+  root.rendererContextPreview = factory(root.rendererContextUsageModel);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (usage) {
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
-  const escapeHtml = stringUtils.escapeHtml;
   const MAX_SESSIONS = 32;
   const REFRESH_MIN_INTERVAL_MS = 1500;
-  // [key, label()]: the labels resolve at render time (the i18n ledger reads literal keys).
-  const CATEGORIES = Object.freeze([
-    ['messages', () => jt('chat.messages.review.eyebrow', 'Messages')],
-    ['system_prompt', () => jt('chat.sessionRail.context.systemPrompt', 'System prompt')],
-    ['tools', () => jt('chat.sessionRail.context.tools', 'Tool definitions')],
-    ['instructions', () => jt('chat.sessionRail.context.instructions', 'Workspace instructions')],
-    ['skills', () => jt('composer.slash.skills', 'Skills')],
-    ['other', () => jt('chat.sessionRail.context.other', 'Other context')],
-  ]);
+  // The nested breakdown's used categories (breakdown_detail version 1), in the table's order.
+  const COMPACT_REASONS = Object.freeze(['setting', 'cost_cap', 'reply_reserve']);
+  const DETAIL_KEYS = Object.freeze(['messages', 'system_tools', 'mcp_tools', 'system_prompt', 'instructions', 'memory', 'skills']);
+  const canRequire = typeof module === 'object' && module.exports && typeof require === 'function';
+  // The Context table (lazy). A global set to null stands for "not loaded" (tests); the app's lazy list sets the real one.
+  const contextTable = () => ('rendererContextTable' in globalThis ? globalThis.rendererContextTable : (canRequire ? require('./renderer-context-table') : null)) || null;
 
   function markStale(summary, sectionKeys) {
     if (!summary || typeof summary !== 'object') return summary;
@@ -38,13 +35,14 @@
     return next;
   }
 
+  /* The draft's tokens join the used total and are carried apart as `draft_tokens` ("Since last update"); the
+     breakdowns keep what the last count measured. */
   function withDraft(preview, text, attachments) {
     if (!preview?.breakdown || !Number.isSafeInteger(preview.used_tokens)) return preview;
     const draftTokens = usage.estimateTextTokens(text) + usage.estimateAttachmentTokens(attachments);
     const used = preview.used_tokens + draftTokens;
-    return { ...preview, used_tokens: used,
-      available_tokens: preview.capacity_tokens == null ? null : Math.max(0, preview.capacity_tokens - used),
-      breakdown: { ...preview.breakdown, messages: preview.breakdown.messages + draftTokens } };
+    return { ...preview, used_tokens: used, draft_tokens: draftTokens,
+      available_tokens: preview.capacity_tokens == null ? null : Math.max(0, preview.capacity_tokens - used) };
   }
 
   function bindRefresh({ pane, win, listen, syncSession, scheduleFetch, paint, visible, options, getSessionId }) {
@@ -60,9 +58,10 @@
       paintDraft();
     });
     listen(win, 'focus', scheduleFetch);
-    // A keystroke already painted by composer-state-rendered is not painted twice.
+    // A keystroke already painted by composer-state-rendered is not painted twice; a rail nobody sees paints none
+    // (typing changes nothing its icon shows: the ring's own estimate reaches it through subscribe below).
     listen(pane, 'input', (event) => {
-      if (event.target.matches?.(draftSelector) && event.target.value !== paintedDraft) paintDraft();
+      if (visible() && event.target.matches?.(draftSelector) && event.target.value !== paintedDraft) paintDraft();
     });
     // External prompt/instruction edits have no renderer event. Resync first: a
     // rail that missed the switch event would poll a stale session (syncSession fetches on a change).
@@ -70,7 +69,7 @@
       if (!visible() || pane.ownerDocument.visibilityState === 'hidden') return;
       if (!syncSession()) scheduleFetch();
     }, options.refreshIntervalMs) : null;
-    // An estimate the ring or its popover fetched repaints the rail too (one frame, coalesced).
+    // An estimate the ring's feed fetched repaints the rail too (one frame, coalesced).
     let frame = 0;
     const unsubscribe = subscribe((sessionId) => {
       if (frame || sessionId !== sessionKey(getSessionId?.())) return;
@@ -89,15 +88,43 @@
     return n !== null && n > 0 ? n : null;
   }
 
-  /* `{used, capacity, compactAt, target}`: target is the auto-compact point when known, else the
-     window. A compaction point at or past the window means none applies. Unknown stays null. */
+  const itemId = (value) => (typeof value === 'string' && value ? value : (Number.isSafeInteger(value) ? String(value) : ''));
+  function detailItems(list) {
+    return (Array.isArray(list) ? list : []).filter((item) => item && itemId(item.id) && count(item.tokens) !== null)
+      .map((item) => ({ id: itemId(item.id), name: typeof item.name === 'string' ? item.name : '', tokens: item.tokens }));
+  }
+
+  /* breakdown_detail version 1, checked: the known categories in DETAIL_KEYS order (each with its items or null) and
+     the tools not loaded yet. Anything else reads as no detail. Names and ids stay untrusted text. */
+  const checkedDetails = new WeakMap();
+  function detailOf(raw) {
+    if (!raw || typeof raw !== 'object' || raw.version !== 1 || !Array.isArray(raw.categories)) return null;
+    if (!checkedDetails.has(raw)) checkedDetails.set(raw, checkDetail(raw));
+    return checkedDetails.get(raw);
+  }
+  function checkDetail(raw) {
+    const byKey = new Map(raw.categories.filter((entry) => entry && DETAIL_KEYS.includes(entry.key) && count(entry.tokens) !== null).map((entry) => [entry.key, entry]));
+    const categories = DETAIL_KEYS.filter((key) => byKey.has(key))
+      .map((key) => ({ key, tokens: byKey.get(key).tokens, items: Array.isArray(byKey.get(key).items) ? detailItems(byKey.get(key).items) : null }));
+    const later = raw.not_loaded_tools;
+    return { categories, notLoaded: { tokens: count(later?.tokens) || 0, items: detailItems(later?.items) } };
+  }
+
+  /* `{used, capacity, compactAt, compactReason, detail, ratio, model, draft, estimated, sampledAt}`: capacity is the window
+     (row 206: 100% is the whole window); compactAt is only the mark (where a new turn compacts, row 230), and one at or
+     past the window means none applies. compactReason names what set it: 'setting', 'cost_cap', 'reply_reserve' or ''.
+     ratio is the saved auto-compact ratio, draft the tokens typed since the count. Unknown stays null. */
   function project(data) {
     const used = count(data?.used_tokens);
     const capacity = positive(data?.capacity_tokens);
     let compactAt = positive(data?.compact_at_tokens);
     if (compactAt !== null && capacity !== null && compactAt >= capacity) compactAt = null;
-    const target = compactAt ?? capacity;
-    return { used, capacity, compactAt, target, breakdown: data?.breakdown || null };
+    const compactReason = compactAt !== null && COMPACT_REASONS.includes(data?.compact_at_reason) ? data.compact_at_reason : '';
+    const ratio = typeof data?.auto_compact_ratio === 'number' && data.auto_compact_ratio > 0 && data.auto_compact_ratio <= 1 ? data.auto_compact_ratio : null;
+    // model: the id the sidecar keys that ratio by (the loaded model), or '' from an older sidecar.
+    return { used, capacity, compactAt, compactReason, detail: detailOf(data?.breakdown_detail), ratio,
+      model: ratio !== null && typeof data?.auto_compact_model === 'string' ? data.auto_compact_model.trim().slice(0, 200) : '',
+      draft: count(data?.draft_tokens) || 0, estimated: data?.measurement !== 'actual', sampledAt: typeof data?.sampled_at === 'string' ? data.sampled_at : '' };
   }
 
   /* One percent rule for every context surface: '' when unknown, '<1%' under one percent,
@@ -121,53 +148,28 @@
     return `${scaled.toFixed(scaled >= 100 ? 0 : 1).replace(/\.0$/, '')}${unit === 1000000 ? 'M' : 'k'}`;
   }
 
-  /* The headline sentence under the percent, shared by the rail and the ring popover. */
+  /* The amount under the percent, shared by the Session column and the ring's glance: "about 20.5k / 32k" (an
+     estimate says "about"; no window, the used count alone). */
   function describeLine(projection) {
     const p = projection || {};
-    if (p.used === null || p.used === undefined || !p.target) return '';
-    return p.compactAt
-      ? jt('chat.contextUsage.untilCompactLine', '{used} of {target} · then Jenny summarizes older messages', { used: formatTokens(p.used), target: formatTokens(p.compactAt) })
-      : jt('chat.contextUsage.windowLine', '{used} of {target} token context window', { used: formatTokens(p.used), target: formatTokens(p.target) });
+    if (p.used === null || p.used === undefined) return '';
+    const amount = p.capacity ? `${formatTokens(p.used)} / ${formatTokens(p.capacity)}` : formatTokens(p.used);
+    return p.estimated === false ? amount : jt('chat.contextUsage.aboutAmount', 'about {amount}', { amount });
   }
 
-  function categoryRow(key, label, tokens, capacity) {
-    const share = capacity && tokens !== null ? `${(tokens / capacity * 100).toFixed(1)}%` : '—';
-    return `<div class="session-context-category" data-row-key="${escapeHtml(key)}">`
-      + `<span class="session-context-swatch" data-context-category="${escapeHtml(key)}" aria-hidden="true"></span>`
-      + `<span>${escapeHtml(label)}</span><span>${tokens === null ? '—' : escapeHtml(formatTokens(tokens))}</span><strong>${share}</strong></div>`;
-  }
-
-  /* The window bar (category fills, or one "used" fill without a breakdown) with the auto-compact
-     marker, then the category rows and the room left. Unknown counts read as dashes. */
-  function breakdownHtml(projection) {
+  /* The window bar: a fill per used category and one for the draft (one "used" fill without the nested breakdown),
+     and the mark at the real auto-compact point, as percents of the window. Hidden from assistive tech: the numbers
+     are in text beside it. No window, no bar. */
+  function barHtml(projection) {
     const p = projection || {};
-    const capacity = p.capacity || null;
-    const width = (tokens) => (capacity && tokens !== null ? Math.min(100, tokens / capacity * 100) : 0);
-    const fills = p.breakdown
-      ? CATEGORIES.map(([key]) => `<span data-context-category="${key}" style="flex-basis:${width(count(p.breakdown[key]))}%"></span>`).join('')
-      : `<span data-context-category="used" style="flex-basis:${width(p.used ?? null)}%"></span>`;
-    const marker = p.compactAt && capacity
-      ? `<span class="session-context-marker" style="inset-inline-start:${width(p.compactAt)}%" aria-hidden="true"></span>` : '';
-    let html = `<div class="session-context-meter" aria-hidden="true"><div class="session-context-bar">${fills}</div>${marker}</div>`;
-    if (capacity) {
-      html += `<div class="session-context-scale" aria-hidden="true"><span>0</span><span>${escapeHtml(jt('chat.contextUsage.windowScale', '{count} window', { count: formatTokens(capacity) }))}</span></div>`;
-    }
-    if (p.breakdown) {
-      html += CATEGORIES.map(([key, label]) => categoryRow(key, label(), count(p.breakdown[key]), capacity)).join('');
-    } else if (p.used === null || p.used === undefined) {
-      html += CATEGORIES.map(([key, label]) => categoryRow(key, label(), null, capacity)).join('');
-    }
-    if (p.compactAt && p.used !== null && p.used !== undefined) {
-      html += categoryRow('free', jt('chat.contextUsage.roomBeforeCompact', 'Room before auto-compact'), Math.max(0, p.compactAt - p.used), capacity);
-    } else {
-      html += categoryRow('free', jt('chat.sessionRail.context.available', 'Available'), capacity && p.used !== null && p.used !== undefined ? Math.max(0, capacity - p.used) : null, capacity);
-    }
-    if (p.compactAt) {
-      html += `<div class="session-context-category" data-row-key="compact_at"><span class="session-context-marker-swatch" aria-hidden="true"></span>`
-        + `<span>${escapeHtml(jt('chat.contextUsage.autoCompactsAt', 'Auto-compacts at'))}</span><span>${escapeHtml(formatTokens(p.compactAt))}</span>`
-        + `<strong>${capacity ? `${(p.compactAt / capacity * 100).toFixed(0)}%` : '—'}</strong></div>`;
-    }
-    return html;
+    if (!p.capacity) return '';
+    const width = (tokens) => Math.min(100, Math.max(0, tokens / p.capacity * 100)).toFixed(2);
+    const fill = (key, tokens) => (tokens > 0 ? `<span data-context-category="${key}" style="flex-basis:${width(tokens)}%"></span>` : '');
+    const fills = p.detail
+      ? p.detail.categories.map((entry) => fill(entry.key, entry.tokens)).join('') + fill('draft', p.draft || 0)
+      : fill('used', p.used || 0);
+    const marker = p.compactAt ? `<span class="session-context-marker" style="inset-inline-start:${width(p.compactAt)}%"></span>` : '';
+    return `<div class="session-context-meter" data-row-key="meter" aria-hidden="true"><div class="session-context-bar">${fills}</div>${marker}</div>`;
   }
 
   // ── Per-session store ──────────────────────────────────────────────────
@@ -186,7 +188,8 @@
 
   function sameEstimate(a, b) {
     return a.used_tokens === b.used_tokens && a.capacity_tokens === b.capacity_tokens
-      && a.compact_at_tokens === b.compact_at_tokens && JSON.stringify(a.breakdown) === JSON.stringify(b.breakdown);
+      && a.compact_at_tokens === b.compact_at_tokens && a.compact_at_reason === b.compact_at_reason && a.auto_compact_ratio === b.auto_compact_ratio
+      && JSON.stringify(a.breakdown) === JSON.stringify(b.breakdown) && JSON.stringify(a.breakdown_detail) === JSON.stringify(b.breakdown_detail);
   }
 
   /* Keep the latest next-send estimate for a chat. Listeners hear only real changes. */
@@ -288,8 +291,8 @@
   }
 
   return {
-    withDraft, bindRefresh, markStale,
-    project, formatPercent, formatTokens, describeLine, breakdownHtml,
+    withDraft, bindRefresh, markStale, contextTable,
+    project, formatPercent, formatTokens, describeLine, barHtml,
     remember, latest, forget, subscribe, refresh, bindComposerFeed, resetForTests,
   };
 });

@@ -42,7 +42,7 @@ def test_grep_search_finds_basic_matches(tmp_path: Path) -> None:
     assert result.metadata["returned_match_count"] == 1
     assert result.metadata["total_match_count"] == 1
     assert result.metadata["file_count"] == 1
-    assert "src/app.py:1:needle = 1" in result.output
+    assert "src/app.py\n1:needle = 1" in result.output
 
 
 @pytest.mark.parametrize("context_lines", [0, 1])
@@ -108,7 +108,7 @@ def test_grep_search_honors_include_glob(tmp_path: Path) -> None:
         _guard(tmp_path),
     )
 
-    assert "src/app.py:1:needle" in result.output
+    assert "src/app.py\n1:needle" in result.output
     assert "notes.txt" not in result.output
 
 
@@ -122,9 +122,9 @@ def test_grep_search_include_glob_expands_brace_alternatives(tmp_path: Path) -> 
     )
 
     assert result.metadata["file_count"] == 3
-    assert "app.js:1:needle" in result.output
-    assert "theme.css:1:needle" in result.output
-    assert "page.html:1:needle" in result.output
+    assert "app.js\n1:needle" in result.output
+    assert "theme.css\n1:needle" in result.output
+    assert "page.html\n1:needle" in result.output
     assert "notes.txt" not in result.output
 
 
@@ -138,8 +138,8 @@ def test_grep_search_leading_double_star_matches_root_and_nested_files(tmp_path:
         _guard(tmp_path),
     )
 
-    assert "root.json:1:needle" in result.output
-    assert "nested/child.json:1:needle" in result.output
+    assert "root.json\n1:needle" in result.output
+    assert "nested/child.json\n1:needle" in result.output
 
 
 def test_grep_search_supports_case_insensitive_matching(tmp_path: Path) -> None:
@@ -150,7 +150,7 @@ def test_grep_search_supports_case_insensitive_matching(tmp_path: Path) -> None:
         _guard(tmp_path),
     )
 
-    assert "app.txt:1:Needle" in result.output
+    assert "app.txt\n1:Needle" in result.output
 
 
 def test_grep_search_includes_context_lines(tmp_path: Path) -> None:
@@ -161,9 +161,9 @@ def test_grep_search_includes_context_lines(tmp_path: Path) -> None:
         _guard(tmp_path),
     )
 
-    assert "app.txt:2:one" in result.output
-    assert "app.txt:3:needle" in result.output
-    assert "app.txt:4:two" in result.output
+    assert "app.txt\n2-one" in result.output
+    assert "\n3:needle" in result.output
+    assert "\n4-two" in result.output
 
 
 def _grep_schema() -> dict[str, object]:
@@ -183,11 +183,11 @@ def test_grep_search_clamps_over_limit_context_lines_and_says_so(tmp_path: Path)
     result = grep_module.grep_search_tool(arguments, _guard(tmp_path))
 
     assert result.success is True
-    assert "app.txt:26:needle" in result.output
-    assert "app.txt:16:filler16" in result.output
-    assert "app.txt:15:filler15" not in result.output
-    assert "app.txt:36:after10" in result.output
-    assert "app.txt:37:after11" not in result.output
+    assert "\n26:needle" in result.output
+    assert "\n16-filler16" in result.output
+    assert "\n15-filler15" not in result.output
+    assert "\n36-after10" in result.output
+    assert "\n37-after11" not in result.output
     assert "context_lines clamped to 10 (maximum)." in result.output
     assert result.output.count("clamped") == 1
 
@@ -278,9 +278,9 @@ def test_grep_search_long_line_shows_window_around_deep_match(tmp_path: Path) ->
 
     assert result.success is True
     assert result.metadata["truncated_by_line_length"] is True
-    output_line = next(row for row in result.output.splitlines() if row.startswith("app.txt:1:"))
+    output_line = next(row for row in result.output.splitlines() if row.startswith("1:"))
     start = 3000 - grep_search_file.MAX_RENDERED_LINE_CHARS // 3
-    window = _window_text(output_line, f"app.txt:1:[col {start + 1}] ...")
+    window = _window_text(output_line, f"1:[col {start + 1}] ...")
     assert "needle" in window
     assert len(window) <= grep_search_file.MAX_RENDERED_LINE_CHARS
     assert window in line
@@ -299,12 +299,12 @@ def test_grep_search_context_line_keeps_head_clip_and_match_gets_window(tmp_path
 
     assert result.success is True
     rows = result.output.splitlines()
-    context_row = next(row for row in rows if row.startswith("app.txt:1:"))
-    match_row = next(row for row in rows if row.startswith("app.txt:2:"))
-    assert context_row == "app.txt:1:" + context_line[:500] + " [truncated]"
+    context_row = next(row for row in rows if row.startswith("1-"))
+    match_row = next(row for row in rows if row.startswith("2:"))
+    assert context_row == "1-" + context_line[:500] + " [truncated]"
     assert "[col " not in context_row
     start = 2000 - 500 // 3
-    window = _window_text(match_row, f"app.txt:2:[col {start + 1}] ...")
+    window = _window_text(match_row, f"2:[col {start + 1}] ...")
     assert "needle" in window
     assert match_line[start : start + 500] == window
 
@@ -585,3 +585,190 @@ def test_budget_exhaustion_never_claims_complete_zero_match(
     assert result.metadata["files_remaining"] is None
     assert result.metadata["narrowing_hint"]
     assert "No complete zero-match conclusion" in result.output
+
+
+# --- Row 108: matches grouped under one line per file ---------------------------
+
+
+def _write_grouping_corpus(tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.py").write_text("needle one\nplain\nneedle two\n", encoding="utf-8")
+    (tmp_path / "src" / "b.py").write_text("x\nneedle three\n", encoding="utf-8")
+
+
+def test_grep_search_groups_matches_under_one_line_per_file(tmp_path: Path) -> None:
+    _write_grouping_corpus(tmp_path)
+
+    result = grep_module.grep_search_tool({"pattern": "needle"}, _guard(tmp_path))
+
+    assert result.output == (
+        "path: . (workspace-relative)\n\n"
+        "Found 3 matches in 2 files for pattern 'needle':\n"
+        "src/a.py\n1:needle one\n3:needle two\n\n"
+        "src/b.py\n2:needle three"
+    )
+    assert result.metadata["output_format"] == "grouped"
+
+
+def test_grep_search_kill_switch_restores_a_path_on_every_line(tmp_path: Path) -> None:
+    _write_grouping_corpus(tmp_path)
+    grep_module.configure_grep_search({"feature_flags": {"grep_grouped_output": False}})
+
+    result = grep_module.grep_search_tool({"pattern": "needle"}, _guard(tmp_path))
+
+    assert result.output == (
+        "path: . (workspace-relative)\n\n"
+        "Found 3 matches in 2 files for pattern 'needle':\n"
+        "src/a.py:1:needle one\nsrc/a.py:3:needle two\nsrc/b.py:2:needle three"
+    )
+    assert "output_format" not in result.metadata
+
+
+def test_grep_search_grouped_context_blocks_are_split_by_a_dash_line(tmp_path: Path) -> None:
+    lines = ["needle a", "after a", "gap", "gap", "before b", "needle b", "after b"]
+    (tmp_path / "a.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (tmp_path / "b.txt").write_text("needle c\n", encoding="utf-8")
+
+    result = grep_module.grep_search_tool(
+        {"pattern": "needle", "context_lines": 1}, _guard(tmp_path)
+    )
+
+    body = result.output.split("for pattern 'needle':\n", 1)[1]
+    assert body == (
+        "a.txt\n1:needle a\n2-after a\n--\n5-before b\n6:needle b\n7-after b\n\n"
+        "b.txt\n1:needle c"
+    )
+
+
+def test_grep_search_grouped_output_names_the_files_it_cut(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("needle\n" * 5, encoding="utf-8")
+    (tmp_path / "b.txt").write_text("needle\n", encoding="utf-8")
+    (tmp_path / "c.txt").write_text("needle\n" * 4, encoding="utf-8")
+
+    result = grep_module.grep_search_tool(
+        {"pattern": "needle", "max_results": 3}, _guard(tmp_path)
+    )
+
+    assert "a.txt (3 of 5 matches)\n1:needle\n2:needle\n3:needle\n" in result.output
+    assert "Displayed 3 of 10 matches." in result.output
+    # Most matches first, so the file worth narrowing to leads.
+    assert (
+        "Files with matches not shown: c.txt (4), b.txt (1). Narrow path to see them."
+        in result.output
+    )
+    assert "\nb.txt\n" not in result.output
+
+
+def test_grep_search_grouped_output_bounds_the_list_of_cut_files(tmp_path: Path) -> None:
+    for index in range(grep_module.MAX_UNSHOWN_FILES_LISTED + 4):
+        (tmp_path / f"f{index:02}.txt").write_text("needle\n", encoding="utf-8")
+
+    result = grep_module.grep_search_tool(
+        {"pattern": "needle", "max_results": 1}, _guard(tmp_path)
+    )
+
+    note = next(row for row in result.output.splitlines() if row.startswith("Files with"))
+    assert note.count(" (1)") == grep_module.MAX_UNSHOWN_FILES_LISTED
+    assert ", and 3 more file(s). Narrow path to see them." in note
+
+
+def test_grep_search_caps_each_file_so_one_file_cannot_take_the_result(tmp_path: Path) -> None:
+    (tmp_path / "dense.txt").write_text("needle\n" * 30, encoding="utf-8")
+    for name in ("a", "b", "c"):
+        (tmp_path / f"{name}.py").write_text("needle\n" * 12, encoding="utf-8")
+
+    result = grep_module.grep_search_tool(
+        {"pattern": "needle", "max_results": 20}, _guard(tmp_path)
+    )
+
+    cap = grep_module.MIN_FILE_MATCHES
+    for name, total in (("a.py", 12), ("b.py", 12), ("c.py", 12), ("dense.txt", 30)):
+        assert f"{name} ({cap} of {total} matches)\n" in result.output
+    assert result.metadata["total_match_count"] == 66
+    assert result.metadata["returned_match_count"] == 20
+
+
+def test_grep_search_gives_unused_budget_back_to_a_capped_file(tmp_path: Path) -> None:
+    (tmp_path / "dense.txt").write_text("needle\n" * 30, encoding="utf-8")
+    (tmp_path / "small.txt").write_text("needle\n", encoding="utf-8")
+
+    result = grep_module.grep_search_tool(
+        {"pattern": "needle", "max_results": 20}, _guard(tmp_path)
+    )
+
+    assert "dense.txt (19 of 30 matches)\n" in result.output
+    assert "small.txt\n1:needle" in result.output
+    assert result.metadata["returned_match_count"] == 20
+    assert result.metadata["total_match_count"] == 31
+    assert result.metadata["file_count"] == 2
+
+
+def test_grep_search_does_not_cap_a_search_of_one_file(tmp_path: Path) -> None:
+    (tmp_path / "dense.txt").write_text("needle\n" * 30, encoding="utf-8")
+
+    result = grep_module.grep_search_tool(
+        {"pattern": "needle", "path": "dense.txt", "max_results": 20}, _guard(tmp_path)
+    )
+
+    assert "dense.txt (20 of 30 matches)\n" in result.output
+
+
+def test_grep_search_lists_source_before_tests_before_generated_files(tmp_path: Path) -> None:
+    for folder in ("aaa", "dist", "src", "tests"):
+        (tmp_path / folder).mkdir()
+    (tmp_path / "aaa" / "run.min.js").write_text("needle generated\n", encoding="utf-8")
+    (tmp_path / "dist" / "bundle.js").write_text("needle built\n", encoding="utf-8")
+    (tmp_path / "tests" / "test_run.py").write_text("needle test\n", encoding="utf-8")
+    (tmp_path / "src" / "run.py").write_text("needle source\n", encoding="utf-8")
+    (tmp_path / "src" / "run_test.go").write_text("needle unit\n", encoding="utf-8")
+
+    result = grep_module.grep_search_tool({"pattern": "needle"}, _guard(tmp_path))
+    cut = grep_module.grep_search_tool({"pattern": "needle", "max_results": 1}, _guard(tmp_path))
+
+    files = [row for row in result.output.splitlines() if "/" in row and ":" not in row]
+    assert files == [
+        "src/run.py", "src/run_test.go", "tests/test_run.py", "aaa/run.min.js", "dist/bundle.js",
+    ]
+    assert result.metadata["file_count"] == 5
+    assert "src/run.py\n1:needle source" in cut.output
+    assert "\ntests/test_run.py\n" not in cut.output
+
+
+def test_grep_search_inside_a_test_folder_is_not_all_one_late_tier(tmp_path: Path) -> None:
+    (tmp_path / "tests" / "dist").mkdir(parents=True)
+    (tmp_path / "tests" / "dist" / "out.js").write_text("needle built\n", encoding="utf-8")
+    (tmp_path / "tests" / "zz_helper.py").write_text("needle helper\n", encoding="utf-8")
+
+    result = grep_module.grep_search_tool({"pattern": "needle", "path": "tests"}, _guard(tmp_path))
+
+    assert result.output.index("tests/zz_helper.py") < result.output.index("tests/dist/out.js")
+
+
+def test_grep_search_counts_every_cut_file_but_keeps_only_a_few_names(tmp_path: Path) -> None:
+    for index in range(60):
+        (tmp_path / f"f{index:02}.txt").write_text("needle\n" * (1 + index % 3), encoding="utf-8")
+
+    result = grep_module.grep_search_tool(
+        {"pattern": "needle", "max_results": 1}, _guard(tmp_path)
+    )
+
+    note = next(row for row in result.output.splitlines() if row.startswith("Files with"))
+    # 59 files were cut; the ten named are the ones with most matches, in scan order.
+    assert note.startswith("Files with matches not shown: f02.txt (3), f05.txt (3), ")
+    assert ", and 49 more file(s). Narrow path to see them." in note
+    assert result.metadata["file_count"] == 60
+
+
+def test_grep_search_scans_in_walk_order_past_the_deferred_file_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "tests").mkdir()
+    for name in ("test_a.py", "test_b.py", "test_c.py"):
+        (tmp_path / "tests" / name).write_text("needle\n", encoding="utf-8")
+    (tmp_path / "zz.py").write_text("needle\n", encoding="utf-8")
+    monkeypatch.setattr(grep_module, "MAX_DEFERRED_FILES", 1)
+
+    result = grep_module.grep_search_tool({"pattern": "needle"}, _guard(tmp_path))
+
+    assert result.metadata["total_match_count"] == 4
+    assert result.metadata["file_count"] == 4

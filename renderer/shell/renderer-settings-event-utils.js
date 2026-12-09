@@ -585,10 +585,6 @@
         return finalizeSectionBindings();
       };
 
-      // History scope shares the runtimePreferences adapter with the two switches
-      // (one write path for contextPreferences, so a queued write never carries a
-      // stale scope); its row is mounted by renderSettings, so the card delegates.
-      bindDescriptorFields(contextSettingsSection, ['contextHistoryScopeSelect']);
       bindDescriptorFields(contextSourcesList, ['contextIncludePersonalityToggle', 'contextIncludeMemoryToggle', 'contextMemoryOptOutToggle']);
       bindDescriptorFields(contextRuntimeList, ['contextCompactionToggle']);
       bindDescriptorFields(modelStartupLoadList, ['modelStartupLoadToggle']);

@@ -129,7 +129,9 @@ function createAttemptMetrics({ now = Date.now, live = true } = {}) {
   function projectRate(rate, group, nowMs) {
     if (poisoned[group]) return metric(null, 'unavailable');
     if (!rate) {
-      const liveCapable = live && LIVE_PROVIDER_KINDS.has(latest?.provider_kind) && latest?.source === 'provider';
+      const awaitingFirstData = latest?.phase === 'waiting' || latest?.phase === 'loading';
+      const liveCapable = live && LIVE_PROVIDER_KINDS.has(latest?.provider_kind)
+        && (latest?.source === 'provider' || awaitingFirstData);
       return liveCapable && !terminal ? metric(null, 'warming') : metric(null, 'unavailable');
     }
     if (rate.state === 'not_applicable') return metric(null, 'not_applicable', rate.sampled_at);
@@ -160,4 +162,116 @@ function createAttemptMetrics({ now = Date.now, live = true } = {}) {
   return { observe, project };
 }
 
-module.exports = { MAX_RETAINED, MIN_SPAN_MS, STALE_AFTER_MS, WINDOW_MS, createAttemptMetrics };
+function finiteNonNegative(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+function hasMeasuredMetrics(summary) {
+  if (!summary || typeof summary !== 'object') return false;
+  return finiteNonNegative(summary.terminal_decode_tps)
+    || finiteNonNegative(summary.terminal_prefill_tps)
+    || finiteNonNegative(summary.time_to_first_generated_token_ms)
+    || (finiteNonNegative(summary.prompt_tokens) && finiteNonNegative(summary.cached_prompt_tokens))
+    || (finiteNonNegative(summary.decode_interval_tokens) && finiteNonNegative(summary.decode_elapsed_ms) && summary.decode_elapsed_ms > 0);
+}
+
+// Accumulates per-attempt fresh prompt work and elapsed prefill time without
+// requiring raw prompt_ms on the persisted summary contract.
+function accumulatePrefill(summary, acc) {
+  const { prompt_tokens: prompt, cached_prompt_tokens: cached, processed_prompt_tokens: processed } = summary;
+  const { terminal_prefill_tps: rate, prefill_elapsed_ms: elapsed } = summary;
+  if (finiteNonNegative(rate)) acc.lastRate = rate;
+  if (finiteNonNegative(prompt) && finiteNonNegative(cached) && cached <= prompt) {
+    acc.promptSum += prompt;
+    acc.cachedSum += cached;
+    acc.sawPrompt = true;
+    if (prompt > 0 && cached < prompt) {
+      acc.allFullCacheHit = false;
+      const fresh = prompt - cached;
+      if (finiteNonNegative(rate) && rate > 0) {
+        acc.freshTokens += fresh;
+        acc.prefillMs += (fresh / rate) * 1000;
+      } else if (finiteNonNegative(elapsed) && elapsed > 0) {
+        acc.freshTokens += fresh;
+        acc.prefillMs += elapsed;
+      }
+    } else if (prompt > 0 && cached === prompt) {
+      acc.sawFullCacheHit = true;
+    }
+  } else if (finiteNonNegative(processed) && finiteNonNegative(cached) && processed > cached && finiteNonNegative(elapsed) && elapsed > 0) {
+    acc.allFullCacheHit = false;
+    acc.freshTokens += processed - cached;
+    acc.prefillMs += elapsed;
+  }
+}
+
+// Pure turn-level aggregation over one or more terminal attempt summaries (from
+// an in-progress multi-tool turn or persisted usage-history.json). Returns the
+// frozen snapshot shape `{observation, live_decode, live_prefill, cache_fraction}`.
+function aggregateTerminalSummaries(summaries) {
+  const list = Array.isArray(summaries) ? summaries.filter((item) => item && typeof item === 'object') : [];
+  if (!list.length) return null;
+  const latest = list[list.length - 1];
+  const decode = { generated: 0, sawGenerated: false, intervals: 0, elapsedMs: 0, lastRate: null };
+  const prefill = { promptSum: 0, cachedSum: 0, sawPrompt: false, freshTokens: 0, prefillMs: 0, lastRate: null, allFullCacheHit: true, sawFullCacheHit: false };
+  let ttftSum = 0;
+  let ttftCount = 0;
+  let anyFinished = false;
+  for (const item of list) {
+    if (item.phase === 'finished') anyFinished = true;
+    if (finiteNonNegative(item.generated_tokens)) { decode.generated += item.generated_tokens; decode.sawGenerated = true; }
+    if (finiteNonNegative(item.decode_interval_tokens) && finiteNonNegative(item.decode_elapsed_ms) && item.decode_elapsed_ms > 0) {
+      decode.intervals += item.decode_interval_tokens;
+      decode.elapsedMs += item.decode_elapsed_ms;
+    }
+    if (finiteNonNegative(item.terminal_decode_tps)) decode.lastRate = item.terminal_decode_tps;
+    if (finiteNonNegative(item.time_to_first_generated_token_ms)) { ttftSum += item.time_to_first_generated_token_ms; ttftCount += 1; }
+    accumulatePrefill(item, prefill);
+  }
+  const singleAttempt = list.length === 1;
+  const terminalDecodeTps = singleAttempt && finiteNonNegative(latest.terminal_decode_tps)
+    ? latest.terminal_decode_tps
+    : (decode.elapsedMs > 0 ? (decode.intervals / decode.elapsedMs) * 1000 : decode.lastRate);
+  const terminalPrefillTps = singleAttempt && finiteNonNegative(latest.terminal_prefill_tps)
+    ? latest.terminal_prefill_tps
+    : (prefill.prefillMs > 0 && prefill.freshTokens > 0
+      ? (prefill.freshTokens / prefill.prefillMs) * 1000
+      : prefill.lastRate);
+  const fullCacheOnly = prefill.sawFullCacheHit && prefill.allFullCacheHit && terminalPrefillTps === null;
+  const sampledAt = Number.isSafeInteger(latest.sampled_at) ? latest.sampled_at : null;
+  const cacheFraction = !prefill.sawPrompt ? metric(null, 'unavailable')
+    : prefill.promptSum === 0 ? metric(null, 'not_applicable', sampledAt)
+      : metric(Math.min(prefill.cachedSum / prefill.promptSum, 1), 'available', sampledAt);
+  const observation = {
+    attempt_id: latest.attempt_id ?? null,
+    sequence: Number.isSafeInteger(latest.sequence) ? latest.sequence : 0,
+    sampled_at: sampledAt,
+    phase: anyFinished ? 'finished' : (TERMINAL_PHASES.includes(latest.phase) ? latest.phase : 'finished'),
+    source: hasMeasuredMetrics(latest) || terminalDecodeTps !== null || terminalPrefillTps !== null || ttftCount > 0 || prefill.sawPrompt
+      ? 'provider' : 'unavailable',
+    provider_kind: latest.provider_kind || 'other',
+    turn_id: latest.turn_id ?? null,
+    provider_call_id: latest.provider_call_id ?? null,
+    generated_tokens: decode.sawGenerated ? decode.generated : null,
+    decode_interval_tokens: decode.elapsedMs > 0 ? decode.intervals : (latest.decode_interval_tokens ?? null),
+    decode_elapsed_ms: decode.elapsedMs > 0 ? decode.elapsedMs : (latest.decode_elapsed_ms ?? null),
+    prompt_tokens: prefill.sawPrompt ? prefill.promptSum : (latest.prompt_tokens ?? null),
+    cached_prompt_tokens: prefill.sawPrompt ? prefill.cachedSum : (latest.cached_prompt_tokens ?? null),
+    processed_prompt_tokens: latest.processed_prompt_tokens ?? null,
+    prefill_elapsed_ms: prefill.prefillMs > 0 ? prefill.prefillMs : (latest.prefill_elapsed_ms ?? null),
+    time_to_first_generated_token_ms: ttftCount > 0 ? ttftSum / ttftCount : null,
+    terminal_decode_tps: terminalDecodeTps,
+    terminal_prefill_tps: terminalPrefillTps,
+  };
+  return {
+    observation,
+    live_decode: metric(null, 'unavailable'),
+    live_prefill: fullCacheOnly ? metric(null, 'not_applicable', sampledAt) : metric(null, 'unavailable'),
+    cache_fraction: cacheFraction,
+  };
+}
+
+module.exports = {
+  MAX_RETAINED, MIN_SPAN_MS, STALE_AFTER_MS, WINDOW_MS,
+  aggregateTerminalSummaries, createAttemptMetrics, hasMeasuredMetrics,
+};

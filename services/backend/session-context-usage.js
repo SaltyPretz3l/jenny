@@ -28,7 +28,13 @@
 //     },
 //   }
 //
-// `calibration` is the one field Electron sends BACK: the next chat.send and
+// `tool_trim_mark` (row 230, optional) is the cold-chat trim mark: the sidecar stubs every
+// tool result up to and including the one with this call id, and moves the mark forward
+// when a chat comes back after its provider cache has gone cold. It rides back on the next
+// chat.send with `idle_seconds` (now minus `updated_at`, the last turn's end), and alone on
+// context.preview. Like calibration it is dropped with the record when history is rewritten.
+//
+// `calibration` is the other field Electron sends BACK: the next chat.send and
 // context.preview carry it as `context_calibration` so the sidecar can count in
 // the provider's units (row 66). It is optional and the record stays version 1,
 // so every stored seed keeps loading; an invalid one is dropped on its own and
@@ -55,6 +61,8 @@ const CONTEXT_USAGE_SOURCES = new Set(['provider', 'estimate']);
 const CONTEXT_USAGE_MODEL_MAX_CHARS = 200;
 const CONTEXT_USAGE_UPDATED_AT_MAX_CHARS = 64;
 const CALIBRATION_LABEL_MAX_CHARS = 200;
+const TOOL_TRIM_MARK_MAX_CHARS = 128;
+const MAX_IDLE_SECONDS = 30 * 24 * 60 * 60;
 
 function positiveInteger(value) {
   const numeric = Number(value);
@@ -90,6 +98,15 @@ function normalizeContextCalibration(input) {
   };
 }
 
+// A tool call id: 1-128 characters with no whitespace or control characters, else ''.
+function normalizeToolTrimMark(value) {
+  if (typeof value !== 'string') return '';
+  const text = value.trim();
+  if (!text || text.length > TOOL_TRIM_MARK_MAX_CHARS) return '';
+  // eslint-disable-next-line no-control-regex -- refusing control characters is the point.
+  return /^[^\s\u0000-\u001f\u007f]+$/u.test(text) ? text : '';
+}
+
 // Fails closed to null: an omitted, malformed, negative, fractional, or
 // wrong-version record is simply "no seed", never a startup crash and never a
 // half-populated row on disk.
@@ -105,6 +122,7 @@ function normalizeSessionContextUsage(input) {
   const usageSource = String(input.usage_source || '').trim();
   if (!CONTEXT_USAGE_SOURCES.has(usageSource)) return null;
   const calibration = normalizeContextCalibration(input.calibration);
+  const toolTrimMark = normalizeToolTrimMark(input.tool_trim_mark);
   return {
     version: SESSION_CONTEXT_USAGE_VERSION,
     used_tokens: usedTokens,
@@ -114,6 +132,7 @@ function normalizeSessionContextUsage(input) {
     usage_source: usageSource,
     updated_at: String(input.updated_at || '').trim().slice(0, CONTEXT_USAGE_UPDATED_AT_MAX_CHARS),
     ...(calibration ? { calibration } : {}),
+    ...(toolTrimMark ? { tool_trim_mark: toolTrimMark } : {}),
   };
 }
 
@@ -145,6 +164,7 @@ function buildSessionContextUsageRecord(usage, { updatedAt = null } = {}) {
     usage_source: usageSource,
     updated_at: String(updatedAt || new Date().toISOString()),
     calibration: source.context_calibration,
+    tool_trim_mark: source.tool_trim_mark,
   });
 }
 
@@ -154,6 +174,21 @@ function buildSessionContextUsageRecord(usage, { updatedAt = null } = {}) {
 function contextCalibrationSendField(session) {
   const calibration = normalizeContextCalibration(session?.context_usage?.calibration);
   return calibration ? { context_calibration: calibration } : {};
+}
+
+// The cold-trim request params (row 230). chat.send gets the stored mark and the seconds
+// since the last turn ended; context.preview (`withIdle: false`) gets the mark alone, so
+// it counts the request a warm send would make and never moves the mark.
+function toolTrimSendFields(session, { now = Date.now(), withIdle = true } = {}) {
+  const record = session?.context_usage;
+  const fields = {};
+  const mark = normalizeToolTrimMark(record?.tool_trim_mark);
+  if (mark) fields.tool_trim_mark = mark;
+  const endedAt = Date.parse(String(record?.updated_at || ''));
+  if (withIdle && Number.isFinite(endedAt) && now >= endedAt) {
+    fields.idle_seconds = Math.min(Math.floor((now - endedAt) / 1000), MAX_IDLE_SECONDS);
+  }
+  return fields;
 }
 
 // chat.done seam (chat-stream-managed-runtime-notifications.js). Fail-soft in
@@ -170,11 +205,17 @@ function persistTerminalContextUsage(ctx, usage) {
   if (!sessionId) return false;
   try {
     const store = ctx?.service?.sessionStore;
+    const previousRecord = (!record.calibration || !record.tool_trim_mark)
+      ? store?.getSessionSummary?.(sessionId)?.context_usage : null;
     if (!record.calibration) {
-      const previous = normalizeContextCalibration(
-        store?.getSessionSummary?.(sessionId)?.context_usage?.calibration,
-      );
+      const previous = normalizeContextCalibration(previousRecord?.calibration);
       if (previous) record.calibration = previous;
+    }
+    if (!record.tool_trim_mark && usage?.tool_trim_mark !== '') {
+      // A turn that reported no mark (the trim switched off) keeps the last one; an explicit ''
+      // means the stored mark names no row any more (a compaction replaced them), so it goes.
+      const previousMark = normalizeToolTrimMark(previousRecord?.tool_trim_mark);
+      if (previousMark) record.tool_trim_mark = previousMark;
     }
     return Boolean(store?.setSessionContextUsage?.(sessionId, record));
   } catch (_error) {
@@ -191,11 +232,20 @@ function persistTerminalContextUsage(ctx, usage) {
   }
 }
 
+// A saved compaction replaces the rows a cold-trim mark named, so the mark goes with them (row 230
+// audit H1): kept, it could match a later turn's reused call id. Null when there is no mark.
+function clearedToolTrimMark(usage) {
+  return usage?.tool_trim_mark ? normalizeSessionContextUsage({ ...usage, tool_trim_mark: '' }) : null;
+}
+
 module.exports = {
   SESSION_CONTEXT_USAGE_VERSION,
   buildSessionContextUsageRecord,
+  clearedToolTrimMark,
   contextCalibrationSendField,
   normalizeContextCalibration,
   normalizeSessionContextUsage,
+  normalizeToolTrimMark,
   persistTerminalContextUsage,
+  toolTrimSendFields,
 };

@@ -45,7 +45,8 @@ test('one person waiting: the app notice with the person, device and key, Admit 
   assert.match(shownName(h), /Sam/);
   assert.match(shownName(h), /Sam laptop/);
   assert.match(shownName(h), /4F2A 91C3 AA/);
-  assert.match(toast.querySelector('.team-notice__hint').textContent, /They see the same key on their screen\./);
+  assert.match(toast.querySelector('.team-notice__hint').textContent, /to read you the key on their screen\. Admit only if it is 4F2A 91C3 AA\./);
+  assert.equal(toast.querySelector('.inv-toast__message .team-key').textContent, 'key 4F2A 91C3 AA');
   const admit = toast.querySelector('[data-team-action="admit"]');
   assert.equal(admit.textContent, 'Admit \u2068Sam\u2069', 'the name is isolated in the sentence');
   assert.ok(admit.classList.contains('inv-toast__action--primary'));
@@ -126,7 +127,7 @@ test('Later sets the person shown aside under "Wants to join" in the column, wit
   assert.match(wants.querySelector('.team-set-person').textContent, /Sam/);
   const panel = h.view.q('nav.team-panel [data-team-region="lists"]'); // the column's lists (its slot since 2a-6b)
   const kids = [...panel.children];
-  assert.ok(kids.indexOf(wants) < kids.indexOf(panel.querySelector('.team-people')), 'above the people lists');
+  assert.ok(kids.indexOf(wants) < kids.indexOf(panel.querySelector('.team-aside')), 'above the people list');
   act(h, 'later').click();
   assert.equal(notice(h), null, 'everyone set aside: no notice');
   assert.equal(h.view.qa('[data-team-wants] .team-set-person').length, 2);

@@ -210,6 +210,7 @@
         weekdays: weekdaysOf(reminder),
         onceAt: String(reminder.onceAt || ''),
         intervalMinutes: Number(reminder.intervalMinutes) || 0,
+        fired: Boolean(reminder.lastFiredAt),
         nextAt: nextCheckRun(reminder, now),
       }))
       .sort((left, right) => (Number(right.enabled) - Number(left.enabled))

@@ -563,3 +563,22 @@ test('H8: a desktop restore refuses a backup whose key is not the member store\'
   assert.deepEqual(await restoreTeam({ userDataPath, file, password: PASSWORD, keys }), { ok: false, reason: 'team_host_key_mismatch' });
   assert.deepEqual(fs.readdirSync(userDataPath), [], 'no team-host and no restoring folder');
 });
+
+// 2026-11-29: a cancel used to wait for a whole large project file to copy.
+test('the readable copy stops inside a large file when halted, and copies one whole when not', async (t) => {
+  const { copyTreeAsync } = require('../services/team/host/host-files');
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-copy-halt-')));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const from = path.join(base, 'from');
+  fs.mkdirSync(from);
+  const bytes = Buffer.alloc(9 * 1024 * 1024, 5); // three 4 MiB pieces
+  bytes.writeUInt32BE(0xfeedface, bytes.length - 4);
+  fs.writeFileSync(path.join(from, 'big.bin'), bytes);
+  let asked = 0; // ask 1: the file itself; ask 2: its first piece; ask 3: its second
+  await assert.rejects(copyTreeAsync(from, path.join(base, 'halted'), { halt: () => { asked += 1; if (asked === 3) throw new Error('stop'); } }));
+  assert.equal(fs.statSync(path.join(base, 'halted', 'big.bin')).size, 4 * 1024 * 1024, 'stopped after one piece, inside the file');
+  fs.writeFileSync(path.join(from, 'small.txt'), 'small');
+  await copyTreeAsync(from, path.join(base, 'whole'));
+  assert.ok(fs.readFileSync(path.join(base, 'whole', 'big.bin')).equals(bytes));
+  assert.equal(fs.readFileSync(path.join(base, 'whole', 'small.txt'), 'utf8'), 'small');
+});

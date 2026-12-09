@@ -1,9 +1,12 @@
-/* renderer/features/renderer-ide-gutter-decorations.js - git change-bars for the
- * active Monaco editor: a green / blue / red gutter strip showing lines added /
+/* renderer/features/renderer-ide-gutter-decorations.js - git change-bars for every
+ * visible Monaco editor (the primary and each secondary group): a green / amber / red
+ * gutter strip, with matching scrollbar and minimap marks, showing lines added /
  * modified / deleted since git HEAD. Owns its own thin workspace-git client
- * (HEAD reads, self-bootstrapped off windowRef - no controller wire), a per-path
- * HEAD cache, a debounce, and the recompute lifecycle (buffer change, file
- * switch via the ide:active-file-changed event, and git refresh). The pure
+ * (HEAD reads, self-bootstrapped off windowRef - no controller wire), an LRU per-path
+ * HEAD cache with shared in-flight reads, a debounce over a set of pending paths,
+ * and the recompute lifecycle (buffer change, file switch via the
+ * ide:active-file-changed event, a group editor showing a model, and git refresh).
+ * A file missing from HEAD is new (all added) unless git ignores it (no bars). The pure
  * line-diff + decoration mapping are exported for unit tests and never touch
  * Monaco. Decorations apply to the file's model through the editor host, so they
  * survive tab switches and vanish when the model is disposed on close.
@@ -14,26 +17,29 @@
  * wiring. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../shared/async-fence'));
+    module.exports = factory(require('../shared/async-fence'), require('./renderer-ide-gutter-diff'));
     return;
   }
-  root.rendererIdeGutterDecorations = factory(root.rendererAsyncFence);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (asyncFence) {
+  root.rendererIdeGutterDecorations = factory(root.rendererAsyncFence, root.rendererIdeGutterDiff);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (asyncFence, gutterDiff) {
+  // The pure line diff (renderer-ide-gutter-diff.js).
+  const { splitLines, diffChangeBlocks, untrackedBlocks, headLineFor } = gutterDiff;
   const DEBOUNCE_MS = 200;
   // Upper bound on the debounce: a burst of model changes (format-document,
   // project-wide replace, auto-save + refresh) keeps resetting the 200ms timer,
   // so without this the change-bars could lag arbitrarily. Guarantee at least one
   // recompute per this window measured from the burst's first schedule().
   const MAX_WAIT_MS = 2000;
-  // Diff guards: degrade to a coarse whole-region diff past either. The per-side
-  // line cap is the cheap, predictable bail (catches an edit at both ends of a
-  // big-but-not-flagged file, where prefix/suffix trim can't shrink the core);
-  // the cell cap then bounds the admitted search for asymmetric cores.
-  const MAX_DIFF_LINES = 5000;
-  const MAX_DIFF_CELLS = 4000000;
-  // Bound HEAD-cache growth over a long session (FIFO eviction); entries are
+  // Bound HEAD-cache growth over a long session (LRU eviction); entries are
   // also dropped wholesale on every git refresh (refreshActive).
   const MAX_HEAD_CACHE = 64;
+  // One diff memo per visible path (split view shows several at once).
+  const MAX_BLOCK_MEMOS = 8;
+  // Monaco enum values (stable since 0.20): TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
+  // OverviewRulerLane.Left, MinimapPosition.Gutter.
+  const NEVER_GROWS = 1;
+  const RULER_LEFT = 1;
+  const MINIMAP_GUTTER = 2;
   // Outside-Workspace documents (row 137) are not in any repo: no HEAD read, no gutter.
   const isOutsideKey = (key) => typeof key === 'string' && key.startsWith('outside://');
 
@@ -44,182 +50,58 @@
     modified: 'ide-gutter-change ide-gutter-change--modified',
     deleted: 'ide-gutter-change ide-gutter-change--deleted',
   };
+  // A deletion clamped past the buffer's last line marks that line's bottom edge.
+  const DELETED_BELOW_CLASS = `${GUTTER_CLASS.deleted} ide-gutter-change--deleted-below`;
+  const DELETED_TOP_CLASS = `${GUTTER_CLASS.deleted} ide-gutter-change--deleted-top`;
+  // Scrollbar + minimap marks: theme colour ids the theme bridge defines per palette.
+  const GUTTER_THEME_COLOR = {
+    added: 'editorGutter.addedBackground',
+    modified: 'editorGutter.modifiedBackground',
+    deleted: 'editorGutter.deletedBackground',
+  };
+  const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d) { return d; };
+  const GUTTER_TOOLTIP = {
+    added: () => jt('ide.gutter.addedTooltip', 'Added lines. Click to inspect the change.'),
+    modified: () => jt('ide.gutter.modifiedTooltip', 'Modified lines. Click to inspect the change.'),
+    deleted: () => jt('ide.gutter.deletedTooltip', 'Deleted lines. Click to inspect the change.'),
+  };
 
-  // Normalize EOL then split into lines. A trailing newline yields a trailing ''
-  // on both sides, so it cancels out of the diff.
-  function splitLines(text) {
-    return String(text == null ? '' : text).replace(/\r\n?/g, '\n').split('\n');
-  }
-
-  // The degraded op script: delete-all + insert-all, flagged so the change block it
-  // yields can say it is coarse (cleanup wave G5).
-  function coarseOps(n, m) {
-    const ops = new Array(n).fill('delete').concat(new Array(m).fill('insert'));
-    ops.coarse = true;
-    return ops;
-  }
-
-  // Myers diff over the changed core of two line arrays -> an ordered op script of
-  // 'equal' | 'delete' | 'insert'. Common prefix/suffix are trimmed by the
-  // caller; over either guard the core degrades to one delete-all + insert-all
-  // block (a single coarse "modified" region) before any frontier allocation.
-  function diffCore(a, b) {
-    const n = a.length;
-    const m = b.length;
-    if (n === 0) { return new Array(m).fill('insert'); }
-    if (m === 0) { return new Array(n).fill('delete'); }
-    if (n > MAX_DIFF_LINES || m > MAX_DIFF_LINES || n * m > MAX_DIFF_CELLS) {
-      return coarseOps(n, m);
-    }
-    const max = n + m;
-    const offset = max + 1;
-    // Myers costs O((n + m) * D), so an unbounded D is slower than the matrix it
-    // replaced on a wholly-rewritten core: 2000x2000 with nothing in common
-    // measured 128ms against the old 23ms. Spend the SAME cell budget the matrix
-    // had, re-expressed for this algorithm - past it, take the existing coarse
-    // degrade, which is what a fully-rewritten region renders as anyway.
-    const maxDistance = Math.min(max, Math.max(64, Math.floor(MAX_DIFF_CELLS / max)));
-    const frontier = new Int32Array((2 * max) + 3);
-    const trace = [];
-    frontier[offset + 1] = 0;
-
-    for (let d = 0; ; d += 1) {
-      if (d > maxDistance) {
-        return coarseOps(n, m);
-      }
-      // Only the k-range [-d, d] is live at depth d; snapshotting the whole
-      // frontier per level would make the trace O(D * (n + m)) instead of O(D^2).
-      trace.push(frontier.slice(offset - d - 1, offset + d + 2));
-      for (let k = -d; k <= d; k += 2) {
-        const index = offset + k;
-        let x;
-        if (k === -d || (k !== d && frontier[index - 1] < frontier[index + 1])) {
-          x = frontier[index + 1];
-        } else {
-          x = frontier[index - 1] + 1;
-        }
-        let y = x - k;
-        while (x < n && y < m && a[x] === b[y]) { x += 1; y += 1; }
-        frontier[index] = x;
-        if (x < n || y < m) { continue; }
-
-        const ops = [];
-        let backX = n;
-        let backY = m;
-        for (let backD = d; backD >= 0; backD -= 1) {
-          const previous = trace[backD];
-          const backK = backX - backY;
-          // trace[backD] is the trimmed k-range [-backD-1, backD+1], so k maps
-          // to index k + backD + 1 rather than k + offset. The extra slot each
-          // side carries the k=+/-(d+1) neighbours the backtrack reads, including
-          // the d=0 seed at k=1 that seeds the leading equal-run.
-          const backIndex = backD + 1 + backK;
-          const previousK = backK === -backD
-            || (backK !== backD && previous[backIndex - 1] < previous[backIndex + 1])
-            ? backK + 1
-            : backK - 1;
-          const previousX = previous[backD + 1 + previousK];
-          const previousY = previousX - previousK;
-          while (backX > previousX && backY > previousY) {
-            ops.push('equal');
-            backX -= 1;
-            backY -= 1;
-          }
-          if (backD === 0) { break; }
-          if (backX === previousX) { ops.push('insert'); backY -= 1; }
-          else { ops.push('delete'); backX -= 1; }
-        }
-        return ops.reverse();
-      }
-    }
-  }
-
-  // Trim the common prefix (length `lo`) and suffix so the Myers search only
-  // spans the changed region, then diff that core. The prefix/suffix lines are
-  // unchanged, so the caller starts at line `lo` and ignores the suffix entirely
-  // (no need to materialize an 'equal' op per unchanged line).
-  function diffOps(oldLines, newLines) {
-    const n = oldLines.length;
-    const m = newLines.length;
-    let lo = 0;
-    while (lo < n && lo < m && oldLines[lo] === newLines[lo]) { lo += 1; }
-    let hiA = n;
-    let hiB = m;
-    while (hiA > lo && hiB > lo && oldLines[hiA - 1] === newLines[hiB - 1]) { hiA -= 1; hiB -= 1; }
-    return { lo, core: diffCore(oldLines.slice(lo, hiA), newLines.slice(lo, hiB)) };
-  }
-
-  // Row 82 G2: HEAD-vs-buffer change blocks in buffer coordinates (the arrays line up
-  // with Monaco's lines, a trailing '' standing for the final newline), each with its
-  // HEAD lines. anchorLine is the first changed buffer line, or for a pure deletion
-  // the boundary line the gutter marks (as diffLineRegions clamps it). Either side may
-  // be pre-split (or pre-keyed: the hunk peek's stage patch). A block from a degraded
-  // diff carries coarse: true (Revert and Stage then act on the whole region).
-  function diffChangeBlocks(oldText, newText) {
-    const newLines = Array.isArray(newText) ? newText : splitLines(newText);
-    const oldLines = Array.isArray(oldText) ? oldText : splitLines(oldText);
-    const { lo, core } = diffOps(oldLines, newLines);
-    const blocks = [];
-    let oldIdx = lo;
-    let newIdx = lo;
-    let k = 0;
-    while (k < core.length) {
-      if (core[k] === 'equal') { oldIdx += 1; newIdx += 1; k += 1; continue; }
-      const oldStart0 = oldIdx;
-      const newStart0 = newIdx;
-      while (k < core.length && core[k] !== 'equal') {
-        if (core[k] === 'insert') newIdx += 1; else oldIdx += 1;
-        k += 1;
-      }
-      const newCount = newIdx - newStart0;
-      const oldCount = oldIdx - oldStart0;
-      const anchorLine = newCount > 0 ? newStart0 + 1 : Math.min(newStart0, Math.max(0, newLines.length - 1)) + 1;
-      blocks.push({
-        type: newCount === 0 ? 'deleted' : (oldCount === 0 ? 'added' : 'modified'),
-        oldStart0, oldCount, newStart0, newCount, anchorLine,
-        endLine: newCount > 0 ? newStart0 + newCount : anchorLine,
-        oldLines: oldLines.slice(oldStart0, oldIdx),
-        newLines: newLines.slice(newStart0, newIdx),
-        ...(core.coarse === true ? { coarse: true } : {}),
-      });
-    }
-    return blocks;
-  }
-
-  // HEAD-vs-buffer line diff -> change regions in NEW-file coordinates (1-based):
-  // the change blocks' gutter spans. A deleted block marks the boundary line now at the
-  // deletion point; several deletion-only blocks can clamp to the same line (a file
-  // edited down to one line, losing its final newline): one marker, never a double paint.
-  function diffLineRegions(oldText, newText) {
+  // Change blocks -> Monaco model decorations. Whole-line ranges so a wrapped line keeps
+  // its bar on every visual row (and never grow while typing at a block edge before the
+  // debounced recompute); a deletion uses firstLineDecorationClassName so its marker
+  // paints once, on the first visual row. Duplicate deletion anchors paint one marker.
+  // lineCount (optional) flags a deletion clamped below the last line.
+  function blocksToDecorations(blocks, lineCount) {
     const marked = new Set();
-    return diffChangeBlocks(oldText, newText)
-      .filter((block) => block.type !== 'deleted' || (!marked.has(block.anchorLine) && marked.add(block.anchorLine)))
-      .map((block) => ({ type: block.type, startLine: block.anchorLine, endLine: block.endLine }));
-  }
-
-  // A buffer line's number in HEAD, or null when the line was added or changed since
-  // HEAD (or past HEAD's last real line: the trailing '' is not blameable).
-  function headLineFor(blocks, line, headLines) {
-    const line0 = Math.floor(Number(line)) - 1;
-    if (!Number.isInteger(line0) || line0 < 0 || !Array.isArray(headLines)) return null;
-    let delta = 0;
+    const out = [];
     for (const block of blocks || []) {
-      if (line0 < block.newStart0) break;
-      if (line0 < block.newStart0 + block.newCount) return null;
-      delta += block.oldCount - block.newCount;
+      const type = block.type;
+      if (type === 'deleted') {
+        if (marked.has(block.anchorLine)) continue;
+        marked.add(block.anchorLine);
+      }
+      // Deletion markers straddle the line seam; at the file's top or bottom edge they
+      // stay inside the first / last line instead.
+      const below = type === 'deleted' && Number.isInteger(lineCount) && block.newStart0 >= lineCount;
+      const top = type === 'deleted' && !below && block.newStart0 === 0;
+      const options = {
+        description: 'jenny-gutter-change',
+        isWholeLine: true,
+        stickiness: NEVER_GROWS,
+        linesDecorationsTooltip: GUTTER_TOOLTIP[type](),
+        overviewRuler: { color: { id: GUTTER_THEME_COLOR[type] }, position: RULER_LEFT },
+        minimap: { color: { id: GUTTER_THEME_COLOR[type] }, position: MINIMAP_GUTTER },
+      };
+      if (type === 'deleted') options.firstLineDecorationClassName = below ? DELETED_BELOW_CLASS : (top ? DELETED_TOP_CLASS : GUTTER_CLASS.deleted);
+      else options.linesDecorationsClassName = GUTTER_CLASS[type];
+      out.push({ range: { startLineNumber: block.anchorLine, startColumn: 1, endLineNumber: block.endLine, endColumn: 1 }, options });
     }
-    const head0 = line0 + delta;
-    const usable = headLines.length && headLines[headLines.length - 1] === '' ? headLines.length - 1 : headLines.length;
-    return head0 >= 0 && head0 < usable ? head0 + 1 : null;
+    return out;
   }
 
-  // Change regions -> Monaco model decorations (linesDecorationsClassName paints
-  // the gutter lane). range columns are 1 (the strip is whole-line).
   function computeGutterDecorations(oldText, newText) {
-    return diffLineRegions(oldText, newText).map((region) => ({
-      range: { startLineNumber: region.startLine, startColumn: 1, endLineNumber: region.endLine, endColumn: 1 },
-      options: { isWholeLine: false, linesDecorationsClassName: GUTTER_CLASS[region.type], description: 'jenny-gutter-change' },
-    }));
+    const newLines = Array.isArray(newText) ? newText : splitLines(newText);
+    return blocksToDecorations(diffChangeBlocks(oldText, newLines), newLines.length);
   }
 
   function createIdeGutterDecorations(deps) {
@@ -240,8 +122,8 @@
 
     // Own thin git client for HEAD reads (self-bootstraps off windowRef). HEAD
     // is cached per path as its normalized split lines: undefined = not yet
-    // fetched (cache miss), null = no git baseline (skip), [''] = new/untracked
-    // file (all-added), otherwise the committed lines.
+    // fetched (cache miss), null = no git baseline or an ignored file (skip),
+    // [] = new/untracked file (all-added), otherwise the committed lines.
     const clientUtils = options.clientUtils
       || globalRef.rendererWorkspaceGitClient
       || (typeof require === 'function' ? (() => {
@@ -254,40 +136,81 @@
         : null);
 
     const headCache = new Map();
-    let blocksMemo = null; // { path, head, value, blocks }: one diff per buffer state
+    const inFlightHead = new Map(); // path -> Promise of the head (or STALE): one read per path
+    const STALE = Symbol('stale-head');
+    // path -> { head, model, version | value, blocks, untracked, applied }: one diff per buffer state.
+    const blockMemos = new Map();
+    const decorated = new Set(); // paths whose model carries change-bars right now
+    const appliedSignatures = new Map(); // path -> { model, signature }: the ranges + classes last painted
     const fence = asyncFence.createDisposalFence();
     const headCacheGate = asyncFence.createGenerationGate();
+    // A read said the root is not a repository: skip HEAD reads until the next refresh.
+    let nonRepo = false;
     let timer = null;
-    let pendingPath = '';
+    const pendingPaths = new Set();
     // Timestamp of the first schedule() in the current debounce burst (0 = idle).
     // Bounds the total debounce latency to maxWaitMs even under a continuous
     // change stream; reset once the timer fires so the next burst gets a fresh
     // window.
     let firstScheduledAt = 0;
 
+    // The editors on screen: the primary's path and each group editor's. Hosts without
+    // the listing (tests, fallback) show the primary only.
+    const visiblePaths = () => (typeof editorHost?.getVisiblePaths === 'function'
+      ? editorHost.getVisiblePaths()
+      : [editorHost?.getActivePath?.() || ''].filter(Boolean));
+    const isShown = (path) => (typeof editorHost?.showsPath === 'function'
+      ? editorHost.showsPath(path) === true
+      : editorHost?.getActivePath?.() === path);
+    const focusedPath = () => editorHost?.getFocusedPath?.() || editorHost?.getActivePath?.() || '';
+    const cursorLine = () => Number((editorHost?.getFocusedCursorInfo?.() || editorHost?.getCursorInfo?.())?.lineNumber) || 1;
+
+    function setDecorations(path, decorations) {
+      editorHost?.setGutterDecorations?.(path, decorations);
+      if (decorations.length) decorated.add(path); else { decorated.delete(path); appliedSignatures.delete(path); }
+    }
+
     function clearGutter(path) {
-      if (editorHost && typeof editorHost.setGutterDecorations === 'function') {
-        editorHost.setGutterDecorations(path, []);
-      }
-      inlineBlame?.clear();
+      blockMemos.delete(path);
+      setDecorations(path, []);
+      if (path === focusedPath()) inlineBlame?.clear();
     }
 
     // Row 82 G2: the change blocks against the current buffer (null without a HEAD
-    // baseline), memoized per buffer state so the peek, Next/Previous and blame share one diff.
+    // baseline), memoized per buffer state so the bars, the peek, Next/Previous and
+    // blame share one diff. A Monaco model is keyed by identity + version and diffed off
+    // its line array (no full-text copy per cursor move); the fallback compares text.
     function getChangeBlocks(path) {
       const norm = String(path || '');
       const head = headCache.get(norm);
       if (!editorHost || !norm || !Array.isArray(head)) return null;
-      const value = editorHost.getValue(norm);
-      if (blocksMemo && blocksMemo.path === norm && blocksMemo.head === head && blocksMemo.value === value) return blocksMemo;
-      blocksMemo = { path: norm, head, value, blocks: diffChangeBlocks(head, value) };
-      return blocksMemo;
+      // A use keeps the baseline recent (an idle file left open in a split group too).
+      headCache.delete(norm);
+      headCache.set(norm, head);
+      const model = editorHost.getModel?.(norm) || null;
+      const keyed = Boolean(model && typeof model.getVersionId === 'function' && typeof model.getLinesContent === 'function');
+      const version = keyed ? model.getVersionId() : null;
+      const value = keyed ? null : editorHost.getValue(norm);
+      const cached = blockMemos.get(norm);
+      if (cached && cached.head === head && (keyed ? cached.model === model && cached.version === version : cached.value === value)) {
+        blockMemos.delete(norm);
+        blockMemos.set(norm, cached);
+        return cached;
+      }
+      const lines = keyed ? model.getLinesContent() : splitLines(value);
+      const memo = {
+        head, model, version, value, untracked: head.length === 0, lineCount: lines.length,
+        blocks: head.length === 0 ? untrackedBlocks(lines) : diffChangeBlocks(head, lines), applied: false,
+      };
+      blockMemos.delete(norm);
+      blockMemos.set(norm, memo);
+      if (blockMemos.size > MAX_BLOCK_MEMOS) blockMemos.delete(blockMemos.keys().next().value);
+      return memo;
     }
     function headLineAt(path, line) {
       const memo = getChangeBlocks(path);
       return memo ? headLineFor(memo.blocks, line, memo.head) : null;
     }
-    const cursorLine = () => Number(editorHost?.getCursorInfo?.()?.lineNumber) || 1;
     const resolveUtils = (globalName, requirePath) => options[globalName] || globalRef[globalName]
       || (typeof require === 'function' ? (() => { try { return require(requirePath); } catch (_error) { return null; } })() : null) || {};
     const inlineBlame = resolveUtils('rendererIdeInlineBlame', './renderer-ide-inline-blame').createIdeInlineBlame?.({
@@ -300,76 +223,145 @@
       refreshGit: options.refreshGit, showToastMessage: options.showToastMessage, getRootEpoch: () => headCacheGate.current(),
     }) || null;
 
-    // The primary editor is one Monaco instance reused across files: hook it once.
-    // Clicking a change bar opens the peek; the caret feeds inline blame; an edit
-    // drops the blame text at once (the debounced recompute re-asks after).
-    const hookedEditors = new WeakSet();
+    // The path an editor shows (the primary or a group editor), or ''.
+    function pathOfEditor(editor) {
+      return visiblePaths().find((path) => editorHost.editorFor?.(path) === editor) || '';
+    }
+
+    // Each editor (the primary is one Monaco instance reused across files, a group editor
+    // one per group) is hooked once. A left click on a change bar toggles the peek; a
+    // click on a folding chevron or elsewhere in the lane, or any other button, does not.
+    // The caret feeds inline blame; an edit drops the blame text at once (the debounced
+    // recompute re-asks after); a group editor switching models recomputes its bars.
+    const hookedEditors = new Map(); // editor -> its listener disposables
+    const releaseEditor = (editor) => {
+      for (const disposable of hookedEditors.get(editor) || []) {
+        try { disposable.dispose(); } catch (_error) { /* editor already disposed */ }
+      }
+      hookedEditors.delete(editor);
+    };
     function hookEditor(path) {
       const editor = editorHost?.editorFor?.(path) || null;
       if (!editor || hookedEditors.has(editor)) return;
-      hookedEditors.add(editor);
+      const editorDisposables = [];
+      hookedEditors.set(editor, editorDisposables);
       const laneTarget = editorHost.getMonaco?.()?.editor?.MouseTargetType?.GUTTER_LINE_DECORATIONS;
-      // The peek finds the block under the line itself (a line with none opens nothing).
-      editor.onMouseDown?.((event) => {
+      const keep = (disposable) => { if (disposable && typeof disposable.dispose === 'function') editorDisposables.push(disposable); };
+      keep(editor.onMouseDown?.((event) => {
         const target = event && event.target;
-        const active = editorHost.getActivePath();
-        if (!target || laneTarget === undefined || target.type !== laneTarget || !target.position || !active) return;
-        hunkPeek?.openAt(active, target.position.lineNumber);
+        if (!target || laneTarget === undefined || target.type !== laneTarget || !target.position) return;
+        if (event.event && event.event.leftButton === false) return;
+        if (target.element && !String(target.element.className || '').includes('ide-gutter-change')) return;
+        const clicked = pathOfEditor(editor);
+        if (clicked) hunkPeek?.toggleAt(clicked, target.position.lineNumber);
+      }));
+      keep(editor.onDidChangeCursorSelection?.((event) => {
+        const shown = pathOfEditor(editor);
+        if (shown && shown === focusedPath()) inlineBlame?.handleCursor(shown, event?.selection?.positionLineNumber || cursorLine());
+      }));
+      keep(editor.onDidChangeModelContent?.((event) => {
+        inlineBlame?.clear();
+        hunkPeek?.close();
+        // A line-spanning edit or an undo can collapse or move painted ranges in ways the
+        // recomputed blocks would not show: repaint after it whatever the signature says.
+        const reshaped = event?.isUndoing || event?.isRedoing
+          || (event?.changes || []).some((change) => change.range?.startLineNumber !== change.range?.endLineNumber || /[\r\n]/.test(change.text || ''));
+        if (reshaped) appliedSignatures.delete(pathOfEditor(editor));
+      }));
+      keep(editor.onDidScrollChange?.(() => hunkPeek?.close()));
+      // A closed split group's editor is disposed: let it (and its listeners) go.
+      keep(editor.onDidDispose?.(() => releaseEditor(editor)));
+    }
+
+    // One HEAD read per path at a time; a refresh (or dispose) while it runs makes it STALE.
+    function readHead(norm) {
+      const running = inFlightHead.get(norm);
+      if (running) return running;
+      const token = headCacheGate.capture();
+      const pending = fetchHead(norm).catch(() => ({ head: null })).then((result) => {
+        if (inFlightHead.get(norm) === pending) inFlightHead.delete(norm);
+        if (fence.isDisposed() || !headCacheGate.isCurrent(token)) return STALE;
+        if (result.nonRepo) nonRepo = true;
+        headCache.set(norm, result.head);
+        if (headCache.size > MAX_HEAD_CACHE) headCache.delete(headCache.keys().next().value);
+        return result.head;
       });
-      editor.onDidChangeCursorSelection?.((event) => {
-        const active = editorHost.getActivePath();
-        if (active && editorHost.editorFor?.(active) === editor) inlineBlame?.handleCursor(active, event?.selection?.positionLineNumber || cursorLine());
+      inFlightHead.set(norm, pending);
+      return pending;
+    }
+
+    async function fetchHead(norm) {
+      const res = await Promise.resolve(gitClient.getFileAtHead({ path: norm })).catch((error) => {
+        appendClientLog('WARN', 'ide.gutter_head_read_failed', { message: String((error && error.message) || error || '') });
+        return null;
       });
-      editor.onDidChangeModelContent?.(() => { inlineBlame?.clear(); hunkPeek?.close(); });
-      editor.onDidScrollChange?.(() => hunkPeek?.close());
+      // Only a real "not a repository" answer latches; an unavailable bridge, a busy or
+      // aborted read, or a root in transition just leaves this one file without bars.
+      if (!res || res.ok !== true) return { head: null, nonRepo: Boolean(res && res.isRepo === false && res.available !== false) };
+      if (res.found) return { head: splitLines(res.content) };
+      // Not in HEAD: a new file, unless git ignores it (build output, .env): no bars then.
+      if (typeof gitClient.checkIgnored === 'function') {
+        const ignored = await Promise.resolve(gitClient.checkIgnored({ paths: [norm] })).catch(() => null);
+        if (ignored && ignored.ok === true && Array.isArray(ignored.ignored) && ignored.ignored.length) return { head: null };
+      }
+      return { head: [] };
     }
 
     async function recompute(path) {
       const norm = String(path || '');
-      // Active-file only: the large-file reader + the model decorations both
-      // target the live editor.
-      if (fence.isDisposed() || !editorHost || !norm || !gitClient || editorHost.getActivePath() !== norm) {
+      // Visible editors only: the decorations target a model on screen.
+      if (fence.isDisposed() || !editorHost || !norm || !gitClient || !isShown(norm)) {
         return;
       }
-      if (isOutsideKey(norm) || (typeof editorHost.getDocumentKind === 'function' && editorHost.getDocumentKind(norm) !== 'file')) {
-        clearGutter(norm);
-        return;
-      }
-      if (editorHost.isLargeFile?.(norm) === true) {
+      if (isOutsideKey(norm) || (typeof editorHost.getDocumentKind === 'function' && editorHost.getDocumentKind(norm) !== 'file')
+        || editorHost.isLargeFile?.(norm) === true || nonRepo) {
         clearGutter(norm);
         return;
       }
       let head = headCache.get(norm);
       if (head === undefined) {
-        const cacheToken = headCacheGate.capture();
-        const res = await gitClient.getFileAtHead({ path: norm }).catch((error) => {
-          appendClientLog('WARN', 'ide.gutter_head_read_failed', { message: String((error && error.message) || error || '') });
-          return null;
-        });
-        if (fence.isDisposed() || !headCacheGate.isCurrent(cacheToken)) return;
-        head = (res && res.ok === true) ? splitLines(res.found ? res.content : '') : null;
+        head = await readHead(norm);
+        if (head === STALE || !isShown(norm)) return;
+      } else {
+        headCache.delete(norm);
         headCache.set(norm, head);
-        if (headCache.size > MAX_HEAD_CACHE) {
-          headCache.delete(headCache.keys().next().value);
-        }
-        if (editorHost.getActivePath() !== norm) {
-          return;
-        }
       }
       if (head === null) {
         clearGutter(norm);
         return;
       }
-      editorHost.setGutterDecorations(norm, computeGutterDecorations(head, editorHost.getValue(norm)));
+      const memo = getChangeBlocks(norm);
+      if (!memo) return;
+      // An unchanged buffer and baseline re-applies nothing (no decoration churn).
+      // Monaco tracks the painted ranges through edits, so a keystroke that leaves the
+      // hunks where they were (typing inside a changed line) re-applies nothing either.
+      if (!memo.applied) {
+        const decorations = blocksToDecorations(memo.blocks, memo.lineCount);
+        const signature = decorations.map((d) => `${d.range.startLineNumber}:${d.range.endLineNumber}:${d.options.linesDecorationsClassName || d.options.firstLineDecorationClassName}`).join('|');
+        const last = appliedSignatures.get(norm);
+        // A reopened file is a new model with none of the old decorations: repaint it.
+        if (!decorated.has(norm) || !last || last.model !== memo.model || last.signature !== signature) setDecorations(norm, decorations);
+        appliedSignatures.set(norm, { model: memo.model, signature });
+        memo.applied = true;
+      }
       hookEditor(norm);
-      inlineBlame?.handleCursor(norm, cursorLine());
+      if (norm === focusedPath()) inlineBlame?.handleCursor(norm, cursorLine());
+    }
+
+    function flush() {
+      timer = null;
+      firstScheduledAt = 0;
+      const paths = [...pendingPaths];
+      pendingPaths.clear();
+      for (const path of paths) void recompute(path);
     }
 
     function schedule(path) {
       if (fence.isDisposed() || !setTimeoutFn) {
         return;
       }
-      pendingPath = String(path || '') || (editorHost ? editorHost.getActivePath() : '');
+      const norm = String(path || '') || (editorHost ? editorHost.getActivePath() : '');
+      if (norm) pendingPaths.add(norm);
       const now = nowFn();
       if (firstScheduledAt === 0) {
         firstScheduledAt = now;
@@ -381,24 +373,24 @@
       // first schedule(): once the window is exhausted the recompute fires now.
       const elapsed = now - firstScheduledAt;
       const delay = elapsed >= maxWaitMs ? 0 : Math.min(debounceMs, maxWaitMs - elapsed);
-      timer = setTimeoutFn(() => {
-        timer = null;
-        firstScheduledAt = 0;
-        recompute(pendingPath);
-      }, delay);
+      timer = setTimeoutFn(flush, delay);
     }
 
-    // A git refresh (commit / branch switch / discard) can move HEAD for ANY
-    // file, not just the active one, so the whole cache is dropped (per-path
-    // invalidation would leave backgrounded files showing a diff vs a stale
-    // HEAD when reactivated). Only the active file is refetched eagerly here;
-    // backgrounded entries simply re-fetch lazily on their next activation.
+    // A git refresh (commit / branch switch / discard / root switch) can move HEAD for
+    // ANY file, so the whole cache is dropped and an open peek closes. Every visible
+    // editor recomputes now; a backgrounded model loses its bars at once (they would
+    // show a diff vs the old HEAD) and recomputes on its next activation.
     function refreshActive() {
       headCacheGate.bump();
       headCache.clear();
-      blocksMemo = null;
+      inFlightHead.clear();
+      blockMemos.clear();
+      nonRepo = false;
+      hunkPeek?.close();
       inlineBlame?.invalidate();
-      schedule(editorHost ? editorHost.getActivePath() : '');
+      const shown = visiblePaths();
+      for (const path of [...decorated]) if (!shown.includes(path)) setDecorations(path, []);
+      for (const path of shown) schedule(path);
     }
 
     function handleActiveFileChanged(event) {
@@ -408,13 +400,14 @@
       schedule(detailPath || (editorHost ? editorHost.getActivePath() : ''));
     }
 
-    // Go to Next / Previous Change (wraps), from the cursor line of the active file.
+    // Go to Next / Previous Change (wraps), from the cursor line of the focused editor.
+    // Deletion markers clamped to one line count once.
     function goToChange(direction) {
-      const active = editorHost?.getActivePath?.() || '';
+      const active = focusedPath();
       const memo = getChangeBlocks(active);
       if (!memo || !memo.blocks.length) return false;
       const line = cursorLine();
-      const anchors = memo.blocks.map((block) => block.anchorLine);
+      const anchors = [...new Set(memo.blocks.map((block) => block.anchorLine))];
       const target = direction < 0
         ? ([...anchors].reverse().find((anchor) => anchor < line) ?? anchors[anchors.length - 1])
         : (anchors.find((anchor) => anchor > line) ?? anchors[0]);
@@ -429,6 +422,7 @@
     return {
       schedule,
       refreshActive,
+      resetForRoot: refreshActive,
       recompute,
       getChangeBlocks,
       headLineAt,
@@ -440,7 +434,12 @@
         fence.dispose();
         hunkPeek?.dispose();
         inlineBlame?.dispose();
-        blocksMemo = null;
+        blockMemos.clear();
+        inFlightHead.clear();
+        decorated.clear();
+        appliedSignatures.clear();
+        pendingPaths.clear();
+        for (const editor of [...hookedEditors.keys()]) releaseEditor(editor);
         if (timer && clearTimeoutFn) {
           clearTimeoutFn(timer);
         }
@@ -456,11 +455,8 @@
 
   return {
     createIdeGutterDecorations,
-    diffLineRegions,
-    diffChangeBlocks,
-    headLineFor,
+    blocksToDecorations,
     computeGutterDecorations,
-    splitLines,
     GUTTER_CLASS,
   };
 });

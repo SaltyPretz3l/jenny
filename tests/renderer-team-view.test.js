@@ -1,6 +1,6 @@
 'use strict';
 
-// Team tab, chat frame (row 123, slice 2a-5a): the left column (Channels, Online and Offline), the
+// Team tab, chat frame (row 123, slice 2a-5a): the left column (Channels, People), the
 // team menu, the channel header with its notification level, and the three screens under 720 px,
 // through the real view, controller, team store, chat store and inventory modules.
 
@@ -21,7 +21,7 @@ async function open(options) {
   return h;
 }
 
-test('the column: one #team channel row with its count, then Online and Offline with presence in words', async (t) => {
+test('the column: one #team channel row with its count, then one People list, online first, with presence in words', async (t) => {
   const members = [
     chatMember(DOT, 'Dot', { role: 'owner' }),
     chatMember('member_arjun', 'Arjun', { state: 'away' }),
@@ -47,15 +47,17 @@ test('the column: one #team channel row with its count, then Online and Offline 
   assert.deepEqual(h.view.qa('[data-team-directs] .team-panel__label').map((el) => el.textContent), ['Direct messages']);
   assert.equal(h.view.qa('.team-dm-row').length, 0);
   const labels = h.view.qa('.team-people .team-panel__label').map((el) => [...el.children].map((span) => span.textContent).join(' '));
-  assert.deepEqual(labels, ['Online 3', 'Offline 2']);
-  const online = h.view.qa('[data-team-presence="online"] .team-row--member');
+  assert.deepEqual(labels, ['People 3 online'], 'one heading (row 221, the list spec D2 A)');
+  const rowOf = (item) => (item.matches('.team-row--member') ? item : item.querySelector('.team-row--member'));
+  const online = h.view.qa('[data-team-people-list] > li:not([data-off])').map(rowOf);
   assert.deepEqual(online.map((row) => row.querySelector('.team-row__name').textContent), ['\u2068Dot\u2069 (you)', 'Arjun', 'Zed']);
   assert.equal(online[1].querySelector('.team-row__name').getAttribute('dir'), 'auto', 'a name sets its own direction');
   assert.deepEqual(online.map((row) => row.querySelector('.team-dot').dataset.p), ['online', 'away', 'online']);
   assert.deepEqual(online.map((row) => row.querySelector('.team-row__meta').textContent), ['Owner', 'away', '']);
-  const offline = h.view.qa('[data-team-presence="offline"] .team-row--member');
+  const offline = h.view.qa('[data-team-people-list] > li[data-off="true"]').map(rowOf);
+  assert.equal(offline.length, 2, 'offline people follow, muted');
   assert.equal(offline[0].querySelector('.team-row__name').textContent, '<b>Yuki</b>', 'a name with markup is text');
-  assert.equal(h.view.q('[data-team-presence="offline"] b'), null);
+  assert.equal(h.view.q('[data-team-people-list] b'), null);
   const seen = offline[1].querySelector('.team-row__meta').textContent;
   assert.ok(seen && seen !== 'Read-only', 'an offline member shows when they were last seen');
   assert.equal(offline[0].querySelector('.team-row__meta').textContent, '');
@@ -71,8 +73,10 @@ test('a channel muted to Nothing shows the muted glyph; more than 99 unread read
 });
 
 test('before the chat answers, the column still has #team and the people from the roster', async (t) => {
-  const h = await open({ teams: [memberTeam()], answers: { chatOverview: () => new Promise(() => {}) } });
-  t.after(h.restore);
+  let release = () => {};
+  const h = await open({ teams: [memberTeam()], answers: { chatOverview: () => new Promise((resolve) => { release = resolve; }) } });
+  // Answer at teardown so the store's 10 s call timeout does not hold the process open after the test.
+  t.after(async () => { release({ ok: false }); await new Promise(setImmediate); h.restore(); });
   assert.equal(h.view.qa('[data-team-channel]').length, 1);
   assert.ok(h.view.q('[data-team-people-list]'));
 });

@@ -106,6 +106,10 @@
       return finite(readRect(node)?.top) - timelineTop;
     }
 
+    function readRowId(node) {
+      try { return String(node?.getAttribute?.('data-row-id') || ''); } catch (_error) { return ''; }
+    }
+
     function readTail() {
       let turn = chatTimeline?.lastElementChild || null;
       while (turn && turn.classList?.contains?.('turn-activity-row')) turn = turn.previousElementSibling;
@@ -113,14 +117,16 @@
       const rows = readLastRows(turn);
       if (!rows.length) rows.push(turn);
       const timelineTop = finite(readRect(chatTimeline)?.top);
-      const anchors = rows.map((node) => ({ node, offset: readOffset(node, timelineTop) }));
+      const anchors = rows.map((node) => ({ node, offset: readOffset(node, timelineTop), rowId: readRowId(node) }));
       const tail = anchors[anchors.length - 1];
       return { node: tail.node, offset: tail.offset, turn, anchors };
     }
 
     // The newest remembered row still shown in the same turn, with its offset
     // then and now. Usually the tail itself; when the tail row was swapped, an
-    // earlier row that survived the frame.
+    // earlier row that survived the frame. A row list rebuilt with new nodes
+    // (2026-12-07: a turn's rows all redrawn, none reused) keeps its row ids:
+    // a remembered row whose node left is found again by its id.
     function findSurvivingAnchor(tail) {
       if (!tail.node || !tail.turn) return null;
       const timelineTop = finite(readRect(chatTimeline)?.top);
@@ -128,8 +134,11 @@
         const anchor = runtime.anchors[index];
         const node = anchor.node;
         if (node === tail.node) return { before: anchor.offset, after: tail.offset };
-        if (node?.isConnected === false) continue;
-        if (tail.turn.contains?.(node) !== true) continue;
+        if (node?.isConnected === false || tail.turn.contains?.(node) !== true) {
+          const redrawn = anchor.rowId ? tail.anchors.find((current) => current.rowId === anchor.rowId) : null;
+          if (redrawn) return { before: anchor.offset, after: redrawn.offset };
+          continue;
+        }
         if (!(finite(readRect(node)?.height) > 0)) continue;
         return { before: anchor.offset, after: readOffset(node, timelineTop) };
       }

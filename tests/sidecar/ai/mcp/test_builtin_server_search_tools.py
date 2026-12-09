@@ -127,16 +127,10 @@ def test_builtin_server_main_parses_knowledge_args(tmp_path, monkeypatch) -> Non
     assert captured["request_scoped_authority"] is True
 
 
-def test_default_tools_gate_lsp_tools() -> None:
-    disabled = builtin_server._default_tools({"tools_lsp_enabled": False})
-    enabled = builtin_server._default_tools({"tools_lsp_enabled": True})
-
-    assert "lsp" not in disabled
-    assert "lsp" in enabled
-    assert "path" in enabled["lsp"].input_schema["properties"]
-    assert "line" in enabled["lsp"].input_schema["properties"]
-    assert "include_declaration" in enabled["lsp"].input_schema["properties"]
-    assert enabled["lsp"].side_effecting is False
+def test_default_tools_never_carry_the_lsp_tool() -> None:
+    """Row 224 C8c: `lsp` is Electron-owned; the builtin server has no handler for it."""
+    for config in ({"tools_lsp_enabled": False}, {"tools_lsp_enabled": True}):
+        assert "lsp" not in builtin_server._default_tools(config)
 
 
 def test_default_tools_can_expose_pdf_pages_when_image_read_enabled() -> None:

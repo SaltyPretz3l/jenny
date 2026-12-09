@@ -36,7 +36,6 @@ const SIDECAR_LOCAL_WALL_MS = MANAGED_LOCAL_MAX_LOOP_WALL_SECONDS * 1_000;
 test('automatic compaction send context is full-session only with frame-fallback rollback', () => {
   const messages = [{ id: 'u1', role: 'user', content: 'old prompt' }];
   const base = {
-    contextPreferences: { history_scope: 'session' },
     featureFlags: { context_compaction: true },
     frameOutcome: { historyScopeFallback: null },
     canonicalSessionMessages: messages,
@@ -52,7 +51,7 @@ test('automatic compaction send context is full-session only with frame-fallback
   }).eligible, false);
   assert.equal(buildAutomaticCompactionSendContext({
     ...base,
-    contextPreferences: { history_scope: 'recent' },
+    narrowedHistory: 'recent',
   }).eligible, false);
 });
 

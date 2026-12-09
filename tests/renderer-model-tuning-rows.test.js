@@ -77,8 +77,8 @@ test('every field has a label, a one-line description and a tooltip with the liv
 });
 
 test('the defaults the rows name match their owners', () => {
-  const tokenBudget = fs.readFileSync(path.join(__dirname, '..', 'sidecar', 'ai', 'context', 'token_budget.py'), 'utf8');
-  assert.equal(Number(/^_AUTO_COMPACT_RATIO = ([\d.]+)$/m.exec(tokenBudget)[1]), rows.RATIO_DEFAULT);
+  const configModels = fs.readFileSync(path.join(__dirname, '..', 'sidecar', 'ai', 'config_models.py'), 'utf8');
+  assert.equal(Number(/^AUTO_COMPACT_RATIO_DEFAULT = ([\d.]+)$/m.exec(configModels)[1]), rows.RATIO_DEFAULT);
   assert.deepEqual(rows.CONTEXT_BOUNDS, { min: compaction.CONTEXT_LENGTH_MIN, max: compaction.CONTEXT_LENGTH_MAX });
   const configSections = fs.readFileSync(path.join(__dirname, '..', 'sidecar', 'ai', 'config_sections.py'), 'utf8');
   const overrideCap = /"context_length_override"\),[\s\S]*?max_value=([\d_]+)/.exec(configSections)[1];
@@ -216,4 +216,163 @@ test('the Advanced sampling fold opens for saved values and keeps the user\'s ch
   await flush();
   assert.equal(h.calls.length, 1);
   assert.equal(fold().open, false, 'the Apply re-render keeps it closed');
+});
+
+// Row 166 P2 C11: the Tune drawer for an api-provider (Claude through the owner's own key) model.
+const API_MODEL = 'api-provider/claude/claude-sonnet-5-5';
+const API_BOUNDS = { min: 65536, max: 10000000, default: 200000 };
+
+function apiHarness(t, { compact, modelList = [{ id: API_MODEL, engine_type: 'api-provider' }] } = {}) {
+  const dom = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost/' });
+  const calls = [];
+  let state = {
+    compactTokensByModel: compact == null ? {} : { [API_MODEL]: compact },
+    compactTokensBounds: API_BOUNDS,
+    generationProfilesByModel: {},
+    ratioByModel: {},
+  };
+  const previousNotice = globalThis.rendererApiProviderNotice;
+  globalThis.rendererApiProviderNotice = {
+    getInstance: (id) => (id === 'claude'
+      ? { id, label: 'Anthropic', models: [{ id: 'claude-sonnet-5-5', limits: { context_length: 1000000 } }] }
+      : null),
+    instanceIdOf: (id) => String(id).split('/')[1] || '',
+  };
+  dom.window.jennyShell = { modelTuning: {
+    async getState() { return state; },
+    async update(payload) {
+      calls.push(payload);
+      state = { ...state, compactTokensByModel: payload.compactTokens == null ? {} : { [API_MODEL]: payload.compactTokens } };
+      return { status: 'applied', state };
+    },
+  } };
+  const controller = createModelTuningDrawerController({
+    state: { modelList: { data: modelList } },
+    windowRef: dom.window, documentRef: dom.window.document, drawerFactory,
+    inventory: { selectField, textField, actionButton },
+  });
+  t.after(() => {
+    controller.dispose();
+    if (previousNotice === undefined) delete globalThis.rendererApiProviderNotice;
+    else globalThis.rendererApiProviderNotice = previousNotice;
+  });
+  const host = () => dom.window.document.getElementById('modelTuningDrawer');
+  const q = (selector) => host().querySelector(selector);
+  const set = (selector, value, type = 'input') => {
+    const node = q(selector);
+    node.value = value;
+    node.dispatchEvent(new dom.window.Event(type, { bubbles: true }));
+    return node;
+  };
+  return { calls, q, set, host, applyLabel: () => q('[data-action="save-model-tuning"]').textContent, open: () => controller.open(API_MODEL) };
+}
+
+test('api-provider Memory: the window is greyed and Summarize at offers tokens, not a percent', async (t) => {
+  const h = apiHarness(t);
+  await h.open();
+  assert.match(h.q('.model-tuning-drawer-subtitle').textContent, /^Runs on Anthropic \(your API key\)\.$/);
+  const windowSelect = h.q('#modelTuningApiContext');
+  assert.equal(windowSelect.disabled, true);
+  assert.equal(windowSelect.options[windowSelect.selectedIndex].textContent, '1M');
+  assert.equal(h.q('[data-model-tuning-row="apiContext"] [data-model-tuning-note]').textContent,
+    'Set by the provider. Change it with Limits… in Settings › API providers.');
+  assert.equal(h.q('#modelTuningRatio'), null, 'the percent row is not shown');
+  assert.equal(h.q('#modelTuningContextLength'), null);
+  const select = h.q('#modelTuningCompactTokens');
+  assert.equal(select.disabled, false);
+  assert.deepEqual([...select.options].map((option) => [option.value, option.textContent]), [
+    ['', 'Default (200K)'], ['100000', '100K'], ['150000', '150K'], ['400000', '400K'], ['600000', '600K'], ['custom', 'Custom…'],
+  ]);
+  assert.equal(h.q('[data-model-tuning-row="compactTokens"] .model-tuning-row-desc').textContent,
+    'Older turns are summarized once the chat reaches this many tokens.');
+  assert.equal(h.q('[data-model-tuning-row="compactTokens"] [data-model-tuning-note]').textContent,
+    'Jenny also summarizes at 90% of the window, whichever comes first.');
+  assert.match(h.q('[data-model-tuning-row="compactTokens"] .model-tuning-row-label').dataset.tooltip, /65,536 to 10,000,000 tokens, default 200,000\.$/);
+  assert.equal(h.applyLabel(), 'No changes');
+});
+
+test('api-provider Replies are greyed under one status line and stay greyed after a render', async (t) => {
+  const h = apiHarness(t);
+  await h.open();
+  const section = [...h.host().querySelectorAll('.model-tuning-section')].find((node) => /Replies/.test(node.textContent));
+  assert.equal(section.querySelector('[data-model-tuning-section-status]').textContent,
+    'Jenny does not tune these for API models. Maximum output is under Limits… in Settings › API providers.');
+  assert.equal(section.querySelectorAll('[data-model-tuning-section-status]').length, 1);
+  assert.ok(h.q('[data-model-tuning-fold]'), 'Advanced sampling is still listed');
+  const inputs = [...section.querySelectorAll('input')];
+  assert.ok(inputs.length >= 7);
+  assert.ok(inputs.every((input) => input.disabled), 'every sampling control is disabled');
+  h.set('#modelTuningCompactTokens', '100000', 'change');
+  h.q('[data-action="save-model-tuning"]').click();
+  await flush();
+  assert.ok([...h.host().querySelectorAll('.model-tuning-section input')].filter((n) => n.id !== 'modelTuningCompactCustom')
+    .every((input) => input.disabled), 'a re-render does not wake them');
+  assert.equal(h.q('#modelTuningApiContext').disabled, true);
+});
+
+test('api-provider: a preset value picks its option; any other value shows Custom with the number', async (t) => {
+  const preset = apiHarness(t, { compact: 150000 });
+  await preset.open();
+  assert.equal(preset.q('#modelTuningCompactTokens').value, '150000');
+  assert.equal(preset.q('[data-model-tuning-compact-custom]').hidden, true);
+  assert.equal(preset.applyLabel(), 'No changes');
+  const custom = apiHarness(t, { compact: 250000 });
+  await custom.open();
+  assert.equal(custom.q('#modelTuningCompactTokens').value, 'custom');
+  assert.equal(custom.q('[data-model-tuning-compact-custom]').hidden, false);
+  assert.equal(custom.q('#modelTuningCompactCustom').value, '250000');
+  assert.equal(custom.q('#modelTuningCompactCustom').min, '65536');
+  assert.equal(custom.q('#modelTuningCompactCustom').max, '10000000');
+});
+
+test('api-provider: an invalid Custom blocks Apply, a valid one sends only modelId and compactTokens', async (t) => {
+  const h = apiHarness(t);
+  await h.open();
+  h.set('#modelTuningCompactTokens', 'custom', 'change');
+  assert.equal(h.q('[data-model-tuning-compact-custom]').hidden, false);
+  for (const bad of ['', '1000', '20000000', '70000.5']) {
+    h.set('#modelTuningCompactCustom', bad);
+    assert.equal(h.q('[data-action="save-model-tuning"]').disabled, true, `"${bad}" blocks Apply`);
+    assert.equal(h.q('[data-model-tuning-row="compactTokens"] [data-model-tuning-note]').textContent,
+      'Enter a whole number of tokens from 65,536 to 10,000,000.');
+  }
+  h.set('#modelTuningCompactCustom', '250000');
+  assert.equal(h.applyLabel(), 'Apply 1 change');
+  assert.equal(h.q('[data-model-tuning-row="compactTokens"] [data-model-tuning-changed]').hidden, false);
+  assert.equal(h.q('[data-model-tuning-row="compactTokens"] [data-model-tuning-note]').textContent,
+    'Jenny also summarizes at 90% of the window, whichever comes first.');
+  h.q('[data-action="save-model-tuning"]').click();
+  await flush();
+  assert.deepEqual(h.calls, [{ modelId: API_MODEL, compactTokens: 250000 }]);
+  assert.equal(h.q('.model-tuning-drawer-status').textContent, 'Saved. Applies from the next message.');
+  assert.equal(h.q('#modelTuningCompactTokens').value, 'custom', 'the saved value is shown after the render');
+});
+
+test('api-provider: Default sends null, the row revert goes back to Default, and Reset clears the point', async (t) => {
+  const h = apiHarness(t, { compact: 400000 });
+  await h.open();
+  assert.equal(h.q('[data-model-tuning-row="compactTokens"] [data-model-tuning-revert]').hidden, false);
+  h.q('[data-model-tuning-row="compactTokens"] [data-model-tuning-revert]').click();
+  assert.equal(h.q('#modelTuningCompactTokens').value, '');
+  assert.equal(h.applyLabel(), 'Apply 1 change');
+  h.q('[data-action="save-model-tuning"]').click();
+  await flush();
+  assert.deepEqual(h.calls[0], { modelId: API_MODEL, compactTokens: null });
+
+  const again = apiHarness(t, { compact: 100000 });
+  await again.open();
+  assert.equal(again.q('[data-action="reset-model-tuning"]').disabled, false);
+  again.q('[data-action="reset-model-tuning"]').click();
+  assert.equal(again.q('[data-model-tuning-compact-custom]').hidden, true);
+  again.q('[data-action="save-model-tuning"]').click();
+  await flush();
+  assert.deepEqual(again.calls, [{ modelId: API_MODEL, compactTokens: null }]);
+  assert.equal(again.q('[data-action="reset-model-tuning"]').disabled, true, 'nothing left to reset');
+});
+
+test('api-provider: the drawer knows the engine from the model id when the list does not say', async (t) => {
+  const h = apiHarness(t, { modelList: [] });
+  await h.open();
+  assert.ok(h.q('#modelTuningCompactTokens'));
+  assert.equal(h.q('.model-tuning-drawer-copy'), null);
 });

@@ -28,7 +28,12 @@
   left: 0; /* rtl:physical */
   z-index: 1;
   padding-top: var(--space-2);
-  background: var(--side-panel-bg);
+  /* The scroller already pads its top by 20px; pull the bar up by its own padding so the gap above the meta text is
+     one padding at rest (not 20 + 8) and still 8px of breathing room once the bar pins. */
+  margin-top: calc(var(--space-2) * -1);
+  /* The panel body is --bg-base (context-panel.css). --side-panel-bg is a lighter mix, which painted the bar as a
+     tinted slab inset from the panel edges; match the body so the bar is opaque but invisible. */
+  background: var(--bg-base);
 }
 
 /* Rows sliding under the stuck bar fade out instead of showing a hard-cut half line. The fade sits in the bar's
@@ -39,12 +44,22 @@
   inset-inline: 0;
   top: calc(100% + 1px);
   height: var(--space-3);
-  background: linear-gradient(var(--side-panel-bg), transparent);
+  background: linear-gradient(var(--bg-base), transparent);
   pointer-events: none;
 }
 
 /* The V3 header is titled by the file, so the bar does not repeat its name. */
 .artifact-panel-v3 .artifact-file-preview-bar .artifact-file-preview-name { display: none; }
+/* A root-level plain-code file has nothing left to show (no dir, line, kind, note or toggle): drop the empty strip
+   instead of leaving a bare rule under the header. */
+.artifact-panel-v3 .artifact-file-preview-bar:not(:has(.artifact-file-preview-path, .artifact-file-preview-line, .artifact-file-preview-kind, .artifact-file-preview-bar-note, .artifact-file-preview-views)) { display: none; }
+
+/* A long directory truncates at its start, keeping the folder nearest the file. The bdi in the markup keeps the
+   path itself reading left to right; the RTL document already forces paths LTR (foundation.css). */
+:root:not([dir="rtl"]) .artifact-file-preview-path {
+  direction: rtl;
+  text-align: left; /* rtl:physical */
+}
 
 /* Wrapped continuation lines hang under their own line's indent plus 2ch (data-wrap-indent, set per row by
    renderer-artifact-file-preview-render.js), not at the code's left edge. */

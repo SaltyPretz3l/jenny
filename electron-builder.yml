@@ -368,6 +368,10 @@ files:
   - server/**/*
   - scripts/packaging/build-command-worker-context.js
   - renderer/**/*
+  # The Remote Control phone page (npm run build:remote-pwa). Desktop Jenny loads these
+  # files with fs from inside the archive, so asarUnpack needs no entry. electron-builder
+  # excludes the build resources folder first; this later pattern puts build/remote back.
+  - build/remote/**
   - styles/**/*
   # Self-hosted fonts referenced by styles/foundation.css @font-face rules
   # (Fraunces, Anastasia). Without this glob they 404 in packaged builds and
@@ -379,6 +383,7 @@ files:
   - config/**/*
   - skills/**/*
   - vendor/pretext-layout.umd.js
+  - vendor/qr/**/*
   - package.json
   # The app loads Monaco's AMD build (min/vs) only; drop the ESM/dev builds
   # and source maps from the package (~40MB). min/vs/base/worker/workerMain.js

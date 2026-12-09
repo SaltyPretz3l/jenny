@@ -87,6 +87,12 @@ module.exports = Object.freeze({
   'team.hostStop': invokeMethod('team:host-stop'),
   'team.hostStatus': invokeMethod('team:host-status'),
   'team.hostRecover': invokeMethod('team:host-recover'),
+  // Row 218: a pairing code on this desktop host (the code only in these answers, never in a push), and the joiner's
+  // preview of a typed code.
+  'team.hostPairOpen': invokeMethod('team:host-pair-open'),
+  'team.hostPairReveal': invokeMethod('team:host-pair-reveal'),
+  'team.hostPairCancel': invokeMethod('team:host-pair-cancel'),
+  'team.pairPreview': invokeMethod('team:pair-preview'),
   'team.onHostState': subscribeMethod('team:host-state'),
   // Slice 2a-4b: team chat in the main process (services/team/chat-client.js).
   'team.chatOverview': invokeMethod('team:chat-overview'),
@@ -117,6 +123,18 @@ module.exports = Object.freeze({
   'team.chatChannelUpdate': invokeMethod('team:chat-channel-update'),
   'team.chatChannelArchive': invokeMethod('team:chat-channel-archive'),
   'team.chatChannelDelete': invokeMethod('team:chat-channel-delete'),
+  // Row 223 Phase 3: a project's sub-channel, and "Continue in Project Chat" (services/team/chat-collab.js).
+  'team.chatPsubCreate': invokeMethod('team:chat-psub-create'),
+  'team.chatPromote': invokeMethod('team:chat-promote'),
+  // Row 223 Phase 4: Catch me up in a channel or thread (chat-collab.js); the project's is below.
+  'team.chatCatchUp': invokeMethod('team:chat-catch-up'),
+  'team.chatCatchUpCancel': invokeMethod('team:chat-catch-up-cancel'),
+  // Row 226: a channel's own Jenny settings (chat-collab.js).
+  'team.chatJennyPrefs': invokeMethod('team:chat-jenny-prefs'),
+  // Row 226: a channel's daily brief (chat-collab.js).
+  'team.chatBriefGet': invokeMethod('team:chat-brief-get'),
+  'team.chatBriefSet': invokeMethod('team:chat-brief-set'),
+  'team.chatBriefRun': invokeMethod('team:chat-brief-run'),
   // Slice 2c renderer: chat attachments (services/team/chat-attachments.js). Bytes cross at most 4 MiB a file; the
   // file and save dialogs open in main; no answer carries a path.
   'team.chatUpload': invokeMethod('team:chat-upload'),
@@ -137,6 +155,7 @@ module.exports = Object.freeze({
   'team.hostModelRelay': invokeMethod('team:host-model-relay'),
   // Row 123: the owner's project files setting for this Jenny's own host (services/team/host/host-file-tools.js).
   'team.hostFileTools': invokeMethod('team:host-file-tools'),
+  'team.hostStorage': invokeMethod('team:host-storage'), // row 225: the owner's project storage preset
   // Row 201 (OD-5): the owner's cap on the pool's context length (services/team/host/host-pool-context.js).
   'team.hostPoolContext': invokeMethod('team:host-pool-context'),
   // Slice 4e: sharing this PC's GPU (services/team/node/team-sharing.js) and the team's GPUs (pool-view.js).
@@ -185,26 +204,51 @@ module.exports = Object.freeze({
   'team.conversationCancel': invokeMethod('team:conversation-cancel'),
   'team.conversationRename': invokeMethod('team:conversation-rename'),
   'team.conversationDelete': invokeMethod('team:conversation-delete'),
-  'team.conversationControl': invokeMethod('team:conversation-control'),
   'team.conversationDecide': invokeMethod('team:conversation-decide'),
+  'team.conversationResume': invokeMethod('team:conversation-resume'), // row 223 Phase 5: Resume now (a parked Allow waiting for a GPU)
   'team.conversationAnswer': invokeMethod('team:conversation-answer'),
   'team.conversationDecline': invokeMethod('team:conversation-decline'),
   // Row 172: the conversation's model, thinking effort and tool switches (host op sessions.preferences, leased); row 175
   // item 7: and Plan mode (`plan_mode`). conversationDecide may carry `plan_decision` and `feedback` (row 175, D14).
   'team.conversationPreferences': invokeMethod('team:conversation-preferences'),
+  // Row 223 Phase 1: a teammate's message (post, edit, delete, react), typing, the shared Next up queue (edit, remove,
+  // reorder) and a staged attachment (services/team/project-conversations.js). conversationControl went with the driver
+  // seat (C4).
+  'team.conversationMessagePost': invokeMethod('team:conversation-message-post'),
+  'team.conversationMessageEdit': invokeMethod('team:conversation-message-edit'),
+  'team.conversationMessageDelete': invokeMethod('team:conversation-message-delete'),
+  'team.conversationMessageReact': invokeMethod('team:conversation-message-react'),
+  'team.conversationTyping': invokeMethod('team:conversation-typing'),
+  'team.conversationQueueEdit': invokeMethod('team:conversation-queue-edit'),
+  'team.conversationQueueRemove': invokeMethod('team:conversation-queue-remove'),
+  'team.conversationQueueReorder': invokeMethod('team:conversation-queue-reorder'),
+  // Row 223 Phase 2: side-threads on a conversation's rows.
+  'team.conversationThreadRead': invokeMethod('team:conversation-thread-read'),
+  'team.conversationThreadPost': invokeMethod('team:conversation-thread-post'),
+  'team.conversationThreadEdit': invokeMethod('team:conversation-thread-edit'),
+  'team.conversationThreadDelete': invokeMethod('team:conversation-thread-delete'),
+  'team.conversationThreadReact': invokeMethod('team:conversation-thread-react'),
+  'team.conversationAttach': invokeMethod('team:conversation-attach'),
+  'team.conversationAttachCancel': invokeMethod('team:conversation-attach-cancel'),
   'team.uploadFolder': invokeMethod('team:upload-folder'),
+  // Row 225: a whole-folder import: a preview first, then the start.
+  'team.importPlan': invokeMethod('team:import-plan'),
+  'team.importStart': invokeMethod('team:import-start'),
+  'team.projectLink': invokeMethod('team:project-link'),
+  'team.projectUnlink': invokeMethod('team:project-unlink'),
+  'team.updatePlan': invokeMethod('team:update-plan'),
+  'team.updateStart': invokeMethod('team:update-start'),
   'team.uploadCancel': invokeMethod('team:upload-cancel'),
   'team.downloadProject': invokeMethod('team:download-project'),
   'team.downloadCancel': invokeMethod('team:download-cancel'),
   // Row 175 wave 5: the reader view of a team project's files (host ops team.project.files.list / .read).
   'team.projectFiles': invokeMethod('team:project-files'),
   'team.projectFileRead': invokeMethod('team:project-file-read'),
-  // Row 175 item 6, F13, F18: regenerate, edit and resend, branch, ask a teammate, hand the driver seat (team.project.*).
+  // Row 175 item 6, F13, F18: regenerate, edit and resend, branch, ask a teammate (team.project.*).
   'team.projectRegenerate': invokeMethod('team:project-regenerate'),
   'team.projectEditResend': invokeMethod('team:project-edit-resend'),
   'team.projectBranch': invokeMethod('team:project-branch'),
   'team.projectAskTeammate': invokeMethod('team:project-ask-teammate'),
-  'team.projectHandDriver': invokeMethod('team:project-hand-driver'),
   // Row 175 F6: the conversation box's unsent text, kept on this PC (services/team/project-drafts.js).
   'team.projectDraftGet': invokeMethod('team:project-draft-get'),
   'team.projectDraftSet': invokeMethod('team:project-draft-set'),
@@ -213,6 +257,31 @@ module.exports = Object.freeze({
   'team.projectRuleAdd': invokeMethod('team:project-rule-add'),
   'team.projectRuleRemove': invokeMethod('team:project-rule-remove'),
   'team.projectRuleAnswer': invokeMethod('team:project-rule-answer'),
+  // Row 223 Phase 3: the project settings the milestone pulse needs (team.project.settings.*).
+  'team.projectSettingsGet': invokeMethod('team:project-settings-get'),
+  'team.projectSettingsSet': invokeMethod('team:project-settings-set'),
+  // Row 223 Phase 4: the project brain (brief and decisions) and Catch me up on a Project Chat (services/team/ipc-methods-brain.js).
+  'team.projectBriefGet': invokeMethod('team:project-brief-get'),
+  'team.projectDecisionsList': invokeMethod('team:project-decisions-list'),
+  'team.projectBriefSet': invokeMethod('team:project-brief-set'),
+  'team.projectDecisionAdd': invokeMethod('team:project-decision-add'),
+  'team.projectDecisionUpdate': invokeMethod('team:project-decision-update'),
+  'team.projectDecisionArchive': invokeMethod('team:project-decision-archive'),
+  'team.projectDecisionDelete': invokeMethod('team:project-decision-delete'),
+  'team.projectDecisionRestore': invokeMethod('team:project-decision-restore'),
+  'team.projectCatchUp': invokeMethod('team:project-catch-up'),
+  'team.projectCatchUpCancel': invokeMethod('team:project-catch-up-cancel'),
+  // Row 223 Phase 6: the Changes tab's list, Revert and an inline file write (services/team/ipc-methods-changes.js).
+  'team.projectChangesList': invokeMethod('team:project-changes-list'),
+  'team.projectChangeRevert': invokeMethod('team:project-change-revert'),
+  'team.projectFileWrite': invokeMethod('team:project-file-write'),
+  'team.projectFileUpload': invokeMethod('team:project-file-upload'),
+  // Row 223 Phase 7: a conversation's status and pin, and the unified search (services/team/ipc-methods-hub.js).
+  'team.conversationStatus': invokeMethod('team:conversation-status'),
+  'team.search': invokeMethod('team:search'),
+  // Row 223 L73/L74.2: a Project Chat's attachment as a picture or as text (services/team/project-attachments.js).
+  'team.conversationAttachmentImage': invokeMethod('team:conversation-attachment-image'),
+  'team.conversationAttachmentText': invokeMethod('team:conversation-attachment-text'),
   'team.onProject': subscribeMethod('team:project'),
   // Slice 6-5: model sharing (services/team/team-models.js). A model is named by its discovery tag, a root by its index.
   'team.modelState': invokeMethod('team:model-state'),
@@ -258,5 +327,7 @@ module.exports = Object.freeze({
   'team.boardAssetRead': invokeMethod('team:board-asset-read'),
   // Row 151 T7: a board copied into a team project whole, through the host's import route.
   'team.boardImport': invokeMethod('team:board-import'),
+  // Row 223 Phase 7: Pin to board, one chat message as one card (services/team/board-ipc.js).
+  'team.boardCardAdd': invokeMethod('team:board-card-add'),
   'team.onBoard': subscribeMethod('team:board'),
 });

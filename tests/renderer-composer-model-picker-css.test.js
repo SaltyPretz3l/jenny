@@ -113,6 +113,13 @@ async function openModelMenu(browser, { width, height }) {
       + '<div class="inv-popover-footer">Applies to this chat. Defaults live in Settings.</div>';
     document.getElementById('composerModelPopover').hidden = false;
   });
+  // Measure a settled page: on a busy machine a transition still running, or web fonts landing late,
+  // moved the menu 3px between two reads (seen at the full gate, 2026-12-05). Layout is what is tested.
+  await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; animation: none !important; }' });
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+  });
   return page;
 }
 
@@ -152,5 +159,38 @@ test('a tall window leaves the model menu as it was: the list keeps its 320px ca
     assert.equal(m.listCap, 320);
     assert.ok(m.listHeight > 300 && m.listHeight <= m.listCap, `the list is ${m.listHeight}px tall, not squeezed`);
     assert.ok(m.searchTop >= m.railBottom);
+  });
+});
+
+// The stylesheet's limit reserves 190px for the composer below the menu. A composer foot taller than that (a wrapped
+// bar, a hint on its own row) lifts the pill, and the menu with it, back over the top rail; the room measured when the
+// menu opens (fitMenuRoom) holds it under the rail whatever stands below.
+test('a taller composer foot: the measured room keeps the model menu below the top rail', { skip: SKIP }, async () => {
+  const css = readRepoFile('styles/chat-composer-shell-v2.css');
+  assert.match(findRuleBody(css, '.composer-model-popover'),
+    /max-block-size:\s*var\(--composer-model-popover-room,\s*calc\(100dvh - var\(--titlebar-height\) - 190px\)\);/);
+  await withSharedBrowser(async (browser) => {
+    const page = await openModelMenu(browser, { width: 1024, height: 720 });
+    await page.addScriptTag({ content: readRepoFile('renderer/chat/renderer-composer-model-picker-utils.js') });
+    await page.evaluate(() => {
+      const foot = document.createElement('div');
+      foot.style.cssText = 'block-size: 180px; flex: none;';
+      document.querySelector('#composerModelPillSlot').closest('.composer-toolbar').after(foot);
+      return new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+    });
+    const before = await measureModelMenu(page);
+    assert.ok(before.popoverTop < before.railBottom, `the fixed 190px no longer fits: the menu top is ${before.popoverTop}, the rail ends at ${before.railBottom}`);
+    const room = await page.evaluate(() => window.rendererComposerModelPickerUtils.fitMenuRoom(document.getElementById('composerModelPopover')));
+    const m = await measureModelMenu(page);
+    assert.equal(room, Math.floor(before.popoverBottom - before.railBottom - 8), 'from the rail to the menu\'s bottom edge, less the margin');
+    assert.ok(m.popoverTop >= m.railBottom, `the menu top (${m.popoverTop}) is below the top rail (${m.railBottom})`);
+    assert.ok(m.listScrolls && m.footerBottom <= m.popoverBottom, 'the list scrolls and the footer stays inside');
+    // A hidden menu measures nothing: the limit goes back to the stylesheet's.
+    const cleared = await page.evaluate(() => {
+      const menu = document.getElementById('composerModelPopover');
+      menu.hidden = true;
+      return [window.rendererComposerModelPickerUtils.fitMenuRoom(menu), menu.style.getPropertyValue('--composer-model-popover-room')];
+    });
+    assert.deepEqual(cleared, [0, '']);
   });
 });

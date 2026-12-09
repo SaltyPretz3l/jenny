@@ -13,6 +13,7 @@ const {
   hasPersistedUserStream,
 } = require('./chat-stream-persisted-user-registry');
 const { handleNotification: handleNotificationImpl } = require('./chat-stream-managed-runtime-notifications');
+const { commitMidTurnCompactionSnapshot } = require('./compaction-midturn-snapshot');
 const {
   persistCurrentTextSegment: persistCurrentTextSegmentImpl,
   discardPersistedTextSegmentsForReset: discardPersistedTextSegmentsForResetImpl,
@@ -676,6 +677,7 @@ function createManagedChatStreamRuntime({
 
   async function settleTerminalResult(result) {
     settleUnfinishedToolRows('terminal_result');
+    commitMidTurnCompactionSnapshot(ctx); // no chat.done may have arrived; a no-op when nothing is staged
     if (visibleCompletionPromise) {
       await visibleCompletionPromise;
     }
@@ -984,6 +986,7 @@ function createManagedChatStreamRuntime({
     shouldPersistFailureMessage,
     persistFailureMessage,
     settleFailureTerminal(errorPayload, terminal) {
+      commitMidTurnCompactionSnapshot(ctx); // user stop, cancel, timeout and sidecar exit all end here
       return supportsManagedTerminalCoordinator(ctx)
         ? settleManagedFailureTerminal(ctx, errorPayload, terminal)
         : Promise.resolve({ handled: false, result: null });

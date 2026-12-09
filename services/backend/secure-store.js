@@ -61,6 +61,7 @@ function buildStatus({
   recoveryTitle = '',
   recoveryHint = '',
   audit = {},
+  cause = null,
 }) {
   return {
     source: SECURE_STORE_SOURCE,
@@ -73,6 +74,7 @@ function buildStatus({
     recoveryTitle,
     recoveryHint,
     audit,
+    cause,
   };
 }
 
@@ -92,6 +94,7 @@ function buildUnavailableStatus({
   storageBackend = '',
   recoveryHint = UNAVAILABLE_RECOVERY.recoveryHint,
   audit = {},
+  cause = null,
 } = {}) {
   return buildStatus({
     status: 'unavailable',
@@ -103,6 +106,7 @@ function buildUnavailableStatus({
     recoveryTitle: UNAVAILABLE_RECOVERY.recoveryTitle,
     recoveryHint,
     audit,
+    cause,
   });
 }
 
@@ -211,7 +215,8 @@ function modelProviderApiKeyName(instanceId) {
 }
 
 class SecureStore {
-  constructor({ filePath, safeStorage, isSafeStorageReady, nowProvider } = {}) {
+  constructor({ filePath, safeStorage, isSafeStorageReady, nowProvider, platform } = {}) {
+    this.platform = typeof platform === 'string' && platform ? platform : process.platform;
     this.store = new CredentialFileStore(filePath);
     this.safeStorage = safeStorage || defaultSafeStorage();
     this.isSafeStorageReady = typeof isSafeStorageReady === 'function'
@@ -251,12 +256,14 @@ class SecureStore {
         audit,
         storageBackend,
         recoveryHint: 'Jenny will not save credentials while Electron is using unprotected basic_text storage.',
+        cause: this.platform === 'linux' ? 'keyring_missing' : null,
       });
     }
 
     const detail = this.store.damagedDetail();
     if (!encryptionAvailable || detail) {
-      return buildUnavailableStatus({ audit, storageBackend, detail });
+      const locked = this.platform === 'linux' && !encryptionAvailable; // a real keyring that is locked or not running
+      return buildUnavailableStatus({ audit, storageBackend, detail, cause: locked ? 'keyring_locked' : null });
     }
 
     return buildStatus({

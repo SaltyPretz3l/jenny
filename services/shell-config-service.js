@@ -3,6 +3,7 @@ const { EventEmitter } = require('events');
 const { preserveCorruptFile, readWithRetry } = require('./backend/corrupt-file-preserve');
 const { FileJsonStore } = require('./backend/file-json-store');
 const { normalizeString } = require('./backend/path-utils');
+const { buildPersistenceError, commitWithRetry, flushPendingWorkspaceWriteAsync } = require('./shell-config-persist-retry');
 const { logNewerSchemaDetected, logWriteFailed, safeEmitLog } = require('./backend/session-store-logging');
 const { normalizeLocalEngines } = require('./shell-config-engines');
 const { mergeWorkspacePatch, workspaceStateView } = require('./shell-config-normalizers');
@@ -63,6 +64,7 @@ const {
   workspaceRootMethods,
 } = require('./shell-config-workspace-root');
 const { workspaceIdeMethods } = require('./shell-config-workspace-ide');
+const { normalizeRemoteControl } = require('./shell-config-remote-control');
 const { agentQuietLaunchMethods } = require('./agent-quiet-launch');
 const { modelTuningMethods } = require('./shell-config-model-tuning');
 const { engineTuningMethods } = require('./shell-config-engine-tuning');
@@ -87,6 +89,8 @@ const CHAT_UI_TOP_LEVEL_FIELDS = [
   ['digestQuietEnd', normalizeDigestQuietEnd, 'chat_ui_settings_updated'],
   // Row 117: written only by the composer's Browser row; read at the sessions.create IPC entry.
   ['browserOnInNewChats', (value) => value === true, 'chat_ui_settings_updated'],
+  // Row 227: the browser panel's "Show action cues" switch, on unless turned off; written through browserUse.setActionCues.
+  ['browserUseActionCues', (value) => value !== false, 'chat_ui_settings_updated'],
 ];
 
 
@@ -256,15 +260,18 @@ class ShellConfigService extends EventEmitter {
     return true;
   }
 
-  _persistState(value, writeFailedEvent = 'shell_config.write_failed') {
+  // A failed write logs the raw fs error, then throws a coded, friendly one
+  // (no path or errno text) so no caller leaks it to the UI. `this.state` is
+  // only adopted by callers after this returns, so memory still equals disk.
+  _persistState(value, writeFailedEvent = 'shell_config.write_failed', { ignoreCooldown = false } = {}) {
     if (this._shouldBlockConfigWrite()) {
       return false;
     }
     try {
-      this.store.write(serializeState(value));
+      this.store.write(serializeState(value), { ignoreCooldown });
     } catch (error) {
       logWriteFailed(this._logger, writeFailedEvent, this.store.filePath, error);
-      throw error;
+      throw buildPersistenceError(error);
     }
     this._workspaceWriteDirty = false;
     return true;
@@ -386,6 +393,11 @@ class ShellConfigService extends EventEmitter {
     }, reason);
   }
 
+  // Row 229: the owner's Remote Control preferences; main-side only (services/main/remote-*).
+  updateRemoteControlSettings(patch = {}) {
+    return this._updateNormalizedSection(patch, 'remoteControl', normalizeRemoteControl, 'remote_control_settings_updated');
+  }
+
   updateSkillsSettings(patch = {}) {
     return this._updateNormalizedSection(
       patch,
@@ -466,7 +478,7 @@ class ShellConfigService extends EventEmitter {
       return this.getWorkspaceState();
     }
     try {
-      if (!this._persistState(this.state, 'shell_config.workspace_write_failed')) {
+      if (!this._persistState(this.state, 'shell_config.workspace_write_failed', { ignoreCooldown: true })) {
         this._workspaceWriteDirty = true;
       }
     } catch (_error) {
@@ -474,6 +486,17 @@ class ShellConfigService extends EventEmitter {
       safeEmitLog(this._logger, 'WARN', 'shell_config.workspace_flush_deferred', {});
     }
     return this.getWorkspaceState();
+  }
+
+  // Exit path: retries through the sync cooldown on timers, never rejects.
+  flushPendingWorkspaceWriteAsync(options) {
+    return flushPendingWorkspaceWriteAsync(this, options);
+  }
+
+  // User-initiated save: retries a transient lock on timers (async), while each
+  // attempt is one bounded sync write. See shell-config-persist-retry.js.
+  commitWithRetry(mutate, options) {
+    return commitWithRetry(mutate, options);
   }
 
 

@@ -291,7 +291,7 @@ test('files and no words ask for words and send nothing; with words the post car
   await flush();
   assert.equal(h.sent('chatPost').length, 0, 'the host keeps its text rule');
   type(h, 'two files');
-  assert.equal(hint(h), 'Markdown · Enter to send');
+  assert.equal(hint(h), 'Enter sends · Ctrl+Enter asks Jenny');
   assert.equal(sendButton(h).disabled, false);
   assert.equal(sendButton(h).getAttribute('title'), 'Send (Enter)');
   key(h, input(h), 'Enter');

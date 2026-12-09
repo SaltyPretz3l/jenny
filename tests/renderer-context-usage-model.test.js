@@ -2,7 +2,6 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const model = require('../renderer/chat/renderer-context-usage-model');
-const { selectContextHistoryMessages } = require('../services/backend/chat-stream-reasoning');
 
 function messages() {
   return [
@@ -19,25 +18,19 @@ function messages() {
   ];
 }
 
-test('history-scope estimates mirror session, recent, and fresh selection', () => {
-  const source = messages();
-  assert.equal(model.estimateContextMessagesTokens(source, 'session'), 50);
-  assert.equal(model.estimateContextMessagesTokens(source, 'recent'), 50);
-  assert.equal(model.estimateContextMessagesTokens(source, 'fresh'), 0);
-
+// Row 230 R2: the History scope setting is retired, so the meter counts the whole session whatever a
+// stale stored value says (the send and the compaction payload carry the whole session too).
+test('the estimate counts the whole session regardless of a stale stored history scope', () => {
   const manyTurns = [];
   for (let index = 0; index < 8; index += 1) {
     manyTurns.push({ id: `u${index}`, role: 'user', content: 'x'.repeat(40) });
     manyTurns.push({ id: `a${index}`, role: 'assistant', content: 'y'.repeat(40) });
   }
-  assert.equal(model.estimateContextMessagesTokens(manyTurns, 'session'), 160);
-  assert.equal(model.estimateContextMessagesTokens(manyTurns, 'recent'), 120);
-  for (const historyScope of ['session', 'recent', 'fresh']) {
-    assert.deepEqual(
-      model.selectContextEstimateMessages(manyTurns, historyScope),
-      selectContextHistoryMessages(manyTurns, { history_scope: historyScope }),
-      `${historyScope} selection mirrors the backend fixture`,
-    );
+  assert.equal(model.estimateContextMessagesTokens(messages()), 50);
+  assert.equal(model.estimateContextMessagesTokens(manyTurns), 160);
+  for (const stale of ['recent', 'fresh', 'session', undefined]) {
+    const estimate = model.buildContextUsageEstimate(manyTurns, { contextLimit: 1000, historyScope: stale });
+    assert.equal(estimate.usedTokens, 160, `${stale} counts every turn`);
   }
 });
 
@@ -157,10 +150,16 @@ test('aggregate estimates include countable messages without ids', () => {
   assert.equal(meta.get('a1').cumulativeTokens, 4);
 });
 
-test('target resolution uses exact auto-compact thresholds only when enabled', () => {
+test('row 206: the target is the whole window when known; the auto-compact point stands in only without one', () => {
   const usage = { contextLimit: 10000, compactThresholdTokens: 7000 };
   assert.deepEqual(model.resolveContextTarget(usage, { autoCompactEnabled: true }), {
+    limit: 10000, type: 'context_window', exact: true,
+  });
+  assert.deepEqual(model.resolveContextTarget({ compactThresholdTokens: 7000 }, { autoCompactEnabled: true }), {
     limit: 7000, type: 'auto_compact', exact: true,
+  });
+  assert.deepEqual(model.resolveContextTarget({ compactThresholdTokens: 7000 }, { autoCompactEnabled: false }), {
+    limit: 0, type: '', exact: false,
   });
   assert.deepEqual(model.resolveContextTarget(usage, { autoCompactEnabled: false }), {
     limit: 10000, type: 'context_window', exact: true,
@@ -243,8 +242,8 @@ test('fallback estimate inherits the auto-compact denominator and a prior-usage 
   });
   assert.equal(estimate.compactThresholdTokens, 7000, 'threshold carried into the estimate');
   assert.deepEqual(model.resolveContextTarget(estimate, { autoCompactEnabled: true }), {
-    limit: 7000, type: 'auto_compact', exact: true,
-  }, 'fallback renders against the same denominator as the stored record');
+    limit: 10000, type: 'context_window', exact: true,
+  }, 'fallback renders against the same denominator as the stored record (row 206: the window)');
   assert.equal(estimate.usedTokens, 4000, 'a prior authoritative reading floors the numerator');
 
   // The memo signature must invalidate on both new inputs, or a stale cached
@@ -405,4 +404,25 @@ test('row 59 cp5a: the Background preamble length matches the sidecar constant p
   const row = { id: 'ctxh_x', role: 'context', kind: 'session_handoff', content: 'bg', session_handoff: { source_session_id: 'sess_p' } };
   const plain = { id: 'u', role: 'user', content: '' };
   assert.ok(model.estimateContextMessagesTokens([row]) > model.estimateContextMessagesTokens([plain]) + 60, 'the preamble is counted');
+});
+
+test('an audio attachment costs about 13 tokens per second of its duration', () => {
+  assert.equal(model.estimateAttachmentTokens([{ kind: 'audio', durationMs: 10000 }]), 130);
+  assert.equal(model.estimateAttachmentTokens([{ kind: 'audio', durationMs: 1 }]), 1);
+  assert.equal(model.estimateAttachmentTokens([{ kind: 'audio' }]), model.ATTACHMENT_AUDIO_TOKEN_ESTIMATE);
+  assert.equal(model.estimateAttachmentTokens([{ kind: 'audio', durationMs: 0 }]), 1024);
+  assert.equal(model.estimateAttachmentTokens([{ kind: 'audio', durationMs: Infinity }]), 1024);
+  assert.equal(model.estimateAttachmentTokens([{ kind: 'audio', durationMs: 10000 }, { kind: 'image' }]), 130 + 768);
+});
+
+test('the fallback memo notices an audio clip whose duration changed', () => {
+  const store = model.createContextUsageStore();
+  const options = { contextLimit: 10000, historyScope: 'session', model: 'm', autoCompactEnabled: true };
+  const short = store.buildCachedEstimate('s1', messages(), {
+    ...options, attachments: [{ id: 'a1', kind: 'audio', sizeBytes: 10, durationMs: 1000 }],
+  });
+  const long = store.buildCachedEstimate('s1', messages(), {
+    ...options, attachments: [{ id: 'a1', kind: 'audio', sizeBytes: 10, durationMs: 60000 }],
+  });
+  assert.equal(long.usedTokens - short.usedTokens, 780 - 13);
 });

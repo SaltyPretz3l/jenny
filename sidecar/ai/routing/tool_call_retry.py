@@ -494,21 +494,6 @@ def _log_parse_retries_exhausted(
         pass
 
 
-def record_parse_success(kernel: Any) -> None:
-    """Count one well-formed-parse event for a tool-bearing generation.
-
-    The ``parse_success`` half of the ``well_formed_rate`` denominator
-    (``parse_failure`` is counted per intent-failed generation above). Called
-    from the tool loop once per generation whose tool calls parsed. Defensive
-    and flag-gated like all reliability telemetry: never fails a turn.
-    """
-    try:
-        if is_healing_enabled():
-            increment_counter_for_kernel(kernel, "parse_success")
-    except Exception:  # noqa: BLE001 — telemetry only.
-        pass
-
-
 def collect_validation_errors(outcomes_slice: Any) -> tuple[dict[str, Any], ...]:
     """Build the Trigger-B ``validation_errors`` tuple from an outcomes slice.
 

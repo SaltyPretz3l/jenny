@@ -385,17 +385,55 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Row 85: the "Jenny checks" list reuses the standing footer rows. */
-.cal-agenda__check-next {
-  min-width: 9ch;
+/* Row 85: the "Jenny checks" list reuses the standing footer rows.
+ * Row 215 (owner pick D2 A): two lines. Line 1 is the name at full width; line 2 is
+ * "schedule · next run". On hover or keyboard focus the buttons take line 2's place (same grid
+ * cell), so no width is reserved for hidden buttons and nothing is painted over the text. Line 2
+ * is the small button's height, so nothing moves. */
+.cal-agenda__check {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 0;
+  align-items: center;
+}
+
+.cal-agenda__check > .cal-agenda__check-when,
+.cal-agenda__check > .cal-agenda__check-actions {
+  grid-area: 2 / 1;
+}
+
+.cal-agenda__check-when {
+  overflow: hidden;
+  color: var(--text-muted);
   font-size: var(--font-size-xs);
   font-variant-numeric: tabular-nums;
-  text-align: end;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: opacity var(--motion-duration-fast) var(--motion-ease-standard);
+}
+
+/* The same reveal as .cal-agenda__reminder-actions. */
+.cal-agenda__check-actions {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-block-size: 32px; /* the .btn--sm minimum height: line 2 never changes height */
+  opacity: 0;
+  transition: opacity var(--motion-duration-fast) var(--motion-ease-standard);
+}
+
+.cal-agenda__check:hover > .cal-agenda__check-actions,
+.cal-agenda__check:focus-within > .cal-agenda__check-actions {
+  opacity: 1;
+}
+
+.cal-agenda__check:hover > .cal-agenda__check-when,
+.cal-agenda__check:focus-within > .cal-agenda__check-when {
+  opacity: 0;
 }
 
 .cal-agenda__standing-row--off .cal-agenda__standing-title,
-.cal-agenda__standing-row--off .cal-agenda__standing-cadence,
-.cal-agenda__standing-row--off .cal-agenda__check-next {
+.cal-agenda__standing-row--off .cal-agenda__check-when {
   color: var(--text-muted);
   opacity: 0.7;
 }
@@ -440,7 +478,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cal-agenda__row-actions {
+  .cal-agenda__row-actions,
+  .cal-agenda__check-actions,
+  .cal-agenda__check-when {
     transition: none;
   }
 }
@@ -452,5 +492,26 @@
   .cal-agenda__row-actions,
   .cal-agenda__open-hint {
     opacity: 1;
+  }
+
+  /* Row 215: a Jenny check keeps both lines and its buttons sit beside them, always shown. */
+  .cal-agenda__check {
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--space-3);
+  }
+
+  .cal-agenda__check > .cal-agenda__check-actions {
+    grid-area: 1 / 2 / 3 / 3;
+    opacity: 1;
+  }
+
+  .cal-agenda__check:hover > .cal-agenda__check-when,
+  .cal-agenda__check:focus-within > .cal-agenda__check-when {
+    opacity: 1;
+  }
+
+  .cal-agenda__standing-row--off:hover > .cal-agenda__check-when,
+  .cal-agenda__standing-row--off:focus-within > .cal-agenda__check-when {
+    opacity: 0.7;
   }
 }

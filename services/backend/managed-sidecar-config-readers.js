@@ -135,13 +135,12 @@ function getConfiguredToolsTodoEnabled(service) {
   return true;
 }
 
+// On unless the owner switched it off (row 224 C8c): a saved `false` is kept.
 function getConfiguredToolsLspEnabled(service) {
-  return readConfigState(service, (state) => (
-    state.tools?.lsp === true
-    || state.tools?.tools_lsp_enabled === true
-    || state.toolsLspEnabled === true
-    || state.tools_lsp_enabled === true
-  ));
+  return readConfigState(service, (state) => {
+    const saved = [state.tools?.lsp, state.tools?.tools_lsp_enabled, state.toolsLspEnabled, state.tools_lsp_enabled];
+    return saved.includes(true) || !saved.includes(false);
+  }, true);
 }
 
 function getConfiguredToolsWorktreeEnabled(service) {

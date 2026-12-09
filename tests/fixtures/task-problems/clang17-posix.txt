@@ -1,0 +1,18 @@
+src/app.cpp:4:10: fatal error: 'missing.h' file not found
+    4 | #include "missing.h"
+      |          ^~~~~~~~~~~
+1 error generated.
+src/util.cpp:21:9: warning: unused variable 'tmp' [-Wunused-variable]
+   21 |     int tmp = 0;
+      |         ^
+src/util.cpp:30:5: error: no matching function for call to 'f'
+   30 |     f("x");
+      |     ^
+src/util.cpp:10:6: note: candidate function not viable: no known conversion from 'const char[2]' to 'int' for 1st argument
+   10 | void f(int);
+      |      ^
+src/util.cpp:35:12: warning: format specifies type 'int' but the argument has type 'long' [-Wformat]
+In file included from src/util.cpp:1:
+include/macros.h:8:9: error: expanded macro is wrong
+include/macros.h:4:9: note: expanded from macro 'WRAP'
+2 errors and 2 warnings generated.

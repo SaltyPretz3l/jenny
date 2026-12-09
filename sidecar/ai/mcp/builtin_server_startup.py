@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import argparse
 import logging
-from pathlib import Path
 
 from sidecar.ai.tools.workspace import WorkspaceGuard
-from sidecar.runtime.diagnostics import configure_sidecar_logging
+from sidecar.runtime.diagnostics import configure_sidecar_logging, resolve_sidecar_log_dir
 
 # Records keep the server's logger name (this code moved out of builtin_server).
 logger = logging.getLogger("sidecar.ai.mcp.builtin_server")
@@ -58,7 +57,7 @@ def _configure_logging(*, log_level: str = "info", capture_mode: str = "redacted
     try:
         # Its own file: this process lives as long as the sidecar, and on Windows a
         # second long-lived handle on sidecar.log blocks every rotation rename.
-        log_path = Path.home() / ".companion" / "logs" / "builtin-tools.log"
+        log_path = resolve_sidecar_log_dir() / "builtin-tools.log"
     except (RuntimeError, OSError):
         return False
     configure_sidecar_logging(

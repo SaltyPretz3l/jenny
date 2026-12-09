@@ -742,14 +742,16 @@
       if (!currentId || !threadTree.nodeById.get(currentId)) {
         continue;
       }
-      let previousId = '';
-      while (currentId && currentId !== previousId) {
+      // Visited set, not a previous id: duplicate message ids can make a
+      // parent loop longer than one step (A -> B -> A), which spun forever.
+      const visited = new Set();
+      while (currentId && !visited.has(currentId)) {
+        visited.add(currentId);
         const node = threadTree.nodeById.get(currentId);
         const parentId = normalizeId(node && node.parentId);
         if (!parentId || !threadTree.nodeById.get(parentId)) {
           return currentId;
         }
-        previousId = currentId;
         currentId = parentId;
       }
       return currentId;

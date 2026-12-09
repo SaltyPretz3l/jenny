@@ -17,6 +17,7 @@
 
 const { finalizeCommit, hasDurableProof } = require('./conversation-store-port');
 const { normalizeString } = require('../shared/normalize');
+const { isRecord: isPlainObject } = require('../value-utils');
 
 // Keep these three bounds in sync with sidecar/ai/context/interruption_overlay.py's
 // INTERRUPTED_TURN_MAX_ENTRIES_PER_SECTION / _INTERRUPTED_TURN_MAX_TOOL_NAME /
@@ -33,10 +34,6 @@ const MAX_SUMMARY = 200;
 // clear-on-terminal invariant.
 const TERMINAL_TURN_KINDS = new Set(['assistant_error']);
 const TOOL_KINDS = new Set(['tool_use', 'tool_executing', 'tool_result']);
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 // Single unpack of the nested event shape every field helper below reads.
 function eventSources(event) {

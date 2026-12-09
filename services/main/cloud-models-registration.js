@@ -65,6 +65,7 @@ function registerCloudModels(ipcMainLike, {
   primeTimeoutMs,
   authorization = {},
   log = noop,
+  usageHistory = null,
 } = {}) {
   if (!backendService) return { dispose: noop };
   const env = processRef?.env || process.env;
@@ -248,7 +249,9 @@ function registerCloudModels(ipcMainLike, {
   }
 
   // The user API-key providers (row 78) share this Settings > Models owner.
-  const apiProviders = registerApiProviders(ipcMainLike, { backendService, shellConfigService, sendBridgeEvent, authorization, log });
+  const apiProviders = registerApiProviders(ipcMainLike, {
+    backendService, shellConfigService, sendBridgeEvent, authorization, log, usageHistory,
+  });
 
   registerIpcInvokeHandlers(ipcMainLike, {
     'cloudModels.getState': () => getState(),

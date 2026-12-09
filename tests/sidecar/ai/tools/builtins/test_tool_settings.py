@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,8 +15,6 @@ from sidecar.ai.tools.builtins.git_ops import git_status_tool
 from sidecar.ai.tools.builtins.git_ops_settings import configure_git_tools
 from sidecar.ai.tools.builtins.grep_search import grep_search_tool
 from sidecar.ai.tools.builtins.grep_search_settings import configure_grep_search
-from sidecar.ai.tools.builtins.lsp.tools import lsp_tool
-from sidecar.ai.tools.builtins.lsp_settings import configure_lsp_tools
 from sidecar.ai.tools.builtins.shell import run_command_tool
 from sidecar.ai.tools.builtins.shell_settings import configure_shell_security
 from sidecar.ai.tools.contracts import ToolExecutionFailure
@@ -87,21 +84,6 @@ def test_shell_handler_reads_settings_container_after_configure(tmp_path: Path) 
             run_command_tool({"command": ":(){:|:&};:"}, _guard(tmp_path))
     finally:
         configure_shell_security({"shell_security": False})
-
-
-def test_lsp_handler_reads_settings_container_after_configure(tmp_path: Path) -> None:
-    target = tmp_path / "module.py"
-    target.write_text("print('ready')\n", encoding="utf-8")
-    configure_lsp_tools({"tools_lsp_enabled": True}, detected_servers={})
-    try:
-        result = lsp_tool(
-            {"action": "diagnostics", "path": "module.py"},
-            _guard(tmp_path),
-        )
-        payload = json.loads(result.output)
-        assert payload["reason"] == "No language server is available for this language"
-    finally:
-        configure_lsp_tools({"tools_lsp_enabled": False}, detected_servers={})
 
 
 def test_shell_settings_refresh_replaces_rather_than_merges_flags() -> None:

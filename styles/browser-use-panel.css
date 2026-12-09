@@ -417,11 +417,29 @@
   animation: none;
 }
 
+/* The 2px frame is always reserved, so the native view (placed in the content box) never resizes when its colour changes. */
 .bu-stage {
   position: relative;
   flex: 1;
   min-height: 0;
   overflow: hidden;
+}
+
+/* The Live tab's picture box is also a .bu-stage; the frame belongs to the browser panel only. */
+.bu-stage:not(.lv-stage) {
+  box-sizing: border-box;
+  border: 2px solid transparent;
+  transition: border-color var(--motion-duration-fast) var(--motion-ease-standard), box-shadow var(--motion-duration-fast) var(--motion-ease-standard);
+}
+
+.bu-stage[data-cue-tone="active"] {
+  border-color: var(--accent-cyan);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--accent-cyan) 35%, transparent);
+}
+
+.bu-stage[data-cue-tone="amber"] {
+  border-color: var(--state-warning);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--state-warning) 35%, transparent);
 }
 
 .bu-frozen {
@@ -463,5 +481,9 @@
   .bu-dot,
   .bu-load::after {
     animation: none;
+  }
+
+  .bu-stage {
+    transition: none;
   }
 }

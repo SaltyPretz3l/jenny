@@ -48,13 +48,16 @@ test('one title-bar row: wordmark, view nav, drag gutter, right cluster, window 
   assert.equal(titlebar.querySelector('#titlebarThreadMapPill'), null);
 });
 
-test('the palette trigger is a search glyph; its label and keycap live in the tooltip', () => {
+test('the palette trigger is a keycap pill with a prompt glyph, never a magnifying glass', () => {
   const doc = new JSDOM(readRepoFile('index.html')).window.document;
   const pill = doc.getElementById('titlebarPalettePill');
   assert.equal(pill.querySelector('.palette-pill-label'), null);
-  assert.equal(pill.querySelector('kbd'), null);
-  assert.ok(pill.querySelector('svg.titlebar-icon circle'), 'search glyph');
+  assert.equal(pill.querySelector('circle'), null, 'no magnifying glass: Find in chat keeps that glyph');
+  assert.ok(pill.querySelector('svg.titlebar-icon path'), 'prompt glyph');
+  assert.equal(pill.querySelector('[data-palette-keys]').textContent, '', 'the palette fills the keycap when it binds');
+  assert.equal(pill.getAttribute('data-i18n-aria-label'), 'titlebar.commandPalette.openLabel');
   assert.equal(pill.getAttribute('data-i18n-title'), 'titlebar.commandPalette.openTitle');
+  assert.ok(pill.classList.contains('hidden'), 'it starts hidden until the palette binds');
   const css = readRepoFile('styles', 'foundation.css');
   assert.match(css, /\.kbd\s*\{[^}]*white-space:\s*nowrap;/, 'a keycap never wraps');
 });

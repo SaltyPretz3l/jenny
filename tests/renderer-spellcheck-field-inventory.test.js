@@ -82,6 +82,10 @@ const EXPECTED_TRUE_SPELLCHECK_IDENTITIES = Object.freeze({
   'renderer/team/renderer-team-project-box.js': [
     'markup:data-project-input',
   ],
+  // Row 223 Phase 5: Deny with guidance, the reviewer's prose note to Jenny.
+  'renderer/team/renderer-team-approval-review.js': [
+    "textField:className:'team-approval-guidance__field'",
+  ],
 });
 
 const EXPECTED_TRUE_SPELLCHECK_COUNTS = Object.freeze(Object.fromEntries(

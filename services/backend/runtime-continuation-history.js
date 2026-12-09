@@ -7,13 +7,15 @@ const { fingerprintRuntimeHistory, normalizeHistorySelector } = require('./runti
 
 // Capture after frame fitting, before provider dispatch. This contains only
 // canonical boundaries/digests; it cannot become a second transcript owner.
-function captureRuntimeContinuationHistory({ canonicalSessionMessages, contextPreferences,
+// `narrowedHistory` is the narrowing the turn itself chose before frame fitting (a lean debug send),
+// or null for the whole session; a frame-budget fallback wins over it.
+function captureRuntimeContinuationHistory({ canonicalSessionMessages, narrowedHistory = null,
   frameOutcome, compactedHistory, sessionSummary } = {}) {
   if (!Array.isArray(canonicalSessionMessages) || frameOutcome?.fitsBudget !== true
     || typeof compactedHistory?.applied !== 'boolean') {
     throw new TypeError('runtime_continuation_history_unavailable');
   }
-  const scope = frameOutcome.historyScopeFallback ?? contextPreferences?.history_scope;
+  const scope = frameOutcome.historyScopeFallback ?? narrowedHistory ?? 'session';
   let compactionRef = null;
   if (compactedHistory.applied) {
     const snapshot = normalizeCompactionSnapshot(sessionSummary?.compaction_snapshot);

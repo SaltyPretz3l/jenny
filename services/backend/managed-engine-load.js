@@ -25,8 +25,26 @@ function sameManagedModel(left, right) {
   return Boolean(key(left)) && key(left) === key(right);
 }
 
-// The lifecycle patch a manager state change implies, or null for none.
-function managedLoadPatch(service, managerStatus) {
+// A model switch stops and starts managed servers and then runs its one sidecar
+// initialize; while it is in progress a server's own re-broker would be a
+// second, stale initialize. Nesting-safe: end() is idempotent.
+function beginModelTransition(service) {
+  service._modelTransitionDepth = (Number(service._modelTransitionDepth) || 0) + 1;
+  let ended = false;
+  return () => {
+    if (ended) return;
+    ended = true;
+    service._modelTransitionDepth = Math.max(0, (Number(service._modelTransitionDepth) || 0) - 1);
+  };
+}
+
+function isModelTransitionActive(service) {
+  return Number(service?._modelTransitionDepth) > 0;
+}
+
+// The lifecycle patch a manager state change implies, or null for none. `kind`
+// is the manager's engine ('llama-server' | 'ninfer' | 'strata').
+function managedLoadPatch(service, managerStatus, kind = 'llama-server') {
   if (!service || service._disposed || service._stopping) return null;
   const state = String(managerStatus?.state || '');
   const model = String(managerStatus?.alias || '').trim().slice(0, 240);
@@ -34,7 +52,7 @@ function managedLoadPatch(service, managerStatus) {
     if (!model) return null;
     const changedAt = Number(managerStatus.changedAt);
     const startedAt = new Date(Number.isFinite(changedAt) && changedAt > 0 ? changedAt : Date.now()).toISOString();
-    service._managedEngineLoad = { model, started_at: startedAt, serverReady: false };
+    service._managedEngineLoad = { model, started_at: startedAt, serverReady: false, kind };
     return {
       state: 'loading',
       requested_model: model,
@@ -49,7 +67,9 @@ function managedLoadPatch(service, managerStatus) {
     };
   }
   const load = service._managedEngineLoad;
-  if (!load) return null;
+  // NInfer publishes 'starting' before it stops llama-server (Strata likewise
+  // for the lower servers): their 'stopped' must not wipe the live load's clock.
+  if (!load || load.kind !== kind) return null;
   if (state === 'ready' && managerStatus.reused !== true) {
     if (managerStatus.identityReused === true) {
       // An identity restore (chat GPU handoff) runs no sidecar init after it
@@ -104,7 +124,9 @@ function claimManagedEngineLoad(service, requestedModel, requestedEngineType) {
 
 module.exports = {
   MANAGED_ENGINE_TYPE,
+  beginModelTransition,
   claimManagedEngineLoad,
+  isModelTransitionActive,
   isPendingManagedLoad,
   managedLoadPatch,
 };

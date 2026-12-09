@@ -15,7 +15,7 @@ const actions = methods.filter((name) => name !== 'getState');
 const validPayloads = { updateSettings: { slots: 2 } };
 const SECRET = 'a'.repeat(32);
 
-function fixture({ enabled = true, manager = true, state = 'stopped' } = {}) {
+function fixture({ enabled = true, manager = true, state = 'stopped', engineAction = null } = {}) {
   const calls = [];
   const authorizations = [];
   const handlers = new Map();
@@ -50,6 +50,8 @@ function fixture({ enabled = true, manager = true, state = 'stopped' } = {}) {
   };
   const backendService = { strataRuntime: runtime, configService,
     options: { getStrataManager: () => (manager ? strataManager : null) } };
+  // The backend service's lifecycle coordinator; absent where the service is built later than the handlers.
+  if (engineAction) backendService.runManagedEngineAction = engineAction;
   const ipcMain = { handle: (channel, handler) => handlers.set(channel, handler) };
   const authorization = { authorize: (event, metadata) => { authorizations.push(metadata); return event.trusted === true; } };
   registerStrataIpc(ipcMain, { backendService, authorization });
@@ -248,4 +250,60 @@ test('fits come from main for all nine pairings: the 5090 table, learned windows
   assert.ok(Object.values(unknown.fits).every((fit) => fit.tokens === null && fit.source === 'default'));
   runtime.dispose();
   unknownCard.dispose();
+});
+
+// Row 224 D4: start / stop / restart run as coordinated transitions on the backend service.
+function coordinated(managerRef, { refuse = null } = {}) {
+  const asked = [];
+  return {
+    asked,
+    engineAction: async (request) => {
+      asked.push({ kind: request.kind, action: request.action, forceDuringStream: request.forceDuringStream });
+      if (refuse) throw refuse;
+      return request.call(managerRef.current);
+    },
+  };
+}
+
+test('with a backend service the actions run through it and keep their safe result shapes', async () => {
+  const hold = { current: null };
+  const probe = coordinated(hold);
+  const f = fixture({ engineAction: probe.engineAction });
+  hold.current = f.strataManager;
+
+  const started = await f.invoke('start', { slots: 2, forceDuringStream: true });
+  assert.deepEqual([started.ok, started.status.state, leaks(started)], [true, 'ready', false]);
+  assert.deepEqual(f.calls.find(([name]) => name === 'manager.ensureRunning'), ['manager.ensureRunning', { slots: 2 }],
+    'the confirmation is not a launch setting');
+  const stopped = await f.invoke('stop', { forceDuringStream: false });
+  assert.deepEqual([stopped.ok, stopped.status.state, leaks(stopped)], [true, 'stopped', false]);
+  const restarted = await f.invoke('restart');
+  assert.deepEqual([restarted.ok, restarted.status.state], [true, 'ready']);
+
+  assert.deepEqual(probe.asked, [
+    { kind: 'strata', action: 'start', forceDuringStream: true },
+    { kind: 'strata', action: 'stop', forceDuringStream: false },
+    { kind: 'strata', action: 'restart', forceDuringStream: false },
+  ]);
+  assert.deepEqual(await f.invoke('stop', { forceDuringStream: 1 }), { ok: false, reason: 'invalid_payload', detail: '' });
+  for (const payload of [{}, { forceDuringStream: true, extra: 1 }, null]) {
+    const result = await f.invoke('stop', payload);
+    assert.deepEqual([result.ok, result.reason], [false, 'unexpected_payload']);
+  }
+  assert.equal(probe.asked.length, 3, 'a bad payload never reaches the coordinator');
+});
+
+test('a refusal or a replaced action from the coordinator answers a stable reason, never a rejection', async () => {
+  for (const [error, reason] of [
+    [Object.assign(new Error('Stop the active response before changing the loaded model.'), { category: 'model_busy', code: 'stream_active' }), 'stream_active'],
+    [Object.assign(new Error('A privileged local workload is using the GPU.'), { category: 'model_busy', code: 'gpu_busy_plugin' }), 'gpu_busy'],
+    [Object.assign(new Error('replaced'), { superseded: true, category: 'cancelled' }), 'superseded'],
+    [new Error('boom at the install folder'), 'strata_operation_failed'],
+  ]) {
+    const f = fixture({ engineAction: coordinated({ current: null }, { refuse: error }).engineAction });
+    for (const method of ['start', 'stop', 'restart']) {
+      assert.deepEqual(await f.invoke(method), { ok: false, reason, detail: '' }, `${method} ${reason}`);
+    }
+    assert.equal(f.calls.some(([name]) => name.startsWith('manager.') && name !== 'manager.getStatus'), false);
+  }
 });

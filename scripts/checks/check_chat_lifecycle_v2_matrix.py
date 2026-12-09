@@ -67,7 +67,7 @@ EVIDENCE_ANCHORS = {
         "test_ollama_never_newline_record_is_rejected"
     ),
     "tests/sidecar/ai/routing/test_tool_loop.py": (
-        "test_tool_bearing_generation_counts_parse_success"
+        "test_reliability_counters_increment_on_dispatch"
     ),
     "tests/sidecar/runtime/test_multiplexer.py": "test_chat_cancel_tombstone_replays",
 }

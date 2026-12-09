@@ -5,6 +5,7 @@ const { ArtifactWorkspaceService } = require('../artifact-workspace-service');
 const { AutomationService } = require('../automation-service');
 const { BrowserSessionService } = require('../browser-session-service');
 const { UsageHistoryService } = require('../usage-history-service');
+const { createApiProviderPriceResolver } = require('../backend/api-provider-spend');
 const { buildFeatureFlags, isFeatureEnabledByDefault } = require('../feature-flags');
 const { buildEffectiveFeatureFlags: buildEffectiveFeatureFlagsWithDeps } = require('../feature-settings-service');
 const {
@@ -228,6 +229,7 @@ function createRuntimeServicesWithDeps({
   };
   const setupService = new SetupService({
     getOwnedOllamaPid,
+    getBackendService, // a pull starts Ollama on demand through it
     configService: shellConfigService,
     getLlamaServerManager,
     getManagedServerManagers: () => [getNinferManager(), getStrataManager()],
@@ -347,7 +349,12 @@ function createRuntimeServicesWithDeps({
   });
   const browserSessionService = new BrowserSessionService({ browserWindowFactory: (options) => new (require('electron').BrowserWindow)(options), logger: log });
   // Row 114: the model-driven browser; its modules and Electron's view classes load on first use.
-  const browserUse = require('./browser-use-composition').createLazyBrowserUse({ getMainWindow, sendBridgeEvent, getBackendService, logger: log, getSafetyMode: () => shellConfigService.getState()?.safetyMode });
+  const browserUse = require('./browser-use-composition').createLazyBrowserUse({
+    getMainWindow, sendBridgeEvent, getBackendService, logger: log, getSafetyMode: () => shellConfigService.getState()?.safetyMode,
+    // Row 227: the "Show action cues" switch, one app-wide setting.
+    getActionCues: () => shellConfigService.getChatUiState()?.browserUseActionCues !== false,
+    persistActionCues: (enabled) => shellConfigService.updateChatUiSettings({ browserUseActionCues: enabled === true }),
+  });
   // Row 196: the computer tool; its modules load on first use and it shares the Live tab's helper.
   const computerUse = require('./computer-use-composition').createLazyComputerUse({ getRunView: () => getBackendService()?.runView, userDataPath, log });
   // NOTE: worktreeService is injected into BackendService at construction time
@@ -387,6 +394,7 @@ function createRuntimeServicesWithDeps({
     isEnabled: () => buildEffectiveFeatureFlags().desktop_notifications === true,
     sendBridgeEvent, powerMonitor, // row 85: a due Jenny check goes to the Jenny chat (primary-scheduled-check.js), a paused one-off waits
     log, onJennyTurnDue: (...args) => getBackendService()?.primaryScheduledChecks?.onDue?.(...args) ?? { handled: false }, holdJennyTurn: (reminder) => getBackendService()?.primaryScheduledChecks?.holds?.(reminder) === true,
+    onRemindersPersisted: () => getBackendService()?.homeAssistantService?.announceReminders?.(),
   });
   reminderNotifier.start();
   systemStats.reminderNotifier = reminderNotifier;
@@ -527,6 +535,7 @@ function createRuntimeServicesWithDeps({
     usageHistory = new UsageHistoryService({
       userDataPath: userDataPath,
       logger: log,
+      priceForModel: createApiProviderPriceResolver(() => shellConfigService.getState()),
     });
   } catch (_err) {
     usageHistory = null;

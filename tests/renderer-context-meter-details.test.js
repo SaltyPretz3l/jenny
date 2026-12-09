@@ -125,110 +125,179 @@ test('opened from the collapsed composer\'s open settings list, the details cove
   assert.equal(popover.style.top, String(500 - 8 - 180 - 340) + 'px');
 });
 
-test('next-turn detail copy distinguishes estimate and discloses narrowing', () => {
-  const copy = details.formatSummary({
-    status: 'estimated', history_scope: 'recent', history_message_count: 12,
-    available_history_message_count: 30, automatic_narrowing: true,
-    compaction_snapshot_present: true,
-    context_categories: { personality: true, approved_memory: true, attachments: 2 },
-  });
-  assert.match(copy, /^Last 6 turns:/);
-  assert.match(copy, /Automatic narrowing will omit 18 older message/);
-  assert.match(copy, /bounded compacted snapshot/);
-  assert.doesNotMatch(copy, /tool output/i);
-  // Row 63: the breakdown carries the numbers; a full, unnarrowed session needs no note.
-  assert.equal(details.formatSummary({
-    status: 'estimated', history_scope: 'session', history_message_count: 4,
-    available_history_message_count: 4, automatic_narrowing: false, context_categories: { attachments: 2 },
-  }), '');
+// Row 230 C6: in the Chat room the ring routes to Session > Context (no popover, no preview request); docked panes,
+// and a chat room that cannot show the Session column, get the three-line glance.
+const contextPreview = require('../renderer/chat/renderer-context-preview');
+const usageUtils = require('../renderer/chat/renderer-context-usage-utils');
+
+const SID = 'glance-session';
+const ESTIMATE = Object.freeze({
+  status: 'estimated', scope: 'next_send', measurement: 'estimated',
+  used_tokens: 288000, capacity_tokens: 400000, available_tokens: 112000, compact_at_tokens: 340000, compact_at_reason: 'setting',
+  breakdown: Object.freeze({ messages: 200000, system_prompt: 88000 }), sampled_at: '2026-12-09T10:00:00.000Z',
 });
 
-test('malformed summary fails closed without rendering supplied content', () => {
-  assert.equal(details.formatSummary({ status: 'bad', content: 'poison' }), 'Next-turn estimate is unavailable.');
-  assert.doesNotMatch(details.formatSummary({
-    status: 'estimated', history_scope: 'session', history_message_count: 'NaN',
-    available_history_message_count: Infinity, automatic_narrowing: true,
-  }), /NaN|Infinity/);
-});
+// The hosted Session column's rail, as far as the ring reads it: the Context head, folded or open.
+const RAIL = '<aside class="session-rail"><button id="contextHead" type="button" data-rail-section="context" aria-expanded="false">Context</button></aside>';
 
-test('preview passes only bounded live draft metadata to canonical request shaping', async (t) => {
-  const dom = new JSDOM('<div id="popover"><p data-next-turn-context-summary></p></div>');
+function mountRing(t, { room, controller, rail, hosted = true, compact = true }) {
+  const html = room === 'chat'
+    ? `<div id="chatView"><div class="chat-pane" data-session-rail="${hosted ? 'hosted' : 'hidden'}"><div id="wrap"><div id="slot"></div></div></div></div>${RAIL}<button id="outside">outside</button>`
+    : `<div class="ide-chat-dock-body" data-session-rail="hidden"><div id="wrap"><div id="slot"></div></div></div>${RAIL}<button id="outside">outside</button>`;
+  const dom = new JSDOM(html, { pretendToBeVisual: true });
+  const doc = dom.window.document;
   const calls = [];
-  global.jennyShell = { chat: { async getNextTurnContextSummary(...args) {
-    calls.push(args);
-    return {
-      status: 'estimated', history_scope: 'session', history_message_count: 2,
-      available_history_message_count: 2, automatic_narrowing: false,
-      context_categories: { attachments: 64, active_file: true, mentions: true },
-      preview: { status: 'estimated', used_tokens: 900, capacity_tokens: 4000, compact_at_tokens: 3000,
-        breakdown: { messages: 100, system_prompt: 800, tools: 0, instructions: 0, skills: 0, other: 0 } },
-    };
-  } } };
-  const contextPreview = require('../renderer/chat/renderer-context-preview');
-  contextPreview.resetForTests();
-  global.rendererContextPreview = contextPreview;
-  global.rendererIdeActiveFileContext = { isArmed: () => true };
-  global.rendererIdeMentionAutocomplete = { collectMentionPaths: () => ['src/app.js'] };
-  t.after(() => {
-    delete global.jennyShell;
-    delete global.rendererContextPreview;
-    delete global.rendererIdeActiveFileContext;
-    delete global.rendererIdeMentionAutocomplete;
-    contextPreview.resetForTests();
-  });
-  const state = { currentSessionId: 'session-1', attachments: { queued: Array(80).fill({}) } };
-  await details.loadPreview(dom.window.document.getElementById('popover'), state);
-  assert.deepEqual(calls[0], ['session-1', {
-    attachment_count: 64, has_active_file: true, has_mentions: true,
-  }]);
-  const note = dom.window.document.querySelector('[data-next-turn-context-summary]');
-  assert.equal(note.textContent, '', 'a full session needs no scope note');
-  assert.equal(note.hidden, true);
-  assert.equal(note.hasAttribute('data-context-preview-pending'), false);
-  assert.equal(contextPreview.latest('session-1').data.used_tokens, 900, 'the loaded estimate is shared with the ring and the rail');
-});
-
-test('rejected preview cannot overwrite a newly active session', async (t) => {
-  const dom = new JSDOM('<div id="popover"><p data-next-turn-context-summary></p></div>');
-  let rejectRequest;
-  global.jennyShell = {
-    chat: {
-      getNextTurnContextSummary: () => new Promise((_resolve, reject) => { rejectRequest = reject; }),
-    },
+  const addEventListener = doc.addEventListener.bind(doc);
+  const removeEventListener = doc.removeEventListener.bind(doc);
+  doc.addEventListener = (type, fn, options) => { doc.__live = (doc.__live || []).concat([[type, fn, options]]); addEventListener(type, fn, options); };
+  doc.removeEventListener = (type, fn, options) => { doc.__live = (doc.__live || []).filter((entry) => !(entry[0] === type && entry[1] === fn)); removeEventListener(type, fn, options); };
+  global.inventory = {
+    chip: require('../renderer/inventory/chip'),
+    popover: require('../renderer/inventory/popover'),
+    actionButton: require('../renderer/inventory/action-button'),
+    tooltip: { unpin() { calls.push('unpin'); }, hide() { calls.push('hide'); } },
   };
+  global.jennyShell = { chat: { getNextTurnContextSummary: () => { calls.push('preview-request'); return new Promise(() => {}); } } };
+  if (controller) global.rendererChatWorkbenchController = controller(calls);
+  if (rail) global.rendererSessionRail = rail(calls);
+  const contextHead = doc.getElementById('contextHead');
+  contextHead.scrollIntoView = () => calls.push('scroll');
+  contextHead.addEventListener('click', () => { calls.push('toggle-head'); contextHead.setAttribute('aria-expanded', 'true'); });
+  contextPreview.resetForTests();
+  usageUtils.clearAllUsage();
+  contextPreview.remember(SID, ESTIMATE);
   t.after(() => {
     details.dispose();
+    delete global.inventory;
     delete global.jennyShell;
+    delete global.rendererChatWorkbenchController;
+    delete global.rendererSessionRail;
+    contextPreview.resetForTests();
+    usageUtils.clearAllUsage();
   });
-  const state = { currentSessionId: 'session-1', attachments: { queued: [] } };
-  const output = dom.window.document.querySelector('[data-next-turn-context-summary]');
-  const pending = details.loadPreview(dom.window.document.getElementById('popover'), state);
-  state.currentSessionId = 'session-2';
-  output.textContent = 'session-2 preview';
-  output.dataset.contextPreviewPending = 'session-2';
+  const slot = doc.getElementById('slot');
+  const wrap = doc.getElementById('wrap');
+  slot.innerHTML = usageUtils.renderContextUsage(SID, { autoCompactEnabled: true, manualCompactionEnabled: compact });
+  const state = { currentSessionId: SID, attachments: { queued: [] }, compactionCoordinator: { invoke: (sid, options) => calls.push(['compact', sid, options.source]) } };
+  wrap.addEventListener('click', (event) => details.handleClick({ event, composerWrap: wrap, state }));
+  return { dom, doc, slot, wrap, calls, state, chip: doc.getElementById('composerContextRing'), popover: doc.getElementById('composerContextDetailsPopover'),
+    listeners: () => (doc.__live || []).map((entry) => entry[0]).sort() };
+}
 
-  rejectRequest(new Error('session-1 failed'));
-  await pending;
+const workbench = ({ visible = false, accepts = true } = {}) => (calls) => {
+  let shown = visible;
+  return {
+    isMounted: () => true,
+    isViewVisible: (id) => id === 'session' && shown,
+    openView: (id, options) => { calls.push(['open', id, options && options.overlay]); if (accepts) shown = true; return accepts; },
+  };
+};
+const sessionRail = () => (calls) => ({ syncHosts: () => calls.push('sync') });
 
-  assert.equal(output.textContent, 'session-2 preview');
-  assert.equal(output.dataset.contextPreviewPending, 'session-2');
+test('Chat room: a ring click opens the Session column first, then Context; no popover, no preview request', (t) => {
+  const h = mountRing(t, { room: 'chat', controller: workbench(), rail: sessionRail() });
+  h.chip.click();
+  assert.deepEqual(h.calls, ['unpin', 'hide', ['open', 'session', true], 'sync', 'toggle-head', 'scroll']);
+  assert.equal(h.popover.hidden, true, 'no popover in the Chat room');
+  assert.equal(h.doc.getElementById('contextHead').getAttribute('aria-expanded'), 'true', 'Context is expanded');
+  assert.equal(h.doc.activeElement.id, 'contextHead', 'the Context head has the focus');
+  assert.equal(h.calls.includes('preview-request'), false, 'the click makes no preview request');
+  assert.equal(h.chip.tagName, 'BUTTON', 'a native button: Enter and Space click it');
 });
 
-test('dispose fences a delayed preview result', async (t) => {
-  const dom = new JSDOM('<div id="popover"><p data-next-turn-context-summary></p></div>');
-  let release;
-  global.jennyShell = { chat: { getNextTurnContextSummary: () => new Promise((resolve) => { release = resolve; }) } };
-  t.after(() => { delete global.jennyShell; });
-  const output = dom.window.document.querySelector('[data-next-turn-context-summary]');
-  const promise = details.loadPreview(dom.window.document.getElementById('popover'), {
-    currentSessionId: 'session-1', attachments: { queued: [] },
-  });
-  assert.equal(output.dataset.contextPreviewPending, 'true');
+test('Chat room, Session column already open: Context is revealed without opening it again', (t) => {
+  const h = mountRing(t, { room: 'chat', controller: workbench({ visible: true }), rail: sessionRail() });
+  h.chip.click();
+  assert.deepEqual(h.calls, ['unpin', 'hide', 'sync', 'toggle-head', 'scroll']);
+  assert.equal(h.popover.hidden, true);
+  h.doc.getElementById('outside').focus();
+  h.calls.length = 0;
+  h.chip.click();
+  assert.deepEqual(h.calls, ['unpin', 'hide', 'sync', 'scroll'], 'Context already open: no toggle, the head still takes the focus');
+  assert.equal(h.doc.activeElement.id, 'contextHead');
+});
+
+test('docked pane: a ring click opens the three-line glance, not the Session column', (t) => {
+  const h = mountRing(t, { room: 'docked', controller: workbench(), rail: sessionRail() });
+  h.chip.click();
+  assert.equal(h.calls.some((call) => Array.isArray(call) && call[0] === 'open') || h.calls.includes('toggle-head'), false);
+  assert.equal(h.calls.includes('preview-request'), false, 'the glance reads what the ring already has');
+  assert.equal(h.popover.hidden, false);
+  assert.ok(h.popover.classList.contains('inv-context-glance'));
+  assert.equal(h.popover.querySelector('.inv-context-details-percent').textContent, '72%');
+  assert.equal(h.popover.querySelector('.inv-context-details-title').textContent, 'about 288k / 400k');
+  assert.ok(h.popover.querySelector('.session-context-meter .session-context-marker'), 'the bar carries the tick');
+  assert.equal(h.popover.querySelector('.inv-context-details-note').textContent, 'Compacts at 340k');
+  const compact = h.popover.querySelector('[data-action="context-meter-compact"]');
+  assert.equal(compact.textContent.trim(), 'Compact now');
+  assert.equal(h.popover.querySelector('.session-context-table, .inv-context-details-spend, .inv-context-glance-link'), null, 'no table, no spend, no link');
+  compact.click();
+  assert.deepEqual(h.calls.at(-1), ['compact', SID, 'meter']);
+});
+
+test('Chat room that cannot show the Session column falls back to the glance', (t) => {
+  const refused = mountRing(t, { room: 'chat', controller: workbench({ accepts: false }), rail: sessionRail() });
+  refused.chip.click();
+  assert.equal(refused.popover.hidden, false, 'the workbench refused the column');
+  const missing = mountRing(t, { room: 'chat', controller: null, rail: null });
+  missing.chip.click();
+  assert.equal(missing.popover.hidden, false, 'no workbench at all');
+  const other = mountRing(t, { room: 'chat', controller: workbench(), rail: sessionRail(), hosted: false });
+  other.chip.click();
+  assert.equal(other.popover.hidden, false, 'another pane\'s rail is the hosted one: this ring never opens its column');
+  assert.equal(other.calls.some((call) => Array.isArray(call) && call[0] === 'open'), false);
+});
+
+test('glance: Escape closes it and returns focus to the ring; the listeners are gone', (t) => {
+  const h = mountRing(t, { room: 'docked' });
+  const before = h.listeners();
+  h.chip.click();
+  assert.notDeepEqual(h.listeners(), before, 'open: the glance listens for Escape and an outside click');
+  h.doc.activeElement.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.equal(h.popover.hidden, true);
+  assert.equal(h.doc.activeElement, h.chip);
+  assert.deepEqual(h.listeners(), before, 'closed: nothing left on the document');
+});
+
+test('glance: an outside click closes it, leaves focus where the click put it, and leaves no listener', (t) => {
+  const h = mountRing(t, { room: 'docked' });
+  const before = h.listeners();
+  h.chip.click();
+  const outside = h.doc.getElementById('outside');
+  outside.focus(); // a real click focuses its target on mousedown, before the click event
+  outside.click();
+  assert.equal(h.popover.hidden, true);
+  assert.equal(h.doc.activeElement, outside, 'clicking into another control does not bounce focus to the ring');
+  assert.deepEqual(h.listeners(), before);
+  h.chip.click();
+  h.chip.click();
+  assert.equal(h.popover.hidden, true, 'the ring toggles it');
+  assert.deepEqual(h.listeners(), before, 'toggling closed leaves no listener either');
+});
+
+test('glance: dispose removes the listeners of an open glance', (t) => {
+  const h = mountRing(t, { room: 'docked' });
+  const before = h.listeners();
+  h.chip.click();
   details.dispose();
-  release({
-    status: 'estimated', history_scope: 'recent', history_message_count: 99,
-    available_history_message_count: 99, context_categories: {},
-  });
-  await promise;
-  assert.equal(output.textContent, '', 'a fenced result writes nothing');
+  assert.deepEqual(h.listeners(), before);
+});
+
+test('no output carries the retired scope note, the popover table or the popover spend block', (t) => {
+  const h = mountRing(t, { room: 'docked' });
+  assert.equal(h.slot.innerHTML.includes('data-next-turn-context-summary'), false);
+  assert.doesNotMatch(h.slot.textContent, /Automatic narrowing|compacted snapshot|Next-turn estimate/);
+  assert.equal(h.slot.querySelector('.session-context-table, .inv-context-details-spend, .inv-context-details-line'), null);
+  assert.equal(typeof details.loadPreview, 'undefined', 'the popover preview fetch is gone');
+  assert.equal(typeof details.formatSummary, 'undefined');
+});
+
+test('glance without a compact point or manual compaction names no point and offers no button', (t) => {
+  contextPreview.resetForTests();
+  const h = mountRing(t, { room: 'docked', compact: false });
+  contextPreview.remember(SID, { ...ESTIMATE, compact_at_tokens: null });
+  h.slot.innerHTML = usageUtils.renderContextUsage(SID, { autoCompactEnabled: true, manualCompactionEnabled: false });
+  const popover = h.doc.getElementById('composerContextDetailsPopover');
+  assert.equal(popover.querySelector('.inv-context-details-note'), null);
+  assert.equal(popover.querySelector('[data-action="context-meter-compact"]'), null);
 });

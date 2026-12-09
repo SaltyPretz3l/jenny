@@ -11,7 +11,9 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { startLlamaServer } = require('../services/llama-server-lifecycle');
-const { FakeChildProcess, getClosedPort } = require('./helpers/llama-server-lifecycle-fixtures');
+const {
+  FakeChildProcess, closeServer, getClosedPort, startReadyFakeServer,
+} = require('./helpers/llama-server-lifecycle-fixtures');
 const { cleanupTrackedResources, trackDirectory } = require('./helpers/resource-cleanup');
 const { windowsOnly } = require('./helpers/platform-skips');
 
@@ -100,6 +102,17 @@ test('a saved or env build failing the same way is named as a custom build', asy
   assert.equal(env.error?.message, 'llama_server_model_unsupported:custom');
 });
 
+// Qwen4 on b12098 (2026-12-04): the build's library carried the architecture's name, so the
+// name check said yes; the load stopped at the tokenizer it predates.
+test('a tokenizer the build predates is the same failure', async () => {
+  const line = "0.00.909.902 E llama_model_load: error loading model: error loading model vocabulary: unknown pre-tokenizer type: 'qwen4'";
+  const { error } = await launch({ stderr: [line, LOAD_EXIT] });
+  assert.equal(error?.message, 'llama_server_model_unsupported:bundled');
+  // The phrase inside a metadata value is not the loader's error.
+  const quoted = await launch({ stderr: ["I llama_model_loader: - kv 2: general.name str = unknown pre-tokenizer type: 'x'"] });
+  assert.notEqual(quoted.error?.message, 'llama_server_model_unsupported:bundled');
+});
+
 test('an unknown architecture is the same failure, with or without an upstream wrapper', async () => {
   for (const line of [
     ARCH,
@@ -143,6 +156,26 @@ test('any other early exit keeps child_exited_before_ready', async () => {
   });
   assert.equal(error?.message, 'child_exited_before_ready');
   assert.equal(unsupportedLogs(logs).length, 0);
+});
+
+// D5: a launch on a remembered memory plan retries live when the card could not hold it. The exit keeps its
+// message (the Library and the logs read it); the flag is what the launch plan checks.
+test('an out-of-memory exit is flagged and keeps child_exited_before_ready', async () => {
+  for (const line of [
+    'E ggml_backend_cuda_buffer_type_alloc_buffer: allocating 512 MiB on device 0: cudaMalloc failed: out of memory',
+    'E llama_model_load: error loading model: unable to allocate CUDA0 buffer',
+    'E llama_init_from_model: failed to initialize the context: failed to allocate buffer for kv cache',
+    'E graph_reserve: failed to allocate compute buffers',
+  ]) {
+    const { error, logs } = await launch({ stderr: [line, LOAD_EXIT] });
+    assert.equal(error?.message, 'child_exited_before_ready', line);
+    assert.equal(error?.loadFailure, 'out_of_memory', line);
+    assert.equal(unsupportedLogs(logs).length, 0);
+  }
+  const other = await launch({ stderr: [TYPE_142, LOAD_EXIT] });
+  assert.equal(other.error?.loadFailure, undefined, 'an unsupported model is not an out-of-memory exit');
+  const plain = await launch({ stderr: [LOAD_EXIT] });
+  assert.equal(plain.error?.loadFailure, undefined);
 });
 
 test('stdout is not inspected', async () => {
@@ -249,7 +282,11 @@ async function failReadiness({ alive, mode }) {
       if (mode === 'abort') setImmediate(() => controller.abort());
       return child;
     },
-    spawnSyncImpl: () => ({ status: 0 }),
+    spawnSyncImpl: () => {
+      // A confirmed tree kill ends the child, and its exit event follows.
+      if (!alive) setImmediate(() => child.emit('exit', 1, null));
+      return { status: 0 };
+    },
     isProcessAliveImpl: () => alive,
     logger: () => {},
   }).then(() => null, (rejection) => rejection);
@@ -272,5 +309,58 @@ test('a confirmed kill leaves the readiness errors unmarked', async () => {
     const error = await failReadiness({ alive: false, mode });
     assert.ok(error instanceof Error);
     assert.equal('cleanupUnconfirmed' in error, false, mode);
+  }
+});
+
+test('a repeated stop after an unconfirmed one kills again; after a confirmed one it kills nothing', async () => {
+  const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-llama-stop-repeat-'));
+  trackDirectory(userDataPath);
+  const logs = [];
+  const child = new FakeChildProcess(45002);
+  const { handle, server } = await startReadyFakeServer({ userDataPath, child, logs });
+  const unconfirmedKills = () => logs.filter((entry) => entry.event === 'llama.server.force_kill_unconfirmed').length;
+  try {
+    assert.deepEqual(await handle.stop({ timeoutMs: 1 }), { confirmed: false });
+    assert.equal(unconfirmedKills(), 1);
+    assert.deepEqual(await handle.stop({ timeoutMs: 1 }), { confirmed: false });
+    assert.equal(unconfirmedKills(), 2, 'the repeat ran the force kill again');
+
+    child.emit('exit', 1, null);
+    assert.deepEqual(await handle.stop({ timeoutMs: 1 }), { confirmed: true });
+    assert.deepEqual(await handle.stop({ timeoutMs: 1 }), { confirmed: true });
+    assert.equal(unconfirmedKills(), 2, 'a confirmed stop is never repeated');
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test('a force kill whose exit event never arrives marks the failed launch cleanupUnconfirmed only if the pid is alive again', async () => {
+  // The kill verifies (first probe reads gone); the 5 s wait then times out and the re-probe decides.
+  for (const aliveAgain of [true, false]) {
+    const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-llama-lost-event-'));
+    trackDirectory(userDataPath);
+    const logs = [];
+    let probes = 0;
+    const error = await startLlamaServer({
+      modelTag: 'gemma4:12b',
+      binaryPath: path.join(userDataPath, 'llama-server.exe'),
+      modelPath: path.join(userDataPath, 'model.gguf'),
+      projectorPath: '',
+      userDataPath,
+      port: await getClosedPort(),
+      readinessTimeoutMs: 20,
+      readinessPollIntervalMs: 1,
+      platform: 'win32',
+      spawnImpl: () => new FakeChildProcess(45003),
+      spawnSyncImpl: () => ({ status: 0 }),
+      isProcessAliveImpl: () => { probes += 1; return aliveAgain && probes > 1; },
+      logger: (level, event, details) => logs.push({ event, details }),
+    }).then(() => null, (rejection) => rejection);
+    assert.equal(error?.message, 'llama_server_readiness_timeout');
+    assert.equal(error.cleanupUnconfirmed === true, aliveAgain);
+    assert.equal(
+      logs.some((entry) => entry.event === 'llama.server.exit_event_missing' && entry.details.pid === 45003),
+      !aliveAgain,
+    );
   }
 });

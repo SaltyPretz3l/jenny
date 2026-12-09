@@ -3,11 +3,13 @@
 // Child-process probe for tests/main-boot-order.test.js: evaluates the real
 // main.js as Electron would (process.versions.electron set, autostart on) with
 // a recording Electron stub, then prints one JSON line and exits.
-//   node main-boot-probe.js <primary|second|preload-fail> <userDataDir>
+//   node main-boot-probe.js <primary|second|preload-fail|profile> <userDataDir>
 // primary:      reports the event order up to the 'main-sync-init-end' mark,
 //               before systemStats or the backend start anything.
 // second:       requestSingleInstanceLock() refuses; reports the exit.
 // preload-fail: the dev preload check fails; reports the error box and exit.
+// profile:      row 216. Leaves the profile variables as the parent passed them,
+//               records app.setPath, and refuses the lock like 'second'.
 
 const Module = require('module');
 const path = require('path');
@@ -16,7 +18,10 @@ const [mode, userDataDir] = process.argv.slice(2);
 const ROOT = path.resolve(__dirname, '..', '..');
 const moduleCountAtStart = Object.keys(require.cache).length;
 const events = [];
+// Handlers may register up to the end of the tick that creates the window, or
+// while the stub delivers its navigation commit, never between the two or after.
 let windowTickEnded = false;
+let inCommitTick = false;
 
 function finish(extra) {
   const line = JSON.stringify({
@@ -51,11 +56,12 @@ const app = new Proxy({}, {
   get: (_target, key) => {
     if (key === 'isPackaged') return false;
     if (key === 'getPath') return () => userDataDir;
+    if (key === 'setPath' && mode === 'profile') return (name, value) => events.push(`set-path:${name}:${value}`);
     if (key === 'getAppPath') return () => ROOT;
     if (key === 'getVersion') return () => '0.0.0-probe';
     if (key === 'getLocale') return () => 'en-US';
     if (key === 'requestSingleInstanceLock') {
-      return () => { events.push('lock'); return mode !== 'second'; };
+      return () => { events.push('lock'); return mode !== 'second' && mode !== 'profile'; };
     }
     if (key === 'quit') return () => events.push('quit');
     if (key === 'exit') return (code) => finish({ exitCode: code });
@@ -65,7 +71,7 @@ const app = new Proxy({}, {
 });
 
 const ipcMain = {
-  handle: () => events.push(windowTickEnded ? 'handle-after-yield' : 'handle'),
+  handle: () => events.push(!windowTickEnded || inCommitTick ? 'handle' : 'handle-outside-commit'),
   on: () => {},
   once: () => {},
   off: () => {},
@@ -74,10 +80,32 @@ const ipcMain = {
   removeAllListeners: () => {},
 };
 
+// The page commits a turn after the window is created, as in Electron: main.js
+// must build the backend and register every IPC handler inside that one call.
 function BrowserWindow() {
   events.push('window');
   queueMicrotask(() => { windowTickEnded = true; });
-  return stub();
+  const webContents = new Proxy(stub(), {
+    get: (target, key) => {
+      if (key === 'removeListener') return () => {};
+      if (key !== 'once') return Reflect.get(target, key);
+      return (eventName, listener) => {
+        if (eventName !== 'did-navigate') return;
+        setImmediate(() => {
+          events.push('commit');
+          inCommitTick = true;
+          try {
+            listener();
+          } finally {
+            inCommitTick = false;
+          }
+        });
+      };
+    },
+  });
+  return new Proxy(stub(), {
+    get: (target, key) => (key === 'webContents' ? webContents : Reflect.get(target, key)),
+  });
 }
 BrowserWindow.getAllWindows = () => [];
 
@@ -130,7 +158,7 @@ Module._load = function probeLoad(request) {
 };
 
 Object.defineProperty(process.versions, 'electron', { value: '0.0.0-probe' });
-process.env.JENNY_USER_DATA_DIR = userDataDir;
+if (mode !== 'profile') process.env.JENNY_USER_DATA_DIR = userDataDir;
 if (mode !== 'preload-fail') process.env.JENNY_PRELOAD_BUNDLE_CHECKED = '1';
 delete process.env.JENNY_SKIP_MAIN_AUTOSTART;
 delete process.env.JENNY_COLD_START_AUDIT;

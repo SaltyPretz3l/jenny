@@ -26,6 +26,8 @@
 
   const CONFIRM = 'files-on';
   const BUSY = 'files';
+  const STORAGE_ID = 'teamStorage';
+  const STORAGE_BUSY = 'storage';
   const REASON_PREFIX = 'file_access_';
 
   function inv() { return globalThis.inventory || {}; }
@@ -84,7 +86,34 @@
     }
     return view.group('files', jt('settings.team.files.heading', 'Project files'), {
       copy: jt('settings.team.files.copy', 'When a member asks in a project’s conversation, Jenny can read, search, write and edit files in that project’s folder on this PC.'),
-      body: body + view.note(vm.errors.files) });
+      body: body + view.note(vm.errors.files) }) + storageGroup(vm, host);
+  }
+
+  // Row 225 (owner decision D3): how much a project may hold on this PC, Standard or Large. `host.storage` is
+  // `{ preset, pending }` for a deployed team; a host state without it (an older main) draws nothing.
+  function storageGroup(vm, host) {
+    const storage = host && host.storage;
+    if (!storage) return '';
+    const large = storage.preset === 'large';
+    const held = vm.forceLocal === true;
+    let help = large ? jt('settings.team.storage.large', 'Large: 50,000 files and 16 GB a project, 64 GB across all projects.')
+      : jt('settings.team.storage.standard', 'Standard: 10,000 files and 2 GB a project, 8 GB across all projects.');
+    help += ' ' + (host.state !== 'running' ? jt('settings.team.files.takesEffect', 'Takes effect when you start the server.')
+      : storage.pending === true ? jt('settings.team.storage.pending', 'Saved. Restart the server to use it.') : jt('settings.team.storage.takesEffect', 'Takes effect when the server restarts.'));
+    const segmented = inv().segmentedControl || globalThis.inventorySegmentedControl;
+    const control = segmented({ id: STORAGE_ID, ariaLabel: jt('settings.team.storage.label', 'Size of a project'), describedBy: 'teamStorageHelp', value: large ? 'large' : 'standard',
+      disabled: vm.isBusy(STORAGE_BUSY) || held, options: [{ value: 'standard', label: jt('settings.team.storage.optStandard', 'Standard') }, { value: 'large', label: jt('settings.team.storage.optLarge', 'Large') }] });
+    const body = inv().settingsField({ id: 'teamStorageRow', variant: 'row', titleId: 'teamStorageTitle', helpId: 'teamStorageHelp', controlHtml: control,
+      label: jt('settings.team.storage.label', 'Size of a project'), help: held ? words.forceLocalText() : help });
+    return view.group('storage', jt('settings.team.storage.heading', 'Project storage'), {
+      copy: jt('settings.team.storage.copy', 'How much a team project may hold on this PC. Large is for a PC with plenty of disk.'),
+      body: body + view.note(vm.errors.storage) });
+  }
+  function setStorage(ctx, preset) {
+    void ctx.run(STORAGE_BUSY, 'storage', () => ctx.call('hostStorage', { preset })).then((answer) => {
+      if (answer && answer.host) ctx.seed({ host: answer.host });
+      ctx.render(true);
+    });
   }
 
   // Any answer closes the question; a good one redraws the page from the host state it carries (a failure shows its
@@ -111,6 +140,14 @@
     if (track) {
       if (!track.disabled) switchClicked(ctx);
       ctx.render(true); // the shared toggle handler flips the switch it was given; the page draws the state
+      return true;
+    }
+    const segment = target && target.closest && target.closest('[data-inv-segmented="' + STORAGE_ID + '"] [data-value]');
+    if (segment) {
+      const now = ctx.data().host && ctx.data().host.storage;
+      const preset = segment.getAttribute('data-value');
+      if (!segment.disabled && now && now.preset !== preset && (preset === 'standard' || preset === 'large')) setStorage(ctx, preset);
+      else ctx.render(true);
       return true;
     }
     const button = target && target.closest && target.closest('[data-team-action="files-confirm-on"]');

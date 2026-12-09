@@ -14,9 +14,13 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
 const { WorkspacePtyService } = require('../services/workspace-pty-service');
 const { TERMINAL_ERROR_CODES } = require('../services/backend/error-codes');
+const { createExecContextResolver } = require('../services/workspace-exec-context');
 
 function createFakePty() {
   return {
@@ -45,6 +49,7 @@ function createFixture({
   terminationTimeoutMs,
   detectShellProfiles = () => [],
   startFolder,
+  execContext,
 } = {}) {
   const spawns = [];
   const events = [];
@@ -75,6 +80,7 @@ function createFixture({
     terminationTimeoutMs,
     detectShellProfiles,
     startFolder,
+    execContext,
   });
   return {
     service, spawns, events, logs, ptys,
@@ -386,4 +392,107 @@ test('spawn returns SPAWN_FAILED when every shell candidate throws', async () =>
   assert.equal(result.code, TERMINAL_ERROR_CODES.SPAWN_FAILED);
   const warn = logs.find((l) => l.level === 'WARN');
   assert.ok(warn, 'a WARN spawn-failure log was emitted');
+});
+
+// Row 224 Track 0: the terminal takes its environment from the exec-context resolver.
+function recordingResolver(inner) {
+  const calls = [];
+  return {
+    calls,
+    resolve: (request) => {
+      calls.push(request);
+      return inner.resolve(request);
+    },
+  };
+}
+
+test('exec context: a root spawn resolves once for the root with purpose terminal, also for a sub-folder cwd', async (t) => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-pty-ctx-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(base, 'src'));
+  const execContext = recordingResolver(createExecContextResolver({ baseEnv: { PATH: 'C:/windows' } }));
+  const { service, spawns } = createFixture({ root: base, execContext });
+  const atRoot = await service.spawn({ cols: 80, rows: 24, slot: 1 });
+  assert.equal(atRoot.ok, true);
+  assert.deepEqual(execContext.calls, [{ root: base, purpose: 'terminal' }]);
+  const inFolder = await service.spawn({ cols: 80, rows: 24, slot: 2, cwd: 'src' });
+  assert.equal(inFolder.ok, true);
+  assert.equal(execContext.calls.length, 2);
+  assert.deepEqual(execContext.calls[1], { root: base, purpose: 'terminal' });
+  assert.equal(spawns[1].opts.cwd, path.join(fs.realpathSync(base), 'src'));
+});
+
+test('exec context: a start-folder spawn resolves with a null root', async () => {
+  const execContext = recordingResolver(createExecContextResolver({ baseEnv: { PATH: 'C:/windows' } }));
+  const { service } = createFixture({ root: '', execContext, startFolder: () => ({ ok: true, folder: 'C:/Users/me/Downloads' }) });
+  const result = await service.spawn({ cols: 80, rows: 24, place: 'start_folder' });
+  assert.equal(result.ok, true);
+  assert.deepEqual(execContext.calls, [{ root: null, purpose: 'terminal' }]);
+});
+
+test('exec context: the PTY receives the env object the resolver returned', async () => {
+  const env = { PATH: 'C:/windows', FROM_RESOLVER: '1' };
+  const execContext = { resolve: () => ({ env, wrapSpawn: (file, args) => ({ file, args }) }) };
+  const { service, spawns } = createFixture({ execContext });
+  assert.equal((await service.spawn({ cols: 80, rows: 24 })).ok, true);
+  assert.equal(spawns[0].opts.env, env);
+});
+
+test('exec context: a root spawn gets the owner overlay, a start-folder spawn gets none', async () => {
+  const overlay = { PROJECT_FLAG: 'on', API_TOKEN: 'owner-secret', JENNY_X: '1' };
+  const getOverlay = (root) => (root ? { vars: overlay } : null);
+  const execContext = createExecContextResolver({ baseEnv: { PATH: 'C:/windows' }, getOverlay });
+  const { service, spawns } = createFixture({ execContext, startFolder: () => ({ ok: true, folder: 'C:/Users/me/Downloads' }) });
+  assert.equal((await service.spawn({ cols: 80, rows: 24, slot: 1 })).ok, true);
+  const rooted = spawns[0].opts.env;
+  assert.equal(rooted.PROJECT_FLAG, 'on');
+  assert.equal(rooted.API_TOKEN, 'owner-secret', 'the terminal is an owner purpose');
+  assert.equal(rooted.JENNY_X, undefined);
+  assert.equal((await service.spawn({ cols: 80, rows: 24, slot: 2, place: 'start_folder' })).ok, true);
+  const rootless = spawns[1].opts.env;
+  assert.equal(rootless.PROJECT_FLAG, undefined);
+  assert.equal(rootless.API_TOKEN, undefined);
+  assert.equal(rootless.JENNY_X, undefined);
+  assert.equal(rootless.PATH, 'C:/windows');
+});
+
+test('exec context: wrapSpawn is applied to the shell while the result reports the candidate', async () => {
+  const execContext = { resolve: () => ({ env: {}, wrapSpawn: () => ({ file: 'wrapper.exe', args: ['--inner', 'shell'] }) }) };
+  const { service, spawns } = createFixture({ execContext });
+  const result = await service.spawn({ cols: 80, rows: 24 });
+  assert.equal(result.ok, true);
+  assert.equal(spawns[0].shell, 'wrapper.exe');
+  assert.deepEqual(spawns[0].args, ['--inner', 'shell']);
+  assert.notEqual(result.shell, 'wrapper.exe');
+  assert.ok(result.shell);
+});
+
+test('exec context: a reattach to an occupied slot does not resolve again', async () => {
+  const execContext = recordingResolver(createExecContextResolver({ baseEnv: { PATH: 'C:/windows' } }));
+  const { service } = createFixture({ execContext });
+  assert.equal((await service.spawn({ cols: 80, rows: 24, slot: 2 })).alreadyRunning, false);
+  assert.equal((await service.spawn({ cols: 80, rows: 24, slot: 2 })).alreadyRunning, true);
+  assert.equal(execContext.calls.length, 1);
+});
+
+// Row 224 slice D2: the terminal in an open dev container.
+test('exec context: in a dev container the CLI starts in the project and the shell is the container\'s', async () => {
+  const wraps = [];
+  const execContext = {
+    resolve: () => ({
+      location: 'devcontainer', env: { PATH: 'C:/windows' }, cwd: 'C:/project',
+      wrapSpawn: (file, args, options) => { wraps.push({ file, args, options }); return { file: 'node.exe', args: ['cli.js', 'exec', file, ...args] }; },
+    }),
+  };
+  const { service, spawns } = createFixture({ execContext });
+  const result = await service.spawn({ cols: 80, rows: 24 });
+  assert.equal(result.ok, true);
+  assert.equal(wraps.length, 1);
+  assert.equal(wraps[0].file, 'sh');
+  assert.match(wraps[0].args[1], /exec bash -l; else exec sh -l/);
+  assert.equal(wraps[0].options.term, true);
+  assert.ok(wraps[0].options.cwd, 'the folder on this PC goes to the wrapper, which maps it');
+  assert.equal(spawns[0].shell, 'node.exe');
+  assert.equal(spawns[0].opts.cwd, 'C:/project');
+  assert.equal(result.shell, 'sh');
 });

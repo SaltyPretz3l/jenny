@@ -98,7 +98,7 @@ test('linked children: statuses map to the rail buckets and rows carry the close
   const tasks = await tasksOf(service);
   assert.deepEqual(tasks.data.counts, { active: 1, waiting: 2, failed: 2, completed: 2 });
   assert.equal(tasks.data.coverage, 'partial');
-  assert.deepEqual(tasks.data.unsupported_sources, ['workspace_test', 'background_job']);
+  assert.deepEqual(tasks.data.unsupported_sources, ['background_job']); // activity off is no source (row 204)
   assert.deepEqual(listCalls.map((call) => call.sessionId), [CHILD_A], 'only direct children are read');
   assert.equal(tasks.data.items.some((item) => item.operation_id === 'w_stranger'), false);
   const running = tasks.data.items.find((item) => item.operation_id === 'w_run');
@@ -133,7 +133,7 @@ test('linked chat turns stay unsupported without a runtime store, a listing or o
   const sessions = [sessionEntry(SESSION), sessionEntry(CHILD_A, SESSION)];
   const works = [work('w_run', CHILD_A, 'running')];
   const noRuntime = await tasksOf(build({ sessions, works, runtime: false }).service);
-  assert.deepEqual(noRuntime.data.unsupported_sources, ['workspace_test', 'linked_chat_turn', 'background_job']);
+  assert.deepEqual(noRuntime.data.unsupported_sources, ['linked_chat_turn', 'background_job']);
   assert.deepEqual(noRuntime.data.counts, { active: null, waiting: null, failed: null, completed: null });
   assert.deepEqual(noRuntime.data.items, []);
 

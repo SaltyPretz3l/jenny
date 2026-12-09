@@ -269,7 +269,7 @@ test('stopBackendService always stops both local-engine managers after a sidecar
 
   assert.deepEqual(
     service.calls.find((entry) => Array.isArray(entry) && entry[0] === 'ollama:stop'),
-    ['ollama:stop', { scope: 'any_local' }]
+    ['ollama:stop', { scope: 'any_local', quietSkip: true }]
   );
   assert.ok(service.calls.includes('vllm:stop'));
   assert.ok(service.logs.some((entry) => entry[1] === 'backend.sidecar_stop_failed'));
@@ -279,6 +279,7 @@ test('Ollama starts before sidecar spawn settles and reports ready after the sid
   const gate = deferred();
   const progress = [];
   const service = makeService({ engine: 'ollama' });
+  service.defaultModel = 'qwen3:8b'; // Ollama is the boot load target (D2)
   service.sidecarManager.start = async () => {
     service.calls.push('sidecar:start');
     await gate.promise;
@@ -289,7 +290,10 @@ test('Ollama starts before sidecar spawn settles and reports ready after the sid
     onProgress: (phase) => progress.push(phase),
   });
 
-  assert.deepEqual(service.calls.slice(0, 2), ['ollama:start', 'sidecar:start']);
+  assert.deepEqual(
+    service.calls.filter((entry) => entry !== 'config:getLocalEngines').slice(0, 2),
+    ['ollama:start', 'sidecar:start']
+  );
   gate.resolve();
   await starting;
   assert.ok(progress.indexOf('sidecar_spawned') < progress.indexOf('ollama_ready'));
@@ -512,6 +516,7 @@ test('F10a: vLLM is configured and started exactly once across a finalizeStart-f
 
 test('F10b: ollama_ready is emitted at most once across a finalizeStart-failure -> retryStart cycle', async () => {
   const service = makeService({ engine: 'ollama' });
+  service.defaultModel = 'qwen3:8b'; // Ollama is the boot load target (D2)
   const progress = [];
   let initializeCalls = 0;
   service._initializeManagedSidecar = async () => {

@@ -75,9 +75,12 @@
   display: inline-flex;
 }
 
+/* A long project name is cut only past 22em (2026-12-05: a 140px cap cut "GTR - Galactic
+   Trash..." with half the toolbar empty). The toolbar fit sums natural widths, so a name that
+   does not fit folds the settings into the summary pill as any other wide label would. */
 .composer-project-pill .inv-chip-label {
   display: inline-block;
-  max-width: 140px;
+  max-width: 22em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

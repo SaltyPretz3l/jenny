@@ -294,7 +294,7 @@ test('a slow Git read reports checking, then invalidates the session when it lan
   assert.equal(changes.calls.list, 1, 'the warm cache serves the refetch');
 });
 
-test('background tasks: unsupported sources keep counts unknown; supported rows count, dedupe and cap', async () => {
+test('background tasks: unsupported sources keep counts unknown (activity off is no source); supported rows count, dedupe and cap', async () => {
   const off = (await makeService().service.getSummary(req())).summary.background_tasks;
   assert.equal(off.state, 'available');
   assert.equal(off.reason, 'partial_coverage');
@@ -302,7 +302,7 @@ test('background tasks: unsupported sources keep counts unknown; supported rows 
     scope: 'session_and_direct_children',
     counts: { active: null, waiting: null, failed: null, completed: null },
     coverage: 'partial',
-    unsupported_sources: ['workspace_test', 'linked_chat_turn', 'background_job'],
+    unsupported_sources: ['linked_chat_turn', 'background_job'],
     items: [],
   });
 
@@ -482,7 +482,7 @@ test('getChangeDiff forwards only the session workspace root and maps refusals w
 
   const ok = makeService();
   const diff = await ok.service.getChangeDiff(req({ path: 'a.txt' }));
-  assert.deepEqual(diff, { schema_version: 1, ok: true, path: 'a.txt', change: 'modified', binary: false, truncated: false, diff: 'd' });
+  assert.deepEqual(diff, { schema_version: 1, ok: true, path: 'a.txt', change: 'modified', binary: false, truncated: false, diff: 'd', old_line_count: null, new_line_count: null, fingerprint: null });
 
   const rootless = makeService({ captureAuthority: () => authorityOf({ root_path: null, root_id: null }) });
   assert.equal((await rootless.service.getChangeDiff(req({ path: 'a.txt' }))).reason, 'no_workspace');
@@ -589,7 +589,7 @@ test('branch getChangeDiff routes to the branch compare and logs refusals withou
   ) });
   const { service, changes, logs } = makeBranchService(compare, { entries: [{ worktree_path: ROOT, base_ref: 'develop' }] });
   const ok = await service.getChangeDiff(req({ path: 'f.txt', scope: 'branch' }));
-  assert.deepEqual(ok, { schema_version: 1, ok: true, path: 'f.txt', change: 'added', binary: false, truncated: false, diff: 'b' });
+  assert.deepEqual(ok, { schema_version: 1, ok: true, path: 'f.txt', change: 'added', binary: false, truncated: false, diff: 'b', old_line_count: null, new_line_count: null, fingerprint: null });
   assert.deepEqual(compare.calls.diff[0], { gitService: { marker: 'git' }, root: ROOT, path: 'f.txt', registryBase: 'develop' });
   const refused = await service.getChangeDiff(req({ path: 'zzz-secret', scope: 'branch' }));
   assert.deepEqual([refused.ok, refused.reason, refused.error_code], [false, 'path_not_changed', CHATWS_ERROR_CODES.PATH_REFUSED]);

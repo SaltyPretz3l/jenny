@@ -31,6 +31,33 @@ test('terminal summary uses the inventory action primitive and stable inspector 
   assert.doesNotMatch(html, /<script>/);
 });
 
+test('a helper in the chat is one plain line: label, meta, chevron, no card border', () => {
+  const { JSDOM } = require('jsdom');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'chat-subagent-monitor.css'), 'utf8');
+  const html = view.renderTerminalSummary({ subagent_report: { task_id: 'c', label: 'Survey', status: 'completed', budget: { elapsed_ms: 72_000 } } }, { key: 'k' });
+  const dom = new JSDOM(`<style>${css}</style><div class="turn-row-list" id="in">${html}</div><div id="out">${html}</div>`);
+  try {
+    const { document } = dom.window;
+    const line = document.querySelector('#in .subagent-summary-trigger');
+    assert.deepEqual([...line.children].map((child) => child.className.split(' ').pop()),
+      ['subagent-monitor-dot--success', 'subagent-summary-label', 'subagent-summary-meta', 'subagent-summary-open-label'], 'one row of parts');
+    assert.equal(line.querySelector('.subagent-summary-meta').textContent, '1 helper · Completed · 1m 12s');
+    assert.equal(line.querySelector('.subagent-summary-open-label').getAttribute('aria-hidden'), 'true', 'the chevron is not read');
+    assert.match(line.getAttribute('aria-label'), /^Open helper monitor: Survey, 1 helper · Completed · 1m 12s$/, 'the button keeps its name');
+    const style = (selector) => dom.window.getComputedStyle(document.querySelector(selector));
+    assert.equal(style('#in .subagent-summary-trigger').display, 'flex');
+    assert.equal(style('#in .subagent-summary-trigger').borderTopWidth, '0px', 'no border');
+    assert.equal(style('#in .subagent-summary-trigger').minHeight, 'var(--tl-row-h)', 'one row tall');
+    assert.equal(style('#in .subagent-monitor-dot').display, 'none', 'a completed helper shows no dot');
+    assert.equal(style('#out .subagent-summary-trigger').display, 'grid', 'elsewhere the trigger keeps its card');
+    assert.equal(style('#out .subagent-monitor-dot').display, 'inline');
+  } finally {
+    dom.window.close();
+  }
+});
+
 test('live delegate source routes to the subagent summary without task-type metadata', () => {
   const step = {
     source: 'delegate',
@@ -420,4 +447,62 @@ test('Runs (row 195): helperRuns lists every child of every delegation, running 
   assert.deepEqual([rows[0].delegationKey, rows[0].childKey, rows[0].statusLabel, rows[0].startedAtMs, rows[0].endedAtMs], ['call-1', 'a', 'Running', 1_000, 0]);
   assert.deepEqual(view.helperRuns([{ role: 'user', content: 'hi' }]), []);
   assert.deepEqual(view.helperRuns(null), []);
+});
+
+// Row 206 C32: a helper's page.
+const strip = (html) => html.replace(/<[^>]+>/g, '');
+function livePage(stepExtra = {}, input = { tasks: [{ task: 'Survey the repo and list its tests in detail please', mode: 'read' }] }) {
+  const messages = [
+    { kind: 'tool_use', tool_call: { call_id: 'call-1', tool_name: 'delegate', input } },
+    { agent_status_steps: [{ source: 'delegate', toolCallId: 'call-1', childTaskId: 'a', childOrdinal: 1, childCount: 1, childLabel: 'Survey', status: 'running', startedAt: 1_000, updatedAt: 2_000, ...stepExtra }] },
+  ];
+  return view.renderMonitor(modelUtils.buildMonitorFromMessages(messages, 'call-1', '', 5_000), { page: 'detail' });
+}
+
+test('C32: the title row holds the label and a Stop that is disabled with its reason', () => {
+  const { body } = livePage();
+  const reason = 'Stopping one helper is not available yet. Stop the turn to stop them all.';
+  const stop = body.match(/<button[^>]*data-subagent-stop[^>]*>[^<]*<\/button>/)[0];
+  assert.match(stop, /aria-disabled="true"/);
+  assert.match(stop, new RegExp(`title="${reason}"`));
+  assert.match(stop, new RegExp(`aria-description="${reason}"`));
+  assert.doesNotMatch(stop, / disabled/, 'stays focusable so the reason can be reached');
+  assert.match(body, /<div class="subagent-detail-titlerow"><h2 class="subagent-detail-title"[^>]*>Survey<\/h2><button/);
+});
+
+test('C32: the status line shows model and effort only when the frame has them; the access line names the mode', () => {
+  const status = (extra) => strip(livePage(extra).body.match(/subagent-detail-status">(.*?)<\/div>/)[1]);
+  assert.match(status({ model: 'qwen-test', reasoningEffort: 'medium' }), /^Running · \d+s · qwen-test · medium effort$/);
+  assert.match(status({ model: 'qwen-test' }), /^Running · \d+s · qwen-test$/);
+  assert.match(status({}), /^Running · \d+s$/, 'a helper that has not started shows neither');
+  assert.match(status({ reasoningEffort: '<b>x</b>' }), /&lt;b&gt;x&lt;\/b&gt; effort/, 'the effort word is escaped');
+  assert.match(livePage().body, /subagent-detail-access">Read-only helper</);
+  assert.match(livePage({}, { tasks: [{ task: 'Change the files as asked here', mode: 'write' }] }).body, /subagent-detail-access">Helper with write access</);
+  assert.doesNotMatch(view.renderMonitor(batchModel([CHILDREN[0]]), { page: 'detail' }).body, /subagent-detail-access/, 'nothing known, no line');
+});
+
+test('C32: a running helper shows the prompt its delegate call carries; the message box is disabled with its reason', () => {
+  const parts = livePage({}, { tasks: ['Survey the repo and list its tests in detail please <b>'] });
+  assert.match(parts.body, /<h3 class="subagent-section-heading">Task<\/h3>[\s\S]*Survey the repo and list its tests in detail please &lt;b&gt;/);
+  const box = parts.footer.match(/<div class="subagent-monitor-message">[\s\S]*<\/div>/)[0];
+  assert.match(box, /<textarea[^>]* disabled/);
+  assert.match(strip(box), /A helper cannot take messages while it works\. It reports back to Jenny when it finishes\./);
+  assert.equal(view.renderMonitor(batchModel(CHILDREN), { page: 'tree' }).footer.includes('subagent-monitor-message'), false, 'the tree page has no box');
+});
+
+test('C32: the panel gets the Runs header for a Runs open and Back otherwise; the dock keeps its own', () => {
+  const parts = view.renderMonitor(batchModel(CHILDREN), { page: 'tree' });
+  assert.equal(strip(parts.backHeader), 'Back');
+  assert.match(parts.backHeader, /data-subagent-panel-back="true"/);
+  assert.doesNotMatch(parts.backHeader, /data-subagent-runs-back|data-subagent-close/);
+  assert.match(parts.runsHeader, /data-subagent-runs-back/);
+});
+
+test('C32: a finished helper has nothing to stop and takes no message: no Stop, no message box', () => {
+  const parts = view.renderMonitor(batchModel([CHILDREN[0]]), { page: 'detail' });
+  assert.match(parts.body, /subagent-detail-title/);
+  assert.doesNotMatch(parts.body, /data-subagent-stop/);
+  assert.doesNotMatch(parts.footer, /subagent-monitor-message/);
+  assert.match(livePage().body, /data-subagent-stop/, 'a running one keeps both');
+  assert.match(livePage().footer, /subagent-monitor-message/);
 });

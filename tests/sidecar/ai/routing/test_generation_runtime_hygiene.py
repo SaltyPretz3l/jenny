@@ -198,3 +198,82 @@ def test_compaction_generator_preserves_finish_reason_only_when_enabled(
     else:
         assert isinstance(reply, CompactionReply)
         assert reply.finish_reason == finish_reason
+
+
+
+def _shared_kernel(*, opted_in: bool, calls: list[dict[str, Any]]) -> Any:
+    def engine_messages(messages: list[Any], *, primary_system_text: str) -> list[Any]:
+        calls.append({"converted": list(messages), "primary": primary_system_text})
+        return [{"engine": True, **row} for row in messages]
+
+    return SimpleNamespace(
+        _config=SimpleNamespace(
+            engine_type="openai", model="m", feature_flags={}, reasoning_effort=None
+        ),
+        _engine=SimpleNamespace(shared_prefix_summary=opted_in),
+        _engine_messages=engine_messages,
+    )
+
+
+@pytest.mark.parametrize("opted_in", [False, True])
+def test_the_shared_prefix_form_exists_only_for_an_engine_that_opted_in(
+    monkeypatch: pytest.MonkeyPatch, opted_in: bool
+) -> None:
+    monkeypatch.setattr(generation_runtime, "execute_with_provider_retry", lambda **_k: None)
+    generate = generation_runtime.build_compaction_generate_fn(
+        _shared_kernel(opted_in=opted_in, calls=[]),
+        request_id="req",
+        max_tokens=64,
+        prompt_cache_enabled=True,
+        shared_prompt=("live system", [{"name": "read_file"}]),
+    )
+
+    assert callable(getattr(generate, "shared_prefix", None)) is opted_in
+
+
+def test_no_shared_prompt_means_no_shared_prefix_form(monkeypatch: pytest.MonkeyPatch) -> None:
+    generate = generation_runtime.build_compaction_generate_fn(
+        _shared_kernel(opted_in=True, calls=[]),
+        request_id="req",
+        max_tokens=64,
+        prompt_cache_enabled=True,
+    )
+
+    assert getattr(generate, "shared_prefix", None) is None
+
+
+def test_the_shared_prefix_call_sends_the_live_system_prompt_and_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    observed: dict[str, Any] = {}
+    calls: list[dict[str, Any]] = []
+    tools = [{"name": "read_file"}]
+
+    def fake_stream(_kernel: object, **kwargs: Any) -> tuple[GenerationResult, set[str]]:
+        observed.update(kwargs)
+        return GenerationResult(content="summary", finish_reason="stop"), set()
+
+    def fake_execute(*, operation: Any, **_kwargs: Any) -> GenerationResult:
+        return operation(SimpleNamespace(max_tokens=64))
+
+    monkeypatch.setattr(generation_runtime, "stream_generate_with_tools", fake_stream)
+    monkeypatch.setattr(generation_runtime, "execute_with_provider_retry", fake_execute)
+    generate = generation_runtime.build_compaction_generate_fn(
+        _shared_kernel(opted_in=True, calls=calls),
+        request_id="req",
+        max_tokens=64,
+        prompt_cache_enabled=True,
+        shared_prompt=("live system", tools),
+    )
+    rows = [{"role": "user", "content": "summarise"}]
+
+    assert generate.shared_prefix(rows) == "summary"
+    assert observed["system_prompt"] == "live system"
+    assert observed["tool_schemas"] == tools
+    assert observed["prompt_messages"] == [{"engine": True, **rows[0]}]
+    assert calls == [{"converted": rows, "primary": "live system"}]
+
+    observed.clear()
+    assert generate(rows) == "summary"
+    assert (observed["system_prompt"], observed["tool_schemas"]) == ("", [])
+    assert observed["prompt_messages"] == rows

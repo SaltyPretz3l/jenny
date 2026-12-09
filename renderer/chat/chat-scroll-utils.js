@@ -23,6 +23,8 @@
   // Rows after the anchor (same message) kept as fallbacks for an anchor row
   // that loses its box, e.g. reasoning rows hiding at turn end (2026-11-12).
   const ANCHOR_FOLLOWER_CAP = 2;
+  // Blocks inside a row: a long answer is one row taller than the viewport (2026-12-06).
+  const ANCHOR_BLOCK_SELECTOR = 'p, li, pre, blockquote, h1, h2, h3, h4, h5, h6, table, figure, hr, .chat-stream-unit';
 
   function getLatestUserMessageId(messages) {
     const list = Array.isArray(messages) ? messages : [];
@@ -238,6 +240,7 @@
       touch(normalizedKey, {
         identity,
         node: row,
+        block: captureBlock(row, rowRect, containerRect),
         followers: identity?.kind === 'row' && containerRect
           ? captureFollowers(siblings, identity.parentMessageId, containerRect) : [],
         rowIndex,
@@ -248,6 +251,54 @@
         nearBottom: isNearBottom(metrics, threshold),
       });
       return true;
+    }
+
+    // Memoised per content generation; a same-task re-render shows as its last block leaving.
+    let blockCache = null;
+    function queryBlocks(row) {
+      const generation = getContentGeneration?.();
+      const last = blockCache?.blocks[blockCache.blocks.length - 1];
+      if (generation === undefined || !blockCache || blockCache.row !== row || blockCache.generation !== generation
+        || (last && !row.contains(last))) {
+        blockCache = { row, generation, blocks: row?.querySelectorAll?.(ANCHOR_BLOCK_SELECTOR) || [] };
+      }
+      return blockCache.blocks;
+    }
+
+    // A row starting above the viewport anchors on its first block starting at
+    // or below the top. Block tops rise in document order: binary search.
+    function captureBlock(row, rowRect, containerRect) {
+      if (!row || !rowRect || !containerRect || !(rowRect.top < containerRect.top)) return null;
+      const blocks = queryBlocks(row);
+      if (!blocks.length) return null;
+      let low = 0;
+      let high = blocks.length;
+      while (low < high) {
+        const middle = Math.floor((low + high) / 2);
+        const rect = getRect(blocks[middle]);
+        // A hidden block has no box and breaks the order: scan instead.
+        if (!rect || !(rect.bottom > rect.top)) {
+          low = Array.prototype.findIndex.call(blocks, (block) => {
+            const box = getRect(block);
+            return box && box.bottom > box.top && box.top >= containerRect.top;
+          });
+          if (low < 0) return null;
+          break;
+        }
+        if (rect.top >= containerRect.top) high = middle;
+        else low = middle + 1;
+      }
+      const index = Math.min(low, blocks.length - 1);
+      const rect = getRect(blocks[index]);
+      if (!rect || !(rect.bottom > rect.top)) return null;
+      return { node: blocks[index], index, offset: Number(rect.top - containerRect.top) || 0 };
+    }
+
+    // The captured block, or the block at its index when the row re-rendered.
+    function resolveBlock(row, block) {
+      const node = row.contains?.(block.node) ? block.node : queryBlocks(row)[block.index];
+      const rect = getRect(node);
+      return rect && rect.bottom > rect.top ? node : null;
     }
 
     function captureFollowers(candidates, parentMessageId, containerRect) {
@@ -343,11 +394,20 @@
           }
         }
       }
+      let blockOffset = null;
+      if (target && outcome === 'logical' && anchor.block) {
+        const block = resolveBlock(target, anchor.block);
+        if (block) {
+          target = block;
+          blockOffset = anchor.block.offset;
+        }
+      }
       const containerRect = getRect(container);
       const targetRect = getRect(target);
       if (target && containerRect && targetRect) {
         const capturedOffset = followerOffset !== null ? followerOffset
-          : outcome === 'parent' && anchor.parentOffset !== null ? anchor.parentOffset : anchor.offset;
+          : blockOffset !== null ? blockOffset
+            : outcome === 'parent' && anchor.parentOffset !== null ? anchor.parentOffset : anchor.offset;
         writeScrollTop(container, (Number(container.scrollTop) || 0)
           + (Number(targetRect.top - containerRect.top) || 0) - capturedOffset);
         return outcome;
@@ -366,6 +426,7 @@
       disposed = true;
       anchors.clear();
       captureRowCache = null;
+      blockCache = null;
     }
 
     return {

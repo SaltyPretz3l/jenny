@@ -117,6 +117,17 @@ function normalizeWorkspaceIdeFontFamily(value) {
     ? text
     : '';
 }
+// Row 224 C2: a language server program the owner picked ('' = find it). An absolute
+// local path, no network share, not a .cmd or .bat launcher (the helper refuses those);
+// whether the file exists is checked each time a server starts.
+const WORKSPACE_IDE_LSP_PROGRAM_MAX_CHARS = 1024;
+function cleanLanguageServerProgram(value) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  // eslint-disable-next-line no-control-regex
+  if (!text || text.length > WORKSPACE_IDE_LSP_PROGRAM_MAX_CHARS || /[\u0000-\u001f]/.test(text) || /^[\\/]{2}/.test(text)) return '';
+  if (/\.(cmd|bat)$/i.test(text)) return '';
+  return /^[A-Za-z]:[\\/]/.test(text) || text.startsWith('/') ? text : '';
+}
 function clampWorkspaceIdeInt(value, min, max, fallback) {
   const numeric = typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')
     ? Math.trunc(Number(value))
@@ -152,6 +163,16 @@ const WORKSPACE_IDE_EDITOR_PREF_SPECS = Object.freeze([
   },
   // Where the Jenny chat's terminal_run starts its shell ('' = the Downloads folder; services/terminal-start-folder.js).
   { key: 'terminalStartFolder', kind: 'text', def: '', clean: cleanTerminalStartFolder },
+  { key: 'lspProgramCpp', kind: 'text', def: '', clean: cleanLanguageServerProgram },
+  { key: 'lspProgramPython', kind: 'text', def: '', clean: cleanLanguageServerProgram },
+  { key: 'lspProgramTypescript', kind: 'text', def: '', clean: cleanLanguageServerProgram },
+  { key: 'lspProgramRust', kind: 'text', def: '', clean: cleanLanguageServerProgram },
+  // Row 224 C6: the program each debug adapter runs ('' = find it), checked like a language server program.
+  { key: 'debugAdapterPython', kind: 'text', def: '', clean: cleanLanguageServerProgram },
+  { key: 'debugAdapterLldb', kind: 'text', def: '', clean: cleanLanguageServerProgram },
+  { key: 'debugAdapterGdb', kind: 'text', def: '', clean: cleanLanguageServerProgram },
+  // Row 224 D4: commands Jenny runs for the model start in the project's open dev container (off: on this PC).
+  { key: 'devcontainerAgentCommands', kind: 'bool', def: false },
 ]);
 function normalizeWorkspaceIdeEditorPref(spec, src) {
   const raw = src[spec.key];
@@ -767,6 +788,7 @@ function migrateWorkspaceIdeSplitDefault(rawIde, migratedIde) {
 
 module.exports = {
   DEFAULT_WORKSPACE_IDE,
+  cleanLanguageServerProgram,
   migrateWorkspaceIdeSplitDefault,
   WORKSPACE_IDE_BOTTOM_VIEWS,
   WORKSPACE_IDE_RAIL_PANELS,

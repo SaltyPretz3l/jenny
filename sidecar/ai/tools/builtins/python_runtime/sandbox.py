@@ -53,6 +53,11 @@ class SandboxExecutionResult:
     work_dir: Path
     payload: dict[str, object]
     returncode: int
+    # Windows only: programs the code started that were still running when the
+    # call returned (closing the job ended them), and whether the job's memory
+    # cap was reached. Both feed the model-facing sandbox note.
+    ended_processes: int = 0
+    memory_limit_reached: bool = False
 
     def cleanup(self) -> None:
         _remove_tree(self.work_dir)
@@ -487,6 +492,8 @@ def execute_sandboxed(  # noqa: PLR0913 - keyword-only sandbox inputs.
                 timeout_seconds=timeout_seconds,
                 abort_event=abort_event,
             )
+            # Read before the job closes: its close ends whatever is still running.
+            ended_processes, memory_limit_reached = _job_limits_seen(job)
         # The root exited on its own (cancel, timeout and the byte limit all
         # raise above); the ledger entry is settled only if nothing it
         # started is still alive in its group.
@@ -501,12 +508,25 @@ def execute_sandboxed(  # noqa: PLR0913 - keyword-only sandbox inputs.
             work_dir=work_dir,
             payload=payload,
             returncode=int(proc.returncode if proc is not None else 1),
+            ended_processes=ended_processes,
+            memory_limit_reached=memory_limit_reached,
         )
     except Exception as error:
         _cleanup_failed_execution(proc, work_dir, error)
         raise
     finally:
         owned_process_tracking.settle(ledger_ticket, confirmed=ledger_confirmed)
+
+
+def _job_limits_seen(job: object) -> tuple[int, bool]:
+    """(programs still alive in the job, memory cap reached); (0, False) when unreadable."""
+    try:
+        active = getattr(job, "active_process_count", None)
+        count = active() if callable(active) else None
+        reached = getattr(job, "memory_limit_reached", None)
+        return (max(0, int(count or 0)), bool(reached()) if callable(reached) else False)
+    except Exception:  # noqa: BLE001 - best effort: the call already succeeded.
+        return (0, False)
 
 
 def _sandbox_tree_exited(proc: subprocess.Popen[str] | None) -> bool:

@@ -14,12 +14,14 @@
   // deps: getMonaco() / getPrimaryEditor() -> the Monaco API / primary editor (null before
   // boot); getActivePath() -> the primary's raw active path; isDisposed(); docs (the host's
   // document Map); getDoc; options (editor-host-options); fonts; monacoUtils; onCursorActivity;
-  // getFocusedCursorInfo / getFocusedPath / dispatchActiveFileChanged (host readers).
+  // getFocusedCursorInfo / getFocusedPath / dispatchActiveFileChanged (host readers);
+  // onModelShown(path), optional: a group editor now shows that file (focused or not).
   function createGroupEditors(deps) {
     const {
       getMonaco, getPrimaryEditor, getActivePath, isDisposed, docs, getDoc, options, fonts, monacoUtils,
       onCursorActivity, getFocusedCursorInfo, getFocusedPath, dispatchActiveFileChanged,
     } = deps;
+    const onModelShown = typeof deps.onModelShown === 'function' ? deps.onModelShown : () => {};
     // Secondary editor-group editors (W5): each is a Monaco editor created by
     // createGroupEditor over the same models; the value holds its font
     // unregister, its action registrations (id -> disposable) and getPath.
@@ -48,7 +50,11 @@
       editor.addCommand(monacoApi.KeyMod.CtrlCmd | monacoApi.KeyCode.KeyS, () => { if (typeof onSave === 'function') onSave(); });
       editor.onDidFocusEditorWidget?.(() => { setFocusedGroupEditor(editor); if (typeof onFocus === 'function') onFocus(); });
       editor.onDidChangeCursorSelection?.(() => { if (focusedGroupEditor === editor) onCursorActivity(getFocusedCursorInfo()); });
-      editor.onDidChangeModel?.(() => { if (focusedGroupEditor === editor) dispatchActiveFileChanged(getFocusedPath()); });
+      editor.onDidChangeModel?.(() => {
+        if (focusedGroupEditor === editor) dispatchActiveFileChanged(getFocusedPath());
+        const shown = pathOfModel(editor.getModel?.());
+        if (shown) onModelShown(shown);
+      });
       const { minimap: _minimap, wordWrap: _wordWrap, ...levelOptions } = options.getLevelOptions();
       if (Object.keys(levelOptions).length) editor.updateOptions?.(levelOptions);
       const entry = { unregisterFont, actions: new Map(), getPath: typeof getPath === 'function' ? getPath : () => '' };
@@ -124,6 +130,23 @@
       return true;
     }
 
+    // The document path whose model this is ('' for none or a model no document owns).
+    function pathOfModel(model) {
+      if (!model || !docs) return '';
+      for (const [path, doc] of docs) if (doc && doc.model === model) return path;
+      return '';
+    }
+
+    // The files the group editors show right now (row 82 G2: their change-bars).
+    function shownPaths() {
+      const out = [];
+      for (const editor of groupEditors.keys()) {
+        const path = pathOfModel(editor.getModel?.());
+        if (path && !out.includes(path)) out.push(path);
+      }
+      return out;
+    }
+
     // The editor showing `path`: the primary while it is the active path, else a group editor over the model.
     function editorShowing(path) {
       const model = getDoc(path)?.model;
@@ -155,6 +178,7 @@
       getActionContext: () => actionContext,
       triggerGoToLine,
       editorShowing,
+      shownPaths,
       detachModel,
       updateOptions,
       releaseAll,

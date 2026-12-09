@@ -46,9 +46,15 @@ function createHarness(options = {}) {
   dom.window.jennyShell = {
     modelTuning: {
       async getState() { return tuningState(); },
+      // Main restarts the server inside the update (D7): this stands in for it when the drawer asks.
       async update(payload) {
         tuningCalls.push(payload);
-        return options.updateResult || { status: 'applied', state: tuningState(8192) };
+        if (options.updateResult) return options.updateResult;
+        if (payload.restart !== true) return { status: 'applied', state: tuningState(8192), restart: 'pending' };
+        let outcome = null;
+        try { outcome = await restart(); } catch (_error) { /* a failed launch rolls back */ }
+        if (outcome?.state === 'ready') return { status: 'applied', state: tuningState(8192), restart: 'done' };
+        return { status: 'rolled_back', reason: 'llama_server_restart_failed', restored: true, state: tuningState() };
       },
     },
     engines: {
@@ -116,6 +122,9 @@ test('a serving managed model restarts once without arguments and reports the li
 
   assert.equal(harness.restartCalls.length, 1);
   assert.deepEqual(harness.restartCalls[0], []);
+  assert.equal(harness.tuningCalls.length, 1, 'one update carries the restart: the drawer calls llamaServer.restart() itself no more');
+  assert.equal(harness.tuningCalls[0].restart, true);
+  assert.equal(harness.tuningCalls[0].forceDuringStream, false);
   assert.match(host.querySelector('.model-tuning-drawer-status').textContent, /new context window is live/i);
   harness.controller.dispose();
 });
@@ -133,6 +142,7 @@ test('a live stream requires confirmation and Not now defers the saved context',
     variant: 'danger',
   });
   assert.equal(harness.restartCalls.length, 0);
+  assert.equal(harness.tuningCalls[0].restart, undefined, 'declined: the value is saved without a restart');
   assert.match(host.querySelector('.model-tuning-drawer-status').textContent, /take effect on the next llama-server restart/i);
   harness.controller.dispose();
 });
@@ -143,6 +153,7 @@ test('Restart anyway confirms the plural warning and restarts the server', async
 
   assert.match(harness.confirmCalls[0].message, /^2 chats are still streaming\./);
   assert.match(harness.confirmCalls[0].message, /end those responses\./);
+  assert.equal(harness.tuningCalls[0].forceDuringStream, true, 'only the confirmed restart is forced past the stream');
   assert.equal(harness.restartCalls.length, 1);
   assert.deepEqual(harness.restartCalls[0], []);
   harness.controller.dispose();
@@ -215,7 +226,7 @@ test('an Apply refused during a streaming reply keeps the draft', async () => {
   harness.controller.dispose();
 });
 
-test('a rejected restart reports failure and releases the pending latch', async () => {
+test('a restart that fails in main rolls the value back and says so with the existing rollback copy', async () => {
   const harness = createHarness({
     restart: async (...args) => {
       harness.restartCalls.push(args);
@@ -225,11 +236,21 @@ test('a rejected restart reports failure and releases the pending latch', async 
   const host = await applyContext(harness);
   const statusText = host.querySelector('.model-tuning-drawer-status').textContent;
 
-  assert.match(statusText, /llama-server restart failed/i);
+  assert.equal(statusText, 'The runtime rejected the change. Previous settings were restored.');
   assert.doesNotMatch(statusText, /context window is live/i);
+  assert.equal(host.querySelector('#modelTuningContextLength').value, '4096', 'the field shows the restored value');
   const temperature = host.querySelector('#modelTuningTemperature');
   temperature.value = '0.7';
   temperature.dispatchEvent(new harness.dom.window.Event('input', { bubbles: true }));
   assert.equal(host.querySelector('[data-action="save-model-tuning"]').disabled, false);
+  harness.controller.dispose();
+});
+
+test('a pending restart (refused or a reused server) reads as saved for the next start', async () => {
+  const harness = createHarness({ updateResult: { status: 'applied', restart: 'pending', restartReason: 'stream_active', state: tuningState(8192) } });
+  const host = await applyContext(harness);
+
+  assert.equal(harness.restartCalls.length, 0);
+  assert.match(host.querySelector('.model-tuning-drawer-status').textContent, /take effect on the next llama-server restart/i);
   harness.controller.dispose();
 });

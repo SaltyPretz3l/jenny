@@ -219,3 +219,24 @@ test('win32-only real hidden helper compiles and reports readiness without reque
   });
   assert.deepEqual(result, { event: 'ready' });
 });
+
+// Row 204 (D7): one used / total reading for the card, shared with the title bar's stats sample.
+const { readAdapterMemory } = require('../services/performance/adapter-memory');
+test('the adapter publishes the shared used / total reading beside its raw byte fields', async t => {
+  const MiB = 1024 ** 2;
+  const f = fixture(t); const sample = await f.collector.sample(identity);
+  assert.deepEqual(sample.adapter.memory, { used_bytes: 31744 * MiB, total_bytes: 32768 * MiB });
+  assert.equal(sample.adapter.dedicated_free_bytes, 1024 * MiB, 'the raw fields stay');
+  // The title bar's stats sample for the same nvidia-smi row reads the same two numbers through the same function.
+  assert.deepEqual(readAdapterMemory({ available: true, usedMb: 31744, totalMb: 32768 }), sample.adapter.memory);
+});
+test('readAdapterMemory: driver-used wins, total minus free is the fallback, unknown is null, used never exceeds total', () => {
+  const GiB = 1024 ** 3;
+  assert.deepEqual(readAdapterMemory({ dedicated_total_bytes: 32 * GiB, dedicated_used_bytes: 29.4 * GiB, dedicated_free_bytes: 2.1 * GiB }), { used_bytes: Math.round(29.4 * GiB), total_bytes: 32 * GiB });
+  assert.deepEqual(readAdapterMemory({ dedicated_total_bytes: 32 * GiB, dedicated_used_bytes: null, dedicated_free_bytes: 2 * GiB }), { used_bytes: 30 * GiB, total_bytes: 32 * GiB });
+  assert.deepEqual(readAdapterMemory({ available: true, usedMb: 40000, totalMb: 32768 }), { used_bytes: 32768 * 1024 ** 2, total_bytes: 32768 * 1024 ** 2 });
+  for (const unknown of [null, undefined, 'x', {}, { available: false, usedMb: 1, totalMb: 2 }, { available: true, usedMb: 1, totalMb: 0 },
+    { dedicated_total_bytes: 0, dedicated_used_bytes: 0 }, { dedicated_total_bytes: 32 * GiB, dedicated_used_bytes: null, dedicated_free_bytes: null }]) {
+    assert.equal(readAdapterMemory(unknown), null);
+  }
+});

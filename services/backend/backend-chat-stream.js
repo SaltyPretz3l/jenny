@@ -10,10 +10,15 @@ const {
 const { resolveModel } = require('./backend-chat-model-resolution');
 const {
   buildCompactionSnapshotFromResult,
+  compactionSummaryExcerpt,
   fingerprintCompactionPrefix,
   isCompactionSnapshotEnabled,
 } = require('./session-compaction-snapshot');
 const { buildCompactPayload } = require('./backend-compact-payload');
+const { nextRequestOverheadTokens } = require('./context-preview');
+const { contextCalibrationSendField } = require('./session-context-usage');
+const { teamSpeakersFor } = require('./team-speakers');
+const { GUIDED_DENY_SCOPE } = require('./chat-stream-tool-approval');
 const { requestRuntimeInference } = require('./backend-runtime-inference');
 const { resolveForcedLocalRoute } = require('./local-engine-requests');
 const { assertTeamModelUsable, liveTeamSelection } = require('./team-engine-models');
@@ -150,7 +155,7 @@ async function prepareSessionHistoryRequest(service, sessionId, { logEvent = 'ch
   const persistedSnapshot = session?.compaction_snapshot || null;
   const payload = buildCompactPayload(canonicalMessages, {
     snapshot: isCompactionSnapshotEnabled(service.featureFlags, persistedSnapshot) ? persistedSnapshot : null,
-    contextPreferences: session?.context_preferences,
+    speakers: teamSpeakersFor(service, session?.project_id),
   });
   return { ok: true, session, canonicalMessages, messages: payload.messages, payload };
 }
@@ -228,12 +233,21 @@ async function compactContextNow(service, sessionId) {
       // renderer status line only needs the outcome, so keep `messages` off the
       // IPC payload and report whether future turns will actually use it.
       const { messages: _compactedMessages, ...renderableResult } = result;
+      // The saved summary's text rides back once, for this session's divider tray (row 230 audit
+      // M2); the session summary never carries it.
+      const excerpt = snapshotPersisted
+        ? compactionSummaryExcerpt(service.sessionStore.getSession?.(normalizedSessionId)?.compaction_snapshot)
+        : '';
       return resultStatus === 'ok'
-        ? { ...renderableResult, snapshot_persisted: snapshotPersisted }
+        ? { ...renderableResult, snapshot_persisted: snapshotPersisted, ...(excerpt ? { summary_excerpt: excerpt } : {}) }
         : renderableResult;
     };
+    // The tail it keeps is sized for the request the next turn sends (row 230 audit M6).
+    const overhead = await nextRequestOverheadTokens(service, normalizedSessionId);
     return await requestRuntimeInference(service, 'chat.compact', {
       accept_version: '2026-10-15', session_id: normalizedSessionId, messages,
+      ...contextCalibrationSendField(service.sessionStore.getSession?.(normalizedSessionId)),
+      ...(overhead === null ? {} : { fixed_overhead_tokens: overhead }),
       // A history larger than one summariser request is folded in up to four
       // model passes (sidecar compaction_passes.py), so this outlasts two slow ones.
     }, { sessionId: normalizedSessionId, timeoutMs: 300_000, consumeResult });
@@ -469,12 +483,16 @@ function approveToolCall(service, approvalRef, options = {}) {
   return true;
 }
 
-function denyToolCall(service, approvalRef) {
+// Row 223 Phase 5: `guidance` (a team host's Deny with guidance, already bounded and labelled by the host) reaches the
+// waiter as its feedback with the 'guided' scope: the waiter hands it to the model as the call's result and the turn
+// goes on (chat-stream-tool-approval.js). Without it a Deny ends the turn as before.
+function denyToolCall(service, approvalRef, { guidance } = {}) {
   const entry = resolvePendingApprovalEntry(service, approvalRef);
   if (!entry) {
     return false;
   }
-  entry.pending.resolve(false, 'denied');
+  if (typeof guidance === 'string' && guidance) entry.pending.resolve(false, 'denied', guidance, null, GUIDED_DENY_SCOPE);
+  else entry.pending.resolve(false, 'denied');
   service.pendingToolApprovals.delete(entry.key);
   return true;
 }

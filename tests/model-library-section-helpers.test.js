@@ -70,10 +70,33 @@ test('live sync: a pending load re-reads at most five times until a ready load r
   assert.deepEqual(h.calls, [['refresh']]);
 });
 
+// Found 2026-11-25: the chat model menu listed a team model while the Library had no "From your teams" group.
+test('live sync: a team model the app lists and the Library did not load triggers one re-read per list', () => {
+  const h = liveSyncHarness();
+  const local = { id: 'qwen:14b' };
+  const team = { id: 'team/team_abc/qwen:27b', team_id: 'team_abc' };
+  h.setSourceData({ installed: [local] });
+  h.state.modelList = { available: true, data: [local] };
+  h.sync.syncFromState();
+  assert.deepEqual(h.calls, [['rebuild']], 'the same team models (none): no read');
+  h.calls.length = 0;
+  h.state.modelList = { available: true, data: [local, team] };
+  h.sync.syncFromState();
+  h.sync.syncFromState();
+  assert.deepEqual(h.calls, [['refresh'], ['rebuild']], 'one read; a read that still disagrees is not repeated');
+  h.setSourceData({ installed: [local, team] });
+  h.calls.length = 0;
+  h.sync.syncFromState();
+  assert.deepEqual(h.calls, [['rebuild']]);
+  h.state.modelList = { available: true, data: [local] };
+  h.sync.syncFromState();
+  assert.deepEqual(h.calls, [['rebuild'], ['refresh']], 'the team going away re-reads too');
+});
+
 test('live sync: a parked llama-server is rechecked once, and dispose clears the timer', async () => {
   const h = liveSyncHarness();
-  h.setSourceData({ llamaServer: null });
   const parked = { ok: true, state: 'stopped', identityRetained: true };
+  h.setSourceData({ llamaServer: { state: 'stopped', identityRetained: true } });
   h.windowRef.jennyShell.llamaServer = { getStatus: () => parked };
   h.sync.syncFromState();
   await flush();
@@ -85,6 +108,32 @@ test('live sync: a parked llama-server is rechecked once, and dispose clears the
   assert.equal(h.timers.length, 1, 'one recheck timer at a time');
   h.sync.dispose();
   assert.deepEqual(h.calls.at(-1), ['clearTimeout', 1]);
+});
+
+// P3/D7: the 15 s state tick used to read llama-server status whether or not Settings > Models was open.
+test('live sync: no llama-server status read while the section is hidden and nothing is parked', async () => {
+  const reads = [];
+  const card = { classList: { active: false, contains(name) { return name === 'settings-section-active' && this.active; } } };
+  const h = liveSyncHarness({ card: () => card, documentRef: { getElementById: () => null } });
+  h.setSourceData({ llamaServer: { state: 'ready', identityRetained: false } });
+  h.windowRef.jennyShell.llamaServer = { getStatus: () => { reads.push('status'); return { ok: true, state: 'ready' }; } };
+  h.windowRef.jennyShell.system = { setStatsWatch: () => {} };
+  h.sync.bindWatch();
+  h.sync.syncFromState();
+  await flush();
+  assert.deepEqual(reads, [], 'hidden and not parked: no poll');
+
+  card.classList.active = true;
+  h.sync.bindWatch();
+  h.sync.syncFromState();
+  await flush();
+  assert.deepEqual(reads, ['status'], 'on screen: the poll runs');
+
+  card.classList.active = false;
+  h.sync.bindWatch();
+  h.sync.syncFromState();
+  await flush();
+  assert.deepEqual(reads, ['status'], 'hidden again: no further read');
 });
 
 test('live sync: the page coming on screen calls onShown once per visit (Model roles mounts on the first visit)', () => {

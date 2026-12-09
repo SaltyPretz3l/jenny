@@ -46,7 +46,7 @@ function installAppHooks(app, appContents, service) {
   };
 }
 
-function createLazyBrowserUse({ getMainWindow, sendBridgeEvent, getBackendService, getSafetyMode, logger }) {
+function createLazyBrowserUse({ getMainWindow, sendBridgeEvent, getBackendService, getSafetyMode, logger, getActionCues = null, persistActionCues = null }) {
   let service = null;
   let releaseAppHooks = () => {};
   let releaseCreatedHook = null;
@@ -89,6 +89,8 @@ function createLazyBrowserUse({ getMainWindow, sendBridgeEvent, getBackendServic
         service = createBrowserUseService({
           adBlocker,
           isAppMuted: () => appSound.isMuted(),
+          getActionCues,
+          persistActionCues,
           onChatSound: (sessionId, sound) => appSound.noteChatSound(sessionId, sound),
           createView: (options) => new electron.WebContentsView(options),
           sessionFromPartition: (partition) => electron.session.fromPartition(partition),

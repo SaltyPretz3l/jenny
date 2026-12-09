@@ -63,6 +63,7 @@ function repairSessionForV27(session = {}) {
 }
 
 module.exports = {
+  isPlainRecord,
   MEMBER_ID_PATTERN,
   memberAuthor,
   messageAuthorFor,

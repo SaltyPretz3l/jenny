@@ -15,12 +15,12 @@ import pytest
 
 from sidecar.ai.context.builder import ContextBuilder
 from sidecar.ai.context.builder_shared import RuntimeToolStatus
-from sidecar.ai.routing import tool_budget_filter as tool_budget_filter_module
+from sidecar.ai.routing import turn_prompt as turn_prompt_module
 from sidecar.ai.tools.catalog import manifest_descriptors
 from sidecar.runtime.chat_resume import _build_live_approval_system_prompt
-from tests.sidecar.ai.routing.test_tool_budget_filter_probe_parity import (
-    _filter_input,
-    _FilterKernel,
+from tests.sidecar.ai.routing.test_turn_prompt import (
+    _prompt_input,
+    _PromptKernel,
     _RecordingContextBuilder,
 )
 from tests.sidecar.runtime.test_chat import _build_approval_plan_for_chat_tests
@@ -147,12 +147,12 @@ class _Engine:
 
 @pytest.mark.parametrize(("supports", "expected"), [(True, True), (False, False), (None, False)])
 def test_router_prompt_follows_engine_native_tool_support(supports: Any, expected: bool) -> None:
-    kernel = _FilterKernel()
+    kernel = _PromptKernel()
     kernel._engine = _Engine(supports)
     builder = _RecordingContextBuilder()
     kernel._context_builder = builder
 
-    tool_budget_filter_module.build_system_prompt_for_statuses(_filter_input(kernel), ())
+    turn_prompt_module.build_system_prompt_for_statuses(_prompt_input(kernel), ())
 
     assert builder.calls[-1]["native_tool_schemas"] is expected
 

@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { getBridgeChannel, getBridgeDescriptor, listBridgeMethodPaths } = require('../services/ipc-contract');
 const { registerBrowserUseIpc } = require('../services/main/browser-use-ipc-registration');
 
-const METHODS = ['getState', 'show', 'setBounds', 'hide', 'capture', 'takeOver', 'handBack', 'close', 'navigate', 'zoom', 'find', 'stopFind', 'siteInfo', 'removeSite', 'revealDownload', 'configure', 'toggleSound', 'setAdBlock'];
+const METHODS = ['getState', 'show', 'setBounds', 'hide', 'capture', 'takeOver', 'handBack', 'close', 'navigate', 'zoom', 'find', 'stopFind', 'siteInfo', 'removeSite', 'revealDownload', 'configure', 'toggleSound', 'setAdBlock', 'setActionCues'];
 const BOUNDS = { x: 10, y: 20, width: 640, height: 480 };
 const SESSION = 'chat-a';
 
@@ -37,6 +37,7 @@ function makeService(results = {}) {
     configure: answer('configure', { ok: true }),
     toggleSound: answer('toggleSound', { ok: true }),
     setAdBlock: answer('setAdBlock', { ok: true, changed: true }),
+    setActionCues: answer('setActionCues', { ok: true, enabled: false }),
   };
   return service;
 }
@@ -197,4 +198,38 @@ test('a state read with peekService never starts the service: nothing started re
   assert.equal(open.open, true);
   assert.equal(open.url, 'https://example.com/');
   assert.equal(state.gets, 0);
+});
+
+const MENU = { back: 'Back', reload: 'Reload', cut: 'Cut', copy: 'Copy', paste: 'Paste', selectAll: 'Select all', copyLink: 'Copy link address', copyImage: 'Copy image' };
+const CUES = {
+  jenny: 'Jenny', clicking: 'Clicking', typing: 'Typing', choosing: 'Choosing', scrollingDown: '↓ Scrolling down', scrollingUp: '↑ Scrolling up',
+  reading: 'Reading', searching: 'Searching', looking: 'Looking', watching: 'Watching…', opening: 'Opening {host}…', selected: 'Selected',
+  waitingForApproval: 'Waiting for approval',
+};
+
+test('row 227: configure carries reduced motion and exactly the cue words, each short', async () => {
+  const { call, service } = fixture();
+  const good = { session_id: SESSION, background: '#101820', labels: MENU, reducedMotion: true, cueLabels: CUES };
+  assert.deepEqual(await call('configure', good), { ok: true });
+  assert.deepEqual(service.calls.at(-1), { name: 'configure', args: [SESSION, { background: '#101820', labels: MENU, reducedMotion: true, cueLabels: CUES }] });
+  const { opening: _opening, ...missing } = CUES;
+  const bad = [
+    { session_id: SESSION, background: '#101820', labels: MENU, cueLabels: CUES },
+    { ...good, reducedMotion: 'yes' },
+    { ...good, cueLabels: missing },
+    { ...good, cueLabels: { ...CUES, extra: 'x' } },
+    { ...good, cueLabels: { ...CUES, jenny: 'J'.repeat(61) } },
+    { ...good, cueLabels: { ...CUES, jenny: 7 } },
+  ];
+  for (const payload of bad) assert.deepEqual(await call('configure', payload), { ok: false, reason: 'invalid_payload' });
+  assert.equal(service.calls.filter((entry) => entry.name === 'configure').length, 1);
+});
+
+test('row 227: setActionCues takes only a boolean and reaches the service', async () => {
+  const { call, service } = fixture();
+  assert.deepEqual(await call('setActionCues', { session_id: SESSION, enabled: false }), { ok: true, enabled: false });
+  assert.deepEqual(service.calls.at(-1), { name: 'setActionCues', args: [SESSION, false] });
+  for (const payload of [{ session_id: SESSION }, { session_id: SESSION, enabled: 'off' }, { session_id: SESSION, enabled: true, more: 1 }]) {
+    assert.deepEqual(await call('setActionCues', payload), { ok: false, reason: 'invalid_payload' });
+  }
 });

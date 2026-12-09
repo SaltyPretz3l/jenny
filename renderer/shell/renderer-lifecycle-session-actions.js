@@ -67,7 +67,6 @@
           interactive_round_count: 0, plan_mode: runtimePreferences.planMode === true,
           run_mode: runtimePreferences.runMode, pre_plan_run_mode: runtimePreferences.prePlanRunMode,
           context_preferences: {
-            history_scope: runtimePreferences.contextPreferences.historyScope,
             include_personality: runtimePreferences.contextPreferences.includePersonality !== false,
             include_memory: runtimePreferences.contextPreferences.includeMemory !== false,
             memory_opt_out: runtimePreferences.contextPreferences.memoryOptOut === true,
@@ -103,7 +102,6 @@
           reasoning_effort: runtimePreferences.reasoningEffort,
           ...(options.runMode === 'plan' ? { run_mode: 'plan' } : {}),
           context_preferences: {
-            history_scope: runtimePreferences.contextPreferences.historyScope,
             include_personality: runtimePreferences.contextPreferences.includePersonality,
             include_memory: runtimePreferences.contextPreferences.includeMemory,
             memory_opt_out: runtimePreferences.contextPreferences.memoryOptOut === true,

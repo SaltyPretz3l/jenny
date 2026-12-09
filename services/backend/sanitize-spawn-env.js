@@ -51,6 +51,8 @@ const CREDENTIAL_KEY_RE = /(^|_)(API[_-]?KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDEN
 const CREDENTIAL_PREFIX_RE = /^(ANTHROPIC|OPENAI|GITHUB|GH|AWS|AZURE|GCP|GOOGLE|HUGGINGFACE|HF_TOKEN|CLAUDE|GEMINI|COHERE|MISTRAL)_/i;
 // On/off kill switches (JENNY_ENABLE_TOKEN_BUDGET=0) only look credential-shaped.
 const FEATURE_FLAG_KEY_RE = /^JENNY_ENABLE_[A-Z0-9_]+$/i;
+// Jenny's own variables; spawners drop every one of them (extraDeny).
+const JENNY_KEY_RE = /^JENNY_/i;
 
 function looksLikeCredential(key) {
   return !FEATURE_FLAG_KEY_RE.test(key) && (CREDENTIAL_KEY_RE.test(key) || CREDENTIAL_PREFIX_RE.test(key));
@@ -263,6 +265,8 @@ function maskTokensInText(text) {
 
 module.exports = {
   sanitizeSpawnEnv,
+  looksLikeCredential,
+  JENNY_KEY_RE,
   maskToken,
   maskTokensInText,
 };

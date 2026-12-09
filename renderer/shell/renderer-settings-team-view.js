@@ -26,7 +26,7 @@
     'reconnect', 'device-invite', 'leave-export', 'net-clear-token']);
 
   // One inventory button carrying its action and ids as data attributes; disabled while busy.
-  function button(vm, action, label, { variant = 'secondary', ids = {}, busyKey = action, disabled = false, ariaLabel = '', title = '' } = {}) {
+  function button(vm, action, label, { variant = 'secondary', ids = {}, busyKey = action, disabled = false, ariaLabel = '', title = '', ariaExpanded } = {}) {
     if (vm.forceLocal === true && HELD_ACTIONS.has(action)) { disabled = true; title = words.forceLocalText(); }
     const dataset = { 'team-action': action };
     if (ids.teamId) dataset['team-id'] = ids.teamId;
@@ -34,7 +34,7 @@
     if (ids.deviceId) dataset['device-id'] = ids.deviceId;
     if (ids.inviteId) dataset['invite-id'] = ids.inviteId;
     return inv().actionButton({ label, variant, size: 'sm', dataset, disabled: disabled || vm.isBusy(busyKey),
-      ...(ariaLabel ? { ariaLabel } : {}), ...(title ? { title } : {}) });
+      ...(ariaLabel ? { ariaLabel } : {}), ...(title ? { title } : {}), ...(ariaExpanded === undefined ? {} : { ariaExpanded }) });
   }
 
   function groupStart(id) { return '<div class="settings-group team-set-group" role="group" aria-labelledby="teamGroup-' + id + '"'; }
@@ -47,14 +47,19 @@
       + (copy ? '<p class="settings-group-copy">' + escapeHtml(copy) + '</p>' : '') + body + '</div>';
   }
 
+  // The fold itself, for this page and a team project's page (renderer-team-project-page.js): `title` and `count` are
+  // markup text already escaped (both callers lift them out of a heading they drew), `body` is what it holds.
+  function foldMarkup(id, { title, count = '', body, open, summaryId = '' }) {
+    return '<details class="settings-fold" data-team-fold="' + id + '"' + (open ? ' open' : '') + '><summary' + (summaryId ? ' id="' + summaryId + '"' : '') + '>' + title
+      + (count ? '<span class="settings-fold-count">' + count + '</span>' : '') + '</summary>' + body + '</details>';
+  }
+
   // A rarely used group of the connected owner's page, folded under its own heading (row 168). `html` is one group's
   // markup; its heading text (and the count span after it) become the summary, and the heading itself stays inside for
   // aria-labelledby. `isOpen(id, html)` says whether it is open. A group with no heading in `html` is returned as it was.
   function fold(id, html, isOpen) {
     const match = html && /<h4 class="settings-group-heading"[^>]*>([^<]*)(?:<span class="team-set-count">([^<]*)<\/span>)?/.exec(html);
-    if (!match) return html;
-    return '<details class="settings-fold" data-team-fold="' + id + '"' + (isOpen(id, html) ? ' open' : '') + '><summary>' + match[1]
-      + (match[2] ? '<span class="settings-fold-count">' + match[2] + '</span>' : '') + '</summary>' + html + '</details>';
+    return match ? foldMarkup(id, { title: match[1], count: match[2], body: html, open: isOpen(id, html) }) : html;
   }
 
   // The same for the group that ends `html` (the GPU groups arrive as one string with GPU use last).
@@ -64,9 +69,10 @@
   }
 
   // The summary line under the server status: one jump link per fact, `{ id, label, value }` with the group it opens.
-  function summaryLine(facts) {
+  // `link(id)`: the link's attributes (a team project's page passes its own action).
+  function summaryLine(facts, link = (id) => 'data-team-jump="' + id + '"') {
     if (!facts.length) return '';
-    return '<ul class="team-set-summary">' + facts.map((fact) => '<li><a href="#" data-team-jump="' + fact.id + '"><span>' + escapeHtml(fact.label)
+    return '<ul class="team-set-summary">' + facts.map((fact) => '<li><a href="#" ' + link(fact.id) + '><span>' + escapeHtml(fact.label)
       + '</span><b>' + escapeHtml(fact.value) + '</b></a></li>').join('') + '</ul>';
   }
 
@@ -177,9 +183,10 @@
       + button(vm, 'confirm-cancel', jt('settings.team.cancel', 'Cancel')) + '</div></div>';
   }
 
-  function row(name, fact, actionsHtml, { extraHtml = '' } = {}) {
+  // `factHtml` is the fact as markup the caller already escaped (the admit card's key in bold).
+  function row(name, fact, actionsHtml, { extraHtml = '', factHtml = '' } = {}) {
     return '<li class="team-set-person"><div class="team-set-person__who"><span class="team-set-person__name">' + escapeHtml(name)
-      + '</span>' + (fact ? '<span class="team-set-person__fact">' + escapeHtml(fact) + '</span>' : '') + '</div>'
+      + '</span>' + (factHtml || fact ? '<span class="team-set-person__fact">' + (factHtml || escapeHtml(fact)) + '</span>' : '') + '</div>'
       + '<div class="team-set-person__acts">' + actionsHtml + '</div>' + extraHtml + '</li>';
   }
 
@@ -253,10 +260,11 @@
     }
     return group('join', heading, {
       copy: full ? jt('settings.team.join.fullRevoked', 'Jenny can be in four teams at once. You can still paste a new invite for a team you were removed from.')
-        : jt('settings.team.join.copy', 'Paste the invite code someone sent you. Their owner then lets you in.'),
-      body: '<div class="team-set-inline">' + textInput('teamInviteCode', vm.drafts.invite, jt('settings.team.join.code', 'Invite code'),
-        { placeholder: jt('settings.team.join.placeholder', 'jteam2_…'), maxLength: 512 })
-        + button(vm, 'join', jt('settings.team.join.join', 'Join')) + '</div>' + note(vm.errors.join),
+        : jt('settings.team.join.copyCode', 'Type the code someone read to you, paste an invite, or drop a picture of one. The team’s owner then lets you in.'),
+      body: '<div class="team-set-inline">' + textInput('teamInviteCode', vm.drafts.invite, jt('settings.team.join.codeOrInvite', 'Code or invite'),
+        { placeholder: jt('settings.team.join.codePlaceholder', 'Code or invite'), maxLength: 512 })
+        + button(vm, 'join', jt('settings.team.join.join', 'Join')) + button(vm, 'join-picture', jt('settings.team.join.picture', 'Use a picture…'), { variant: 'ghost' }) + '</div>'
+        + vm.pair.joinSeen(vm.drafts.invite) + note(vm.errors.join),
     });
   }
 
@@ -306,9 +314,9 @@
         confirm = vm.codeEntry(vm, team);
       }
       const code = revealHtml(team.team_id);
-      const ownKey = words.ownKeyText(team);
-      const hint = ownKey || extra.hint;
-      const keyHtml = hint ? '<p class="team-set-person__hint">' + escapeHtml(hint) + '</p>' : '';
+      const ownKey = words.ownKeyText(team, words.KEY_MARK);
+      const hint = ownKey ? words.keyed(ownKey, words.formatFingerprint(team.device_fingerprint)) : escapeHtml(extra.hint || '');
+      const keyHtml = hint ? '<p class="team-set-person__hint">' + hint + '</p>' : '';
       return row(heading, fact, joinedRowActions(vm, team, extra), { extraHtml: keyHtml + confirm + (code ? '<div class="team-set-row-wide">' + code + '</div>' : '') });
     }).join('');
     return group('joined', jt('settings.team.joined.heading', 'Teams you have joined'), {
@@ -339,8 +347,9 @@
       : jt('settings.team.code.inviteNote', 'Shown once. Works for one person until {time}. Send it privately: anyone who has it can ask to join, and you still admit them.', { time: words.formatTime(reveal.expiresAt) });
     return '<div class="team-set-code"><code>' + escapeHtml(reveal.code) + '</code>'
       + button(vm, 'copy-code', vm.copied ? jt('common.copied', 'Copied') : jt('settings.team.code.copy', 'Copy'), { variant: 'primary' })
+      + (reveal.kind === 'invite' && vm.pair ? vm.pair.pictureButton(vm, reveal) : '') // the Team tab's Invite someone has no picture
       + '<p class="team-set-code__note">' + escapeHtml(noteText) + '</p></div>';
   }
 
-  return { button, group, fold, foldLast, summaryLine, revealGroup, keepFocus, submitOnEnter, note, textInput, fieldRow, confirmBlock, row, codeBlock, statusLine, stopConfirm, ownDevicesOf, youGroup, hostGroup, joinGroup, joinedGroup, reclaimGroup, HELD_ACTIONS };
+  return { button, group, fold, foldMarkup, foldLast, summaryLine, revealGroup, keepFocus, submitOnEnter, note, textInput, fieldRow, confirmBlock, row, codeBlock, statusLine, stopConfirm, ownDevicesOf, youGroup, hostGroup, joinGroup, joinedGroup, reclaimGroup, HELD_ACTIONS };
 });

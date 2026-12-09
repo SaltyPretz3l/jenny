@@ -1,6 +1,7 @@
 const {
   AI_ERROR_CODES,
   CLOUD_ERROR_CODES,
+  PROVIDER_CLASSIFICATIONS,
   SIDECAR_ERROR_CODES,
   SIDECAR_TERMINAL_SUBCODES,
 } = require('./error-codes');
@@ -50,6 +51,13 @@ const RECOVERY_ACTIONS = Object.freeze({
     label: 'Run again',
     priority: 10,
   }),
+  // Out of credit (CMP-CLOUD-1005): the fix is on the provider's Console billing page.
+  open_console: Object.freeze({
+    id: 'open_console',
+    kind: 'external',
+    label: 'Open Console',
+    priority: 10,
+  }),
 });
 
 const ASSISTANT_ERROR_RECOVERY_TOKEN_FIELDS = Object.freeze([
@@ -93,6 +101,10 @@ const RECOVERY_COPY = Object.freeze({
     title: 'Run mode changed',
     hint: 'The run mode changed while this reply was in progress, so it stopped. Retry to run it in the new mode.',
   }),
+  input_changed: Object.freeze({
+    title: 'Changed while it waited',
+    hint: 'Something this step depended on changed after it asked, so it did not run. Retry to have Jenny look again.',
+  }),
   sidecar_transport: Object.freeze({
     title: 'Sidecar connection issue',
     hint: 'Restart the local sidecar if it does not reconnect, then retry this turn.',
@@ -124,6 +136,11 @@ const RECOVERY_COPY = Object.freeze({
   provider_rate_limited: Object.freeze({
     title: 'Provider rate limit',
     hint: 'Rate limit reached. Wait a moment, then retry this turn.',
+  }),
+  // The title names the provider when the payload carries a label (recoveryCopyForClass).
+  credit_balance_low: Object.freeze({
+    title: 'Out of API credit',
+    hint: "Add credit on the Console's billing page, then retry.",
   }),
   tool: Object.freeze({
     title: 'Tool failed',
@@ -239,6 +256,14 @@ function recoveryCopyForClass(recoveryClass, errorPayload, nextAction, terminalS
   };
 }
 
+// The sidecar threads the cloud code and classification through a generation failure whose own code
+// is the generic loop one (ToolExecutionFailure.error_details), so either spelling is out of credit.
+function isCreditLowPayload(payload, code) {
+  return code === CLOUD_ERROR_CODES.CREDIT_LOW
+    || normalizeCode(payload.provider_code) === CLOUD_ERROR_CODES.CREDIT_LOW
+    || normalizeToken(payload.classification) === PROVIDER_CLASSIFICATIONS.CREDIT_BALANCE_LOW;
+}
+
 function classifyAssistantError(errorPayload, {
   terminalStatus = '',
   terminalSubcode = '',
@@ -269,6 +294,11 @@ function classifyAssistantError(errorPayload, {
     || String(payload.message || '').trim() === 'Continuation checkpoint failed: run_mode_changed') {
     return 'run_mode_changed';
   }
+  // A resumed turn whose paused call no longer matches what was frozen when it asked
+  // (sidecar/runtime/decision_restore.py): nothing ran and nothing failed, so it is not a tool fault.
+  if (/: decision_frozen_input_changed$/u.test(String(payload.message || '').trim())) {
+    return 'input_changed';
+  }
   if (subcode === 'thinking_budget') {
     return 'thinking_budget';
   }
@@ -298,6 +328,9 @@ function classifyAssistantError(errorPayload, {
   }
   if (category === 'transport') {
     return 'transport';
+  }
+  if (isCreditLowPayload(payload, code)) {
+    return 'credit_balance_low';
   }
   if (category === 'provider' || code.startsWith('CMP-AI-') || code.startsWith('CMP-CLOUD-')) {
     return 'provider';
@@ -346,6 +379,7 @@ function recoveryActionIdsForClass(recoveryClass, errorPayload) {
     case 'app_restart_rerun':
       return ['rerun_interrupted_reply'];
     case 'run_mode_changed':
+    case 'input_changed':
       return ['retry_turn'];
     case 'timeout':
     case 'turn_deadline':
@@ -353,6 +387,8 @@ function recoveryActionIdsForClass(recoveryClass, errorPayload) {
     case 'runtime':
     case 'retryable':
       return ['retry_turn', 'open_diagnostics'];
+    case 'credit_balance_low':
+      return ['open_console', 'retry_turn']; // the danger card adds its own View in logs
     case 'provider':
       return retryable
         ? ['retry_turn', 'open_settings', 'open_diagnostics']

@@ -8,6 +8,7 @@
 // no I/O of its own, no logging (nothing here may carry message text anywhere).
 
 const { LIMITS, defaultNotify } = require('./team-chat-schema');
+const { PROFILE_KINDS } = require('./team-chat-kinds');
 const { PIN_REACH, followsFor, markFor, storedMarks } = require('./team-chat-thread-marks');
 
 const PAGE_MAX_BYTES = 512 * 1024;
@@ -148,7 +149,8 @@ function unreadOf(store, channelId, memberId, read, lastSeq) {
   const threads = new Map();
   for (const message of page.messages) {
     const own = message.author.kind === 'member' && message.author.member_id === memberId;
-    if (own || message.deleted) continue;
+    // A milestone pulse row (author kind `system`, row 223 Phase 3) is quiet: never unread, never a mention.
+    if (own || message.author.kind === 'system' || message.deleted) continue;
     unread += 1;
     const mentioned = message.mentions.includes(memberId) || message.mentions.includes('channel');
     if (mentioned) mention = true;
@@ -166,6 +168,8 @@ function unreadOf(store, channelId, memberId, read, lastSeq) {
 // A team has at most eight members, so the asker sees at most seven others (LIMITS.MEMBERS_MAX is the read
 // file's entry bound, 64, not the team's).
 const READS_MAX = 7;
+// Row 226: the Jenny settings log entries an overview row carries, the newest.
+const JENNY_LOG_PER_ROW = 20;
 
 const byId = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -216,10 +220,15 @@ async function overviewChannels(store, memberId, visible, audienceOf) {
       ...(info.participants ? { participants: info.participants } : {}),
       // Slice 2b-3: a project channel names who can read it now, the asker included, in code-unit order (at most
       // eight: the team's size). The same Set decides `reads` above; a team or direct row carries none.
-      ...(info.kind === 'project' ? { audience: [...audience].sort(byId) } : {}),
-      // Row 173: the team channel and a custom channel carry their profile; `archived` stays a boolean.
-      ...(info.kind === 'team' || info.kind === 'channel' ? { name: info.name, topic: info.topic,
+      // Row 223 Phase 3: a project's sub-channel too, and it names its project.
+      ...(info.kind === 'project' || info.kind === 'project_sub' ? { audience: [...audience].sort(byId) } : {}),
+      ...(info.kind === 'project_sub' ? { project_id: info.project_id } : {}),
+      // Row 173: the team channel and a custom channel carry their profile (row 223: a sub-channel too); `archived`
+      // stays a boolean.
+      ...(PROFILE_KINDS.has(info.kind) ? { name: info.name, topic: info.topic,
         created_by: info.created_by, archived_by: info.archived_by, changes: info.changes } : {}),
+      // Row 226: every channel but a direct conversation carries its Jenny settings and their newest log entries.
+      ...(info.jenny ? { jenny: info.jenny, jenny_log: info.jenny_log.slice(-JENNY_LOG_PER_ROW) } : {}),
     });
   }
   return { ok: true, channels };

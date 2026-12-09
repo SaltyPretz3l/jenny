@@ -8,7 +8,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 // The assistant is a self-initializing IIFE reading its deps from globals, so
 // the harness stages the globals, requires the file fresh, and restores after.
-async function bootAssistant({ previewWorkspaceArchive, prepareRemoval = null, i18n = null }) {
+async function bootAssistant({ previewWorkspaceArchive, prepareRemoval = null, i18n = null, overview = { ok: true } }) {
   const dom = new JSDOM('<!doctype html><body><div id="dataLifecycleAssistant"></div></body>');
   const previous = {};
   const globals = {
@@ -21,7 +21,7 @@ async function bootAssistant({ previewWorkspaceArchive, prepareRemoval = null, i
     rendererAsyncFence: require('../renderer/shared/async-fence'),
     jennyI18n: i18n,
     jennyUninstall: {
-      getOverview: async () => ({ ok: true }),
+      getOverview: async () => overview,
       onProgress: () => () => {},
       previewWorkspaceArchive,
       ...(prepareRemoval ? { prepareRemoval } : {}),
@@ -195,4 +195,84 @@ test('the skills option is unchecked by default and sent only when checked', asy
   await settle();
   assert.equal(payloads.at(-1).choice, 'app_only');
   assert.equal(Object.hasOwn(payloads.at(-1), 'removeSkills'), false);
+});
+
+// Row 216 phase 2: a models folder outside the profile is its own choice in both removal reviews,
+// named with its folder and size, off by default, and sent only when checked.
+test('a separate models folder is offered by name and size, off by default, sent only when checked', async (t) => {
+  const payloads = [];
+  const folder = 'G:\\llmmodels\\jenny<b>';
+  const { dom, host, restore } = await bootAssistant({
+    previewWorkspaceArchive: async () => ({ ok: true }),
+    prepareRemoval: async (options) => { payloads.push(options); return { ok: false, error: { reason: 'stop' } }; },
+    overview: { ok: true, storageModels: { path: folder, bytes: 3 * 1024 * 1024 * 1024 } },
+  });
+  t.after(restore);
+  const modelsSwitch = () => host.querySelector('[data-inv-toggle="remove-models-folder"]');
+  const toggleModels = (checked) => host.dispatchEvent(new dom.window.CustomEvent('inv-toggle-change', {
+    detail: { id: 'remove-models-folder', checked },
+  }));
+
+  click(host, dom, 'review-permanent');
+  assert.ok(modelsSwitch(), 'the permanent review offers the models folder');
+  assert.equal(modelsSwitch().getAttribute('aria-checked'), 'false');
+  assert.match(host.textContent, /Also remove my models folder/);
+  assert.ok(host.textContent.includes(folder), 'the folder path is named');
+  assert.match(host.textContent, /3(\.0)? GB/, 'its size is named');
+  assert.equal(host.querySelector('.data-lifecycle-review-card b'), null, 'the path is rendered as text');
+  click(host, dom, 'permanent-remove');
+  await settle();
+  assert.equal(payloads.at(-1).removeStorageModels, false);
+
+  click(host, dom, 'back');
+  click(host, dom, 'review-permanent');
+  toggleModels(true);
+  click(host, dom, 'permanent-remove');
+  await settle();
+  assert.equal(payloads.at(-1).removeStorageModels, true);
+
+  click(host, dom, 'back');
+  click(host, dom, 'review-archive');
+  assert.ok(modelsSwitch(), 'the archive review offers it too');
+  assert.equal(modelsSwitch().getAttribute('aria-checked'), 'false', 'a new review starts unchecked again');
+  click(host, dom, 'plain');
+  toggleModels(true);
+  click(host, dom, 'archive-remove');
+  await settle();
+  assert.equal(payloads.at(-1).choice, 'archive_and_remove');
+  assert.equal(payloads.at(-1).removeStorageModels, true);
+
+  click(host, dom, 'app-only');
+  await settle();
+  assert.equal(payloads.at(-1).choice, 'app_only');
+  assert.equal(Object.hasOwn(payloads.at(-1), 'removeStorageModels'), false);
+});
+
+test('a models folder size the walk cut short is named as a lower bound', async (t) => {
+  const { dom, host, restore } = await bootAssistant({
+    previewWorkspaceArchive: async () => ({ ok: true }),
+    overview: { ok: true, storageModels: { path: 'G:\\llmmodels\\jenny', bytes: 3 * 1024 * 1024 * 1024, partial: true } },
+  });
+  t.after(restore);
+  click(host, dom, 'review-permanent');
+  assert.match(host.textContent, /at least 3(\.0)? GB/);
+});
+
+test('without a separate models folder the reviews offer no models option and send nothing about it', async (t) => {
+  const payloads = [];
+  for (const overview of [{ ok: true }, { ok: true, storageModels: { path: '', bytes: 5 } }, { ok: true, storageModels: 'x' }]) {
+    const { dom, host, restore } = await bootAssistant({
+      previewWorkspaceArchive: async () => ({ ok: true }),
+      prepareRemoval: async (options) => { payloads.push(options); return { ok: false, error: { reason: 'stop' } }; },
+      overview,
+    });
+    t.after(restore);
+    click(host, dom, 'review-permanent');
+    assert.equal(host.querySelector('[data-inv-toggle="remove-models-folder"]'), null);
+    assert.doesNotMatch(host.textContent, /models folder/);
+    click(host, dom, 'permanent-remove');
+    await settle();
+    assert.equal(payloads.at(-1).removeStorageModels, false);
+    restore();
+  }
 });

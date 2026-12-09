@@ -17,7 +17,12 @@ import pytest
 
 from sidecar.ai.context import interruption_overlay
 from sidecar.ai.engines import provider_descriptor_v6
-from sidecar.runtime import approval, chat_normalization
+from sidecar.runtime import (
+    approval,
+    chat_normalization,
+    continuation_codec_fields,
+    continuation_outcomes,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -27,6 +32,8 @@ const blocks = require('./services/backend/chat-send-context-blocks');
 const receipts = require('./services/backend/interrupted-turn-receipts');
 const providers = require('./services/backend/api-provider-config');
 const exitPlanMode = require('./services/tools/builtin/exit-plan-mode-tool');
+const continuationEvents = require('./services/session-runtime/continuation-events');
+const continuationContracts = require('./services/session-runtime/continuation-contracts');
 process.stdout.write(JSON.stringify({
   context_block_kinds: [...blocks.CONTEXT_BLOCK_KINDS],
   max_context_blocks: blocks.MAX_CONTEXT_BLOCKS,
@@ -37,6 +44,9 @@ process.stdout.write(JSON.stringify({
   interrupted_turn_summary: receipts.MAX_SUMMARY,
   reserved_provider_ids: [...providers.RESERVED_INSTANCE_IDS],
   plan_decisions: [...exitPlanMode.PLAN_DECISIONS],
+  continuation_turn_events: continuationEvents.MAX_CONTINUATION_TURN_EVENTS,
+  continuation_events_bytes: continuationEvents.MAX_CONTINUATION_EVENTS_BYTES,
+  continuation_tool_call_limit: continuationContracts.MAX_CONTINUATION_TOOL_CALL_LIMIT,
 }));
 """
 
@@ -71,6 +81,9 @@ def _python_side() -> dict[str, object]:
         "interrupted_turn_summary": interruption_overlay._INTERRUPTED_TURN_MAX_SUMMARY,
         "reserved_provider_ids": sorted(provider_descriptor_v6.RESERVED_PROVIDER_IDS),
         "plan_decisions": sorted(approval.PLAN_DECISIONS),
+        "continuation_turn_events": continuation_outcomes._MAX_EVENTS,
+        "continuation_events_bytes": continuation_codec_fields.MAX_CANONICAL_EVENTS_BYTES,
+        "continuation_tool_call_limit": continuation_codec_fields.MAX_CONTINUATION_TOOL_CALL_LIMIT,
     }
 
 

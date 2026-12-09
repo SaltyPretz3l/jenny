@@ -34,26 +34,35 @@
     }
     // The owner line names the chat the way its pane kicker does (the summary
     // title, else "New session"). Rebuilt only when the owner, its title or
-    // the line's presence changes; `mode` is the artifact rail mode, or
-    // 'context' for the context panel. Code review and file preview are
-    // workspace-level, so they carry no line.
+    // the line's presence changes; `mode` is the artifact rail mode, 'context'
+    // or 'activity' for the context panel, or 'session' for the Chat drawer's
+    // Session view (row 204: the one builder; opts.sessionId names the chat it
+    // shows, the focused pane's). The line sits under the panel's header row,
+    // never above it: Chat's drawer keeps its controls over that row.
     const ownerLineKeys = new WeakMap();
-    function syncOwnerLine(panelEl, mode) {
+    // A child of el with the class, or of one of its children (Activity's head sits in its host); children only.
+    const ownChild = (el, cls) => Array.from(el.children || []).find((child) => child.classList.contains(cls)) || null;
+    const nearChild = (el, cls) => ownChild(el, cls) || Array.from(el.children || []).map((child) => ownChild(child, cls)).find(Boolean) || null;
+    function syncOwnerLine(panelEl, mode, opts) {
       if (!panelEl || typeof panelEl.querySelector !== 'function') return;
       // The Subagent Monitor's record ends with its mode, its panel or its session (renderer-subagent-rail.js).
-      if (mode !== 'context' && mode !== 'activity') getSubagentRailController()?.handleLayoutSync?.(mode, !panelEl.classList?.contains('hidden'));
+      if (mode !== 'context' && mode !== 'activity' && mode !== 'session') getSubagentRailController()?.handleLayoutSync?.(mode, !panelEl.classList?.contains('hidden'));
       // Row 195: with two panes every chat tab names its chat; with one pane none does. Project (Tasks, Notes)
       // belongs to the project, not to a chat, and never carries the line.
       const named = isSplitLayout() && mode !== 'tasks' && mode !== 'notes';
-      const sessionId = Boolean(sidePanelOwner) && named ? sidePanelOwner.resolvePanelSessionId(state) : '';
+      const wanted = String(opts?.sessionId || '').trim();
+      const sessionId = Boolean(sidePanelOwner) && named ? (wanted || sidePanelOwner.resolvePanelSessionId(state)) : '';
       const title = sessionId
         ? String(findSession(sessionId)?.title || '').trim() || jt('chat.empty.newSession', 'New session')
         : '';
       const key = sessionId ? `${sessionId}\n${title}` : '';
       const previous = ownerLineKeys.get(panelEl) || '';
       if (!key && !previous) return; // nothing inserted, nothing to read (one pane lands here)
-      let line = panelEl.querySelector(':scope > .side-panel-owner-line');
-      if (key === previous && line) return;
+      let line = nearChild(panelEl, 'side-panel-owner-line');
+      // Activity's host stays in the context panel (hidden) while it is closed: its head counts only while it shows.
+      const header = mode === 'activity' ? nearChild(panelEl, 'activity-panel-header') : ownChild(panelEl, 'artifact-panel-header');
+      const placed = Boolean(line) && (header ? line.previousElementSibling === header : line.parentNode === panelEl && !line.previousElementSibling);
+      if (key === previous && placed) return;
       ownerLineKeys.set(panelEl, key);
       if (!key) {
         line?.remove();
@@ -63,8 +72,9 @@
       if (!line) {
         line = documentRef.createElement('p');
         line.className = 'side-panel-owner-line';
-        panelEl.prepend(line);
       }
+      if (header) header.after(line);
+      else panelEl.prepend(line);
       // The localized template is split around {title} so the title alone
       // sits in the ellipsizing span, wherever a language places it.
       const [before = '', after = ''] = String(jt('artifacts.panel.fromChat', 'From {title}')).split('{title}');

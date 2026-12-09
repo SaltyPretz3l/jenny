@@ -20,6 +20,24 @@
     return String(value == null ? '' : value).trim();
   }
 
+  // The saved summary's text from the last Compact now result, by session (row 230 audit M2). Memory
+  // only and bounded: the session summary never carries it, so after a reload the tray is empty.
+  const MAX_REMEMBERED_EXCERPTS = 32;
+  const excerpts = new Map();
+
+  function rememberSummaryExcerpt(sessionId, result) {
+    const id = normalizeId(sessionId);
+    const excerpt = String((result && result.summary_excerpt) || '').slice(0, 8000);
+    if (!id || !excerpt) return;
+    excerpts.delete(id);
+    excerpts.set(id, {
+      excerpt,
+      tokensBefore: Math.max(0, Number(result.tokens_before) || 0),
+      tokensAfter: Math.max(0, Number(result.tokens_after) || 0),
+    });
+    while (excerpts.size > MAX_REMEMBERED_EXCERPTS) excerpts.delete(excerpts.keys().next().value);
+  }
+
   // The divider for this session, or null when its snapshot is not manual.
   function resolveManualCompaction(state, sessionId) {
     const id = normalizeId(sessionId);
@@ -32,8 +50,11 @@
     const createdAt = normalizeId(context.created_at);
     const tokensBefore = Math.max(0, Number(context.tokens_before) || 0);
     const tokensAfter = Math.max(0, Number(context.tokens_after) || 0);
+    const remembered = excerpts.get(id);
+    const summaryExcerpt = remembered && remembered.tokensBefore === tokensBefore
+      && remembered.tokensAfter === tokensAfter ? remembered.excerpt : '';
     return Object.freeze({
-      key: ['manual', boundaryMessageId, createdAt, tokensBefore, tokensAfter].join('|'),
+      key: ['manual', boundaryMessageId, createdAt, tokensBefore, tokensAfter, summaryExcerpt.length].join('|'),
       boundaryMessageId,
       contextCompacted: Object.freeze({
         strategy: normalizeId(context.strategy) || 'full',
@@ -43,6 +64,9 @@
         summaryStatus: 'created',
         summaryPersisted: true,
         occurredAt: createdAt,
+        targetMet: context.target_met !== false,
+        summarySourceDroppedMessages: Math.max(0, Number(context.summary_source_dropped_messages) || 0),
+        summaryExcerpt,
       }),
     });
   }
@@ -79,5 +103,5 @@
     }];
   }
 
-  return { resolveManualCompaction, appendManualCompactionRow };
+  return { resolveManualCompaction, appendManualCompactionRow, rememberSummaryExcerpt };
 });

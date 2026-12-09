@@ -189,6 +189,7 @@ test('a lease that is active at once resolves with a 43-character token; the ali
   const named = await pool.turnRoute.acquire(turn());
   const aliased = await pool.turnRoute.acquire(turn({ sessionId: 'session_2', model: 'team-pool' }));
   for (const handle of [named, aliased]) assert.match(handle.token, /^[A-Za-z0-9_-]{43}$/u);
+  assert.deepEqual([named.servedBy, aliased.servedBy], [OTHER, OTHER], 'row 174: the member whose node took the lease');
   const leases = scheduler.listLeases();
   assert.deepEqual(leases.map((lease) => lease.model), ['alpha', 'alpha']);
   assert.deepEqual(leases.map((lease) => lease.conversation_key), ['conv:project_a:session_1', 'conv:project_a:session_2']);

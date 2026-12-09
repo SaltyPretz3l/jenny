@@ -6,12 +6,13 @@
     module.exports = factory(
       require('../shared/string-utils'),
       require('./renderer-chat-keyboard-utils'),
-      require('../inventory/text-field')
+      require('../inventory/text-field'),
+      require('../inventory/action-button')
     );
     return;
   }
-  root.rendererChatHelpOverlay = factory(root.stringUtils, root.rendererChatKeyboardUtils, root.inventoryTextField);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (stringUtils, keyboardUtils, textFieldModule) {
+  root.rendererChatHelpOverlay = factory(root.stringUtils, root.rendererChatKeyboardUtils, root.inventoryTextField, root.inventoryActionButton);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (stringUtils, keyboardUtils, textFieldModule, actionButtonModule) {
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   var escapeHtml = stringUtils && stringUtils.escapeHtml;
   if (typeof escapeHtml !== 'function') {
@@ -22,7 +23,11 @@
     throw new Error('rendererChatHelpOverlay: renderer-chat-keyboard-utils must load before this module');
   }
 
+  const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, params); };
+
   const SEARCH_ID = 'chatHelpOverlaySearch';
+  const CLEAR_ID = 'chatHelpOverlayClear';
+  const STATUS_ID = 'chatHelpOverlayStatus';
 
   // A chord is an array of key names; an entry lists one or more chords.
   // Headings and descriptions are translated once, at load, like every other
@@ -151,11 +156,48 @@
       + escapeHtml(source.slice(at + needle.length));
   }
 
-  function renderGroup(entry, needle, headingHit) {
-    const rows = entry.entries
-      .filter(function (row) {
-        return !needle || headingHit || row.description.toLowerCase().indexOf(needle) >= 0;
-      })
+  // A query typed as a chord ("ctrl+k", "ctrl k", "Ctrl + K") reads as key
+  // tokens; the catalog prints a real minus sign and arrow glyphs.
+  const KEY_ALIASES = { control: 'ctrl', escape: 'esc', del: 'delete', 'return': 'enter', up: '↑', down: '↓', '-': '−', plus: '+' };
+
+  function normalizeKey(key) {
+    const lower = String(key).toLowerCase();
+    return Object.prototype.hasOwnProperty.call(KEY_ALIASES, lower) ? KEY_ALIASES[lower] : lower;
+  }
+
+  function queryKeys(query) {
+    const text = String(query == null ? '' : query).trim().toLowerCase();
+    if (text === '+') return ['+'];
+    return text.replace(/\+\+/g, '+plus+').split(/[\s+]+/).filter(Boolean).map(normalizeKey);
+  }
+
+  // A printed digit range ("1–5") stands for each digit in it.
+  function keyMatches(printed, key) {
+    if (printed === key) return true;
+    const range = /^(\d)–(\d)$/.exec(printed);
+    return !!range && /^\d$/.test(key) && key >= range[1] && key <= range[2];
+  }
+
+  // The query keys equal a run of consecutive keys in one of the chords (whole keys, in order).
+  function chordsContain(chords, keys) {
+    if (!keys.length) return false;
+    return chords.some(function (chord) {
+      const printed = chord.map(normalizeKey);
+      for (let at = 0; at + keys.length <= printed.length; at += 1) {
+        if (keys.every(function (key, i) { return keyMatches(printed[at + i], key); })) return true;
+      }
+      return false;
+    });
+  }
+
+  function matchingRows(entry, needle, keys, headingHit) {
+    return entry.entries.filter(function (row) {
+      return !needle || headingHit || row.description.toLowerCase().indexOf(needle) >= 0 || chordsContain(row.keys, keys);
+    });
+  }
+
+  function renderGroup(entry, needle, keys, headingHit) {
+    const rows = matchingRows(entry, needle, keys, headingHit)
       .map(function (row) {
         return ''
           + '<div class="chat-help-overlay-row" data-shortcut="' + escapeHtml(row.id) + '">'
@@ -176,12 +218,13 @@
   function buildCatalogBodyHtml(query) {
     const trimmed = String(query == null ? '' : query).trim();
     const needle = trimmed.toLowerCase();
+    const keys = queryKeys(trimmed);
     const columns = [1, 2]
       .map(function (column) {
         return SHORTCUT_CATALOG
           .filter(function (entry) { return entry.column === column; })
           .map(function (entry) {
-            return renderGroup(entry, needle, !!needle && entry.heading.toLowerCase().indexOf(needle) >= 0);
+            return renderGroup(entry, needle, keys, !!needle && entry.heading.toLowerCase().indexOf(needle) >= 0);
           })
           .join('');
       })
@@ -196,16 +239,40 @@
       + '</div>';
   }
 
+  // The number of rows buildCatalogBodyHtml(query) draws (rows, not groups).
+  function countCatalogRows(query) {
+    const needle = String(query == null ? '' : query).trim().toLowerCase();
+    const keys = queryKeys(needle);
+    return SHORTCUT_CATALOG.reduce(function (total, entry) {
+      return total + matchingRows(entry, needle, keys, !!needle && entry.heading.toLowerCase().indexOf(needle) >= 0).length;
+    }, 0);
+  }
+
   function buildSearchFieldHtml() {
     const textField = typeof textFieldModule === 'function' ? textFieldModule : globalThis.inventoryTextField;
+    const actionButton = typeof actionButtonModule === 'function' ? actionButtonModule : globalThis.inventoryActionButton;
     if (typeof textField !== 'function') return '';
-    return textField({
-      id: SEARCH_ID,
-      placeholder: jt('help.search.placeholder', 'Search shortcuts'),
-      ariaLabel: jt('help.search.label', 'Search keyboard shortcuts'),
-      className: 'chat-help-overlay-search',
-      spellcheck: false,
-    });
+    const clearLabel = jt('help.search.clear', 'Clear search');
+    return '<div class="chat-help-overlay-searchbox">'
+      + textField({
+        id: SEARCH_ID,
+        placeholder: jt('help.search.placeholder', 'Search shortcuts'),
+        ariaLabel: jt('help.search.label', 'Search keyboard shortcuts'),
+        className: 'chat-help-overlay-search',
+        spellcheck: false,
+      })
+      + (typeof actionButton === 'function'
+        ? actionButton({
+          domId: CLEAR_ID,
+          plain: true,
+          className: 'chat-help-overlay-clear',
+          ariaLabel: clearLabel,
+          title: clearLabel,
+          trustedHtml: '&times;',
+        })
+        : '')
+      + '<span class="sr-only" id="' + STATUS_ID + '" role="status"></span>'
+      + '</div>';
   }
 
   function createChatHelpOverlay(deps) {
@@ -239,17 +306,46 @@
         initialFocusSelector: '#' + SEARCH_ID,
         bodyHtml: buildCatalogBodyHtml(''),
         closeLabel: jt('help.chat.closeShortcuts', 'Close keyboard shortcuts'),
+        inertTargets: pageBehind,
         onRender: bindSearch,
       });
     }
 
+    function pageBehind() {
+      return [doc && doc.getElementById('appShell')].filter(Boolean);
+    }
+
+    // The field, the clear control and the count line live in the header, so a
+    // re-render of the body never replaces them (or the field's focus).
     function bindSearch(dialogEl) {
       const input = dialogEl && dialogEl.querySelector('#' + SEARCH_ID);
       const body = dialogEl && dialogEl.querySelector('.inv-help-overlay-body');
       if (!input || !body) return;
-      input.addEventListener('input', function () {
-        body.innerHTML = buildCatalogBodyHtml(String(input.value || ''));
-      });
+      const clear = dialogEl.querySelector('#' + CLEAR_ID);
+      const status = dialogEl.querySelector('#' + STATUS_ID);
+      if (clear) clear.hidden = true;
+      function refresh() {
+        const value = String(input.value || '');
+        body.innerHTML = buildCatalogBodyHtml(value);
+        if (clear) clear.hidden = value === '';
+        if (!status) return;
+        if (!value.trim()) {
+          status.textContent = '';
+          return;
+        }
+        const count = countCatalogRows(value);
+        status.textContent = count === 0
+          ? jt('help.search.statusNone', 'No shortcuts match')
+          : jtn('help.search.status', count, { count: count }, '1 shortcut', '{count} shortcuts');
+      }
+      input.addEventListener('input', refresh);
+      if (clear) {
+        clear.addEventListener('click', function () {
+          input.value = '';
+          refresh();
+          input.focus();
+        });
+      }
     }
 
     function close() {
@@ -302,5 +398,5 @@
     };
   }
 
-  return { createChatHelpOverlay, buildCatalogBodyHtml };
+  return { createChatHelpOverlay, buildCatalogBodyHtml, countCatalogRows };
 });

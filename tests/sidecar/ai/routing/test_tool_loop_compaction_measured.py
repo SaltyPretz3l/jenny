@@ -91,7 +91,12 @@ def compactions(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
 
 
 def test_the_padded_estimate_compacts_a_32k_window_near_11k() -> None:
-    assert _budget().auto_compact_threshold(NUM_TOOLS) == 10_322
+    # Window 22,937, floor = max(5,734 reply, 2,867 + 1,200 summary request) = 5,734; error line
+    # 22,937 - 5,734 = 17,203; trigger = min(int(0.9 * 22,937) = 20,643, 17,203, 17,202) =
+    # 17,202; the 52 tools' reserve is capped at a quarter (5,734), so the message estimate
+    # compacts at 17,202 - 5,734 = 11,468.
+    assert _budget().trigger() == 17_202
+    assert _budget().auto_compact_threshold(NUM_TOOLS) == 17_202 - 5_734 == 11_468
 
 
 def test_a_provider_count_well_under_the_window_does_not_compact(compactions: list[Any]) -> None:
@@ -116,7 +121,11 @@ def test_the_measured_trigger_sits_near_the_unpadded_window(compactions: list[An
     compact_tool_loop_context(loop, num_tools=NUM_TOOLS)
     assert compactions == []
 
-    note_request_measurement(loop, SimpleNamespace(last_request_input_tokens=23_500))
+    # The provider's trigger on the raw window: floor 8,192 (output; the summary request is
+    # 4,096 + 1,200), error line 24,576, min(int(0.9 * 32,768) = 29,491, 24,576, 24,575) =
+    # 24,575 whole-prompt tokens (was ~23k under the reserved shape).
+    assert loop.budget_tracker.provider_compact_threshold(NUM_TOOLS) == 24_575
+    note_request_measurement(loop, SimpleNamespace(last_request_input_tokens=25_000))
     with pytest.raises(_Compacted):
         compact_tool_loop_context(loop, num_tools=NUM_TOOLS)
     # Over the line by the provider's count: compact even if the estimate is not.
@@ -124,7 +133,7 @@ def test_the_measured_trigger_sits_near_the_unpadded_window(compactions: list[An
 
 
 def test_without_a_provider_count_the_estimate_still_decides(compactions: list[Any]) -> None:
-    loop = _loop(_history(11_000))
+    loop = _loop(_history(12_000))  # past the 11,469 threshold
     note_request_measurement(loop, SimpleNamespace(last_request_input_tokens=0))
     assert loop.request_measurement is None
     with pytest.raises(_Compacted):
@@ -132,7 +141,7 @@ def test_without_a_provider_count_the_estimate_still_decides(compactions: list[A
 
 
 def test_a_rewritten_history_drops_the_provider_count(compactions: list[Any]) -> None:
-    messages = _history(11_000)
+    messages = _history(12_000)  # past the 11,469 threshold
     loop = _loop(messages)
     note_request_measurement(loop, SimpleNamespace(last_request_input_tokens=12_000))
     messages[1] = {"role": "system", "content": "summary of earlier work"}
@@ -141,7 +150,7 @@ def test_a_rewritten_history_drops_the_provider_count(compactions: list[Any]) ->
 
 
 def test_an_unknown_raw_window_keeps_the_estimate_path(compactions: list[Any]) -> None:
-    loop = _loop(_history(11_000), raw_window=0)
+    loop = _loop(_history(12_000), raw_window=0)  # past the 11,469 threshold
     note_request_measurement(loop, SimpleNamespace(last_request_input_tokens=12_000))
     assert isinstance(loop.request_measurement, RequestMeasurement)
     with pytest.raises(_Compacted):
@@ -193,22 +202,8 @@ def test_a_pass_the_provider_forces_aims_at_the_provider_trigger(compactions: li
     assert ratio * (target + fixed) == pytest.approx(trigger * 2 / 3, rel=0.001)
 
 
-def test_the_micro_pass_count_drops_to_one_once_the_provider_counts(
-    compactions: list[Any],
-) -> None:
-    loop = _loop(_history(8_000))
-    note_request_measurement(loop, SimpleNamespace(last_request_input_tokens=26_000))
-    with pytest.raises(_Compacted):
-        compact_tool_loop_context(loop, num_tools=NUM_TOOLS)
-    assert compactions[-1]["policy"].max_micro_passes == 1
-    estimate_only = _loop(_history(11_000))
-    with pytest.raises(_Compacted):
-        compact_tool_loop_context(estimate_only, num_tools=NUM_TOOLS)
-    assert compactions[-1]["policy"].max_micro_passes == 3
-
-
 def test_an_unforced_estimate_pass_keeps_its_own_target(compactions: list[Any]) -> None:
-    loop = _loop(_history(11_000))
+    loop = _loop(_history(12_000))  # past the 11,469 threshold
     with pytest.raises(_Compacted):
         compact_tool_loop_context(loop, num_tools=NUM_TOOLS)
     assert compactions[-1]["threshold_scale"] == 1.0
@@ -228,20 +223,30 @@ def test_a_scaled_pass_trims_to_the_scaled_micro_target() -> None:
 
 
 def test_the_meter_shows_the_trigger_compaction_uses_once_the_provider_counts() -> None:
-    # A 350k Anthropic window: the estimate's headroom leaves 245k, and the meter read
-    # 163-170k while compaction fired on the provider's count near 238k.
+    # A 350k Anthropic window: the estimate's headroom leaves 245k, and the meter reads the
+    # estimate's new-turn tick until compaction fires on the provider's count of the raw window.
     tracker = BudgetTracker(
         budget=TokenBudget(context_window=245_000, max_output_tokens=128_000,
                            tool_overhead_per_tool=500),
         num_tools=44, backend=None, raw_context_window=350_000,
     )
     estimate_trigger = tracker.meter_compact_threshold()
+    # Window 245,000, floor = max(61,250 quarter cap, 9,392) = 61,250, error line 183,750:
+    # trigger = min(220,500, 183,750, 183,749) = 183,749 (reply_reserve), less 44 * 500 =
+    # 22,000 of tools = 161,749; the tick is int(161,749 * 0.9) = 145,574 plus the 22,000.
+    assert estimate_trigger == 145_574 + 22_000 == 167_574
     assert 160_000 < estimate_trigger < 175_000
     loop = _loop(_history(1_000))
     loop.budget_tracker = tracker
     note_request_measurement(loop, SimpleNamespace(last_request_input_tokens=200_000))
     assert tracker.provider_counted is True
-    assert tracker.meter_compact_threshold() == tracker.provider_compact_threshold() > 235_000
+    # Raw window 350,000: floor = max(87,500, 9,392), error line 262,500;
+    # min(315,000, 262,500, 262,499) = 262,499 whole-prompt tokens drive compaction; the tick
+    # is int((262,499 - 22,000) * 0.9) + 22,000 = 216,449 + 22,000 = 238,449.
+    assert tracker.provider_compact_threshold() == 262_499
+    assert tracker.meter_compact_threshold() == 238_449
+    assert tracker.meter_compact_threshold() > 235_000  # the old reading of the provider's trigger
+    assert tracker.meter_compact_threshold() == tracker.budget.new_turn_tick(262_499, 44)
 
 
 # -- a provider overflow compacts once and retries once (row 183 W1) ---------------------------
@@ -365,3 +370,34 @@ def test_a_leading_system_row_is_not_counted_twice_in_the_fixed_part() -> None:
     assert tool_loop_compaction._fixed_prompt_tokens(loop, loop.budget_tracker) == (
         loop.budget_tracker.meter_tool_tokens()
     )
+
+
+def test_a_compaction_that_frees_nothing_closes_with_a_stalled_divider(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Row 230 audit M5: the stall returned without a ContextCompactedEvent, leaving the live
+    # "Compacting" activity open and no divider saying why.
+    from sidecar.ai.context.compaction import CompactionResult
+    from sidecar.ai.routing.loop_events import ContextCompactedEvent
+
+    messages = _history(12_000)
+    tokens = estimate_messages_tokens(messages, None)
+    monkeypatch.setattr(
+        tool_loop_compaction,
+        "compact_context",
+        lambda rows, *_args, **_kwargs: CompactionResult(
+            messages=list(rows), strategy="micro", tokens_before=tokens, tokens_after=tokens,
+            summary_status="failed", summary_failure_code="no_reduction",
+        ),
+    )
+    monkeypatch.setattr(tool_loop_compaction, "resolve_compaction_prompt", lambda _config: None)
+    loop = _loop(messages)
+
+    compact_tool_loop_context(loop, num_tools=NUM_TOOLS)
+
+    assert loop.compaction_stalled is True
+    events = [call.args[0] for call in loop.runtime.emit_safe.call_args_list]
+    closed = [event for event in events if isinstance(event, ContextCompactedEvent)]
+    assert len(closed) == 1
+    assert closed[0].reason_code == "compaction_stalled" and closed[0].strategy == "none"
+    assert closed[0].summary_message is None and closed[0].covered_through_tool_call_id is None

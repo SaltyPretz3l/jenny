@@ -1,0 +1,11 @@
+{
+  "description": "Single-page-app shell: a large inline script bundle and state blob, a noscript notice and an empty root div; the only visible text is a short loading message and a legal line, so the right answer is the whole page.",
+  "expect": "full",
+  "article": false,
+  "keep": [
+    "Loading Tideline Notes, your notes and boards in one place.",
+    "If this takes more than a few seconds, check your connection and reload the page.",
+    "Tideline Notes is a product of Tideline Software Ltd."
+  ],
+  "drop": []
+}

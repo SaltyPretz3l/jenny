@@ -5,6 +5,7 @@ const path = require('path');
 
 const { FileJsonStore } = require('./file-json-store');
 const { safeEmitLog } = require('./session-store-logging');
+const { isRecord: isPlainObject } = require('../value-utils');
 
 // Durable superset of the chats that MAY hold an active turn on disk, so the
 // startup active-turn seed (getActiveTurnSnapshots -> managed-sidecar
@@ -27,10 +28,6 @@ const { safeEmitLog } = require('./session-store-logging');
 // store schema bump: an older build ignores the file.
 const MARKER_FILE_NAME = '_active_turns.state';
 const MARKER_VERSION = 1;
-
-function isPlainObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function sameIds(left, right) {
   if (left.size !== right.size) return false;

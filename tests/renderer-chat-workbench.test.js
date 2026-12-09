@@ -1,8 +1,10 @@
 'use strict';
 
-/* Row 190: the Chat room on the workbench. The binding (renderer-chat-workbench.js) in JSDOM with the real
- * model, ops and workbench; its layout store (renderer-chat-layout-store.js) and the one right stack
- * (renderer-chat-right-stack.js) against a fake side-panel state machine. */
+/* Row 190: the Chat room on the workbench; row 204: its right side is a drawer and a rail beside the workbench's
+ * split (tests/renderer-chat-right-rail.test.js covers the rail, the drawer and the v2 record in depth). The binding
+ * (renderer-chat-workbench.js) in JSDOM with the real model, ops and workbench; its layout store
+ * (renderer-chat-layout-store.js) and the side panel's stack (renderer-chat-right-stack.js) against a fake side-panel
+ * state machine. */
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -12,7 +14,7 @@ const model = require('../renderer/shared/workbench-layout-model');
 const ops = require('../renderer/shared/workbench-layout-ops');
 const workbenchUtils = require('../renderer/features/renderer-ide-workbench');
 const { createChatWorkbench } = require('../renderer/chat/renderer-chat-workbench');
-const { createChatLayoutStore, LAYOUT_KEY } = require('../renderer/chat/renderer-chat-layout-store');
+const { createChatLayoutStore, LAYOUT_KEY, V2_KEY, V1_KEY } = require('../renderer/chat/renderer-chat-layout-store');
 const rightStackUtils = require('../renderer/chat/renderer-chat-right-stack');
 
 function memoryStorage(seed = {}) {
@@ -32,13 +34,14 @@ const SHELL = '<!doctype html><html data-active-view="chat"><body>'
   + '<section id="ideView"></section></main></div></body></html>';
 
 // A side-panel state machine stand-in: open/close by mode, and present() through the right stack, as the rail does.
+// An open made through a view (openMode/resumeMode) is one the person asked for, as the shell bridge marks it.
 function fakeRail(getStack) {
   const rail = { visible: false, mode: 'artifact', opened: [], resumed: [], collapses: 0 };
-  rail.sync = () => getStack()?.present({ visible: rail.visible, mode: rail.mode });
-  rail.open = (mode) => { rail.opened.push(mode); rail.visible = true; rail.mode = mode; rail.sync(); return true; };
-  rail.resume = (mode) => { rail.resumed.push(mode); rail.visible = true; rail.mode = mode; rail.sync(); return true; };
-  rail.close = () => { rail.visible = false; rail.sync(); };
-  rail.state = () => ({ visible: rail.visible, mode: rail.mode, collapse: () => { rail.collapses += 1; rail.close(); } });
+  rail.sync = (extra) => getStack()?.present({ visible: rail.visible, mode: rail.mode, ...extra });
+  rail.open = (mode) => { rail.opened.push(mode); rail.visible = true; rail.mode = mode; rail.sync({ explicit: true, userAsked: true }); return true; };
+  rail.resume = (mode) => { rail.resumed.push(mode); rail.visible = true; rail.mode = mode; rail.sync({ explicit: true, userAsked: true }); return true; };
+  rail.close = () => { rail.visible = false; rail.sync({ explicit: true }); };
+  rail.state = () => ({ visible: rail.visible, mode: rail.mode, collapse: () => { rail.collapses += 1; rail.visible = false; rail.sync({}); } });
   return rail;
 }
 
@@ -73,22 +76,25 @@ function setup(opts = {}) {
     isActivityAvailable: () => true,
     closeActivity: () => { calls.closeActivity += 1; doc.getElementById('chatContextPanel').classList.remove('activity-mode'); },
   });
-  return { dom, win, doc, storage, bench, rail, calls, setWidth: (w) => { width = w; }, q: (s) => doc.querySelector(s) };
+  const q = (s) => doc.querySelector(s);
+  return { dom, win, doc, storage, bench, rail, calls, setWidth: (w) => { width = w; }, q, icon: (id) => q(`.chat-right-rail [data-rail-view="${id}"]`) };
 }
 
 test('mount adopts the tab row and #chatView as the centre and the Chats content as the left stack; unmount puts all back', () => {
   const rig = setup();
   assert.equal(rig.bench.mount(), true);
   const root = rig.q('#chatWorkbench');
-  assert.ok(root && root.classList.contains('ide-workbench'));
+  assert.ok(root && root.classList.contains('chat-workbench'));
+  assert.ok(rig.q('#chatWorkbench > .chat-workbench-split.ide-workbench'), 'the workbench lays out its own split host');
   assert.equal(root.parentNode, rig.q('.main-stage'), 'the room sits in the main stage');
   const centre = rig.q('.chat-workbench-centre');
   assert.deepEqual(Array.from(centre.children).map((c) => c.id), ['workspaceRailShell', 'chatView']);
   assert.equal(rig.q('#sidebarHistorySection').parentNode, rig.bench.hostFor('chats'));
   assert.equal(rig.doc.documentElement.dataset.chatWorkbench, 'on');
   const tabs = Array.from(rig.doc.querySelectorAll('[data-wb-tab]')).map((t) => t.getAttribute('data-wb-tab'));
-  assert.deepEqual(tabs, ['chats', 'session', 'artifacts', 'changes', 'project']);
-  assert.ok(rig.q('#chat-wbView-session'), 'element ids carry the chat- prefix beside the Workspace and the Board');
+  assert.deepEqual(tabs, ['chats'], 'the right-hand views are not tabs any more');
+  assert.ok(rig.q('#chat-wbView-chats'), 'element ids carry the chat- prefix beside the Workspace and the Board');
+  assert.ok(rig.bench.hostFor('session').closest('.chat-session-column'), 'Session lives in its own column');
 
   rig.bench.unmount();
   assert.equal(rig.q('#chatWorkbench'), null);
@@ -116,191 +122,161 @@ test('New chat is the Chats stack header action and the folded strip second butt
   assert.equal(rig.bench.isViewVisible('chats'), true, 'the strip button reopens the stack');
 });
 
-test('Ctrl+B and Ctrl+Alt+B targets fold and reopen each stack, and the layout is saved under one record', () => {
+test('Ctrl+B and Ctrl+Alt+B targets fold and reopen Chats and the drawer, and the layout is saved under one record', () => {
   const rig = setup();
   rig.bench.mount();
-  assert.equal(rig.bench.isViewVisible('session'), true, 'a fresh profile starts with the right stack open on Session');
+  assert.equal(rig.bench.isViewVisible('session'), false, 'a fresh profile starts with the drawer closed');
+  rig.bench.toggle('right');
+  assert.equal(rig.bench.isViewVisible('session'), true, 'nothing was open before: Session opens');
+  assert.equal(JSON.parse(rig.storage.getItem(LAYOUT_KEY)).session.open, true);
   rig.bench.toggle('right');
   assert.equal(rig.bench.isViewVisible('session'), false);
-  assert.equal(model.findView(JSON.parse(rig.storage.getItem(LAYOUT_KEY)), 'session').collapsed, true);
-  rig.bench.toggle('right');
-  assert.equal(rig.bench.isViewVisible('session'), true);
   rig.bench.toggle('chats');
   assert.equal(rig.bench.isViewVisible('chats'), false);
+  assert.equal(JSON.parse(rig.storage.getItem(LAYOUT_KEY)).chats.collapsed, true);
   rig.bench.toggle('chats');
   assert.equal(rig.bench.isViewVisible('chats'), true);
 });
 
-test('layout store: the old shell widths seed the layout once; a damaged record falls back; nothing foreign is admitted', () => {
-  const storage = memoryStorage({
-    'jenny.panels.v2': { version: 2, byView: { chat: { width: 280, collapsed: true } } },
-    'jenny.artifactReview.v1': { width: 460 },
-    'jenny.sessionRail.v1': { width: 300 },
-  });
-  const store = createChatLayoutStore({ storage, model });
-  const layout = store.loadLayout();
-  const size = (view) => {
-    const found = model.findView(layout, view);
-    return layout.root.children.find((c) => c.node.id === found.stackId).size;
-  };
-  assert.equal(size('chats'), 280);
+test('layout store: the workbench tree comes from `chats` and goes back; a Chats stack moved out of the row keeps its width', () => {
+  const store = createChatLayoutStore({ storage: memoryStorage(), model });
+  const layout = store.layoutFromChats({ width: 280, collapsed: true });
   assert.equal(model.findView(layout, 'chats').collapsed, true);
-  assert.equal(size('session'), 460, 'the wider of the side panel and the session rail seeds the right stack');
-  assert.ok(storage.getItem(LAYOUT_KEY), 'written at once');
-  storage.setItem('jenny.panels.v2', JSON.stringify({ version: 2, byView: { chat: { width: 400 } } }));
-  assert.deepEqual(store.loadLayout(), layout, 'the old keys are read once');
-
-  const damaged = createChatLayoutStore({ storage: memoryStorage({ [LAYOUT_KEY]: '{not json' }), model }).loadLayout();
-  assert.deepEqual(damaged, model.createDefaultLayout('chat'));
-  const damagedAfterSeed = memoryStorage({ 'jenny.panels.v2': { version: 2, byView: { chat: { width: 280, collapsed: true } } } });
-  damagedAfterSeed.map.set(LAYOUT_KEY, '{not json');
-  assert.deepEqual(createChatLayoutStore({ storage: damagedAfterSeed, model }).loadLayout(), model.createDefaultLayout('chat'),
-    'a damaged record resets to the default: the old shell sizes seed only a room that never saved');
-  const foreign = model.createDefaultLayout();
-  const fromWorkspace = createChatLayoutStore({ storage: memoryStorage({ [LAYOUT_KEY]: foreign }), model }).loadLayout();
-  assert.equal(model.findView(fromWorkspace, 'explorer'), null);
-  assert.equal(fromWorkspace.profile, 'chat');
-  const blocked = { getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('denied'); } };
-  assert.deepEqual(createChatLayoutStore({ storage: blocked, model }).loadLayout(), model.createDefaultLayout('chat'));
+  assert.deepEqual(store.chatsFromLayout(layout, null), { width: 280, collapsed: true });
+  const moved = ops.moveView(layout, 'chats', { edge: 'bottom' });
+  assert.deepEqual(store.chatsFromLayout(moved, { width: 300, collapsed: false }).width, 300);
+  assert.equal(layout.profile, 'chat');
 });
 
-test('right stack: an open side panel moves into its view; Session closes it; Close collapses the stack', () => {
+test('right stack: an open side panel moves into the drawer; Session opens beside it; Close collapses the drawer', () => {
   const rig = setup();
   rig.bench.mount();
   const panel = rig.q('#artifactReviewPanel');
   rig.rail.open('tasks');
-  assert.equal(panel.parentNode, rig.bench.hostFor('project'), 'one live panel, moved to the Project host');
+  assert.equal(panel.parentNode, rig.bench.hostFor('project'), 'one live panel, moved to the drawer slot');
   assert.equal(panel.classList.contains('hidden'), false);
   assert.equal(rig.bench.isViewVisible('project'), true);
-  // Row 195: Notes is the same tab; the tab then reopens on the side it last showed.
+  // Row 195: Notes is the same view; it then reopens on the side it last showed.
   rig.rail.open('notes');
-  assert.equal(panel.parentNode, rig.bench.hostFor('project'));
   assert.equal(rig.bench.isViewVisible('project'), true);
-  rig.q('[data-wb-tab="session"]').click();
-  rig.q('[data-wb-tab="project"]').click();
+  rig.icon('artifacts').click();
+  rig.icon('project').click();
   assert.equal(rig.rail.mode, 'notes', 'Project reopens on Notes');
   rig.rail.open('background_tasks');
-  assert.equal(panel.parentNode, rig.bench.hostFor('runs'), 'Runs joins on demand');
+  assert.equal(rig.bench.isViewVisible('runs'), true, 'Runs is a permanent view');
   rig.rail.open('subagents');
-  assert.equal(panel.parentNode, rig.bench.hostFor('runs'), "a helper's page is inside Runs");
+  assert.equal(rig.bench.isViewVisible('runs'), true, "a helper's page is inside Runs");
 
-  rig.q('[data-wb-tab="artifacts"]').click();
-  assert.equal(rig.rail.mode, 'artifact', 'a tab opens its mode');
+  rig.icon('artifacts').click();
+  assert.equal(rig.rail.mode, 'artifact', 'an icon opens its mode');
   assert.equal(panel.parentNode, rig.bench.hostFor('artifacts'));
 
-  rig.q('[data-wb-tab="session"]').click();
-  assert.equal(rig.rail.visible, false, 'Session closes the panel without a dismissal');
-  assert.equal(rig.bench.isViewVisible('session'), true, 'and stays on Session');
+  rig.icon('session').click();
+  assert.equal(rig.rail.visible, true, 'Session is a column of its own: the panel stays in the detail pane');
+  assert.deepEqual([rig.bench.isViewVisible('session'), rig.bench.isViewVisible('artifacts')], [true, true]);
 
-  rig.q('[data-wb-tab="changes"]').click();
+  rig.icon('changes').click();
   assert.equal(rig.rail.mode, 'code_review');
   rig.rail.close(); // the panel's own Close
-  assert.equal(rig.bench.isViewVisible('changes'), false, 'Close collapses the stack');
-  assert.equal(rig.bench.isViewVisible('session'), false);
+  assert.equal(rig.bench.isViewVisible('changes'), false, 'Close collapses the drawer');
+  assert.ok(rig.icon('changes'), 'and the icon stays');
 });
 
-test('right stack: collapsing the stack closes the panel; an optional view joins on open and its Close removes it', () => {
+test('right stack: collapsing closes the panel; a contextual view joins on open and its Close removes it; Terminal stays', () => {
   const rig = setup();
   rig.bench.mount();
   rig.rail.open('notes');
   rig.bench.toggle('right');
-  assert.equal(rig.rail.visible, false, 'a collapsed stack closes the panel');
+  assert.equal(rig.rail.visible, false, 'a collapsed drawer closes the panel');
   assert.ok(rig.rail.collapses >= 1);
 
   rig.rail.open('file_preview');
-  const layout = rig.bench.getLayout();
-  assert.ok(model.findView(layout, 'preview'), 'the file preview joined the stack');
+  assert.deepEqual(rig.bench.getDrawerState().contextual, ['preview'], 'the file preview joined the rail');
   assert.equal(rig.bench.isViewVisible('preview'), true);
   assert.equal(rig.q('#artifactReviewPanel').parentNode, rig.bench.hostFor('preview'));
-  rig.q('[data-wb-action="view:close"]').click();
-  assert.equal(model.findView(rig.bench.getLayout(), 'preview'), null, 'Close removes the optional tab');
+  rig.q('[data-drawer-action="close"]').click();
+  assert.deepEqual(rig.bench.getDrawerState().contextual, [], 'Close removes the contextual icon');
   assert.equal(rig.rail.visible, false);
 
   rig.rail.open('terminal');
   rig.rail.close();
-  assert.equal(model.findView(rig.bench.getLayout(), 'terminal'), null, 'the panel Close on an optional view closes its tab');
+  assert.ok(rig.icon('terminal'), 'the panel Close on Terminal keeps its icon');
+  assert.equal(rig.bench.isViewVisible('terminal'), false, 'and collapses the drawer');
 });
 
-test('row 197: the Live tab joins on open like Browser, leaves on its Close, and the stack lends its width to Wide', () => {
+test('row 197: Live is a permanent icon; the drawer lends its wide width to Wide', () => {
   const rig = setup({ width: 1600 });
   rig.bench.mount();
   rig.rail.open('live');
-  assert.ok(model.findView(rig.bench.getLayout(), 'live-view'), 'the Live view joined the stack');
-  assert.equal(rig.q('[data-wb-tab="live-view"]').textContent.trim(), 'Live');
+  assert.equal(rig.bench.isViewVisible('live-view'), true);
+  assert.equal(rig.icon('live-view').getAttribute('title'), 'Live');
   assert.equal(rig.q('#artifactReviewPanel').parentNode, rig.bench.hostFor('live-view'));
-  assert.equal(rig.bench.getRightStack().size.set(700), true);
-  assert.ok(JSON.stringify(rig.bench.getLayout()).includes('"size":700'), 'the width is committed through the layout');
-  rig.q('[data-wb-action="view:close"]').click();
-  assert.equal(model.findView(rig.bench.getLayout(), 'live-view'), null, 'Close removes the tab');
-  assert.equal(rig.rail.visible, false);
+  const size = rig.bench.getRightStack().size;
+  assert.equal(size.get().width, 480);
+  assert.equal(size.get().room, 1600);
+  assert.equal(size.set(700), true);
+  assert.equal(JSON.parse(rig.storage.getItem(LAYOUT_KEY)).rightDrawer.wideWidth, 700, 'the wide class takes it');
+  rig.rail.close();
+  assert.equal(rig.bench.isViewVisible('live-view'), false);
+  assert.ok(rig.icon('live-view'));
 });
 
-test('Activity is an optional view: open, its panel moves into the tab; closed, it goes home and the tab leaves', async () => {
+test('Activity is a contextual view: open, its panel moves into the drawer; closed, it goes home and the icon leaves', async () => {
   const rig = setup();
   rig.bench.mount();
   const context = rig.q('#chatContextPanel');
   const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
   context.classList.add('activity-mode');
   await tick();
-  assert.ok(model.findView(rig.bench.getLayout(), 'activity'), 'Activity joined the right stack');
+  assert.ok(rig.icon('activity'), 'Activity joined the rail');
   assert.equal(context.parentNode, rig.bench.hostFor('activity'));
   assert.equal(rig.bench.isViewVisible('activity'), true);
   context.classList.remove('activity-mode');
   await tick();
-  assert.equal(model.findView(rig.bench.getLayout(), 'activity'), null, 'its own Close takes the tab away');
+  assert.equal(rig.icon('activity'), null, 'its own Close takes the icon away');
   assert.equal(context.parentNode, rig.q('#chatView'), 'and the panel goes home');
 
   context.classList.add('activity-mode');
   await tick();
-  rig.q('[data-wb-action="view:close"]').click();
+  rig.q('[data-drawer-action="close"]').click();
   await tick();
-  assert.equal(rig.calls.closeActivity, 1, 'the tab Close closes Activity');
-  assert.equal(model.findView(rig.bench.getLayout(), 'activity'), null);
+  assert.equal(rig.calls.closeActivity, 1, 'the header Close closes Activity');
+  assert.equal(rig.icon('activity'), null);
   // The side panel can still park in #chatView while Activity lives elsewhere.
   context.classList.add('activity-mode');
   await tick();
-  rig.rail.open('terminal');
+  rig.rail.open('file_preview');
   rig.rail.close();
   assert.equal(rig.q('#artifactReviewPanel').parentNode, rig.q('#chatView'), 'never detached');
   rig.bench.unmount();
   assert.equal(context.parentNode, rig.q('#chatView'), 'unmount puts Activity home');
 });
 
-test('a saved layout: optional tabs do not come back, and a saved panel tab reopens its panel', () => {
-  const saved = model.createDefaultLayout('chat');
-  let layout = ops.addView(saved, 'terminal', 'session');
-  layout = model.setActiveView(layout, 'project');
-  const rig = setup({ storage: { [LAYOUT_KEY]: layout } });
+test('a v1 layout migrates once: a shown Project view reopens its panel; Tasks and Notes became Project', () => {
+  const saved = model.setActiveView(ops.addView(model.createDefaultLayout('chat'), 'terminal', 'session'), 'project');
+  const rig = setup({ storage: { [V1_KEY]: saved } });
   rig.bench.mount();
-  assert.equal(model.findView(rig.bench.getLayout(), 'terminal'), null, 'the empty Terminal tab is gone');
-  if (rig.bench.isViewVisible('project')) assert.deepEqual(rig.rail.opened, ['tasks'], 'the shown Project tab opened its panel');
-});
-
-test('row 195: a layout saved with Tasks and Notes tabs comes back with one Project tab in their place, still the open one', () => {
+  assert.equal(rig.bench.isViewVisible('project'), true, 'v1 kept the stack open on Project');
+  assert.deepEqual(rig.rail.opened, ['tasks'], 'the shown Project view opened its panel once');
   const old = JSON.parse(JSON.stringify(model.createDefaultLayout('chat')).replace('"views":["session","artifacts","changes","project"],"active":"session"', '"views":["session","tasks","artifacts","notes","changes","background"],"active":"notes"'));
-  const rig = setup({ storage: { [LAYOUT_KEY]: old } });
-  rig.bench.mount();
-  const stack = model.findView(rig.bench.getLayout(), 'project');
-  const views = JSON.stringify(rig.bench.getLayout()).match(/"views":\["session"[^\]]*\]/)[0];
-  assert.equal(views, '"views":["session","project","artifacts","changes"]', 'Project where Tasks was; the optional Runs tab does not come back empty');
-  assert.ok(stack);
-  assert.equal(rig.bench.isViewVisible('project') || !rig.bench.isViewVisible('session'), true, 'Project is the open tab');
+  const renamed = setup({ storage: { [V1_KEY]: old } });
+  renamed.bench.mount();
+  assert.equal(renamed.bench.getDrawerState().activeView, 'project', 'Notes became Project, still the open one');
 });
 
-test('a saved panel tab waits while another room is on screen, then reopens its panel when Chat shows', async () => {
-  const layout = model.setActiveView(model.createDefaultLayout('chat'), 'project');
-  const rig = setup({ storage: { [LAYOUT_KEY]: layout } });
-  const root = rig.q('html') || rig.win.document.documentElement;
+test('a saved panel view waits while another room is on screen, then reopens its panel when Chat shows', async () => {
+  const rig = setup({ storage: { [V2_KEY]: { v: 2, rightDrawer: { open: true, activeView: 'project' } } } });
+  const root = rig.win.document.documentElement;
   root.dataset.activeView = 'home';
   rig.bench.mount();
   assert.deepEqual(rig.rail.opened, [], 'nothing opens (and nothing pulls the user into Chat) from Home');
   root.dataset.activeView = 'chat';
   rig.bench.render();
   await new Promise((resolve) => rig.win.requestAnimationFrame(resolve));
-  if (rig.bench.isViewVisible('project')) assert.deepEqual(rig.rail.opened, ['tasks'], 'Chat on screen: the Project tab opens its panel once');
+  assert.deepEqual(rig.rail.opened, ['tasks'], 'Chat on screen: the Project view opens its panel once');
 });
 
-test('two panes keep 360px each, or the second folds once both side stacks are strips', () => {
+test('two panes keep 360px each, or the second folds once Chats is a strip beside the rail', () => {
   const rig = setup({ width: 1400 });
   rig.bench.mount();
   const view = rig.q('#chatView');
@@ -312,7 +288,7 @@ test('two panes keep 360px each, or the second folds once both side stacks are s
     rig.bench.render();
     return new Promise((resolve) => rig.win.requestAnimationFrame(resolve));
   }).then(() => {
-    assert.equal(view.dataset.splitFolded, 'true', '780 - 64 < 720: the second pane folds');
+    assert.equal(view.dataset.splitFolded, 'true', '780 - 38 - 32 < 720: the second pane folds');
     rig.setWidth(900);
     rig.bench.render();
     return new Promise((resolve) => rig.win.requestAnimationFrame(resolve));
@@ -356,28 +332,52 @@ test('app boot: Ctrl+B folds the Chats stack, Ctrl+Alt+B and Ctrl+Backslash fold
   assert.equal(bench.isViewVisible('session'), rightOpen, 'Ctrl+Backslash flips it back');
 });
 
-// The real side panel in the booted app: a Tasks or Changes tab must keep its view shown. The rail's
-// stored prefs lag behind a non-artifact mode, so the stack reads the live mode (regression, 2026-11-23).
-test('app boot: the Project and Changes tabs show their panel and keep the right stack open', async (t) => {
+// The real side panel in the booted app: a Project or Changes icon must keep its view shown. The rail's stored prefs
+// lag behind a non-artifact mode, so the stack reads the live mode (regression, 2026-11-23).
+test('app boot: the Project and Changes icons show their panel and keep the drawer open', async (t) => {
   const { doc, bench, wait } = await bootApp(t);
   assert.ok(bench && bench.isMounted());
-  const tab = (view) => doc.querySelector(`#chatWorkbench [data-wb-tab="${view}"]`);
-  // No chat yet: the panel cannot open, and the tab still shows (no phantom dismissal).
-  tab('project').click();
+  const icon = (view) => doc.querySelector(`#chatWorkbench [data-rail-view="${view}"]`);
+  assert.ok(doc.querySelector('#chatWorkbench nav.chat-right-rail'), 'the booted room has the rail');
+  // No chat yet: the panel cannot open, and the view still shows (no phantom dismissal).
+  icon('project').click();
   await wait(30);
-  assert.equal(bench.isViewVisible('project'), true, 'a tab with no chat to show keeps its view');
+  assert.equal(bench.isViewVisible('project'), true, 'a view with no chat to show keeps the drawer open');
   doc.getElementById('newChatButton').click();
   await wait(15);
   for (const view of ['project', 'changes']) {
-    bench.revealView('session');
+    bench.collapseDrawer();
     await wait(15);
-    tab(view).click();
+    icon(view).click();
     await wait(30);
     assert.equal(bench.isViewVisible(view), true, `${view} stays shown after the render`);
     const panel = doc.getElementById('artifactReviewPanel');
-    assert.equal(panel.closest('[data-wb-view]')?.getAttribute('data-wb-view'), view, `${view}: the panel is in its host`);
+    assert.equal(panel.parentNode, bench.hostFor(view), `${view}: the panel is in its host`);
     assert.equal(panel.classList.contains('hidden'), false, `${view}: the panel shows`);
   }
+});
+
+// Row 204: Runs is always on the rail, but its panel's scripts load on first use. The icon must load and show it,
+// not leave a pressed icon over an empty drawer.
+test('app boot: the Runs icon loads its panel on first use and shows it in the drawer', async (t) => {
+  const { win, doc, bench, wait } = await bootApp(t);
+  // The harness loader refuses scripts outside its manifests; let it run the Runs panel's four, as the app's loader does.
+  const refuse = win.scriptLoaderUtils.ensureScript.bind(win.scriptLoaderUtils);
+  win.scriptLoaderUtils.ensureScript = async (request) => {
+    if (!/renderer-(background-tasks-(panel(-render)?|output)|linked-chat-page)\.js$/.test(request.src)) return refuse(request);
+    if (!request.isReady()) win.eval(require('node:fs').readFileSync(require('node:path').join(__dirname, '..', request.src), 'utf8'));
+    return request.isReady();
+  };
+  doc.getElementById('newChatButton').click();
+  await wait(15);
+  assert.equal(win.rendererBackgroundTasksPanelOwner, undefined, 'the panel is not loaded before its first use');
+  doc.querySelector('#chatWorkbench [data-rail-view="runs"]').click();
+  const panel = doc.getElementById('artifactReviewPanel');
+  for (let i = 0; i < 40 && panel.classList.contains('hidden'); i += 1) await wait(10);
+  assert.equal(bench.isViewVisible('runs'), true, 'Runs stays shown');
+  assert.equal(panel.classList.contains('hidden'), false, 'its panel shows');
+  assert.equal(panel.parentNode, bench.hostFor('runs'), 'in the drawer');
+  assert.equal(panel.getAttribute('data-artifact-review-mode'), 'background_tasks');
 });
 
 test('row 190 Wave 4: a room stack over the Workspace layout: Artifacts joins beside the chat, its Close sends the panel home', () => {
@@ -462,9 +462,10 @@ test('a room stack drops a side-panel tab its saved layout still holds, so a res
 test('a Chat workbench render while another room is on screen leaves the panel that room shows alone', async () => {
   const rig = setup();
   rig.bench.mount();
+  rig.bench.toggle('right');
   assert.equal(rig.bench.isViewVisible('session'), true);
   rig.doc.documentElement.dataset.activeView = 'ide';
-  // The Workspace opened the panel in its own stack: the rail is open on a mode Chat's stack is not showing.
+  // The Workspace opened the panel in its own stack: the rail is open on a mode Chat's drawer is not showing.
   rig.rail.visible = true;
   rig.rail.mode = 'artifact';
   rig.bench.render();
@@ -473,19 +474,75 @@ test('a Chat workbench render while another room is on screen leaves the panel t
   assert.equal(rig.rail.visible, true);
 });
 
-test('a panel closed because its stack folded away comes back as it was left, not freshly opened', () => {
+test('a panel closed because its drawer collapsed comes back as it was left, not freshly opened', () => {
   const rig = setup();
   rig.bench.mount();
-  rig.q('[data-wb-tab="changes"]').click();
+  rig.icon('changes').click();
   assert.deepEqual(rig.rail.opened, ['code_review']);
   rig.bench.toggle('right');
-  assert.equal(rig.rail.visible, false, 'the collapsed stack closed the panel');
+  assert.equal(rig.rail.visible, false, 'the collapsed drawer closed the panel');
   rig.bench.toggle('right');
   assert.equal(rig.rail.visible, true);
   assert.deepEqual(rig.rail.opened, ['code_review'], 'no second open: the review on screen is not replaced');
   assert.deepEqual(rig.rail.resumed, ['code_review']);
-  // A tab the person picks still opens its mode fresh.
-  rig.q('[data-wb-tab="session"]').click();
-  rig.q('[data-wb-tab="changes"]').click();
-  assert.deepEqual(rig.rail.opened, ['code_review', 'code_review']);
+  // An icon the person picks still opens its mode fresh.
+  rig.icon('artifacts').click();
+  rig.icon('changes').click();
+  assert.deepEqual(rig.rail.opened, ['code_review', 'artifact', 'code_review']);
+});
+
+test('composition badges: Changes counts without the Changes client, Artifacts dots on new artifacts until shown', async () => {
+  const { composeChatWorkbench } = require('../renderer/app/renderer-app-chat-workbench-composition');
+  const dom = new JSDOM('<!doctype html><html><body></body></html>');
+  const win = dom.window;
+  const lists = [];
+  let onChanged = null;
+  let given = null;
+  const visible = new Set();
+  const controller = { mounted: false, renders: 0, isMounted() { return this.mounted; }, mount() { this.mounted = true; return true; }, render() { this.renders += 1; }, isViewVisible: (id) => visible.has(id), hostFor: () => null, dispose() {} };
+  Object.assign(win, {
+    jennyShell: { suggestedChanges: { list: (req) => { lists.push(req.sessionId); return Promise.resolve({ ok: true, entries: [], pending_count: 3 }); }, onChanged: (fn) => { onChanged = fn; return () => { onChanged = null; }; } } },
+    rendererChatWorkbench: { createChatWorkbench: (deps) => { given = deps; return controller; } },
+    jennyWorkbenchLayoutModel: {}, rendererChatLayoutStore: { createChatLayoutStore: () => ({}) }, rendererChatRightStack: { setPanelAccess() {} },
+  });
+  const state = { currentSessionId: 's1', features: { featureFlags: {} } };
+  const cleanups = [];
+  composeChatWorkbench({ state, windowRef: win, documentRef: win.document, getArtifactBridge: () => null, registerCleanup: (fn) => cleanups.push(fn) });
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(given.badges.changes(), null, 'nothing known yet');
+  given.badges.changes();
+  await flush();
+  assert.deepEqual(lists, ['s1'], 'one list per chat, never a load of the Changes view');
+  assert.deepEqual(given.badges.changes(), { count: 3 });
+  assert.ok(controller.renders >= 1, 'the rail repaints when the count lands');
+  onChanged({ session_id: 's1', pending_count: 5 });
+  assert.deepEqual(given.badges.changes(), { count: 5 }, 'the change event carries the count');
+  win.dispatchEvent(new win.Event('focus'));
+  await flush();
+  assert.deepEqual(lists, ['s1', 's1'], 'and once per window focus');
+  win.document.documentElement.dataset.activeView = 'ide';
+  win.dispatchEvent(new win.Event('focus'));
+  await flush();
+  assert.deepEqual(lists, ['s1', 's1'], 'not while another room is on screen');
+  win.document.documentElement.dataset.activeView = 'chat';
+  const renders = controller.renders;
+  win.dispatchEvent(new win.CustomEvent('jenny:focused-chat-changed'));
+  assert.equal(controller.renders, renders + 1, 'a chat switch repaints the rail: its badges are per chat');
+  win.rendererSuggestedChangesClient = { getSharedClient: () => ({ peek: () => ({ pending_count: 7 }), subscribe: () => () => {} }) };
+  assert.deepEqual(given.badges.changes(), { count: 7 }, 'a loaded Changes client answers from its cache');
+  win.dispatchEvent(new win.Event('focus'));
+  await flush();
+  assert.deepEqual(lists, ['s1', 's1'], 'and a loaded client makes the focus read unnecessary');
+  assert.equal(given.isViewAvailable('terminal'), false, 'Terminal needs the panel and the pty bridge, as the More menu did');
+
+  assert.equal(given.badges.artifacts(), null);
+  win.dispatchEvent(new win.CustomEvent('jenny:artifacts-arrived', { detail: { sessionId: 's1' } }));
+  assert.deepEqual(given.badges.artifacts(), { dot: { tone: 'accent' } });
+  visible.add('artifacts');
+  given.onRendered();
+  assert.equal(given.badges.artifacts(), null, 'shown: the dot clears');
+  win.dispatchEvent(new win.CustomEvent('jenny:artifacts-arrived', { detail: { sessionId: 's1' } }));
+  assert.equal(given.badges.artifacts(), null, 'no dot while Artifacts is on screen');
+  cleanups.forEach((fn) => fn());
+  assert.equal(onChanged, null, 'teardown unsubscribes');
 });

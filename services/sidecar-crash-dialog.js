@@ -6,12 +6,27 @@ const { t } = require('./i18n-main');
 
 const LOG_TAIL_CHUNK_BYTES = 4096;
 
+// The managed sidecar logs into the profile (`<userData>\logs`, row 216); a
+// sidecar started without that folder still logs under the home folder.
+function resolveSidecarLogPath({ logDir = '', homeDir = os.homedir(), fsImpl = fs } = {}) {
+  if (logDir) {
+    const profileLog = path.join(logDir, 'sidecar.log');
+    try {
+      if (fsImpl.statSync(profileLog).isFile()) return profileLog;
+    } catch (_error) {
+      // Not there (or no statSync): the home-folder log below.
+    }
+  }
+  return path.join(homeDir, '.companion', 'logs', 'sidecar.log');
+}
+
 function readSidecarLogTail({
   homeDir = os.homedir(),
   fsImpl = fs,
   maxLines = 50,
+  logDir = '',
 } = {}) {
-  const logPath = path.join(homeDir, '.companion', 'logs', 'sidecar.log');
+  const logPath = resolveSidecarLogPath({ logDir, homeDir, fsImpl });
   const normalizedMaxLines = Math.max(Number(maxLines) || 0, 1);
   let fileDescriptor = null;
   try {
@@ -82,7 +97,8 @@ async function showSidecarCrashDialog({
   ownerWindow,
   detail = '',
   appVersion = '',
-  logTail = readSidecarLogTail(),
+  logDir = '',
+  logTail = readSidecarLogTail({ logDir }),
 } = {}) {
   const detailParts = [
     String(appVersion || '').trim()
@@ -103,6 +119,7 @@ async function showSidecarCrashDialog({
 }
 
 module.exports = {
+  resolveSidecarLogPath,
   normalizeCrashDetail,
   readSidecarLogTail,
   showSidecarCrashDialog,

@@ -1,4 +1,5 @@
 'use strict';
+const { isRecord: isPlainObject } = require('../value-utils');
 
 // Pure normalizer for the ChatGPT plan-usage snapshot that rides
 // chat.done.params.usage.plan_usage / chat.error.params.plan_usage (see
@@ -15,10 +16,6 @@ const MAX_WINDOW_MINUTES = 1_051_200; // 2 years in minutes -- generous upper bo
 const MIN_RESET_AT_SECONDS = 1_000_000_000; // 2001-09-09 -- rejects an obviously-wrong unit (e.g. ms mistaken for s).
 const MAX_RESET_AT_SECONDS = 9_007_199_254_740_991; // Number.MAX_SAFE_INTEGER -- rejects overflow/garbage.
 const PLAN_USAGE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 // Every coercion below requires an actual JS `number` typeof, not a generic
 // Number(value) coercion: the wire payload is already-parsed JSON, so a

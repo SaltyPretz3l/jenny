@@ -185,8 +185,10 @@ function folderRoots(fx) {
 // turn ports and presence (`state.boardHost`). `boardLimits` ({ commands, route }) replaces rate limits,
 // `boardEventLimits` lowers the inline rule, `wrapBoards(store)` replaces what the commands, the routes and the
 // proposals are given (a spy or a hold), and `boardPresenceNow` is the presence store's clock.
+// Row 223 Phase 5: `review` is a function `({ approvals, store, directory, config, backend })` that answers the review port
+// the router reads as `approvals.review` (review-wiring.js builds it on a real host); without it the router has none.
 async function createTeamProjectFixture(t, { projectsRoot = false, clock = Date.now, countCaps = {}, realProjects = false,
-  leaseNow = Date.now, viewerNow, createAudit, files: fileOptions = null, approvalOptions = {}, rules: ruleOptions = null, commandLimiter = null, boards: boardsOption = false, boardLimits = {}, wrapBoards = (value) => value, boardEventLimits = {}, boardPresenceNow } = {}) {
+  leaseNow = Date.now, viewerNow, createAudit, files: fileOptions = null, approvalOptions = {}, rules: ruleOptions = null, commandLimiter = null, boards: boardsOption = false, boardLimits = {}, wrapBoards = (value) => value, boardEventLimits = {}, boardPresenceNow, review: reviewOption = null } = {}) {
   const { wrapFolders = (value) => value, wrapAuthorize = (value) => value, hardLinks = true, ...fileRest } = fileOptions ?? {};
   const fx = createTeamHostFixture(t);
   const roots = projectsRoot ? folderRoots(fx) : { projectsRoot: null, trashRoot: null };
@@ -211,7 +213,8 @@ async function createTeamProjectFixture(t, { projectsRoot = false, clock = Date.
     boards: null };
   // The board host announces into the fixture's real event stream and audits through the approvals' log.
   const boardHost = boardsOption ? createTeamBoardHost({ userDataPath: fs.realpathSync.native(config.userDataPath),
-    directory: store.directory, sessionProject, clock, logger: fx.logger, audit: approvals.append, wrap: wrapBoards,
+    directory: store.directory, sessionProject, clock, logger: fx.logger, audit: approvals.append, wrap: wrapBoards, authorize,
+    sources: { chat: () => state.chat, sessions: () => core?.composition?.backend?.sessionStore ?? null },
     limits: { commands: boardLimits.commands, route: boardLimits.route, events: boardEventLimits },
     ...(boardPresenceNow ? { presenceClock: boardPresenceNow } : {}),
     publish: (type, payload, options) => core?.events.publish(type, payload, options) }) : null;
@@ -256,9 +259,12 @@ async function createTeamProjectFixture(t, { projectsRoot = false, clock = Date.
     backend.projectApplicationService = state.app;
     return composition;
   };
+  const ruled = rules ? rules.withApprovals(approvals) : approvals;
+  const reviewPort = reviewOption ? reviewOption({ approvals, store, directory: store.directory, config,
+    backend: () => core?.composition?.backend ?? null }) : null;
   core = createHostCore({ config, clients, leases, authorize, guardRequired: true,
     maxEventClients: 64, logger: fx.logger, createBackend, teamCommands, sessionScope,
-    teamApprovals: rules ? rules.withApprovals(approvals) : approvals });
+    teamApprovals: reviewPort ? Object.freeze({ ...ruled, review: reviewPort }) : ruled });
   const backend = core.composition.backend;
   const detach = [...approvals.attach({ core, store }), ...(boardHost ? boardHost.attach({ core, store }) : [])];
   t.after(() => { for (const off of detach) off(); });

@@ -82,3 +82,15 @@ test('a relative or non-string folder is refused', () => {
   assert.equal(agentFolderRefusal('code\\app', WIN), 'protected_folder');
   assert.equal(agentFolderRefusal(null, LINUX), 'protected_folder');
 });
+
+test('a separate models folder, passed beside the profile, is closed to project binding', () => {
+  const both = { ...WIN, protectedPaths: ['C:\\Users\\pat\\AppData\\Roaming\\jenny', 'D:\\JennyModels'] };
+  assert.equal(agentFolderRefusal('D:\\JennyModels\\models\\qwen', both), 'protected_folder', 'inside the models folder');
+  assert.equal(agentFolderRefusal('D:\\JennyModels', both), 'protected_folder', 'the folder itself');
+  assert.equal(agentFolderRefusal('D:\\Apps\\JennyModels', both), null, 'a sibling with a similar name is not caught');
+  assert.equal(agentFolderRefusal('D:\\Work\\app', both), null, 'a sibling folder is fine');
+  const justProfile = { ...WIN, protectedPaths: ['C:\\Users\\pat\\AppData\\Roaming\\jenny'] };
+  assert.equal(agentFolderRefusal('D:\\JennyModels\\models\\qwen', justProfile), null, 'without the root listed it would be bindable');
+  const nested = { ...WIN, protectedPaths: ['C:\\Users\\pat\\AppData\\Roaming\\jenny', 'D:\\Data\\JennyModels'] };
+  assert.equal(agentFolderRefusal('D:\\Data', nested), 'protected_folder', 'a folder above the models folder');
+});

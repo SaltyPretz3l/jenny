@@ -14,6 +14,19 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Callable
 
+
+def is_not_summary_failure(error: BaseException) -> bool:
+    """A stop or cancel, or a refusal at the inference admission boundary (row 230 audit H5):
+    not a summary failure, so it passes through the summary path untouched, counts nothing
+    against the breaker and starts no fallback summary."""
+    # Imported here: imported when this module loads, they broke the headless tool path (an
+    # import-order effect at start-up; test_headless_permissions_subprocess pins it).
+    from sidecar.ai.engines.admitted import InferenceAdmissionError
+    from sidecar.runtime.chat_models import TerminalChatStateError
+
+    return isinstance(error, (TerminalChatStateError, InferenceAdmissionError))
+
+
 _MAX_CONSECUTIVE_FAILURES = 3
 MAX_COMPACTION_BREAKERS = 64
 # Registry entries expire after one hour of inactivity for bounded LRU retention.

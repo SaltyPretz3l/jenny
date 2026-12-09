@@ -207,8 +207,9 @@ describe('normalizeTemplate — field normalizations', () => {
     assert.notEqual(result, null);
     assert.equal(typeof result.context_preferences, 'object');
     assert.equal(result.context_preferences.include_personality, false);
-    // defaults should be present
-    assert.equal(typeof result.context_preferences.history_scope, 'string');
+    // defaults should be present, and the retired History scope setting is not one of them
+    assert.equal(result.context_preferences.include_memory, true);
+    assert.equal('history_scope' in result.context_preferences, false);
   });
 });
 
@@ -499,7 +500,7 @@ describe('SessionTemplateStore.apply()', () => {
     const prefs = spy.createSessionCalls[0].preferences;
     assert.equal(typeof prefs.context_preferences, 'object');
     assert.equal(prefs.context_preferences.include_personality, false);
-    assert.equal(prefs.context_preferences.history_scope, 'session');
+    assert.equal('history_scope' in prefs.context_preferences, false, 'a stale history_scope in a saved template is dropped');
   });
 });
 

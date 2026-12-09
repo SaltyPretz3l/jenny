@@ -335,4 +335,5 @@ function buildSyncedChangeReview({ writeBack, restorePoint = null, callOutcome =
   return metadata;
 }
 
-module.exports = { buildSyncedChangeReview, hostRunPath, isSensitivePath };
+// structuredDiff: also the team Changes tab's diff (server/team/project-changes-track.js).
+module.exports = { buildSyncedChangeReview, hostRunPath, isSensitivePath, structuredDiff };

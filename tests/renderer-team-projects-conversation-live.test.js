@@ -25,7 +25,7 @@ const QUESTION = { question_ref: 'q_ref_1', stream_id: 'stream_1', call_id: 'cal
 
 const stream = (m, type, extra = {}) => m.event('chat_stream', { stream_id: 'stream_1', event: { type, ...extra } });
 const click = (m, el) => el.dispatchEvent(new m.window.MouseEvent('click', { bubbles: true, cancelable: true }));
-const liveChip = (m) => m.q('[data-conv-region="live"] .team-turn-chip');
+const liveDetails = (m) => m.q('[data-conv-region="live"] .team-live-line .team-steps__more');
 const pop = (m) => m.q('[id$="teamTurnPop"]');
 const snap = (m, over) => m.conv.push({ kind: 'snapshot', session_id: S1, snapshot: snapshot(over) });
 // Past the 100 ms text and reasoning window, then the frame that paints what waited.
@@ -38,8 +38,10 @@ async function openPop(t, options) {
   await flush();
   stream(m, 'started');
   m.frame();
-  click(m, liveChip(m));
+  click(m, liveDetails(m));
   assert.ok(pop(m), 'the popover is open on the running turn');
+  assert.equal(m.q('.team-conv').hasAttribute('data-work'), true, 'the chat makes room for the panel');
+  assert.deepEqual([liveDetails(m).textContent, liveDetails(m).getAttribute('aria-expanded')], ['Hide details', 'true'], 'the turn’s Details button says it is open');
   return m;
 }
 
@@ -77,7 +79,7 @@ test('(D3) a popover repaint that changes no card does not run the questions syn
   // mount loads a fresh copy of the timeline: the controller's parts call this one.
   const tl = require('../renderer/team/renderer-team-project-timeline');
   await flush();
-  click(m, liveChip(m));
+  click(m, liveDetails(m));
   assert.ok(m.q('[id$="teamTurnPop"] .team-conv__question'), 'the card is in the popover');
   const real = tl.lockQuestion;
   let locks = 0;
@@ -95,7 +97,7 @@ test('(B5) a popover that closes itself while it holds focus gives the focus to 
   const older = [ask('u0', 'Hello', 'turn_0'), said('a0', 'Hi.', 'turn_0')];
   const m = mount(t, { open: { ok: true, snapshot: snapshot({ messages: older }) } });
   await flush();
-  click(m, m.q('.team-turn-chip[data-turn-id="turn_0"]'));
+  click(m, m.q('.team-steps__more[data-turn-id="turn_0"]'));
   assert.equal(m.window.document.activeElement, m.q('.team-turn-pop__scroll'), 'focus is in the popover');
   snap(m, { messages: [ask('u9', 'New start', 'turn_9'), said('a9', 'Fresh.', 'turn_9')] });
   assert.equal(pop(m), null, 'its turn left the held history: it closes');
@@ -105,7 +107,7 @@ test('(B5) a popover that closes itself while it holds focus gives the focus to 
 test('(B5) a popover that closes itself while focus is elsewhere leaves the focus alone', async (t) => {
   const m = mount(t, { open: { ok: true, snapshot: snapshot({ messages: [ask('u0', 'Hello', 'turn_0'), said('a0', 'Hi.', 'turn_0')] }) } });
   await flush();
-  click(m, m.q('.team-turn-chip[data-turn-id="turn_0"]'));
+  click(m, m.q('.team-steps__more[data-turn-id="turn_0"]'));
   const other = m.window.document.createElement('button');
   m.window.document.body.appendChild(other);
   other.focus();
@@ -247,7 +249,7 @@ test('(F6) Send clears the saved draft at once, and so does a deleted conversati
   m.advance(1000);
   sendButton(m).click();
   await flush();
-  assert.equal(m.sent('conversationSend').length, 1);
+  assert.equal(m.sent('conversationMessagePost').length, 1, 'Send posts it to the team (row 223 C7)');
   assert.equal(field(m).value, '');
   assert.deepEqual(saved(m).map((p) => p.text), ['Ship it', ''], 'the empty text is written without waiting');
   type(m, 'More');
@@ -270,7 +272,7 @@ test('(F7) while the team is not online the box says when it sends, Send waits w
     field(m).dispatchEvent(new m.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     m.advance(60_000);
     await flush();
-    assert.equal(m.sent('conversationSend').length, 0, state + ': nothing is sent');
+    assert.deepEqual([m.sent('conversationSend').length, m.sent('conversationMessagePost').length], [0, 0], state + ': nothing is sent');
     assert.equal(field(m).value, 'Please check the loader', 'the text stays');
     m.restore();
   }
@@ -282,7 +284,7 @@ function reopenOver(t, m, link) {
   const { createConversation } = require('../renderer/team/renderer-team-project-conversation');
   const { clean } = require('../renderer/team/renderer-team-project-column');
   const sent = [];
-  const store = { call: (method, payload) => { if (method === 'conversationSend') sent.push(payload); return Promise.resolve(method === 'conversationOpen' ? { ok: true, snapshot: snapshot() } : { ok: true }); },
+  const store = { call: (method, payload) => { if (method === 'conversationSend' || method === 'conversationMessagePost') sent.push({ method, ...payload }); return Promise.resolve(method === 'conversationOpen' ? { ok: true, snapshot: snapshot() } : { ok: true }); },
     project: () => ({ id: 'project_aaaaaaaaaaaa', name: 'jenny-site', role: 'writer' }), conversationsOf: () => [] };
   const conv = createConversation({ root: m.root, teamId: OTHER, projectId: 'project_aaaaaaaaaaaa', sessionId: S1, store,
     ctx: () => ({ team: { team_id: OTHER, team_name: 'Dot lab', state: link.state, member_id: DOT, role: 'member' }, nameOf: (id) => clean(id, 64), errorText: () => 'error' }) });
@@ -306,7 +308,7 @@ test('(F7, D3) coming back online sends nothing by itself: Send turns on, the te
   assert.equal(sent.length, 0, 'nothing fired on its own');
   sendButton(m).click();
   await flush();
-  assert.deepEqual(sent, [{ team_id: OTHER, session_id: S1, prompt: 'Waiting for the team' }]);
+  assert.deepEqual(sent.map((p) => [p.method, p.team_id, p.session_id, p.text]), [['conversationMessagePost', OTHER, S1, 'Waiting for the team']]);
 });
 
 // ------------------------------------------------------------ item 15: Allow all N
@@ -316,6 +318,8 @@ const three = (over = {}) => [approval({ approval_id: 'appr_1', call_id: 'call_1
   approval({ approval_id: 'appr_3', call_id: 'call_3', decision_revision: 'rev_3', ...over })];
 const banner = (m) => m.q('[data-team-batch]');
 const decided = (m) => m.sent('conversationDecide').map((p) => [p.approval_id, p.approved]);
+// Row 221: the dock shows one card at a time; "Allow all N" waits until each of them has been the one shown.
+const lookAtEach = (m) => { for (let i = 0; i < 2; i += 1) m.q('[data-approval-dock-nav="next"]').click(); };
 
 test('(15) two or more approvals in one turn give a writer Allow all N and Deny all; each is decided once, in order, through the one decision call', async (t) => {
   const m = mount(t, { open: { ok: true, snapshot: snapshot({ pending_approvals: three() }) } });
@@ -323,7 +327,13 @@ test('(15) two or more approvals in one turn give a writer Allow all N and Deny 
   assert.match(banner(m).textContent, /3 tools waiting for approval/);
   assert.equal(banner(m).querySelector('[data-project-action="allow-all"]').textContent, 'Allow all 3');
   assert.equal(banner(m).querySelector('[data-project-action="deny-all"]').textContent, 'Deny all');
-  banner(m).querySelector('[data-project-action="allow-all"]').click();
+  const allowAll = () => banner(m).querySelector('[data-project-action="allow-all"]');
+  assert.deepEqual([allowAll().disabled, allowAll().title, m.q('.tool-approval-count').textContent], [true, 'Look at each request first (2 left)', '1 of 3'], 'greyed with its reason until each card was shown');
+  allowAll().click();
+  assert.deepEqual(decided(m), [], 'nothing is allowed unseen');
+  lookAtEach(m);
+  assert.deepEqual([allowAll().disabled, allowAll().title, m.q('.tool-approval-count').textContent], [false, 'Allow all 3', '3 of 3']);
+  allowAll().click();
   await flush();
   assert.deepEqual(m.sent('conversationDecide'), ['appr_1', 'appr_2', 'appr_3'].map((id, i) => ({ team_id: OTHER, session_id: S1, stream_id: 'stream_1', approval_id: id,
     decision_revision: 'rev_' + (i + 1), approved: true })), 'once each, in order, with no always');
@@ -335,6 +345,7 @@ test('(15) Deny all denies every approval of the turn; an approval whose Allow i
   const m = mount(t, { open });
   await flush();
   assert.equal(m.q('[data-project-action="allow-all"]').textContent, 'Allow all 2', 'the card with no Allow is not counted');
+  lookAtEach(m);
   m.q('[data-project-action="allow-all"]').click();
   await flush();
   assert.deepEqual(decided(m), [['appr_1', true], ['appr_2', true]], 'the third was not allowed');
@@ -350,6 +361,7 @@ test('(15) the first refusal stops the batch and says so; the rest stay as cards
   const m = mount(t, { open: { ok: true, snapshot: snapshot({ pending_approvals: three() }) },
     answers: { conversationDecide: () => { calls += 1; return calls === 2 ? { ok: false, error: { reason: 'approval_not_viewing' } } : { ok: true, revision: 'r2' }; } } });
   await flush();
+  lookAtEach(m);
   m.q('[data-project-action="allow-all"]').click();
   await flush();
   assert.deepEqual(decided(m), [['appr_1', true], ['appr_2', true]], 'no call after the refusal');

@@ -2,7 +2,9 @@ const path = require('path');
 const { ExclusiveGpuCoordinator } = require('../../backend/exclusive-gpu-coordinator');
 const { registerLlamaServerIpcHandlers } = require('../llama-server-ipc-handlers');
 const { registerGgufCompanions } = require('../gguf-companion-ipc-handlers');
+const { registerHfGguf } = require('../hf-gguf-ipc-handlers');
 const { registerLlamaServerRuntimeIpcHandlers } = require('../llama-server-runtime-ipc-handlers');
+const { createExtraArgsConfirmations, registerLlamaServerExtraArgsIpc } = require('../llama-server-extra-args-gate');
 const { createLlamaServerRuntimeDownload } = require('../../llama-server-runtime-download');
 const { probeNvidiaSmiVram } = require('../../gpu-vram-probe');
 const { resolveBinaryPath } = require('../../llama-server-lifecycle');
@@ -15,6 +17,8 @@ const { writeManagedPatch, validateRuntimeExecutable } = require('../llama-serve
 const { buildFeatureFlags } = require('../../feature-flags');
 const { normalizePreferredEngineType } = require('../../shell-config-state');
 const { triggerProviderSidecarReinit } = require('../../provider-auth-runtime');
+const { getStorageRoot } = require('../storage-roots');
+const { listOllamaTagsWithoutWaiting } = require('../../backend/ollama-lazy-start');
 
 // Engines domain IPC: the local engines (Ollama daemon and tray remediation,
 // managed llama-server, the exclusive-GPU coordinator), the ChatGPT cloud
@@ -33,6 +37,10 @@ const { triggerProviderSidecarReinit } = require('../../provider-auth-runtime');
 // detectImpl/quitImpl/disableImpl are injectable seams purely for
 // determinism in tests; production callers omit them and get the real
 // detection/remediation module functions.
+// Row 205 S5b: the dialog (registerEngineIpcHandlers) records what the user accepted and
+// the settings write (registerEngineSettingsIpcHandlers) reads it, so both share this one.
+const extraArgsConfirmed = createExtraArgsConfirmations();
+
 function registerOllamaTrayRemediationIpcHandlers(ipcMainLike, {
   backendService,
   log,
@@ -41,6 +49,7 @@ function registerOllamaTrayRemediationIpcHandlers(ipcMainLike, {
   detectImpl,
   quitImpl,
   disableImpl,
+  userDataPath,
 } = {}) {
   if (!enabled || !backendService) {
     return [];
@@ -97,7 +106,7 @@ function registerOllamaTrayRemediationIpcHandlers(ipcMainLike, {
     'ollamaTray.disableStartupShortcut': () => {
       let result;
       try {
-        result = disable({});
+        result = disable({ userDataPath: typeof userDataPath === 'function' ? userDataPath() : userDataPath });
       } catch (error) {
         result = { ok: false, disabled: [], skipped: [], reason: String((error && error.message) || error) };
       }
@@ -154,6 +163,7 @@ function registerEngineIpcHandlers(ipcMain, {
   log,
   getMainLifecycle,
   workspaceAuthorization,
+  usageHistory,
 }) {
   require('../ollama-daemon-ipc').registerOllamaDaemonIpcHandlers(ipcMain, {
     getManager: () => backendService?.ollamaManager, authorization: workspaceAuthorization,
@@ -170,13 +180,15 @@ function registerEngineIpcHandlers(ipcMain, {
     log,
     authorization: workspaceAuthorization,
     enabled: backendService?.featureFlags?.ollama_tray_remediation === true,
+    userDataPath: () => app.getPath('userData'),
   });
   // Row 142 S3 "Get a build": main owns the catalog, URL and paths; a download starts only on a click.
   const runtimeChooser = () => getLlamaServerManager()?.runtimeChooser || null;
   const autoRuntimePickOn = () => buildFeatureFlags(processRef.env, shellConfigService?.getState?.()?.featureOverrides || {})
     .auto_runtime_pick === true;
   const runtimeDownload = createLlamaServerRuntimeDownload({
-    userDataPath: () => app.getPath('userData'),
+    catalog: () => runtimeChooser()?.catalog?.current?.() || null,
+    userDataPath: () => getStorageRoot(app), // row 216: the service uses it only for `runtimes` and the free-space read
     platform: processRef.platform,
     arch: processRef.arch,
     detectNvidia: async () => (await probeNvidiaSmiVram({ timeoutMs: 3000 }))?.available === true,
@@ -188,12 +200,20 @@ function registerEngineIpcHandlers(ipcMain, {
     onReady: () => runtimeChooser()?.prepare?.({ retryFailed: true }),
     log,
   });
+  // The Ollama tags the sidecar lists now: the Add GGUF name check and the Hugging Face download's (row 205).
+  const getOllamaTags = async () => {
+    const payload = await backendService.listModelsForEngine('ollama');
+    return payload?.available === false ? [] : (Array.isArray(payload?.data) ? payload.data : [])
+      .map((entry) => String(entry?.id || '').trim()).filter(Boolean);
+  };
   const llamaServerHandlers = registerLlamaServerIpcHandlers(ipcMain, {
     getManager: getLlamaServerManager, authorization: workspaceAuthorization,
+    // Start / stop / restart run as coordinated transitions on the backend service (read per call).
+    getBackendService: () => backendService || null,
     // Sync, for the import plan: offers only once a runtimeOptions call has warmed the GPU answer;
     // the add flow asks runtimeOptions itself when the plan carries no offer.
     runtimeDownloadOffer: (architecture) => runtimeDownload.offerFor({ architecture }),
-    userDataPath: app.getPath('userData'),
+    userDataPath: getStorageRoot(app), // row 216: the scan and the import service use it only for `models`
     repoRoot: processRef.cwd(),
     getMainWindow,
     dialogImpl: dialog,
@@ -204,11 +224,7 @@ function registerEngineIpcHandlers(ipcMain, {
     getLibraryRoots: () => (
       shellConfigService?.getLocalEngines?.()?.openaiCompatible?.managed?.libraryRoots || []
     ),
-    getOllamaTags: async () => {
-      const payload = await backendService.listModelsForEngine('ollama');
-      return payload?.available === false ? [] : (Array.isArray(payload?.data) ? payload.data : [])
-        .map((entry) => String(entry?.id || '').trim()).filter(Boolean);
-    },
+    getOllamaTags,
     getOllamaBlob: (tag) => backendService.getOllamaModelBlob(tag),
     // The env override launches instead of the bundled build, so its verdict
     // would be about the wrong binary: none then.
@@ -222,10 +238,25 @@ function registerEngineIpcHandlers(ipcMain, {
     getManager: getLlamaServerManager, shellConfigService, dialogImpl: dialog, getMainWindow,
     authorization: workspaceAuthorization, log, env: processRef.env, runtimeDownload,
   });
+  // Row 205 S5b: a model's extra arguments are checked and confirmed in main.
+  registerLlamaServerExtraArgsIpc(ipcMain, {
+    shellConfigService, confirmations: extraArgsConfirmed, dialogImpl: dialog, getMainWindow,
+    authorization: workspaceAuthorization, log, env: processRef.env,
+  });
   // Row 140: Get drafter / Get vision; the service re-resolves every model against this scan.
   registerGgufCompanions(ipcMain, {
     listLocalGgufs: llamaServerHandlers.listLocalGgufs, shellConfigService,
     featureFlags: backendService?.featureFlags, authorization: workspaceAuthorization, log,
+  });
+  // Row 205 C3/C4: a Hugging Face repo's GGUF versions and their download; a running one stops on quit.
+  const lifecycle = getMainLifecycle?.();
+  registerHfGguf(ipcMain, {
+    userDataPath: getStorageRoot(app), repoRoot: processRef.cwd(), shellConfigService, // row 216: models only
+    getHardwareProfile: () => require('../../backend/backend-runtime').getHardwareProfile(backendService, {}),
+    getOllamaTags, authorization: workspaceAuthorization, log,
+    registerShutdownTask: typeof lifecycle?.registerShutdownTask === 'function'
+      ? (task) => lifecycle.registerShutdownTask(task)
+      : (task) => app?.once?.('will-quit', task),
   });
   const exclusiveGpuCoordinator = backendService.exclusiveGpuCoordinator
     || new ExclusiveGpuCoordinator({ logger: log });
@@ -246,7 +277,7 @@ function registerEngineIpcHandlers(ipcMain, {
   } catch (_error) { /* best effort */ }
   // Core owner of the ChatGPT catalog and the cloudModels.* IPC.
   registerCloudModelsWithTransfer(ipcMain, { app, backendService, shellConfigService, sendBridgeEvent,
-    processRef, attachmentAssetStore, authorization: workspaceAuthorization, log, getMainLifecycle });
+    processRef, attachmentAssetStore, authorization: workspaceAuthorization, log, getMainLifecycle, usageHistory });
   // Composed AFTER registerCloudModels so backendService.chatgptAuthService
   // (the core ChatGPT auth owner) already exists to attach the sign-out clear.
   const teardownChatgptPlanUsageIpc = registerChatGptPlanUsageIpc(ipcMain, {
@@ -274,11 +305,22 @@ function registerModelIpcHandlers(ipcMain, { backendService, setupService, works
     // engine regardless of the chat engine, so it reuses the sidecar's raw Ollama
     // catalog directly instead of the unified chat picker catalog and its
     // provider entries.
-    'models.listOllamaTags': () => backendService.listModelsForEngine('ollama'),
+    // Ollama is lazy at boot (D2): opening the library kicks it, but the list never waits on the start.
+    'models.listOllamaTags': () => listOllamaTagsWithoutWaiting(backendService),
     // No ownStreamId: a user-driven activation excludes no stream, so ANY live
     // response refuses the switch (see loadModel).
-    'models.load': (_, model) => backendService.loadModel(model),
-    'models.unload': () => backendService.unloadModel({ stopManagedServer: true }),
+    // A load a newer request replaced is not a failure: it answers a status the renderer ignores.
+    'models.load': async (_, model) => {
+      try {
+        return await backendService.loadModel(model);
+      } catch (error) {
+        if (error?.superseded !== true) throw error;
+        return { status: 'superseded', superseded: true, model: String(backendService.currentModel || '') };
+      }
+    },
+    'models.unload': (_, payload) => backendService.unloadModel({
+      stopManagedServer: true, forceDuringStream: payload?.forceDuringStream === true,
+    }),
     'models.delete': (_, payload) => {
       if (!setupService) {
         return {
@@ -387,6 +429,7 @@ function registerEngineSettingsIpcHandlers(ipcMainLike, {
               patch: payload.managed,
               picks: manager?.runtimePicks || null,
               folderPicks: manager?.runtimeFolderPicks || null,
+              extraArgsConfirmed,
               log: (level, event, details) => log?.(level, event, details),
             });
             log?.('INFO', 'engines.managed_updated', { keys, roots });

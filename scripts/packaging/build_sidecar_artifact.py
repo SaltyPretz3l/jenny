@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import shutil
@@ -19,6 +18,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from sidecar.protocol import API_VERSION  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sidecar_layout  # noqa: E402
 
 ENTRYPOINT = ROOT / "sidecar" / "__main__.py"
 ARTIFACT_DIR = ROOT / "build" / "sidecar"
@@ -113,6 +115,7 @@ def _clean_previous_outputs() -> None:
     """
     for path in (*_artifact_candidates(), ARTIFACT_DIR / MANIFEST_NAME):
         path.unlink(missing_ok=True)
+    shutil.rmtree(ARTIFACT_DIR / sidecar_layout.RUNTIME_DIR_NAME, ignore_errors=True)
     shutil.rmtree(TEMP_BUILD_DIR, ignore_errors=True)
 
 
@@ -138,6 +141,12 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "Optional SOURCE_DATE_EPOCH value for reproducible build metadata. "
             "Defaults to environment SOURCE_DATE_EPOCH when set."
         ),
+    )
+    parser.add_argument(
+        "--layout",
+        choices=(sidecar_layout.LAYOUT_ONEFILE, sidecar_layout.LAYOUT_ONEDIR),
+        default=sidecar_layout.default_layout(),
+        help="onefile: one self-unpacking binary. onedir: the launcher plus its runtime folder.",
     )
     parser.add_argument(
         "--skip-clean",
@@ -287,12 +296,7 @@ def _create_temp_build_run_dir() -> Path:
     return Path(tempfile.mkdtemp(prefix="run-", dir=str(TEMP_BUILD_DIR)))
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+_sha256 = sidecar_layout.sha256_file
 
 
 def _resolve_build_timestamp(source_date_epoch: str) -> str:
@@ -412,9 +416,11 @@ def _write_manifest(  # noqa: PLR0913 - cohesive artifact manifest boundary
     source_date_epoch: str,
     pyinstaller_version: str,
     dependency_provenance: dict[str, object],
+    layout: str = sidecar_layout.LAYOUT_ONEFILE,
 ) -> Path:
     manifest_path = ARTIFACT_DIR / MANIFEST_NAME
     manifest = {
+        **sidecar_layout.manifest_fields(ARTIFACT_DIR, layout),
         "api_version": API_VERSION,
         "artifact_name": artifact_path.name,
         "build_platform": sys.platform,
@@ -472,17 +478,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1
         add_data_args.extend(["--add-data", f"{source_path}{add_data_separator}{dest_dir}"])
 
+    onedir = args.layout == sidecar_layout.LAYOUT_ONEDIR
+    # One-dir builds into the temp dir: PyInstaller names its output folder after
+    # the artifact, which on Linux and macOS is the artifact's own file name.
+    dist_path = temp_run_dir / "dist" if onedir else ARTIFACT_DIR
     command = [
         python_executable,
         "-m",
         "PyInstaller",
         "--noconfirm",
         "--clean",
-        "--onefile",
+        *sidecar_layout.pyinstaller_layout_args(args.layout),
         "--name",
         ARTIFACT_BASE_NAME,
         "--distpath",
-        str(ARTIFACT_DIR),
+        str(dist_path),
         "--workpath",
         str(work_path),
         "--specpath",
@@ -510,7 +520,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"  - stderr: {build_result.stderr.strip()}")
         return build_result.returncode
 
-    artifact_path = _resolve_artifact_path()
+    if onedir:
+        # An incomplete one-dir output moves nothing and is a failed build, even
+        # when --skip-clean left an older launcher in place.
+        published = sidecar_layout.publish_onedir(
+            dist_path / ARTIFACT_BASE_NAME, ARTIFACT_DIR, _artifact_name_for_platform(sys.platform)
+        )
+    else:
+        # A one-file build must not ship a runtime folder left by a one-dir build.
+        sidecar_layout.remove_runtime_dir(ARTIFACT_DIR)
+        published = True
+
+    artifact_path = _resolve_artifact_path() if published else None
     if artifact_path is None:
         print("FAIL: sidecar artifact build")
         print("  - build completed but sidecar artifact was not found in build/sidecar")
@@ -548,11 +569,13 @@ def _qualify_and_publish(artifact_path: Path, python_executable: str, args: argp
         source_date_epoch=args.source_date_epoch,
         pyinstaller_version=pyinstaller_version,
         dependency_provenance=dependency_provenance,
+        layout=args.layout,
     )
 
     print("PASS: sidecar artifact build")
     print(f"  - artifact: {artifact_path.relative_to(ROOT)}")
     print(f"  - manifest: {manifest_path.relative_to(ROOT)}")
+    print(f"  - layout: {args.layout}")
     print(f"  - api_version: {API_VERSION}")
     print(f"  - pyinstaller_version: {pyinstaller_version}")
     if args.source_date_epoch:

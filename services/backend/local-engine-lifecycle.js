@@ -8,9 +8,9 @@ const { flushSessionStoresAsync } = require('./session-store-drain');
 const {
   abortManagedSidecarInitialization,
   buildObservedBackendStatus,
-  initializeNeedsOllama,
   setModelLifecycle,
 } = require('./local-engine-status');
+const { ollamaBootDecision } = require('./ollama-lazy-start');
 const { AI_ERROR_CODES, SIDECAR_ERROR_CODES, RUNTIME_ERROR_CODES } = require('./error-codes');
 const { t } = require('../i18n-main');
 const { SHUTDOWN_TIMEOUT_MS } = require('./sidecar-request-timeouts');
@@ -199,6 +199,7 @@ async function startBackendService(service, options) {
   service._managedReadyOnce = false;
   service._managedInitializedProcess = null;
   service._stopping = false;
+  service._modelLifecycleCoordinator?.reopen();
   service.currentStatus = null;
   setModelLifecycle(service, {
     state: 'unloaded',
@@ -252,12 +253,15 @@ async function startBackendService(service, options) {
       reason: 'existing_server_setup',
     });
   }
-  if (engineUsesOllamaDaemon) {
+  // D2: `ollama serve` starts at boot only when Ollama is the boot load target. Everything else that
+  // needs it starts it on demand (ollama-lazy-start.js).
+  const ollamaBoot = engineUsesOllamaDaemon ? ollamaBootDecision(service) : { start: false };
+  if (engineUsesOllamaDaemon && !ollamaBoot.start) {
+    service._emitServiceLog('INFO', 'ollama.auto_start_deferred', { reason: ollamaBoot.reason });
+    localEngineReadyPromise = Promise.resolve({ started: false, external: false, skipped: true });
+  } else if (engineUsesOllamaDaemon) {
     onProgress('ollama_start');
-    // Ollama also starts for its own models and blob discovery when another
-    // server is the chat engine; there a missing install is not a fault.
-    const optional = !initializeNeedsOllama(service);
-    localEngineReadyPromise = service.ollamaManager.start({ optional }).catch((error) => {
+    localEngineReadyPromise = service.ollamaManager.start({ optional: false }).catch((error) => {
       service._emitServiceLog('WARN', 'ollama.auto_start_failed', {
         message: String(error.message || error),
       });
@@ -287,18 +291,10 @@ async function startBackendService(service, options) {
     localEngineReadyPromise = null;
     await localServerReadyPromise;
     localServerReadyPromise = null;
-    if (reportOllamaReady && !initializeNeedsOllama(service)) {
-      // Ollama keeps starting in the background for its own models and blob
-      // discovery; its start already logs its own failure.
-      service._emitServiceLog('INFO', 'ollama.startup_join_skipped', {
-        engine: service.currentEngineType,
-      });
-      return;
-    }
     const result = await ollamaReadyPromise;
     if (reportOllamaReady) {
       // Report Ollama ready only after a successful, already-running, or
-      // intentionally skipped result.
+      // intentionally skipped (deferred) result.
       const ready = result?.failed !== true
         && (result?.started === true || result?.external === true
           || result?.ready === true || result?.skipped === true);
@@ -439,6 +435,8 @@ async function stopBackendServiceOnce(service, options) {
   beginLifecycleGeneration(service);
   const runtimeShutdown = beginBackendRuntimeShutdown(service);
   service._stopping = true;
+  // Aborts a load in flight (and the startup default load) and refuses what is queued.
+  service._modelLifecycleCoordinator?.close('backend_stopping');
   const initializationWasActive = abortManagedSidecarInitialization(
     service,
     'Backend service stopping.'
@@ -543,7 +541,8 @@ async function stopBackendServiceOnce(service, options) {
   } finally {
     if (ownsLocalEngineLifecycle(service)) {
       onProgress('ollama_stop', 'Stopping Ollama...');
-      await service.ollamaManager.stop({ scope: ollamaShutdownScope }).catch(() => null);
+      // quietSkip: the emergency sweep that follows logs the one "any_local sweep skipped" line.
+      await service.ollamaManager.stop({ scope: ollamaShutdownScope, quietSkip: true }).catch(() => null);
       await service.vllmManager.stop().catch(() => null);
       onProgress('ollama_stopped', 'Ollama stopped');
     }
@@ -554,6 +553,7 @@ async function stopBackendServiceOnce(service, options) {
     // streaming hot path off the disk.
     await flushSessionStoresAsync(service);
     service._stopping = false;
+    service._modelLifecycleCoordinator?.reopen();
   }
 }
 
@@ -562,6 +562,7 @@ async function retryStartBackendService(service) {
   const lifecycleGeneration = beginLifecycleGeneration(service);
   service._autoReconnectAttempted = false;
   service._stopping = false;
+  service._modelLifecycleCoordinator?.reopen();
   service.currentStatus = null;
   service._managedInitializedProcess = null; // sticky _managedReadyOnce kept
   setModelLifecycle(service, {

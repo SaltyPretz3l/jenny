@@ -330,3 +330,27 @@ def test_free_text_and_paths_stay_in_the_profile():
     row = exporter._tool_row("s", "t", {}, {"output_text": "", "metadata": {
         "full_output_path": r"C:\Users\me\proj\.jenny\tool-results\run.txt"}})
     assert row["full_output_path"] == "run.txt"
+
+
+def test_default_user_data_follows_the_moved_profile(tmp_path):
+    app_data = tmp_path / "Roaming"
+    (app_data / "jenny").mkdir(parents=True)
+    moved = tmp_path / "moved"
+    via_variable = tmp_path / "via-variable"
+    override = tmp_path / "override"
+    marker = app_data / "jenny" / "profile-moved.json"
+    base = {"APPDATA": str(app_data)}
+
+    def resolve(**extra):
+        return exporter.default_user_data(env={**base, **extra}, platform="win32", home=tmp_path)
+
+    assert resolve() == app_data / "jenny"
+    marker.write_text(json.dumps({"movedTo": str(moved)}), encoding="utf-8")
+    assert resolve() == moved
+    assert resolve(JENNY_PROFILE_DIR=f" {via_variable} ") == via_variable
+    assert resolve(JENNY_PROFILE_DIR=str(via_variable), JENNY_USER_DATA_DIR=str(override)) == override
+    assert resolve(JENNY_PROFILE_DIR="   ") == moved
+    for unusable in ("{not json", json.dumps({"movedTo": ""}), json.dumps({"movedTo": 7}), json.dumps(["x"]),
+                     json.dumps({"movedTo": "x" * 5000})):
+        marker.write_text(unusable, encoding="utf-8")
+        assert resolve() == app_data / "jenny"

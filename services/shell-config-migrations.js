@@ -1,7 +1,7 @@
 /* services/shell-config-migrations.js - The CONFIG_VERSION ladder for shell-config.json.
  *
  * Extracted from shell-config-state.js as a behavior-preserving move: the
- * forward-only migrateState() steps (v2..v59) and the CONFIG_VERSION they
+ * forward-only migrateState() steps (v2..v61) and the CONFIG_VERSION they
  * climb to live here; shell-config-state.js re-exports CONFIG_VERSION and calls
  * migrateState() from normalizeState(). Add a new step here and bump
  * CONFIG_VERSION in the same change.
@@ -52,13 +52,24 @@ const {
 const { normalizeFollowUp } = require('./shell-config-followups-schema');
 const { normalizeSessionRuntime } = require('./shell-config-session-runtime');
 
-const CONFIG_VERSION = 60;
+const CONFIG_VERSION = 61;
 const RETIRED_ENGINE_TUNING_KEYS = Object.freeze([
   'maxLoopIterations',
   'tokenBudgetReservedForSummary',
   'tokenBudgetToolOverhead',
   'tokenBudgetAutoCompactRatio',
 ]);
+// v61 (owner decision 2026-12-09): work budgets that were raised, as [old default, new default].
+const RAISED_WORK_BUDGET_DEFAULTS = Object.freeze({
+  maxToolsPerTurn: [200, 500],
+  cloudMaxToolsPerTurn: [200, 500],
+  maxChatLoopIterations: [40, 300],
+  cloudMaxChatLoopIterations: [40, 300],
+  maxWebToolCallsPerTurn: [30, 100],
+  cloudMaxWebToolCallsPerTurn: [30, 100],
+  maxCodeIntelligenceToolCallsPerTurn: [16, 50],
+  maxSubAgentLoopIterations: [25, 60],
+});
 
 
 function migrateState(value = {}, validWorkspaceSessionIds = null) {
@@ -505,6 +516,23 @@ function migrateState(value = {}, validWorkspaceSessionIds = null) {
       migrated.workspace = paneOneSessionId
         ? { ...workspace, tabPanes: { [paneOneSessionId]: 1 } }
         : workspace;
+    }
+  }
+  if (version < 61) {
+    // The work budgets were raised. A stored value strictly between the old and
+    // the new default was a raise and would now read as a lowering, so drop it
+    // once and let the new default apply. Lowered values and values at or above
+    // the new default are kept.
+    for (const containerKey of ['engineTuning', 'engine_tuning']) {
+      const container = migrated[containerKey];
+      if (!container || typeof container !== 'object' || Array.isArray(container)) continue;
+      const nextTuning = { ...container };
+      for (const [key, [oldDefault, newDefault]] of Object.entries(RAISED_WORK_BUDGET_DEFAULTS)) {
+        if (!Object.prototype.hasOwnProperty.call(nextTuning, key)) continue;
+        const stored = Number(nextTuning[key]);
+        if (Number.isFinite(stored) && stored > oldDefault && stored < newDefault) delete nextTuning[key];
+      }
+      migrated[containerKey] = nextTuning;
     }
   }
   migrated.version = CONFIG_VERSION;

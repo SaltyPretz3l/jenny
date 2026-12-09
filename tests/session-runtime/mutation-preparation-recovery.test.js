@@ -1,6 +1,8 @@
 "use strict";
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const os = require('node:os');
+const path = require('node:path');
 const { RuntimeStore } = require('../../services/session-runtime/store');
 const { reconcileMutationPreparations } = require('../../services/session-runtime/mutation-preparation-recovery');
 const { beginRuntimeInferenceInitialization, completeRuntimeInferenceInitialization } = require('../../services/session-runtime/inference-protocol');
@@ -13,7 +15,7 @@ function fixture(count) {
   const records = new Map(Array.from({ length: count }, (_, index) => {
     const work_id = `work_${index}`;
     return [work_id, { work_id, status: 'needs_attention', session_id: 'session', turn_id: `turn_${index}`,
-      attempt: { attempt_id: `attempt_${index}` }, authority: { root_path: 'workspace', device_id: '1', inode: '2' },
+      attempt: { attempt_id: `attempt_${index}` }, authority: { root_path: __dirname, device_id: '1', inode: '2' },
       checkpoint_ref: null }];
   }));
   store.index = { summaries: [...records.values()].map(({ work_id, status }) => ({ work_id, status })) };
@@ -66,6 +68,21 @@ test('live producers, ordinary pauses, terminal history and ambiguous publicatio
   f.runtime.checkpointStore.findCommittedForWork = () => ({ status: 'blocked' });
   const result = await reconcileMutationPreparations(f.service, f.runtime);
   assert.equal(result.blocked, 1); assert.equal(f.calls.length, 0);
+});
+
+test('work bound to a deleted folder is counted blocked and never sent to the sidecar', async () => {
+  const f = fixture(3);
+  // A missing leaf (WinError 2 / ENOENT) and a missing parent (WinError 3 / ENOENT).
+  const gone = path.join(os.tmpdir(), `jenny-gone-${process.pid}-${Date.now()}`);
+  f.records.get('work_0').authority.root_path = gone;
+  f.records.get('work_2').authority.root_path = path.join(gone, 'nested', 'proj');
+  const result = await reconcileMutationPreparations(f.service, f.runtime);
+  assert.deepEqual(f.calls.map(call => call.params.work_id), ['work_1']);
+  assert.equal(result.inspected, 1); assert.equal(result.blocked, 2);
+  // A folder that is only unreadable still asks: the sidecar owns that verdict.
+  const unreadable = fixture(1);
+  const asked = await reconcileMutationPreparations(unreadable.service, unreadable.runtime, { rootGone: () => false });
+  assert.equal(asked.inspected, 1); assert.equal(unreadable.calls.length, 1);
 });
 
 test('corrupt optional cursor resets its scan without authorizing different work', async () => {

@@ -212,6 +212,11 @@ function buildUsageMetadata(payload, type, stats, nowMs) {
     terminalType: type,
     outcome: canonicalTerminalOutcome(payload, type),
     outcomeDetail: terminalOutcomeDetail(payload),
+    // Not stored in the usage row: the spend/credit tally reads it from the 'turn-recorded' event.
+    // A provider failure arrives as the generic loop code with the cloud code in provider_code
+    // (sidecar generation_runtime_step _provider_failure), so the provider's code wins.
+    errorCode: normalizeToken(payload?.provider_code || payload?.providerCode
+      || payload?.error_code || payload?.errorCode).slice(0, 40),
     durationMs: terminalContext.durationMs,
   };
 }

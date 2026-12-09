@@ -155,3 +155,41 @@ def test_helper_control_eof_cancels_the_owned_process_before_failing_closed() ->
         platform_name="nt",
     ) == 4
     assert observed_abort.is_set()
+
+
+def _run_with(params: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    observed: dict[str, Any] = {}
+
+    class Service:
+        def __init__(self, **kwargs: Any) -> None:
+            pass
+
+        def run(self, argv: list[str], **kwargs: Any) -> SimpleNamespace:
+            observed["argv"] = argv
+            return _result()
+
+    request = _run_request()
+    request["params"].update(params)
+    code = run_workspace_test_helper(
+        io.BytesIO(_frame(request) + _frame(_close_request())),
+        io.BytesIO(), service_factory=Service,
+        platform_name="nt",
+    )
+    return code, observed
+
+
+def test_helper_starts_an_exact_argument_list_without_a_shell() -> None:
+    argv = ["C:\\node\\node.exe", "cli.js", "exec", "sh", "-c", 'echo "a b" & %PATH%']
+    code, observed = _run_with({"argv": argv})
+    assert code == 0
+    assert observed["argv"] == argv
+
+
+def test_helper_refuses_a_malformed_argument_list_before_starting_anything() -> None:
+    for bad in ([], [""], ["ok", 7], "node", ["a\x00b"], ["x"] * 513):
+        code, observed = _run_with({"argv": bad})
+        assert code != 0, bad
+        assert "argv" not in observed, bad
+    code, observed = _run_with({"extra": 1})
+    assert code != 0
+    assert "argv" not in observed

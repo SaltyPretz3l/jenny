@@ -63,9 +63,10 @@ function makeTree() {
   return { root, make, model, archSupportImpl, validateImpl, validateCalls, builds };
 }
 
-function chooserFor(tree, { managed = {}, bundled = '', enabled = true, userDataPath = '', architecture = 'lfm3' } = {}) {
+function chooserFor(tree, { managed = {}, bundled = '', enabled = true, userDataPath = '', architecture = 'lfm3', minBuildFor } = {}) {
   const state = { managed, enabled };
   const chooser = createRuntimeChooser({
+    catalog: { minBuildFor: minBuildFor || (() => 0), refresh: async () => ({ ok: false }) },
     userDataPath: () => userDataPath,
     getManaged: () => state.managed,
     resolveBundledPath: () => bundled,
@@ -99,6 +100,22 @@ test('the newest trusted build that reads the architecture wins only when the bu
   assert.equal(unknown.chooseFor({ modelPath: tree.model }), null);
   // A model with a saved build keeps it.
   assert.equal(chooser.chooseFor({ modelPath: tree.model, savedRuntimePath: bundled }), null);
+});
+
+test('a build older than the catalog floor for an architecture does not count as reading it', async () => {
+  const tree = makeTree();
+  const bundled = tree.make('bundled', 12098, ['lfm3']);
+  tree.make('runtimes/llama-b12500', 12500, ['lfm3']);
+  const b12977 = tree.make('runtimes/llama-b12977', 12977, ['lfm3']);
+  const managed = { runtimeRoots: [path.join(tree.root, 'runtimes')] }, minBuildFor = (name) => (name === 'lfm3' ? 12977 : 0);
+  const { chooser } = chooserFor(tree, { bundled, managed, minBuildFor });
+  assert.deepEqual([chooser.bundledReads('lfm3'), await chooser.prepare()], ['unknown', 3], 'a build not probed yet is not a yes');
+  assert.deepEqual([chooser.bundledReads('lfm3'), chooser.hasReader('lfm3')], ['no', true]);
+  assert.equal(chooser.chooseFor({ modelPath: tree.model }).binaryPath, b12977);
+  assert.deepEqual(chooser.optionsFor({ modelPath: tree.model }).candidates, [], 'neither older build is offered');
+  const plain = chooserFor(tree, { bundled, managed }).chooser; // no floor: the name check stands
+  await plain.prepare();
+  assert.deepEqual([plain.bundledReads('lfm3'), plain.chooseFor({ modelPath: tree.model })], ['yes', null]);
 });
 
 test('with the flag off nothing is probed and nothing is chosen', async () => {
@@ -373,8 +390,11 @@ function ipcHarness({
   const runtimeChooser = createRuntimeChooser({
     getManaged: () => state.managed, resolveBundledPath: () => bundled, isEnabled: () => true,
     readArchitecture: () => 'lfm3', validateImpl: tree.validateImpl, archSupportImpl: tree.archSupportImpl,
+    catalog: { minBuildFor: () => 0, refresh: async () => { state.catalogRefreshes = (state.catalogRefreshes || 0) + 1; } },
   });
-  const manager = { runtimeChooser, runtimeFolderPicks: createRuntimePickRegistry() };
+  const manager = {
+    runtimeChooser, runtimeFolderPicks: createRuntimePickRegistry(), getStatus: () => ({ lastError: state.lastError || '' }),
+  };
   const dialogCalls = [];
   registerLlamaServerRuntimeIpcHandlers({ handle: (channel, handler) => handlers.set(channel, handler) }, {
     getManager: () => manager,
@@ -433,7 +453,7 @@ test('runtimeOptions and useRuntimeBuild: ids in, a saved build out, stale ids r
   const h = ipcHarness({ tree, managed, bundled });
   assert.deepEqual(await h.call('llamaServer.runtimeOptions', { modelTag: 'nope' }), { ok: false, reason: 'unknown_model' });
   const options = await h.call('llamaServer.runtimeOptions', { modelTag: TAG });
-  assert.equal(options.ok, true);
+  assert.deepEqual([options.ok, h.state.catalogRefreshes], [true, 1], 'asking for options takes a newer catalog first');
   assert.deepEqual(options.current, { source: 'auto', build: 12098, label: 'b12098' });
   assert.equal(options.architecture, 'lfm3');
   assert.equal(JSON.stringify(options).includes(tree.root), false);
@@ -537,6 +557,19 @@ test('runtimeOptions carries the download offer; the download channels and folde
   assert.deepEqual(options.download, { build: 12098, sizeBytes: 1234 });
   // The download service asks the chooser itself (its injected resolvers).
   assert.deepEqual(asked[0], { architecture: 'lfm3' });
+  // Row 205 D2: asked from a failed load, main adds the build that load ran on (here the bundled one).
+  // The renderer's word alone is not a failed load: main checks its own record.
+  await h.call('llamaServer.runtimeOptions', { modelTag: TAG, afterFailedLoad: true });
+  assert.deepEqual(asked.at(-1), { architecture: 'lfm3' });
+  await h.call('llamaServer.runtimeDownloadStart', { architecture: 'lfm3', modelTag: TAG, afterFailedLoad: true });
+  assert.deepEqual(asked.at(-1), { start: { architecture: 'lfm3' } });
+  h.state.lastError = 'llama_server_model_unsupported:bundled';
+  await h.call('llamaServer.runtimeOptions', { modelTag: TAG, afterFailedLoad: true, afterFailedBuild: 1 });
+  assert.deepEqual(asked.at(-1), { architecture: 'lfm3', afterFailedBuild: 11513 });
+  await h.call('llamaServer.runtimeDownloadStart', { architecture: 'lfm3', modelTag: TAG, afterFailedLoad: true });
+  assert.deepEqual(asked.at(-1), { start: { architecture: 'lfm3', afterFailedBuild: 11513 } });
+  await h.call('llamaServer.runtimeDownloadStart', { architecture: 'lfm3', modelTag: 'nope', afterFailedLoad: true });
+  assert.deepEqual(asked.at(-1), { start: { architecture: 'lfm3' } });
   assert.deepEqual(await h.call('llamaServer.runtimeFolderSummary', {}), { ok: true, folders: [{ path: runtimes, builds: 1, newest: 11900 }] });
   assert.deepEqual(await h.call('llamaServer.runtimeDownloadStart', { architecture: 'lfm3', path: 'C:\\evil' }), { ok: true, build: 12098 });
   assert.deepEqual(asked.at(-1), { start: { architecture: 'lfm3' } });

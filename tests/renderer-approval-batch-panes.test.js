@@ -408,3 +408,92 @@ test('CTR-007: a card request that throws before it is sent releases the claim, 
   await flush(20);
   assert.deepEqual(calls.approve, ['p7f-1', 'p7f-1'], 'the second click reaches the backend');
 });
+
+// ---------------------------------------------------------------------------
+// Row 206 C15: several waiting in a pane's dock, one card at a time
+// ---------------------------------------------------------------------------
+
+const approvalDock = require('../renderer/chat/renderer-approval-dock');
+const { ensureDockFor } = require('../renderer/chat/renderer-chat-approval-card-bindings');
+
+async function dockedPane(t, callIds) {
+  const rig = setupWindow(t, {});
+  const docked = (callId) => approvalDock.dockedRowMarkup(
+    ` data-tool-call-id="${callId}" data-call-id="${callId}" data-approval-id="${callId}"`, rowHtml(callId));
+  rig.doc.body.innerHTML = '<div class="chat-pane"><div class="chat-thread-stage"><div id="docked">'
+    + `<article class="chat-thread-node" data-thread-message-id="turn-docked"><div class="chat-thread-children">${callIds.map(docked).join('')}</div></article>`
+    + '</div></div><div class="composer-wrap"><textarea></textarea></div></div>';
+  rig.chat = rig.doc.getElementById('docked');
+  bindPane(t, rig.chat);
+  assert.equal(ensureDockFor(rig.chat), true, 'the pane makes its dock on first need');
+  await flush();
+  rig.dock = rig.doc.querySelector('[data-approval-dock]');
+  rig.count = () => rig.dock.querySelector('.tool-approval-count')?.textContent || '';
+  rig.shown = () => rig.dock.querySelector('.approval-gap-row:not([hidden])');
+  rig.note = () => rig.dock.querySelector('[data-approval-batch-note]')?.textContent || '';
+  rig.settle = (card) => card.setAttribute('data-approval-shown-at', String(Date.now() - approvalDock.PLACE_GUARD_MS - 1));
+  return rig;
+}
+
+test('row 206: three waiting show one card with "1 of 3"; Allow all once waits until each has been shown', async (t) => {
+  const rig = await dockedPane(t, ['d15-1', 'd15-2', 'd15-3']);
+  const { window, dock, calls } = rig;
+  assert.equal(banner(rig.chat), null, 'the bar is in the dock, not in the chat');
+  assert.equal(dock.querySelectorAll('.approval-batch-banner').length, 1);
+  assert.equal(dock.querySelectorAll('.approval-gap-row').length, 3, 'every waiting card is in the dock');
+  assert.equal(dock.querySelectorAll('.approval-gap-row:not([hidden])').length, 1, 'one is shown');
+  assert.equal(rig.count(), '1 of 3');
+  for (const arrow of dock.querySelectorAll('[data-approval-dock-nav]')) {
+    assert.ok(arrow.getAttribute('aria-label') && arrow.getAttribute('title'), 'each arrow has a name and a tooltip');
+  }
+
+  const allowAll = batchButton(dock, 'approve-all-once');
+  assert.equal(allowAll.disabled, true);
+  assert.equal(rig.note(), 'Look at each request first (2 left)');
+  assert.equal(batchButton(dock, 'deny-all').disabled, false, 'Deny all always works');
+  // The greyed button is not the only guard: a click that reaches the handler answers nothing.
+  allowAll.disabled = false;
+  click(window, allowAll);
+  await flush(20);
+  assert.deepEqual(calls.approve, []);
+
+  click(window, dock.querySelector('[data-approval-dock-nav="next"]'));
+  assert.equal(rig.count(), '2 of 3');
+  // A click that lands just after a card takes the place was meant for the card before it.
+  click(window, rig.shown().querySelector('.tool-approve-btn'));
+  click(window, rig.shown().querySelector('.tool-deny-btn'));
+  await flush();
+  assert.deepEqual([calls.approve, calls.deny], [[], []], 'nothing is answered inside the guard');
+  assert.equal(rig.note(), 'Look at each request first (1 left)', 'the bar follows on its next frame');
+
+  click(window, dock.querySelector('[data-approval-dock-nav="next"]'));
+  assert.equal(rig.count(), '3 of 3');
+  await flush();
+  assert.equal(rig.note(), '', 'the reason leaves with the last unseen card');
+  assert.equal(batchButton(dock, 'approve-all-once').disabled, false);
+  click(window, dock.querySelector('[data-approval-dock-nav="previous"]'));
+  assert.equal(rig.count(), '2 of 3');
+
+  // Past the guard the shown card answers for itself; its row leaving the chat shows the next in place.
+  rig.settle(rig.shown());
+  click(window, rig.shown().querySelector('.tool-approve-btn'));
+  await flush(20);
+  assert.deepEqual(calls.approve, ['d15-2']);
+  rig.chat.querySelector('.approval-gap-row[data-call-id="d15-2"]').remove();
+  await flush();
+  assert.equal(rig.count(), '2 of 2');
+  assert.equal(rig.shown().getAttribute('data-call-id'), 'd15-3', 'the next unanswered card takes the place');
+
+  click(window, batchButton(dock, 'approve-all-once'));
+  await flush();
+  assert.deepEqual(calls.approve, ['d15-2', 'd15-1', 'd15-3'], 'once each has been shown, Allow all once answers the rest');
+});
+
+test('row 206: Deny all answers every waiting card at once, shown or not', async (t) => {
+  const rig = await dockedPane(t, ['d15d-1', 'd15d-2', 'd15d-3']);
+  assert.equal(rig.note(), 'Look at each request first (2 left)');
+  click(rig.window, batchButton(rig.dock, 'deny-all'));
+  await flush();
+  assert.deepEqual(rig.calls.deny, ['d15d-1', 'd15d-2', 'd15d-3']);
+  assert.deepEqual(rig.calls.approve, []);
+});

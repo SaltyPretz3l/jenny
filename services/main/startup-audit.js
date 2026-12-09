@@ -1,6 +1,32 @@
 // Reads cold-start audit environment settings once and emits structured marks
 // through the injected logger with no Electron dependency.
 
+function finitePositive(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? number : 0;
+}
+
+// What happened before main.js could log, for the always-on `app.ready` line:
+// the top-level requires (moduleLoadMs), the dev launcher's work before
+// Electron (launcherToMainMs, when the launcher exported its start time) and
+// Electron's own start before main.js ran (processToMainMs, Electron only).
+// A fact the runtime cannot give is left out, never guessed.
+function describeMainEntry({ mainModuleEntryAt, appStartupStartedAt, env = process.env, processRef = process } = {}) {
+  const entryAt = finitePositive(mainModuleEntryAt);
+  if (!entryAt) return {};
+  const facts = { moduleLoadMs: Math.max(finitePositive(appStartupStartedAt) - entryAt, 0) };
+  const launcherStartedAt = finitePositive(env?.JENNY_LAUNCHER_STARTED_AT_MS);
+  if (launcherStartedAt) facts.launcherToMainMs = Math.max(Math.round(entryAt - launcherStartedAt), 0);
+  let createdAt;
+  try {
+    createdAt = typeof processRef?.getCreationTime === 'function' ? finitePositive(processRef.getCreationTime()) : 0;
+  } catch (_error) {
+    createdAt = 0;
+  }
+  if (createdAt) facts.processToMainMs = Math.max(Math.round(entryAt - createdAt), 0);
+  return facts;
+}
+
 function createStartupAudit({
   env = process.env,
   log = () => {},
@@ -209,4 +235,4 @@ function createStartupAudit({
   };
 }
 
-module.exports = { createStartupAudit };
+module.exports = { createStartupAudit, describeMainEntry };

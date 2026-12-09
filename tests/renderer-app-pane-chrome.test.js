@@ -120,10 +120,17 @@ test('syncPaneComposer drives Send/Stop/queued copy from the pane session', (t) 
   assert.ok(rig.pane.sendButton.classList.contains('composer-send-queue--icon'));
   const line = rig.rootEl.querySelector('[data-chat-node="composerModeChips"] > .composer-status-line');
   assert.equal(line.getAttribute('role'), 'status');
-  assert.equal(line.textContent, 'Jenny is working · Enter queues your message (runs in Ask)', 'the status line, in the pane\'s own row');
+  assert.equal(line.textContent, 'Enter queues your message (runs in Ask)', 'the status line, in the pane\'s own row');
+  // Row 206 C7: a live step row in the pane's timeline changes nothing: the line never names a step.
+  rig.pane.dom.chatTimeline = rig.doc.createElement('div');
+  rig.pane.dom.chatTimeline.innerHTML = '<div class="turn-row-list" data-turn-live="true"><div class="chat-row" data-row-kind="tool_call">'
+    + '<div class="tool-call-row" data-tool-status="running"><span class="tool-call-name">Run command</span></div></div></div>';
+  rig.chrome.syncPaneComposer(rig.pane);
+  assert.equal(line.textContent, 'Enter queues your message (runs in Ask)', 'the second pane\'s line does not read the running step');
+  // A running reply with no draft adds nothing under the box (2026-12-05): the steady line and Stop say it.
   rig.pane.dom.chatInput.value = '';
   rig.chrome.syncPaneComposer(rig.pane);
-  assert.equal(line.textContent, 'Jenny is working');
+  assert.equal(rig.rootEl.querySelector('[data-chat-node="composerModeChips"] > .composer-status-line'), null);
   assert.ok(!rig.pane.stopButton.classList.contains('hidden'));
   assert.equal(rig.pane.stopButton.disabled, false);
   assert.equal(rig.pane.queuedNotice.textContent, '2 queued');
@@ -168,7 +175,8 @@ test('syncPaneComposer disables Send without a draft, enables it for a queued fi
   buildPane(approvalRig);
   approvalRig.pane.dom.chatInput.value = 'x';
   approvalRig.chrome.syncPaneComposer(approvalRig.pane);
-  assert.equal(approvalRig.pane.dom.chatInput.disabled, true);
+  // Row 206 C11: the message box stays usable while an approval waits, as in the first pane, so it keeps the focus; Send waits.
+  assert.equal(approvalRig.pane.dom.chatInput.disabled, false);
   assert.equal(approvalRig.pane.sendButton.disabled, true);
 });
 

@@ -1,0 +1,8 @@
+{
+  "name": "core",
+  "type": "STATIC_LIBRARY",
+  "id": "core::@6890427a1f51a3e7e1df",
+  "artifacts": [ { "path": "libcore.a" } ],
+  "nameOnDisk": "libcore.a",
+  "paths": { "build": ".", "source": "." }
+}

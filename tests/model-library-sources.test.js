@@ -6,7 +6,11 @@ const assert = require('node:assert/strict');
 const {
   createModelLibrarySource,
   createPullController,
+  libraryTagFromPath,
+  projectLibraryGgufs,
+  decorateLibraryCards,
 } = require('../renderer/shell/model-library/model-library-sources');
+const { managedModelKey } = require('../renderer/shell/model-library/model-library-merge');
 
 function deferred() {
   let resolve;
@@ -182,6 +186,7 @@ test('model library source normalizes installed entries and diagnostics fields',
   assert.deepEqual(result.llamaServer, {
     state: 'ready',
     alias: 'Gemma4:12B',
+    modelPath: '',
     port: 8033,
     accelerationMode: 'mtp',
     reused: true,
@@ -379,4 +384,93 @@ test('model library source keeps the team fields of a team model row', async () 
   const result = await source.load();
   assert.deepEqual(result.installed.map((row) => [row.id, row.team_id, row.team_name, row.context_length]),
     [['team/team_alpha1/qwen3:70b', 'team_alpha1', 'Alpha crew', 32768], ['plain:1b', undefined, undefined, undefined]]);
+});
+
+// Row 205 F9: the part of a split model held in system memory rides from the scan to the library row.
+test('a scanned GGUF keeps a positive ramBytes and drops zero, negative and non-number values', async () => {
+  const entry = (tag, ramBytes) => ({ tag, dir: 'C:\\models', mainGguf: `${tag}.gguf`, sizeBytes: 100, ramBytes });
+  const { source } = sourceHarness({ llamaServer: { async listLocalGgufs() {
+    return { ok: true, entries: [entry('kept', 40), entry('zero', 0), entry('negative', -5), entry('text', '40'), entry('nan', Number.NaN), entry('none', undefined)] };
+  } } });
+  const result = await source.load({ llamaServer: true });
+
+  assert.deepEqual(result.localGgufs.map((row) => [row.tag, row.ramBytes]), [
+    ['kept', 40], ['zero', undefined], ['negative', undefined], ['text', undefined], ['nan', undefined], ['none', undefined],
+  ]);
+  assert.equal(Object.hasOwn(result.localGgufs[1], 'ramBytes'), false);
+  assert.equal(result.localGgufs[0].sizeBytes, 100);
+});
+
+test('projectLibraryGgufs puts ramBytes on the row of the matching scanned entry only', () => {
+  const dir = 'D:\\gguf\\qwen4';
+  const modelPath = `${dir}\\Qwen4-Q4_K_M-00001-of-00002.gguf`;
+  const tag = libraryTagFromPath(modelPath);
+  const managed = { enabled: true, perModel: { [managedModelKey(tag)]: { engine: 'llama-server', tag, modelPath } } };
+  const scanned = { tag, dir, mainGguf: 'Qwen4-Q4_K_M-00001-of-00002.gguf', sizeBytes: 900, ramBytes: 300 };
+  const project = (localGgufs) => projectLibraryGgufs({ managed, localGgufs, ollamaTags: [], installed: [] });
+
+  assert.deepEqual(project([scanned]), [{
+    id: tag, size: 900, engine_type: 'openai-compatible', available: true, libraryGguf: true, ramBytes: 300,
+  }]);
+  assert.equal(Object.hasOwn(project([{ ...scanned, ramBytes: undefined }])[0], 'ramBytes'), false);
+  assert.equal(Object.hasOwn(project([{ ...scanned, dir: 'D:\\other' }])[0], 'ramBytes'), false, 'another path');
+});
+
+// Row 205 C7 (D2 A): a file in a models folder with no saved entry gets a row; D3: the row shows the context a new model loads with.
+test('a scanned GGUF with no saved entry becomes a found row; helpers, Ollama files, saved files and taken names do not', () => {
+  const found = { tag: 'Qwen4-35B-A3B-UD-Q4_K_XL', dir: 'C:\\Users\\o\\AppData\\Roaming\\jenny\\models\\Qwen4-35B-A3B-UD-Q4_K_XL', mainGguf: 'Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf', sizeBytes: 900, ramBytes: 300, source: 'root', firstLoadContext: 131072 };
+  const savedPath = 'D:\\gguf\\saved\\saved-model.gguf';
+  const managed = { enabled: true, perModel: { 'saved-model': { engine: 'llama-server', tag: 'saved-model', modelPath: savedPath } } };
+  const entries = [
+    found,
+    { tag: 'mmproj-only', dir: 'D:\\gguf\\v', mainGguf: 'mmproj-F16.gguf', sizeBytes: 10, source: 'root' },
+    { tag: 'mtp-drafter', dir: 'D:\\gguf\\d', mainGguf: 'mtp-qwen.gguf', sizeBytes: 10, source: 'root' },
+    { tag: 'llama3:8b', dir: 'C:\\ollama\\blobs', mainGguf: `sha256-${'a'.repeat(64)}`, sizeBytes: 10, source: 'ollama' },
+    { tag: 'gemma3:4b', dir: 'D:\\gguf\\gemma', mainGguf: 'gemma.gguf', sizeBytes: 10, source: 'library' },
+    { tag: 'saved-folder', dir: 'D:\\gguf\\saved', mainGguf: 'saved-model.gguf', sizeBytes: 10, source: 'root' },
+    { tag: 'mistral', dir: 'D:\\gguf\\mistral', mainGguf: 'mistral.gguf', sizeBytes: 10, source: 'root' },
+    { tag: 'empty', dir: 'D:\\gguf\\empty', mainGguf: '', sizeBytes: 0, source: 'root' },
+  ];
+  const rows = projectLibraryGgufs({ managed, localGgufs: entries, ollamaTags: [{ name: 'mistral:latest' }], installed: [] });
+  const foundRows = rows.filter((row) => row.id !== 'saved-model');
+  assert.deepEqual(foundRows, [{ id: 'Qwen4-35B-A3B-UD-Q4_K_XL', size: 900, engine_type: 'openai-compatible', available: true, libraryGguf: true, ramBytes: 300 }]);
+  assert.ok(rows.some((row) => row.id === 'saved-model'), 'the saved entry keeps its own row');
+  assert.deepEqual(projectLibraryGgufs({ managed: null, localGgufs: [found], ollamaTags: [], installed: [] }).map((row) => row.id), [found.tag], 'no saved entries at all');
+});
+
+test('decorateLibraryCards flags a found card as a llama-server row and gives llama-server rows the context main reports', () => {
+  const dir = 'D:\\gguf\\qwen4';
+  const modelPath = `${dir}\\qwen4-q4_k_m.gguf`;
+  const savedTag = libraryTagFromPath(modelPath);
+  const managed = { enabled: true, perModel: { [managedModelKey(savedTag)]: { engine: 'llama-server', tag: savedTag, modelPath } } };
+  const localGgufs = [
+    { tag: 'qwen4', dir, mainGguf: 'qwen4-q4_k_m.gguf', sizeBytes: 900, source: 'persisted', firstLoadContext: 65536 },
+    { tag: 'Found-Model', dir: 'D:\\gguf\\found', mainGguf: 'Found-Model.gguf', sizeBytes: 500, source: 'root', firstLoadContext: 131072 },
+  ];
+  const merged = { cards: [
+    { key: `${savedTag}:latest`, tag: savedTag, libraryGguf: true, selectedEngine: 'llama-server', contextLength: 0 },
+    { key: 'found-model:latest', tag: 'Found-Model', libraryGguf: true, selectedEngine: 'ollama', contextLength: 0 },
+    { key: 'llama3:8b', tag: 'llama3:8b', libraryGguf: false, selectedEngine: 'ollama', contextLength: 8192 },
+  ] };
+  const out = decorateLibraryCards(merged, { managed, localGgufs, ollamaTags: [], installed: [] });
+  assert.equal(out, merged, 'decorated in place');
+  const [saved, found, ollama] = out.cards;
+  assert.equal(saved.contextLength, 65536, 'the scan entry’s context reaches the saved row (main already put a saved context there)');
+  assert.equal(saved.foundGguf, undefined);
+  assert.equal(found.foundGguf, true);
+  assert.equal(found.selectedEngine, 'llama-server');
+  assert.equal(found.contextLength, 131072);
+  assert.equal(ollama.contextLength, 8192, 'an Ollama row is unchanged');
+  assert.equal(ollama.foundGguf, undefined);
+
+  assert.equal(decorateLibraryCards(null, {}), null);
+});
+
+test('normalizeLocalGgufs keeps a positive integer firstLoadContext only', async () => {
+  const entry = (tag, firstLoadContext) => ({ tag, dir: 'C:\\models', mainGguf: `${tag}.gguf`, sizeBytes: 100, firstLoadContext });
+  const { source } = sourceHarness({ llamaServer: { async listLocalGgufs() {
+    return { ok: true, entries: [entry('kept', 131072), entry('zero', 0), entry('text', '8192'), entry('float', 1.5)] };
+  } } });
+  const result = await source.load({ llamaServer: true });
+  assert.deepEqual(result.localGgufs.map((row) => [row.tag, row.firstLoadContext]), [['kept', 131072], ['zero', undefined], ['text', undefined], ['float', undefined]]);
 });

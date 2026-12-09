@@ -10,33 +10,36 @@
  * from the explicit owner passed to open()), never the active session: a focus
  * change in a split view cannot retarget it.
  *
- * It renders into one root: the scope row (branch, Working tree / This chat /
- * Whole branch switch), the summary line with the list tools, and the list body.
+ * It renders into one root: the one header row (branch, the Working tree / This chat /
+ * Whole branch menu, counts, the list tools, More), and the list body.
  * Working tree and Whole branch each keep their own listing, expanded files and
  * diffs (renderer-changes-scope-data.js); Whole branch appears only while a
  * `scope: 'branch'` listing answers (a not_applicable answer removes it). With
  * scope "this_chat" the body is hidden and the host shows the existing ledger
- * view instead; the switch stays.
+ * view instead; the header row stays. Unmodified lines open in place (row 206) through
+ * getFileRange and live on the slice beside the hunks.
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(
       require('./renderer-changes-working-tree-render'),
       require('../chat/renderer-unified-diff-parse'),
-      require('../inventory/segmented-control'),
+      require('../inventory/context-menu'),
       require('./renderer-changes-scope-data')
     );
     return;
   }
-  root.rendererChangesWorkingTree = factory(root.rendererChangesWorkingTreeRender, root.rendererUnifiedDiffParse, root.inventorySegmentedControl, root.rendererChangesScopeData);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (renderModule, diffParse, segmentedControl, scopeData) {
+  root.rendererChangesWorkingTree = factory(root.rendererChangesWorkingTreeRender, root.rendererUnifiedDiffParse, null, root.rendererChangesScopeData);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (renderModule, diffParse, contextMenuModule, scopeData) {
   'use strict';
 
   const MAX_EXPAND_ALL = 40;
   const MAX_PARALLEL_DIFFS = 3;
   const REFRESH_DELAY_MS = 250;
   const BRANCH_PROBE_MIN_MS = 15000;
-  const { sanitizeFiles, toCount } = scopeData;
+  // The header row's controls; each is the only one carrying its attribute.
+  const HEADER_TOOLS = Object.freeze(['data-changes-wt-filter-toggle', 'data-changes-wt-expand-all', 'data-changes-scope-menu', 'data-changes-more']);
+  const { sanitizeFiles } = scopeData;
 
   function createChangesWorkingTree(deps = {}) {
     const getBridge = typeof deps.getBridge === 'function' ? deps.getBridge : () => (globalThis.jennyShell && globalThis.jennyShell.chatWorkspace) || null;
@@ -48,13 +51,14 @@
     const getChatChangedPaths = typeof deps.getChatChangedPaths === 'function' ? deps.getChatChangedPaths : null;
     const subscribeChatChanges = typeof deps.subscribeChatChanges === 'function' ? deps.subscribeChatChanges : null;
     const log = typeof deps.log === 'function' ? deps.log : () => {};
+    // More's two view preferences (Wrap long lines, Pictures), owned by the host: { wrap, pictures (null: flag off) }.
+    const viewOptions = () => (typeof deps.getViewOptions === 'function' ? deps.getViewOptions() || {} : {});
     const setTimer = typeof deps.setTimeout === 'function' ? deps.setTimeout : globalThis.setTimeout;
     const clearTimer = typeof deps.clearTimeout === 'function' ? deps.clearTimeout : globalThis.clearTimeout;
     const parse = (deps.parseUnifiedDiff || (diffParse && diffParse.parseUnifiedDiff));
     const render = renderModule.createWorkingTreeRender({
       escapeHtml: deps.escapeHtml, actionButton: deps.actionButton, fileDiffView: deps.fileDiffView, codeHighlight: deps.codeHighlight,
     });
-    const segmented = deps.segmentedControl || segmentedControl;
 
     let rootEl = null;
     let scopeEl = null;
@@ -74,6 +78,8 @@
     let filter = '';
     let lastScopeHtml = '';
     let lastFilterOpen = null;
+    let openMenu = ''; // 'scope' | 'more' while that header menu is open
+    let gapFocus = null; // { diffId, at }: the gap a click asked to open, for focus once its button is enabled again
     // Row 64: a chat findings list's Show in diff. { sessionId, toolCallId, focusIndex, focusPath, byPath, scrollPending }
     let review = null;
     const loader = scopeData.createDiffLoader({
@@ -81,6 +87,7 @@
       isLive: (slice) => slices[slice.scope] === slice,
       onSettled: () => renderAll(),
     });
+    const ranges = scopeData.createRangeLoader({ getBridge, log, isLive: (slice) => slices[slice.scope] === slice, onSettled: () => renderAll() });
 
     function freshSlices() {
       return { working_tree: scopeData.createSlice('working_tree'), branch: scopeData.createSlice('branch') };
@@ -106,62 +113,37 @@
       return status === 'ready' || status === 'empty' || (scope === 'branch' && status !== 'not_applicable');
     }
 
-    function visibleFiles() {
-      const needle = filter.trim().toLowerCase();
-      const files = cur().files;
-      return needle ? files.filter((file) => file.path.toLowerCase().includes(needle)) : files;
-    }
+    const visibleFiles = () => scopeData.visibleFiles(cur(), filter);
 
+    // Review findings are shown on the Working tree only.
     function buildModel() {
-      const slice = cur();
-      const data = slice.data;
-      const visible = visibleFiles();
-      const working = scope === 'working_tree';
-      return {
-        scope,
-        status: slice.status,
-        branch: data && typeof data.branch === 'string' ? data.branch : '',
-        branchAvailable: branchTabShown(),
-        baseRef: scope === 'branch' && data && typeof data.base_ref === 'string' ? data.base_ref : '',
-        commitCount: scope === 'branch' && data ? toCount(data.commit_count) : null,
-        notFromChat: working ? scopeData.countNotFromChat(slice.files, slice.chatPaths) : null,
-        fileCount: data && Number.isSafeInteger(data.file_count) ? data.file_count : slice.files.length,
-        additions: data ? toCount(data.additions) : null,
-        deletions: data ? toCount(data.deletions) : null,
-        truncated: data ? data.truncated === true : false,
-        filterOpen,
-        filter,
-        allExpanded: visible.length > 0 && visible.every((file) => slice.expanded.has(file.path)),
-        files: visible.map((file) => ({
-          ...file, expanded: slice.expanded.has(file.path), diff: slice.diffs.get(file.path) || null,
-          reviewFindings: review && working ? review.byPath.get(file.path) || null : null,
-        })),
-        review: review && working ? { sessionId: review.sessionId, toolCallId: review.toolCallId, focusIndex: review.focusIndex } : null,
-      };
+      return scopeData.pageModel(cur(), {
+        scope, filter, filterOpen, openMenu, branchAvailable: branchTabShown(), review: scope === 'working_tree' ? review : null,
+      });
     }
 
     /* ── Rendering ── */
 
     function focusKeyOf(element) {
       if (!element || typeof element.closest !== 'function') return null;
+      const gap = element.closest('[data-changes-gap-at]');
+      if (gap) return { attr: 'data-changes-gap-at', value: gap.getAttribute('data-changes-gap-at'), diffId: gap.closest('.file-diff')?.getAttribute('data-diff-id') };
       const toggle = element.closest('[data-file-diff-toggle]');
       if (toggle) return { attr: 'data-diff-id', value: toggle.getAttribute('data-diff-id'), within: '[data-file-diff-toggle]' };
       const open = element.closest('[data-changes-wt-open]');
       if (open) return { attr: 'data-changes-wt-open', value: open.getAttribute('data-changes-wt-open') };
       const git = element.closest('[data-changes-wt-open-git]');
       if (git) return { attr: 'data-changes-wt-open-git', value: '' };
-      const segmentedOption = element.closest('.inv-segmented-option');
-      if (segmentedOption) return { attr: 'data-value', value: segmentedOption.getAttribute('data-value'), within: '.inv-segmented-option' };
-      const tool = element.closest('[data-changes-wt-filter-toggle], [data-changes-wt-expand-all]');
-      if (tool) return { attr: tool.hasAttribute('data-changes-wt-filter-toggle') ? 'data-changes-wt-filter-toggle' : 'data-changes-wt-expand-all', value: '' };
-      return null;
+      const tool = element.closest(HEADER_TOOLS.map((attr) => `[${attr}]`).join(', '));
+      return tool ? { attr: HEADER_TOOLS.find((attr) => tool.hasAttribute(attr)), value: null } : null;
     }
 
     function restoreFocus(container, key) {
       if (!key || !container) return;
       const candidates = container.querySelectorAll(key.within || `[${key.attr}]`);
       for (const candidate of candidates) {
-        if (candidate.getAttribute(key.attr) === key.value && typeof candidate.focus === 'function') {
+        if ((key.value === null || candidate.getAttribute(key.attr) === key.value) && typeof candidate.focus === 'function'
+          && (!key.diffId || candidate.closest('.file-diff')?.getAttribute('data-diff-id') === key.diffId)) {
           candidate.focus({ preventScroll: true });
           return;
         }
@@ -203,6 +185,18 @@
       }
       lastFilterOpen = model.filterOpen && model.status === 'ready';
       restoreFocus(bodyEl, key);
+      if (!key && gapFocus) restoreGapFocus();
+    }
+
+    // A gap button is disabled while its lines load, so it cannot hold focus: once it settles, focus goes back to the
+    // rest of that gap, or to its file's header when it opened whole. A person who moved focus meanwhile keeps it.
+    function restoreGapFocus() {
+      const rest = Array.from(bodyEl.querySelectorAll('[data-changes-gap-at]')).find((el) => el.getAttribute('data-changes-gap-at') === gapFocus.at
+        && el.closest('.file-diff')?.getAttribute('data-diff-id') === gapFocus.diffId);
+      if (rest && rest.disabled) return;
+      const doc = bodyEl.ownerDocument;
+      if (doc.activeElement === doc.body) restoreFocus(bodyEl, rest ? focusKeyOf(rest) : { attr: 'data-diff-id', value: gapFocus.diffId, within: '[data-file-diff-toggle]' });
+      gapFocus = null;
     }
 
     // Row 122: before and after pictures of the working tree's pages. The slot sits outside the
@@ -374,8 +368,25 @@
     function handleClick(event) {
       const target = event.target;
       if (!target || typeof target.closest !== 'function' || !rootEl || !rootEl.contains(target)) return;
-      if (target.closest('[data-changes-wt-filter-toggle]')) { toggleFilter(); return; }
-      if (target.closest('[data-changes-wt-expand-all]')) { toggleExpandAll(); return; }
+      const tool = target.closest(HEADER_TOOLS.map((attr) => `[${attr}]`).join(', '));
+      if (tool) {
+        if (tool.disabled) return;
+        if (tool.hasAttribute('data-changes-wt-filter-toggle')) toggleFilter();
+        else if (tool.hasAttribute('data-changes-wt-expand-all')) toggleExpandAll();
+        else toggleMenu(tool.hasAttribute('data-changes-more') ? 'more' : 'scope');
+        return;
+      }
+      const gap = target.closest('[data-changes-gap], [data-changes-gap-refresh]');
+      if (gap) {
+        const path = pathForDiffId(gap.closest('.file-diff')?.getAttribute('data-diff-id'));
+        if (!path || gap.disabled) return;
+        gapFocus = { diffId: `wt:${path}`, at: gap.getAttribute('data-changes-gap-at') };
+        // Refresh: the file moved on since its diff was drawn, so the diff and what was opened from it are read again.
+        if (gap.hasAttribute('data-changes-gap-refresh')) { cur().diffs.delete(path); cur().opened.delete(path); load(); return; }
+        ranges.open(cur(), sessionKey, path, scopeData.parseGap(gap.getAttribute('data-changes-gap'), gap.hasAttribute('data-changes-gap-tail')))
+          .catch((error) => log('WARN', 'changes_working_tree.range_render_failed', { message: String(error && error.message || error).slice(0, 200) }));
+        return;
+      }
       const toggle = target.closest('[data-file-diff-toggle]');
       if (toggle) {
         const path = pathForDiffId(toggle.getAttribute('data-diff-id'));
@@ -420,15 +431,33 @@
       toggleFilter();
     }
 
-    function handleScopeChange(event) {
-      const detail = event && event.detail;
-      if (!detail || detail.id !== 'changes-scope') return;
-      const next = scopeData.normalizeScope(detail.value);
-      if (next !== scope) changeScope(next);
+    // The scope menu or More (inventoryContextMenu). The row repaints with aria-expanded; on close focus returns
+    // to the button, the current one when a repaint replaced it while the menu was open. A second click closes it.
+    function toggleMenu(kind) {
+      const menu = deps.contextMenu || globalThis.inventoryContextMenu || contextMenuModule;
+      if (openMenu === kind) { menu?.hide?.(); return; }
+      if (!menu || typeof menu.show !== 'function' || !scopeEl) return;
+      const selector = kind === 'more' ? '[data-changes-more]' : '[data-changes-scope-menu]';
+      const items = kind === 'more'
+        ? render.buildMoreMenuItems(viewOptions(), (name, on) => deps.setViewOption?.(name, on))
+        : render.buildScopeMenuItems(buildModel(), (next) => { if (next !== scope) changeScope(next); });
+      openMenu = kind;
+      renderScopeRow(buildModel());
+      const anchor = scopeEl.querySelector(selector);
+      menu.show({
+        items, anchorEl: anchor, restoreFocusTo: anchor, rootEl, placement: 'below', focusChecked: kind === 'scope', ariaLabel: anchor?.getAttribute('aria-label') || '',
+        onHide: () => {
+          if (openMenu !== kind) return;
+          openMenu = '';
+          renderScopeRow(buildModel());
+          if (scopeEl && scopeEl.ownerDocument.activeElement === scopeEl.ownerDocument.body) scopeEl.querySelector(selector)?.focus({ preventScroll: true });
+        },
+      });
     }
 
     // A switch the person made, or a fall back from a removed page: the host follows the page.
     function changeScope(next) {
+      gapFocus = null; // a gap asked for on the page being left has no button to return to
       setScope(next);
       if (onScopeChange) onScopeChange(next);
     }
@@ -508,11 +537,9 @@
       rootEl.replaceChildren(scopeEl, bodyEl);
       lastScopeHtml = '';
       lastFilterOpen = null;
-      if (segmented && typeof segmented.initSegmentedHandlers === 'function') segmented.initSegmentedHandlers(rootEl);
       rootEl.addEventListener('click', handleClick);
       rootEl.addEventListener('input', handleInput);
       rootEl.addEventListener('keydown', handleKeydown);
-      rootEl.addEventListener('inv-segmented-change', handleScopeChange);
       subscribe();
       subscribeChat();
       // The scroller holds the region slots; the first render creates them.
@@ -527,7 +554,7 @@
       rootEl.removeEventListener('click', handleClick);
       rootEl.removeEventListener('input', handleInput);
       rootEl.removeEventListener('keydown', handleKeydown);
-      rootEl.removeEventListener('inv-segmented-change', handleScopeChange);
+      if (openMenu) { openMenu = ''; (deps.contextMenu || globalThis.inventoryContextMenu || contextMenuModule)?.hide?.({ restoreFocus: false }); }
       if (refreshTimer !== null) { clearTimer(refreshTimer); refreshTimer = null; }
       if (unsubscribe) { unsubscribe(); unsubscribe = null; }
       if (unsubscribeChat) { unsubscribeChat(); unsubscribeChat = null; }

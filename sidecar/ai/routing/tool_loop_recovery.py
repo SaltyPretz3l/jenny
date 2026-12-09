@@ -34,6 +34,32 @@ from sidecar.ai.routing.tool_loop_wind_down import (  # noqa: F401
 logger = logging.getLogger("sidecar.ai.routing.tool_loop")
 
 
+def _conversation_call_ids(messages: Any) -> set[str]:
+    """Every tool-call id the conversation already holds (assistant calls and tool results)."""
+    found: set[str] = set()
+    for row in messages if isinstance(messages, list) else ():
+        if not isinstance(row, dict):
+            continue
+        call_id = row.get("tool_call_id")
+        if isinstance(call_id, str) and call_id.strip():
+            found.add(call_id.strip())
+        for call in row.get("tool_calls") or ():
+            raw = call.get("id") if isinstance(call, dict) else None
+            if isinstance(raw, str) and raw.strip():
+                found.add(raw.strip())
+    return found
+
+
+def _seed_conversation_call_ids(loop: Any) -> set[str] | None:
+    """The turn's id namespace, joined once by the ids earlier turns left in the conversation,
+    so a new id never repeats an older row's."""
+    used = getattr(loop.runtime, "turn_call_ids", None)
+    if used is not None and getattr(loop.runtime, "history_call_ids_seeded", True) is False:
+        used.update(_conversation_call_ids(loop.working_messages))
+        loop.runtime.history_call_ids_seeded = True
+    return used
+
+
 _TOOL_BUDGET_EXHAUSTED_MESSAGE = (
     "The cumulative tool-call budget for this turn is fully reserved. Execute only "
     "the admitted calls already present, then answer from their results without "
@@ -188,7 +214,7 @@ def canonicalize_tool_call_batch(
     # ``pre_dispatch_emit_executing``, so downstream identity is already stable.
     canonical_calls, coerced_aliases, coalesced_count = _tl_hub.canonicalize_tool_calls(
         result.tool_calls,
-        used_call_ids=getattr(loop.runtime, "turn_call_ids", None),
+        used_call_ids=_seed_conversation_call_ids(loop),
     )
     # Arguments the provider sent as a string that never parsed as a JSON
     # object are rejected PER CALL, the same verdict the streaming path
@@ -521,13 +547,24 @@ def emit_degradation_status(
 
 
 HELPER_APPROVAL_REFUSAL = (
-    "a writing helper cannot ask for approval; report what you need and the parent can run it"
+    "a helper cannot ask for approval; report what you need and the parent can run it"
 )
 
 
+def _is_helper_request(request_context: Any) -> bool:
+    return bool(getattr(request_context, "sub_agent_write_mode", False)) or (
+        int(getattr(request_context, "agent_depth", 0) or 0) > 0
+    )
+
+
 def _refuse_helper_approval(loop: Any, result: Any, call: Any) -> bool:
-    """Row 184 W3: a writing helper never suspends for a card; the call fails instead."""
-    if not getattr(loop.request_context, "sub_agent_write_mode", False):
+    """A helper never suspends for a card; the call fails instead.
+
+    Row 184 W3 made this the rule for a writing helper. A read-only helper reaches
+    the gate too (an Ask rule or paranoid safety on a read-only command), and no one
+    sees a card from a child turn: its round parked and the parent got a blank report.
+    """
+    if not _is_helper_request(loop.request_context):
         return False
     from sidecar.ai.error_codes import CMP_TOOL_POLICY_DENIED
 

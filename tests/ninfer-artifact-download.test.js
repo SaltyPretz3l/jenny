@@ -214,6 +214,24 @@ test('redirects off Hugging Face or off https are refused without a download req
     { ok: true, url: CDN_URL });
 });
 
+// Hugging Face answers small (non-LFS) files with a relative 307 to /api/resolve-cache/... (seen 2026-12-08).
+test('a relative redirect resolves against the request URL and still passes the host check', async (t) => {
+  const relative = '/api/resolve-cache/models/owner/repo/main/test_model.ninfer?etag=%22abc%22';
+  assert.deepEqual(await resolveHuggingFaceAssetUrl(pinFor(BYTES).url, { fetchImpl: fakeFetch({ location: relative }).fetchImpl }),
+    { ok: true, url: `https://huggingface.co${relative}` });
+  for (const location of ['//evil-hf.co/x', '//user:pw@huggingface.co/x']) {
+    assert.deepEqual(await resolveHuggingFaceAssetUrl(pinFor(BYTES).url, { fetchImpl: fakeFetch({ location }).fetchImpl }),
+      { ok: false, reason: 'redirect_host_rejected' });
+  }
+  // A redirect with no Location must not resolve to the request URL's own directory.
+  assert.deepEqual(await resolveHuggingFaceAssetUrl(pinFor(BYTES).url, { fetchImpl: fakeFetch({ location: '' }).fetchImpl }),
+    { ok: false, reason: 'download_failed' });
+  const ctx = setup(t, { fetch: fakeFetch({ location: relative }) });
+  assert.deepEqual(await ctx.service.download({ id: 'test-model', confirmed: true }), { ok: true });
+  assert.equal(ctx.fetch.gets()[0].url, `https://huggingface.co${relative}`);
+  assert.ok(fs.readFileSync(ctx.finalPath).equals(BYTES));
+});
+
 test('opt-in, unknown ids and busy are refused; remove deletes only that artifact', async (t) => {
   const ctx = setup(t);
   assert.deepEqual(await ctx.service.download({ id: 'test-model' }), { ok: false, reason: 'opt_in_required' });

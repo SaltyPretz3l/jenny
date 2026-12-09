@@ -3,7 +3,9 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { createDecisionAdapter } = require('../../server/decision-adapter');
-const { validateCommand } = require('../../server/api-contract');
+const { hostFailure, validateCommand } = require('../../server/api-contract');
+const { createDecisionHandlers } = require('../../server/command-router-decisions');
+const { BOUNDED, STREAM, reasonOf, setup } = require('./helpers/team-approvals-fixture');
 
 function approvalBackend() {
   const backend = {
@@ -215,4 +217,205 @@ test('peekApproval names the call id and peekQuestions the question batch\'s cal
     decisionRevision: revision }), { toolName: 'shell', callId: 'call_1' });
   assert.deepEqual(adapter.peekQuestions({ sessionId: 'session_1', streamId: 'stream_1', questionRef: 'questions_1' }), { callId: 'call_q' });
   assert.equal(adapter.peekQuestions({ sessionId: 'session_1', streamId: 'stream_1', questionRef: 'questions_2' }), null);
+});
+
+// ---- Row 223 Phase 5: guidance, Second Eyes, the parked branch and Resume now (command-router-decisions.js) ----
+
+// The team decision handlers over a real adapter on a backend with one waiting approval; `review` is the port under test.
+function teamDecisions({ review = null, toolName = 'write_file', teamHost = true, viewing = true } = {}) {
+  const backend = {
+    denied: [], approved: [], pendingToolApprovals: new Map(),
+    approveToolCall(id, options) { this.approved.push([id, options]); this.pendingToolApprovals.delete(id); return true; },
+    denyToolCall(id, options) { this.denied.push([id, options]); this.pendingToolApprovals.delete(id); return true; },
+  };
+  const input = { path: 'notes/a.md', content: 'x' };
+  backend.pendingToolApprovals.set('approval_1', { approvalId: 'approval_1', streamId: 'stream_1', sessionId: 'session_1',
+    callId: 'call_1', toolName, toolInput: input });
+  const adapter = createDecisionAdapter({ backend });
+  const revision = adapter.listApprovals('session_1', 'stream_1')[0].decision_revision;
+  const entries = [];
+  const published = [];
+  const approvals = { take: () => true, viewers: { isViewing: () => viewing }, prompterFor: () => 'member_prompter',
+    prompterOf: () => 'member_prompter', projectOf: () => 'project_1', log() {},
+    append: (entry) => { entries.push(entry); return { ok: true, seq: entries.length }; }, ...(review ? { review } : {}) };
+  const handlers = createDecisionHandlers({ decisionAdapter: adapter, identity: () => null, teamHost, approvals: teamHost ? approvals : null,
+    trustedAuthor: () => ({ member_id: 'member_approver' }), mutationGuard: () => null,
+    runReceipt: (_command, _context, run) => run(), assertMutationAuthority() {}, assertPostAwaitAuthority() {},
+    sessionExists: () => true, bumpRevision: () => 'rev_9', publish: (type, payload) => published.push([type, payload]) });
+  const command = (operation, params) => ({ operation, request_id: 'request_1', session_id: 'session_1',
+    params: { stream_id: 'stream_1', approval_id: 'approval_1', decision_revision: revision, ...params } });
+  const decide = (params, operation = 'approval.resolve') => handlers.decision(command(operation, params), { deviceId: 'device_1' });
+  return { backend, entries, published, decide, revision, command, handlers };
+}
+
+const reviewPort = (extra = {}) => ({ check: () => null, guidanceText: (memberId, text) => `${memberId} says: ${text}`, untag() {},
+  answer: async () => null, resume: async () => null, ...extra });
+const hostReason = (answer) => (answer.ok ? 'ok' : answer.error.reason);
+
+test('guidance is refused, with nothing applied or audited, unless it is a plain Deny of 1 to 800 code points', async () => {
+  const cases = [
+    ['an Allow', { approved: true, guidance: 'Use X' }],
+    ['an always', { approved: false, guidance: 'Use X', always: 'rule' }],
+    ['a plan decision', { approved: false, guidance: 'Use X', plan_decision: 'rejected' }],
+    ['feedback', { approved: false, guidance: 'Use X', feedback: 'no' }],
+    ['blank', { approved: false, guidance: '   ' }],
+    ['a control character', { approved: false, guidance: 'a\u0000b' }],
+    ['801 code points', { approved: false, guidance: 'x'.repeat(801) }],
+    ['801 astral code points', { approved: false, guidance: '\u{1F642}'.repeat(801) }],
+    ['a lone surrogate', { approved: false, guidance: 'a\uD800' }],
+  ];
+  for (const [name, params] of cases) {
+    const t = teamDecisions({ review: reviewPort() });
+    assert.equal(hostReason(await t.decide(params)), 'team_guidance_invalid', name);
+    assert.deepEqual([t.backend.denied, t.backend.approved, t.entries], [[], [], []], `${name}: nothing applied`);
+  }
+  const plan = teamDecisions({ review: reviewPort(), toolName: 'exit_plan_mode' });
+  assert.equal(hostReason(await plan.decide({ approved: false, guidance: 'Use X' })), 'team_guidance_invalid', 'a plan proposal takes a plain Deny');
+  assert.deepEqual([plan.backend.denied, plan.entries], [[], []]);
+  const message = teamDecisions({ review: reviewPort(), toolName: 'session_message' });
+  assert.equal(hostReason(await message.decide({ approved: false, guidance: 'Use X' })), 'team_guidance_invalid', 'a message is never guided');
+  assert.deepEqual([message.backend.denied, message.entries], [[], []]);
+  const bare = teamDecisions();
+  assert.equal(hostReason(await bare.decide({ approved: false, guidance: 'Use X' })), 'team_guidance_invalid', 'no review wiring');
+  assert.deepEqual([bare.backend.denied, bare.entries], [[], []]);
+});
+
+test('a valid guided Deny reaches the backend as the host\'s labelled text and is audited by length only', async () => {
+  for (const guidance of ['Use notes/b.md', 'x'.repeat(800), '\u{1F642}'.repeat(800), 'two\nlines\tand a tab']) {
+    const texts = [];
+    const t = teamDecisions({ review: reviewPort({ guidanceText: (memberId, text) => { texts.push([memberId, text]); return `LABEL ${text}`; } }) });
+    const answer = await t.decide({ approved: false, guidance });
+    assert.equal(answer.ok, true, JSON.stringify(answer).slice(0, 200));
+    assert.deepEqual(texts, [['member_approver', guidance]]);
+    assert.deepEqual(t.backend.denied, [['approval_1', { guidance: `LABEL ${guidance}` }]]);
+    assert.equal(t.entries.length, 1);
+    assert.deepEqual([t.entries[0].kind, t.entries[0].decision, t.entries[0].detail], ['approval_decided', 'denied', { guidance_chars: [...guidance].length }]);
+    assert.equal(JSON.stringify(t.entries).includes('LABEL'), false, 'the audit holds no guidance text');
+    assert.equal(JSON.stringify(t.entries).includes(guidance), false);
+    assert.deepEqual(t.published.map(([type]) => type), ['session_changed', 'decision_changed']);
+  }
+  // A plain Deny passes no options and writes no detail.
+  const plain = teamDecisions({ review: reviewPort() });
+  assert.equal((await plain.decide({ approved: false })).ok, true);
+  assert.deepEqual(plain.backend.denied, [['approval_1', undefined]]);
+  assert.equal(Object.hasOwn(plain.entries[0], 'detail'), false);
+});
+
+test('a review check that refuses stops the Allow before the audit, with the request id', async () => {
+  const seen = [];
+  const refusal = hostFailure('forbidden', 'team_second_eyes_self_approval');
+  const t = teamDecisions({ review: reviewPort({ check: (args) => { seen.push(args); return refusal; } }) });
+  const answer = await t.decide({ approved: true });
+  assert.deepEqual([answer.ok, answer.error.reason, answer.error.request_id], [false, 'team_second_eyes_self_approval', 'request_1']);
+  assert.deepEqual(seen, [{ projectId: 'project_1', memberId: 'member_approver', prompter: 'member_prompter', toolName: 'write_file',
+    input: { path: 'notes/a.md', content: 'x' }, approved: true, always: undefined }]);
+  assert.deepEqual([t.entries, t.backend.approved, t.backend.denied, t.published], [[], [], [], []], 'nothing audited, applied or published');
+  // The same check lets a Deny through and an Allow it does not refuse.
+  const allowed = teamDecisions({ review: reviewPort() });
+  assert.equal((await allowed.decide({ approved: true })).ok, true);
+  assert.equal(allowed.entries.length, 1);
+});
+
+test('an approval that is not live goes to the parked coordinator: stale, its failure, or its answer with a new revision', async () => {
+  const calls = [];
+  let outcome = null;
+  const t = teamDecisions({ review: reviewPort({ answer: async (args) => { calls.push(args); return outcome; } }) });
+  const stale = { approved: true, decision_revision: 'dec_not_this_one' };
+  assert.equal(hostReason(await t.decide(stale)), 'decision_stale', 'the coordinator knows nothing of it');
+  assert.equal(calls.length, 1);
+  assert.deepEqual([calls[0].command.operation, calls[0].command.params.approval_id, calls[0].memberId], ['approval.resolve', 'approval_1', 'member_approver']);
+  assert.equal(calls[0].recheck(), null, 'the viewing gate passes while the member views it');
+  outcome = hostFailure('conflict', 'team_parked_gone');
+  const failed = await t.decide(stale);
+  assert.deepEqual([failed.ok, failed.error.reason, failed.error.request_id], [false, 'team_parked_gone', 'request_1']);
+  outcome = { ok: true, state: 'ready_waiting_gpu' };
+  assert.deepEqual(await t.decide(stale), { ok: true, state: 'ready_waiting_gpu', revision: 'rev_9' });
+  assert.deepEqual([t.entries, t.backend.approved, t.backend.denied], [[], [], []], 'the live path audited and applied nothing');
+  // Nobody viewing: the coordinator's recheck says so, and the live path is refused before it.
+  const away = teamDecisions({ review: reviewPort({ answer: async (args) => { calls.push(args); return null; } }), viewing: false });
+  assert.equal(hostReason(await away.decide(stale)), 'approval_not_viewing');
+  // No review wiring: stale as before.
+  assert.equal(hostReason(await teamDecisions().decide(stale)), 'decision_stale');
+});
+
+test('Resume now goes to the parked coordinator; without it the host says it is not ready', async () => {
+  const calls = [];
+  let outcome = { ok: true, state: 'resumed' };
+  const t = teamDecisions({ review: reviewPort({ resume: async (args) => { calls.push(args); return outcome; } }) });
+  const params = { approval_id: 'approval_1', decision_revision: t.revision };
+  assert.deepEqual(await t.decide(params, 'team.project.approval.resume'), { ok: true, state: 'resumed', revision: 'rev_9' });
+  assert.deepEqual([calls[0].command.operation, calls[0].memberId], ['team.project.approval.resume', 'member_approver']);
+  assert.equal(typeof calls[0].recheck, 'function');
+  outcome = null;
+  assert.equal(hostReason(await t.decide(params, 'team.project.approval.resume')), 'decision_stale');
+  outcome = hostFailure('conflict', 'team_resume_not_ready');
+  const refused = await t.decide(params, 'team.project.approval.resume');
+  assert.deepEqual([refused.error.reason, refused.error.request_id], ['team_resume_not_ready', 'request_1']);
+  assert.deepEqual([t.entries, t.backend.approved, t.backend.denied], [[], [], []]);
+  const bare = teamDecisions();
+  assert.equal(hostReason(await bare.decide(params, 'team.project.approval.resume')), 'team_approval_not_ready');
+  assert.equal(hostReason(await teamDecisions({ viewing: false }).decide(params, 'team.project.approval.resume')), 'approval_not_viewing');
+});
+
+test('the single-owner host refuses guidance and Resume now as unknown parameters and applies nothing', async () => {
+  const t = teamDecisions({ teamHost: false });
+  for (const [name, params, operation] of [['guidance', { approved: false, guidance: 'Use X' }, 'approval.resolve'],
+    ['resume', { approval_id: 'approval_1', decision_revision: t.revision }, 'team.project.approval.resume']]) {
+    assert.equal(hostReason(await t.decide(params, operation)), 'invalid_command_parameters', name);
+  }
+  assert.deepEqual([t.backend.denied, t.backend.approved, t.published], [[], [], []]);
+});
+
+test('through the real team router: Resume now reaches the decision handlers, and guidance needs the review wiring', BOUNDED, async (t) => {
+  const s = await setup(t);
+  const approval = s.openApproval(s.sP);
+  const resume = (who) => s.send(who, 'team.project.approval.resume', { approval_id: approval.approvalId, decision_revision: approval.revision },
+    { session_id: s.sP });
+  assert.equal(reasonOf(await resume('carl')), 'approval_not_viewing', 'the decision gate, not the team commands');
+  await s.look('carl', s.sP);
+  assert.equal(reasonOf(await resume('carl')), 'team_approval_not_ready', 'a viewing writer, no parked coordinator on this host');
+  await s.look('rae', s.sP);
+  assert.equal(reasonOf(await resume('rae')), 'role_forbidden');
+  const guided = await s.send('carl', 'approval.resolve', { stream_id: STREAM, approval_id: approval.approvalId,
+    decision_revision: approval.revision, approved: false, guidance: 'Use X' }, { session_id: s.sP });
+  assert.equal(reasonOf(guided), 'team_guidance_invalid');
+  assert.deepEqual(s.decided, []);
+  assert.deepEqual(s.entries(s.P), []);
+});
+
+// Row 223 Phase 6: the live digest check at an Allow, and the approver note.
+test('an Allow whose file changed since the card opened becomes a guided Deny and answers team_approval_target_changed', async () => {
+  const asked = [];
+  const untagged = [];
+  const t = teamDecisions({ review: reviewPort({ targetChanged: async (args) => { asked.push(args); return true; }, noteApprover() { throw new Error('not here'); },
+    untag: (id) => untagged.push(id) }) });
+  const answer = await t.decide({ approved: true });
+  assert.deepEqual([answer.ok, answer.error.reason, answer.error.request_id], [false, 'team_approval_target_changed', 'request_1']);
+  assert.deepEqual(asked, [{ approvalId: 'approval_1', projectId: 'project_1', toolName: 'write_file', input: { path: 'notes/a.md', content: 'x' } }]);
+  assert.deepEqual(t.backend.approved, []);
+  assert.equal(t.backend.denied.length, 1);
+  assert.match(t.backend.denied[0][1].guidance, /changed after you read it/u);
+  assert.deepEqual(t.entries.map((entry) => [entry.kind, entry.actor_member_id, entry.prompter_member_id, entry.call_id]),
+    [['approval_target_changed', 'member_approver', 'member_prompter', 'call_1']]);
+  assert.deepEqual(t.published.map(([type]) => type), ['session_changed', 'decision_changed']);
+  assert.deepEqual(untagged, ['approval_1'], 'its review tag is cleared');
+});
+
+test('an Allow on an unchanged file applies and notes its approver; a Deny never asks', async () => {
+  const notes = [];
+  const asked = [];
+  const port = reviewPort({ targetChanged: async (args) => { asked.push(args); return false; }, noteApprover: (note) => notes.push(note) });
+  const t = teamDecisions({ review: port });
+  assert.equal((await t.decide({ approved: true })).ok, true);
+  assert.deepEqual(notes, [{ sessionId: 'session_1', callId: 'call_1', memberId: 'member_approver' }]);
+  assert.equal(t.backend.approved.length, 1);
+  assert.deepEqual(t.entries.map((entry) => entry.kind), ['approval_decided']);
+  const denied = teamDecisions({ review: port });
+  assert.equal((await denied.decide({ approved: false })).ok, true);
+  assert.equal(asked.length, 1, 'a Deny is not checked');
+  assert.equal(notes.length, 1, 'a Deny notes no approver');
+  const stale = teamDecisions({ review: port });
+  stale.backend.approveToolCall = () => false;
+  assert.equal((await stale.decide({ approved: true })).ok, false);
+  assert.equal(notes.length, 1, 'an Allow that did not apply notes no approver');
 });

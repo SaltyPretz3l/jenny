@@ -68,7 +68,7 @@ async function createTeamHttpFixture(t, {
   if (withChat && beforeChat) await beforeChat(fx.profile);
   chat = withChat ? createTeamChatHost({ profileDir: fx.profile, directory: store.directory, clock,
     logger: fx.logger, publish: (type, payload, options) => core.events.publish(type, payload, options),
-    roster: chatRoster(store), ...(chatTimers ? { timers: chatTimers } : {}),
+    roster: chatRoster(store), authorize, ...(chatTimers ? { timers: chatTimers } : {}),
     ...(chatStoreLimits ? { storeLimits: chatStoreLimits } : {}), ...(chatStoreYield ? { storeYield: chatStoreYield } : {}) }) : null;
   // Slice 6-3: model sharing, composed as team-main.js does (commands, part routes, stream presence, hooks).
   const models = buildModels ? buildModels({ store, authorize, logger: fx.logger, clock,

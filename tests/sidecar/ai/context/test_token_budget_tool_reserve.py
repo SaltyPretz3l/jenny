@@ -56,10 +56,13 @@ def test_tool_overhead_is_the_capped_reserve_effective_context_subtracts() -> No
 
 def test_meter_threshold_adds_the_tool_reserve_back_to_the_trigger() -> None:
     budget = TokenBudget(context_window=65_536, max_output_tokens=16_384)
-    # The owner's 2026-09-18 reading of 29 tools on a 64k window was "23.8k";
-    # without the stacked summary reservation it is 31,186.
-    assert budget.auto_compact_threshold(29) == 31_186
-    assert budget.meter_compact_threshold(29) == 31_186 + 29 * 500
+    # The owner's 2026-09-18 reading of 29 tools on a 64k window was "23.8k"; the one trigger
+    # formula (row 230) is min(0.9 * 65_536 = 58_982, 65_536 - 16_384 = 49_152, error line - 1
+    # = 49_151) = 49_151 whole-prompt tokens, so the message estimate compacts at
+    # 49_151 - 29 * 500 = 34_651.
+    assert budget.trigger() == 49_151
+    assert budget.auto_compact_threshold(29) == 34_651
+    assert budget.meter_compact_threshold(29) == 34_651 + 29 * 500 == 49_151
     assert budget.meter_compact_threshold(0) == budget.auto_compact_threshold(0)
 
 
@@ -153,7 +156,10 @@ def test_attach_compact_threshold_returns_the_reserve_it_published() -> None:
     reserve = attach_compact_threshold(fallback, _Engine(), _Config(), num_tools=29)
     budget = TokenBudget(context_window=65_536, max_output_tokens=16_384)
     assert reserve == budget.tool_overhead(29)
-    assert fallback["compact_threshold_tokens"] == budget.meter_compact_threshold(29)
+    # The meter publishes the new-turn tick: the 90% share of the message part (49_151 -
+    # 14_500 = 34_651 -> 31_185) with the 14_500 tool reserve on top = 45_685.
+    assert budget.meter_compact_threshold(29) == 49_151
+    assert fallback["compact_threshold_tokens"] == budget.new_turn_tick(49_151, 29) == 45_685
 
     nothing: dict[str, object] = {}
     assert attach_compact_threshold(nothing, None, None, tool_overhead_tokens=6_500) == 0
@@ -178,9 +184,14 @@ def test_dogfood_64k_window_with_42_tools_compacts_at_the_measured_threshold() -
     assert budget.tool_overhead(42) == 11_468  # Capped at the reduced window's quarter.
     # Output and tools each reserve a quarter of the reduced window.
     assert budget.effective_context(42) == 45_875 - 11_468 - 11_468 == 22_939
-    assert budget.auto_compact_threshold(42) == 20_645
-    assert budget.meter_compact_threshold(42) == 32_113
+    # error line = 45_875 - max(11_468, 5_734 + 1_200) = 34_407; trigger = min(int(0.9 *
+    # 45_875) = 41_287, 34_407, 34_407 - 1) = 34_406 (reply_reserve); the message estimate
+    # compacts 34_406 - 11_468 = 22_938.
+    assert budget.trigger() == 34_406
+    assert budget.auto_compact_threshold(42) == 22_938
+    assert budget.meter_compact_threshold(42) == 34_406
 
     flat = TokenBudget(context_window=65_536, max_output_tokens=16_384)
     assert flat.tool_overhead(42) == 65_536 // 4  # 42 x 500 capped at a quarter
-    assert flat.auto_compact_threshold(42) == 29_491
+    # trigger 49_151 (min(58_982, 65_536 - 16_384, 49_152 - 1)) less the 16_384 tool cap
+    assert flat.auto_compact_threshold(42) == 49_151 - 16_384 == 32_767

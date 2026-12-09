@@ -5,8 +5,11 @@
  * what is already loaded, never mixing one scope's diff into another's file.
  *
  * Pure of DOM and timers. renderer-changes-working-tree.js owns rendering and events.
- * Read-only: only listChanges and getChangeDiff are ever called, with `scope: 'branch'`
- * on the Whole branch reads and no `scope` on the Working tree reads.
+ * Read-only: only listChanges, getChangeDiff and getFileRange are ever called, with `scope: 'branch'`
+ * on the Whole branch reads and no `scope` on the Working tree reads (getFileRange always names it).
+ *
+ * Row 206 (C29): unmodified lines a person opened are kept per file on the slice, apart from
+ * the hunks, so Copy diff and getFileHunks never see them and a redraw puts them back.
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
@@ -22,6 +25,9 @@
   const CHANGE_KINDS = new Set(['modified', 'added', 'deleted', 'renamed', 'copied', 'untracked', 'conflicted', 'type_changed']);
   // The scopes that read git (the third, "this_chat", is the host's ledger view).
   const LISTED_SCOPES = Object.freeze(['working_tree', 'branch']);
+  // One getFileRange call reads at most this many lines (the service holds the same cap).
+  const MAX_RANGE_LINES = 400;
+  const FINGERPRINT = /^[0-9a-f]{64}$/i;
 
   function toCount(value) {
     return Number.isSafeInteger(value) && value >= 0 ? value : null;
@@ -74,6 +80,7 @@
       loadedOnce: false,
       token: 0,
       chatPaths: null, // Working tree only: Set of the paths this chat changed, or null when unknown
+      opened: new Map(), // path -> { fingerprint, ranges: [{ start, lines }], states: Map(key -> 'busy' | 'file_changed' | 'failed') }
     };
   }
 
@@ -101,9 +108,11 @@
     if (firstLoad || workspaceChanged) {
       slice.expanded = new Set(slice.files.length ? [slice.files[0].path] : []);
       slice.diffs = new Map();
+      slice.opened = new Map();
     } else {
       slice.expanded = new Set(Array.from(slice.expanded).filter((path) => present.has(path)));
       for (const path of Array.from(slice.diffs.keys())) if (!present.has(path)) slice.diffs.delete(path);
+      for (const path of Array.from(slice.opened.keys())) if (!present.has(path)) slice.opened.delete(path);
     }
     return slice.status;
   }
@@ -114,7 +123,138 @@
     return files.filter((file) => !chatPaths.has(file.path)).length;
   }
 
+  function visibleFiles(slice, filter) {
+    const needle = String(filter || '').trim().toLowerCase();
+    return needle ? slice.files.filter((file) => file.path.toLowerCase().includes(needle)) : slice.files;
+  }
+
+  /**
+   * The render model of the page (renderer-changes-working-tree-render.js reads it) from the slice it shows.
+   * `page` = { scope, filter, filterOpen, openMenu, branchAvailable, review (Working tree only, else null) }.
+   */
+  function pageModel(slice, page) {
+    const { scope, review } = page;
+    const data = slice.data;
+    const visible = visibleFiles(slice, page.filter);
+    return {
+      scope,
+      status: slice.status,
+      branch: data && typeof data.branch === 'string' ? data.branch : '',
+      branchAvailable: page.branchAvailable,
+      baseRef: scope === 'branch' && data && typeof data.base_ref === 'string' ? data.base_ref : '',
+      commitCount: scope === 'branch' && data ? toCount(data.commit_count) : null,
+      notFromChat: scope === 'working_tree' ? countNotFromChat(slice.files, slice.chatPaths) : null,
+      fileCount: data && Number.isSafeInteger(data.file_count) ? data.file_count : slice.files.length,
+      additions: data ? toCount(data.additions) : null,
+      deletions: data ? toCount(data.deletions) : null,
+      truncated: data ? data.truncated === true : false,
+      filterOpen: page.filterOpen,
+      filter: page.filter,
+      openMenu: page.openMenu,
+      allExpanded: visible.length > 0 && visible.every((file) => slice.expanded.has(file.path)),
+      files: visible.map((file) => ({
+        ...file, expanded: slice.expanded.has(file.path), diff: slice.diffs.get(file.path) || null, gaps: gapsFor(slice, file.path),
+        reviewFindings: review ? review.byPath.get(file.path) || null : null,
+      })),
+      review: review ? { sessionId: review.sessionId, toolCallId: review.toolCallId, focusIndex: review.focusIndex } : null,
+    };
+  }
+
   const fileSig = (file) => `${file.change}:${file.additions}:${file.deletions}:${file.binary ? 1 : 0}`;
+
+  // The old and new line counts and the new file's fingerprint of a getChangeDiff answer: all three, or all null.
+  function diffFacts(response) {
+    const oldLineCount = toCount(response && response.old_line_count);
+    const newLineCount = toCount(response && response.new_line_count);
+    const fingerprint = response && typeof response.fingerprint === 'string' && FINGERPRINT.test(response.fingerprint) ? response.fingerprint : null;
+    return oldLineCount !== null && newLineCount !== null && fingerprint
+      ? { oldLineCount, newLineCount, fingerprint }
+      : { oldLineCount: null, newLineCount: null, fingerprint: null };
+  }
+
+  // What the diff body needs to draw a file's unmodified lines (its `gaps` option), or null without a loaded diff.
+  function gapsFor(slice, path) {
+    const diff = slice.diffs.get(path);
+    if (!diff || diff.state !== 'ready') return null;
+    const open = diff.fingerprint ? slice.opened.get(path) : null;
+    return {
+      oldLineCount: diff.fingerprint ? diff.oldLineCount : null,
+      newLineCount: diff.fingerprint ? diff.newLineCount : null,
+      opened: open ? open.ranges : [],
+      states: open ? Object.fromEntries(open.states) : {},
+    };
+  }
+
+  // A gap button's run of closed lines ("from-to", new side) and whether it sits below the last change.
+  function parseGap(key, tail) {
+    const match = /^(\d{1,9})-(\d{1,9})$/.exec(String(key || ''));
+    const from = match ? Number(match[1]) : 0;
+    const to = match ? Number(match[2]) : 0;
+    return from >= 1 && to >= from ? { from, to, tail: tail === true } : null;
+  }
+
+  // The lines one click asks for: the whole run up to 400; past that the 400 nearest the change below it,
+  // or the first 400 of the run below the last change.
+  function rangeFor(gap) {
+    const count = Math.min(MAX_RANGE_LINES, gap.to - gap.from + 1);
+    return { start: gap.tail ? gap.from : gap.to - count + 1, count };
+  }
+
+  // Opened ranges stay sorted and merged, so a line is held once however it was opened.
+  function addRange(ranges, start, lines) {
+    const out = [];
+    for (const range of [...ranges, { start, lines }].sort((a, b) => a.start - b.start)) {
+      const last = out[out.length - 1];
+      const end = last ? last.start + last.lines.length : 0;
+      if (last && range.start <= end) {
+        if (range.start + range.lines.length > end) last.lines = last.lines.concat(range.lines.slice(end - range.start));
+      } else {
+        out.push({ start: range.start, lines: range.lines.slice() });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Opens a gap's lines with getFileRange: one request per click, none while that gap is in flight. A short answer
+   * shows what came back and leaves the rest a button; `file_changed` and any other refusal mark the gap instead.
+   */
+  function createRangeLoader({ getBridge, log, isLive, onSettled }) {
+    async function open(slice, sessionId, path, gap) {
+      const diff = slice.diffs.get(path);
+      if (!gap || !diff || diff.state !== 'ready' || !diff.fingerprint) return false;
+      const key = `${gap.from}-${gap.to}`;
+      let entry = slice.opened.get(path);
+      if (!entry || entry.fingerprint !== diff.fingerprint) {
+        entry = { fingerprint: diff.fingerprint, ranges: [], states: new Map() };
+        slice.opened.set(path, entry);
+      }
+      if (entry.states.get(key) === 'busy') return false;
+      const { start, count } = rangeFor(gap);
+      entry.states.set(key, 'busy');
+      onSettled(slice);
+      let response = null;
+      try {
+        const bridge = getBridge();
+        response = bridge && typeof bridge.getFileRange === 'function'
+          ? await bridge.getFileRange({ schema_version: 1, session_id: sessionId, path, scope: slice.scope, start_line: start, line_count: count, fingerprint: diff.fingerprint })
+          : null;
+      } catch (error) {
+        log('WARN', 'changes_working_tree.range_failed', { message: String(error && error.message || error).slice(0, 200) });
+      }
+      // A new owner, a reloaded diff or a dropped file: the answer belongs to a page that is gone.
+      if (!isLive(slice) || slice.opened.get(path) !== entry) return false;
+      entry.states.delete(key);
+      const lines = response && response.ok === true && response.start_line === start && Array.isArray(response.lines)
+        && response.lines.every((line) => typeof line === 'string') ? response.lines.slice(0, count) : [];
+      if (lines.length) entry.ranges = addRange(entry.ranges, start, lines);
+      else entry.states.set(key, response && response.ok === false && response.reason === 'file_changed' ? 'file_changed' : 'failed');
+      onSettled(slice);
+      return lines.length > 0;
+    }
+
+    return { open };
+  }
 
   /**
    * Lazy per-file diffs: one in flight per file, at most `maxParallel` at once across both scopes.
@@ -144,7 +284,7 @@
         else if (response.binary === true) entry = { state: 'binary', sig: job.sig };
         else {
           const parsed = parse(typeof response.diff === 'string' ? response.diff : '');
-          entry = { state: 'ready', sig: job.sig, hunks: parsed.hunks, truncated: parsed.truncated === true || response.truncated === true };
+          entry = { state: 'ready', sig: job.sig, hunks: parsed.hunks, truncated: parsed.truncated === true || response.truncated === true, ...diffFacts(response) };
           if (parsed.binary) entry = { state: 'binary', sig: job.sig };
         }
       } catch (error) {
@@ -157,6 +297,8 @@
       const current = job.slice.diffs.get(job.path);
       if (!current || current.pending !== job) return;
       job.slice.diffs.set(job.path, entry);
+      // Lines opened against another version of the file are dropped with it.
+      if (job.slice.opened.get(job.path)?.fingerprint !== entry.fingerprint) job.slice.opened.delete(job.path);
       onSettled(job.slice);
     }
 
@@ -187,5 +329,8 @@
     return { ensure, dropQueued, stop };
   }
 
-  return { LISTED_SCOPES, MAX_FILES, applyListing, countNotFromChat, createDiffLoader, createSlice, diffRequest, listRequest, normalizeScope, sanitizeFiles, toCount };
+  return {
+    LISTED_SCOPES, MAX_FILES, MAX_RANGE_LINES, addRange, applyListing, countNotFromChat, createDiffLoader, createRangeLoader, createSlice,
+    diffRequest, gapsFor, listRequest, normalizeScope, pageModel, parseGap, rangeFor, sanitizeFiles, toCount, visibleFiles,
+  };
 });

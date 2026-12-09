@@ -10,13 +10,12 @@
 // is a team directory, and one without projectRole shows no project, no
 // conversation and no project channel. Anything unknown is owner only or nobody.
 
-const { channelKind } = require('../../services/host/team-chat-schema');
+const { channelKind, channelProject } = require('../../services/host/team-chat-schema');
 const { PROJECT_ROLES: STORED_PROJECT_ROLES } = require('./member-schema');
 
 const GENERAL_PROJECT_ID = 'project_general';
 // member-schema lists the roles highest first; ranks here run lowest first.
 const PROJECT_ROLES = Object.freeze([...STORED_PROJECT_ROLES].reverse());
-const CHANNEL_PREFIX = 'chan_';
 // Set, non-enumerable, only by createSingleOwnerDirectory(): a copy of that
 // directory does not carry it, so a copy is a team directory and closes.
 const SINGLE_OWNER_DIRECTORY = Symbol('jenny.singleOwnerDirectory');
@@ -107,10 +106,6 @@ function projectIdVisible(directory, live, projectId) {
   return typeof projectId === 'string' && projectAccess(directory, live, projectId) !== null;
 }
 
-function channelProject(channelId) {
-  return channelKind(channelId) === 'project' ? channelId.slice(CHANNEL_PREFIX.length) : null;
-}
-
 // A direct conversation's stored participants from `participantsOf`, the injected lazy lookup (the chat store's).
 // A missing lookup, a throw, an unknown id, a wrong answer and a conversation with no stored participants all give
 // nobody, the owner included.
@@ -124,15 +119,16 @@ function storedParticipants(channelId, participantsOf) {
 }
 
 // The team channel and a custom channel (row 173) are every active member; a
-// project channel is the members with an effective role in that active project; a
-// direct channel is its participants who are active (storedParticipants).
+// project channel, and a project's sub-channel (row 223), is the members with an effective role in that active
+// project; a direct channel is its participants who are active (storedParticipants).
 function channelVisible(directory, live, channelId, participantsOf) {
   if (!live || live.state !== 'active') return false;
   const kind = channelKind(channelId);
   if (kind === 'team' || kind === 'channel') return true;
   // The asker is known to be active, so no audience set is built for a single check.
   if (kind === 'dm') return storedParticipants(channelId, participantsOf).includes(live.member_id);
-  return kind === 'project' && activeProjectRole(directory, live, channelProject(channelId)) !== null;
+  return (kind === 'project' || kind === 'project_sub')
+    && activeProjectRole(directory, live, channelProject(channelId)) !== null;
 }
 
 // The same audience as a Set of member ids. Every id activeMemberIds() lists is
@@ -146,7 +142,7 @@ function channelAudience(directory, channelId, participantsOf) {
     const active = new Set(directory.activeMemberIds());
     return new Set(storedParticipants(channelId, participantsOf).filter((memberId) => active.has(memberId)));
   }
-  const projectId = kind === 'project' ? channelProject(channelId) : null;
+  const projectId = channelProject(channelId);
   if (!projectId || !hasProjectRoles(directory) || projectStateOf(directory, projectId) !== 'active') return new Set();
   return new Set(directory.activeMemberIds().filter((memberId) => PROJECT_ROLES.includes(
     directory.projectRole(memberId, projectId))));
@@ -168,6 +164,7 @@ function projectAudience(directory, projectId) {
 }
 
 module.exports = {
-  GENERAL_PROJECT_ID, PROJECT_ROLES, SINGLE_OWNER_DIRECTORY, channelAudience, channelVisible, conversationProject,
-  effectiveProjectRole, isTeamDirectory, projectAccess, projectAudience, projectIdVisible, resourceProject, roleAtLeast,
+  GENERAL_PROJECT_ID, PROJECT_ROLES, SINGLE_OWNER_DIRECTORY, activeProjectRole, channelAudience, channelProject, channelVisible,
+  conversationProject, effectiveProjectRole, isTeamDirectory, projectAccess, projectAudience, projectIdVisible,
+  resourceProject, roleAtLeast,
 };

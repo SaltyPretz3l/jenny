@@ -78,7 +78,7 @@ function createContainedProcessRunner({
 } = {}) {
   async function runShell({
     command, cwd, userEnv = {}, timeoutMs, outputLimit = 12_000,
-    abortSignal = null,
+    abortSignal = null, argv = null,
   } = {}) {
     if (abortSignal?.aborted) {
       return { status: 'aborted', exitCode: null, signal: 'SIGTERM', durationMs: 0,
@@ -220,6 +220,8 @@ function createContainedProcessRunner({
         accept_version: API_VERSION,
         operation_id: operationId,
         command: String(command || ''),
+        // An exact program and arguments instead of a shell line (a run in a dev container).
+        ...(Array.isArray(argv) ? { argv: argv.map(String) } : {}),
         cwd: String(cwd || ''),
         user_env: userEnv && typeof userEnv === 'object' && !Array.isArray(userEnv) ? userEnv : {},
         timeout_ms: requestedTimeoutMs,

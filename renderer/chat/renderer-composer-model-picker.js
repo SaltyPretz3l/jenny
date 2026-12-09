@@ -528,8 +528,12 @@
       }, () => {});
     }
 
+    // The open menu's height limit follows the window while it is open (a resize moves the pill it hangs from).
+    const watchRoom = utils.menuRoomWatcher?.(documentRef?.defaultView, () => popoverEl) || (() => {});
+
     function handlePopoverToggle(event) {
       if (event.detail?.id !== 'composer-model') return;
+      watchRoom(event.detail.open === true);
       if (event.detail.open === true) {
         refreshCatalogIfUnavailable();
         render();
@@ -574,6 +578,7 @@
         host.removeEventListener('keydown', handleKeydown);
         host.removeEventListener('input', handleInput);
         popoverEl.removeEventListener('inv-popover-toggle', handlePopoverToggle);
+        watchRoom(false);
       }
       bound = false;
       if (root.rendererComposerModelPicker?.instance === instance) {

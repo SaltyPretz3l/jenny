@@ -473,6 +473,7 @@ test('startLlamaServer aborts readiness wait and kills the spawned child', async
       isProcessAliveImpl: () => false,
       spawnSyncImpl: (command, args) => {
         killCalls.push({ command, args });
+        setImmediate(() => child.emit('exit', 1, null));
         return { status: 0 };
       },
     }),

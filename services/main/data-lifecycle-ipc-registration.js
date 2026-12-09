@@ -17,6 +17,7 @@ const {
 } = require('../data-lifecycle/data-lifecycle-result');
 const { registerIpcInvokeHandlers } = require('../ipc-contract');
 const { t } = require('../i18n-main');
+const { getStorageRoot } = require('./storage-roots');
 const {
   createTrustedSenderAuthorizer,
 } = require('./ipc-sender-authorization');
@@ -119,7 +120,9 @@ function createRemovalPreparation({
   cleanupData = cleanupJennyData,
   cleanupOptions = {},
 } = {}) {
-  return async ({ choice, removeWorkspaceData, workspaceRemovalScope, workspaceRoot, removeSkills = false }) => {
+  return async ({
+    choice, removeWorkspaceData, workspaceRemovalScope, workspaceRoot, removeSkills = false, removeStorageModels = false,
+  }) => {
     await flush();
     await stop();
     if (choice === REMOVAL_CHOICES.APP_ONLY) return { ok: true, status: 'data_preserved' };
@@ -129,6 +132,7 @@ function createRemovalPreparation({
       removeWorkspaceData,
       workspaceRemovalScope,
       removeSkills: removeSkills === true,
+      removeStorageModels: removeStorageModels === true,
       includeUserData: false,
     });
   };
@@ -277,11 +281,13 @@ function registerDataLifecycleRuntime(ipcMainLike, {
 } = {}) {
   const { session, shell } = require('electron');
   const userDataPath = app.getPath('userData');
+  const storageRoot = getStorageRoot(app);
   const runtimePath = path.join(homeDir, '.companion');
   const service = new DataLifecycleService({
     userDataPath,
     documentsPath: app.getPath('documents'),
     runtimePath,
+    storageRoot,
     appVersion: typeof app.getVersion === 'function' ? app.getVersion() : '',
     sessionStore: backendService.sessionStore,
     attachmentStore,
@@ -295,11 +301,13 @@ function registerDataLifecycleRuntime(ipcMainLike, {
       cleanupOptions: {
         userDataPath,
         runtimePath,
+        storageRoot,
       },
     }),
   });
   const storageUsage = new StorageUsageService({
     userDataPath,
+    storageRoot,
     runtimePath,
     getWorkspaceRoot: () => service.getWorkspaceRoot(),
     sessionStore: backendService.sessionStore,

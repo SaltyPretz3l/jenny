@@ -182,6 +182,38 @@ def test_post_json_classifies_invalid_model_as_non_retryable(
         service.close()
 
 
+def test_post_json_credit_balance_message_is_out_of_credit_not_retryable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = ProviderHttpService(
+        provider="anthropic",
+        base_url="https://example.test",
+        headers={},
+    )
+    try:
+        monkeypatch.setattr(
+            service,
+            "_send_bounded_response",
+            lambda *_args, **_kwargs: _response(
+                400,
+                text=(
+                    '{"type":"error","error":{"type":"invalid_request_error",'
+                    '"message":"Your credit balance is too low to access the Anthropic API."}}'
+                ),
+                content_type="application/json",
+            ),
+        )
+
+        with pytest.raises(ProviderHttpError) as exc_info:
+            service.post_json("/v1/messages", {"model": "claude-test"})
+
+        assert exc_info.value.classification == "credit_balance_low"
+        assert exc_info.value.code == "CMP-CLOUD-1005"
+        assert exc_info.value.retryable is False
+    finally:
+        service.close()
+
+
 def test_post_json_redacts_tokens_from_error_body(monkeypatch: pytest.MonkeyPatch) -> None:
     leaked_token = "sk-" + ("a" * 40)
     service = ProviderHttpService(

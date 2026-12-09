@@ -341,3 +341,156 @@ test('dispose destroys the underlying overlay (E7)', () => {
   // After dispose, isOpen should be false and the host element gone from DOM.
   assert.equal(helper.isOpen(), false);
 });
+
+// ── A5: chord search, clear control, match count, inert page ──────────────────
+
+function shownRows(html) {
+  return Array.from(html.matchAll(/data-shortcut="(\w+)"/g)).map((m) => m[1]);
+}
+
+test('the filter matches key chords, whole keys in order, however the query is typed', () => {
+  const rows = (query) => shownRows(buildCatalogBodyHtml(query));
+  const table = [
+    ['ctrl+k', ['commandPalette']],
+    ['CTRL+K', ['commandPalette']],
+    ['ctrl + k', ['commandPalette']],
+    ['ctrl k', ['commandPalette']],
+    ['ctrl+2', ['switchView']],
+    ['ctrl+6', ['teamView']],
+    ['control+k', ['commandPalette']],
+    ['k', ['commandPalette']],
+    ['f3', ['nextMatchAnywhere', 'previousMatchAnywhere']],
+    ['shift+enter', ['newLine', 'nextPreviousMatch']],
+    ['return', ['send', 'newLine', 'nextPreviousMatch', 'edit', 'saveResend']],
+    ['esc', ['cancelEdit', 'cancelSelect']],
+    ['escape', ['cancelEdit', 'cancelSelect']],
+    ['del', ['deleteAfter']],
+    ['ctrl+0', ['zoom']],
+    ['ctrl+-', ['zoom']],
+    ['ctrl+plus', ['zoom']],
+    ['ctrl++', ['zoom']],
+    ['+', ['zoom']],
+    ['?', ['shortcuts']],
+    ['1–5', ['switchView']],
+    ['alt+up', ['nextPrevious', 'teamRowUpDown']],
+    ['alt+↓', ['nextPrevious', 'teamRowUpDown']],
+    ['shift+f10', ['teamMessageMenu']],
+  ];
+  for (const [query, expected] of table) {
+    const found = rows(query);
+    for (const id of expected) assert.ok(found.includes(id), query + ' should find ' + id + ', found ' + found.join(','));
+  }
+  assert.deepEqual(rows('f3').sort(), ['nextMatchAnywhere', 'previousMatchAnywhere']);
+  assert.deepEqual(rows('esc').sort(), ['cancelEdit', 'cancelSelect']);
+  assert.deepEqual(rows('ctrl+0'), ['zoom']);
+  assert.deepEqual(rows('?'), ['shortcuts']);
+  // Whole keys, not substrings; keys must be consecutive and in order.
+  assert.ok(!rows('c').includes('teamView'), 'c does not match every Ctrl chord (Go to Team has no c in its text)');
+  assert.ok(!rows('ctrl+c').includes('teamView'), 'ctrl+c is not a chord of the Ctrl+6 row');
+  assert.ok(!rows('shift+ctrl').includes('splitView'), 'order matters');
+  assert.ok(!rows('ctrl+shift+r').includes('send'));
+  assert.deepEqual(rows('ctrl+shift+r'), ['reload']);
+  assert.ok(!rows('ctrl+kk').includes('commandPalette'), 'a longer key name is not a prefix match');
+  // Trailing separators read as the keys typed so far.
+  assert.ok(rows('ctrl+').includes('commandPalette'));
+  assert.ok(!rows('ctrl+').includes('send'));
+});
+
+test('a row found only by its chord keeps its description plain; description hits still highlight', () => {
+  const byChord = buildCatalogBodyHtml('ctrl+k');
+  assert.match(byChord, /data-shortcut="commandPalette"/);
+  assert.doesNotMatch(byChord, /<mark/);
+  assert.match(byChord, /<dt class="chat-help-overlay-description">Command palette<\/dt>/);
+  const byText = buildCatalogBodyHtml('palette');
+  assert.match(byText, /<mark class="chat-help-overlay-mark">palette<\/mark>/);
+  assert.match(buildCatalogBodyHtml('ctrl+<'), /<p class="chat-help-overlay-empty">/);
+  assert.match(buildCatalogBodyHtml('ctrl+<'), /&lt;/);
+  assert.match(buildCatalogBodyHtml('(.*'), /<p class="chat-help-overlay-empty">No shortcut matches “\(\.\*”\.<\/p>/);
+});
+
+test('the clear control and the match count: hidden and empty on open, live while typing, reset on clear', () => {
+  const { dom, helper } = openOverlayEnv();
+  const doc = dom.window.document;
+  helper.open();
+  const search = doc.getElementById('chatHelpOverlaySearch');
+  const clear = doc.getElementById('chatHelpOverlayClear');
+  const status = doc.getElementById('chatHelpOverlayStatus');
+  assert.ok(clear && status);
+  assert.ok(doc.querySelector('.inv-help-overlay-header-extra').contains(clear), 'the control lives in the header area');
+  assert.equal(clear.tagName, 'BUTTON');
+  assert.equal(clear.getAttribute('type'), 'button');
+  assert.equal(clear.getAttribute('aria-label'), 'Clear search');
+  assert.equal(clear.getAttribute('title'), 'Clear search');
+  assert.equal(clear.hidden, true, 'hidden while the field is empty');
+  assert.equal(status.getAttribute('role'), 'status');
+  assert.equal(status.textContent, '', 'no count on open');
+  assert.equal(status.closest('.inv-help-overlay-body'), null, 'the status lives outside the re-rendered body');
+  const order = Array.from(doc.querySelectorAll('.inv-help-overlay-dialog input, .inv-help-overlay-dialog button')).map((el) => el.id || el.className);
+  assert.deepEqual(order, ['chatHelpOverlaySearch', 'chatHelpOverlayClear', 'inv-help-overlay-close'], 'field, clear, close');
+
+  const type = (value) => {
+    search.value = value;
+    search.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  };
+  type('f3');
+  assert.equal(clear.hidden, false, 'shown as soon as the field has text');
+  assert.equal(status.textContent, '2 shortcuts');
+  assert.equal(doc.getElementById('chatHelpOverlayStatus'), status, 'the status node survives a re-render');
+  type('ctrl+0');
+  assert.equal(status.textContent, '1 shortcut');
+  type('zzzz');
+  assert.equal(status.textContent, 'No shortcuts match');
+  assert.match(doc.querySelector('.inv-help-overlay-body').textContent, /No shortcut matches “zzzz”\./);
+
+  // Clear while the empty sentence shows.
+  clear.focus();
+  clear.click();
+  assert.equal(search.value, '');
+  assert.equal(clear.hidden, true, 'hides itself');
+  assert.equal(status.textContent, '', 'the count clears with the field');
+  assert.equal(doc.activeElement, search, 'focus returns to the field');
+  assert.ok(doc.querySelector('[data-shortcut="send"]'), 'the full catalog is back');
+  assert.equal(helper.isOpen(), true, 'clearing does not close the overlay');
+
+  type('reload');
+  assert.equal(status.textContent, '1 shortcut');
+  type('');
+  assert.equal(clear.hidden, true, 'emptying the field by hand hides the control too');
+  assert.equal(status.textContent, '');
+
+  type('send');
+  helper.close();
+  helper.open();
+  assert.equal(doc.getElementById('chatHelpOverlaySearch').value, '');
+  assert.equal(doc.getElementById('chatHelpOverlayClear').hidden, true, 'reopen: control hidden');
+  assert.equal(doc.getElementById('chatHelpOverlayStatus').textContent, '', 'reopen: status empty');
+  assert.equal(doc.querySelectorAll('#chatHelpOverlay').length, 1, 'a second open does not stack hosts');
+  helper.dispose();
+  assert.equal(doc.getElementById('chatHelpOverlayClear'), null);
+});
+
+test('the page behind the shortcut overlay is inert while it is open and restored on close', () => {
+  const dom = buildEnv('<div id="appShell"><button id="behind">behind</button></div>');
+  const doc = dom.window.document;
+  const helpOverlayFactory = (opts) => createHelpOverlay({ document: doc, hostId: opts && opts.hostId });
+  const helper = createChatHelpOverlay({ document: doc, helpOverlayFactory });
+  const shell = doc.getElementById('appShell');
+  const isInert = () => shell.inert === true || shell.hasAttribute('inert');
+  assert.equal(isInert(), false);
+  helper.open();
+  assert.equal(isInert(), true, 'inert while open');
+  helper.close();
+  assert.equal(isInert(), false, 'restored on close');
+  helper.open();
+  helper.open();
+  assert.equal(isInert(), true);
+  helper.dispose();
+  assert.equal(isInert(), false, 'dispose restores it too');
+});
+
+test('opening without an #appShell makes nothing inert and does not throw', () => {
+  const { dom, helper } = openOverlayEnv();
+  assert.doesNotThrow(() => helper.open());
+  assert.equal(dom.window.document.querySelector('[inert]'), null);
+  helper.close();
+});

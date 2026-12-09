@@ -6,7 +6,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {
-  GgufHeaderError, readGgufHeader, readGgufArchitecture, GGUF_KV_TYPES, GENERAL_ONLY,
+  GgufHeaderError, readGgufHeader, readGgufArchitecture, readGgufTensorNames, GGUF_KV_TYPES, GENERAL_ONLY,
+  parseGgufHeaderBuffer, parseGgufTensorNamesBuffer,
 } = require('../services/gguf-header');
 
 function integer(value, bytes = 4) {
@@ -204,4 +205,139 @@ test('the general-only read stops at the tokenizer, so a vocabulary past the pre
   assert.throws(() => readGgufHeader(file, { maxBytes: 4096 }), GgufHeaderError);
   assert.deepEqual(readGgufHeader(file, { maxBytes: 4096, [GENERAL_ONLY]: true }).kv,
     { 'general.architecture': 'qwen3', 'general.size_label': '27B' });
+});
+
+// Tensor infos after the KVs: name, u32 dimension count, u64 per dimension, u32 type, u64 offset.
+function ggufWithTensors(names, declared = names.length) {
+  const head = gguf([['general.architecture', 8, 'qwen4exp'], ['qwen4exp.context_length', 4, 1048576]]);
+  head.writeBigUInt64LE(BigInt(declared), 8);
+  const infos = names.map((name, index) => Buffer.concat([
+    string(name), integer(2), integer(64, 8), integer(32, 8), integer(1), integer(index * 4096, 8),
+  ]));
+  return Buffer.concat([head, ...infos]);
+}
+
+test('readGgufTensorNames returns the tensor names of a small file (row 205 F9)', (t) => {
+  const file = fixture(t, ggufWithTensors(['per_layer_token_embd.weight']));
+  assert.deepEqual(readGgufTensorNames(file), ['per_layer_token_embd.weight']);
+  fs.writeFileSync(file, ggufWithTensors(['token_embd.weight', 'blk.0.attn_q.weight']));
+  assert.deepEqual(readGgufTensorNames(file), ['token_embd.weight', 'blk.0.attn_q.weight']);
+});
+
+test('readGgufTensorNames returns null past maxTensors, for a truncated file and for a missing one', (t) => {
+  const three = ggufWithTensors(['a.weight', 'b.weight', 'c.weight']);
+  const file = fixture(t, three);
+  assert.deepEqual(readGgufTensorNames(file, { maxTensors: 3 }), ['a.weight', 'b.weight', 'c.weight']);
+  assert.equal(readGgufTensorNames(file, { maxTensors: 2 }), null);
+  fs.writeFileSync(file, ggufWithTensors(Array.from({ length: 17 }, (_, index) => `t${index}.weight`)));
+  assert.equal(readGgufTensorNames(file), null, 'the default limit is 16');
+  fs.writeFileSync(file, three.subarray(0, three.length - 5));
+  assert.equal(readGgufTensorNames(file), null);
+  assert.equal(readGgufTensorNames(`${file}.missing`), null);
+});
+
+test('readGgufHeader reports tensorNames only when maxTensors asks for them', (t) => {
+  const file = fixture(t, ggufWithTensors(['token_embd.weight', 'output.weight']));
+  const plain = readGgufHeader(file);
+  assert.deepEqual(plain, {
+    version: 3, architecture: 'qwen4exp', kv: { 'general.architecture': 'qwen4exp', 'qwen4exp.context_length': 1048576 },
+  });
+  assert.equal(Object.hasOwn(plain, 'tensorNames'), false);
+  assert.deepEqual(readGgufHeader(file, { maxTensors: 2 }).tensorNames, ['token_embd.weight', 'output.weight']);
+  assert.equal(readGgufHeader(file, { maxTensors: 1 }).tensorNames, null);
+});
+
+test('the buffer variants read the same header and tensor names as the file readers (row 205 C3)', (t) => {
+  const bytes = ggufWithTensors(['per_layer_token_embd.weight']);
+  const file = fixture(t, bytes);
+  assert.deepEqual(parseGgufHeaderBuffer(bytes), readGgufHeader(file));
+  assert.deepEqual(parseGgufHeaderBuffer(new Uint8Array(bytes)).kv['qwen4exp.context_length'], 1048576);
+  assert.deepEqual(parseGgufTensorNamesBuffer(bytes), ['per_layer_token_embd.weight']);
+  assert.equal(parseGgufTensorNamesBuffer(bytes.subarray(0, bytes.length - 5)), null);
+  assert.equal(parseGgufTensorNamesBuffer(ggufWithTensors(['a.weight', 'b.weight']), { maxTensors: 1 }), null);
+  assert.equal(parseGgufTensorNamesBuffer('not a buffer'), null);
+  const vocab = Array.from({ length: 2000 }, (_, index) => `token-${index}`);
+  const long = gguf([
+    ['general.architecture', 8, 'qwen4'], ['qwen4.context_length', 4, 262144],
+    ['tokenizer.ggml.tokens', 9, { type: 8, values: vocab }],
+  ]);
+  const prefix = long.subarray(0, 4096);
+  assert.throws(() => parseGgufHeaderBuffer(prefix), GgufHeaderError);
+  assert.deepEqual(parseGgufHeaderBuffer(prefix, { [GENERAL_ONLY]: true }).kv,
+    { 'general.architecture': 'qwen4', 'qwen4.context_length': 262144 });
+  assert.throws(() => parseGgufHeaderBuffer(Buffer.from('nope')), (error) => error.reason === 'bad_magic');
+  assert.throws(() => parseGgufHeaderBuffer(bytes, { maxKv: -1 }), (error) => error.reason === 'invalid_limits');
+  assert.throws(() => parseGgufHeaderBuffer(null), (error) => error.reason === 'unreadable');
+});
+
+// Row 205 follow-up: one read of a model's header feeds the scan's architecture check and the first-load facts.
+const { readGgufFacts } = require('../services/gguf-header');
+const { ggufContextFacts } = require('../services/llama-server-gguf-files');
+
+const factsPairs = [
+  ['general.architecture', 8, 'qwen4'], ['general.size_label', 8, '35B-A3B'], ['qwen4.context_length', 4, 262144],
+  ['tokenizer.ggml.tokens', 9, { type: 8, values: ['a', 'b'] }],
+];
+
+test('the architecture and the first-load facts of a file cost one read, in either order', (t) => {
+  const file = fixture(t, gguf(factsPairs));
+  let opens = 0;
+  const fsImpl = { ...fs, openSync(...args) { opens += 1; return fs.openSync(...args); } };
+  let cache = new Map();
+  assert.equal(readGgufArchitecture(file, { fsImpl, cache }), 'qwen4');
+  assert.deepEqual(ggufContextFacts(file, undefined, { fsImpl, cache }), { trainedContext: 262144, sizeLabel: '35B-A3B' });
+  assert.equal(opens, 1);
+  cache = new Map();
+  assert.deepEqual(ggufContextFacts(file, undefined, { fsImpl, cache }), { trainedContext: 262144, sizeLabel: '35B-A3B' });
+  assert.equal(opens, 2, 'the facts read the file once');
+  assert.equal(readGgufArchitecture(file, { fsImpl, cache }), 'qwen4');
+  assert.equal(opens, 2);
+});
+
+test('a changed size or mtime rereads the shared header read', (t) => {
+  const file = fixture(t, gguf(factsPairs));
+  let opens = 0;
+  const fsImpl = { ...fs, openSync(...args) { opens += 1; return fs.openSync(...args); } };
+  const cache = new Map();
+  assert.equal(readGgufFacts(file, { fsImpl, cache }).trainedContext, 262144);
+  assert.equal(readGgufFacts(file, { fsImpl, cache }).trainedContext, 262144);
+  assert.equal(opens, 1);
+  fs.writeFileSync(file, gguf([...factsPairs.slice(0, 2), ['qwen4.context_length', 4, 131072]]));
+  assert.equal(ggufContextFacts(file, undefined, { fsImpl, cache }).trainedContext, 131072);
+  assert.equal(opens, 2);
+  const previous = fs.statSync(file).mtimeMs;
+  fs.utimesSync(file, new Date(previous + 10000), new Date(previous + 10000));
+  readGgufFacts(file, { fsImpl, cache });
+  assert.equal(opens, 3);
+});
+
+test('a file whose general keys cannot be read has an architecture but no facts, and is remembered as such', (t) => {
+  const bytes = gguf([['general.architecture', 8, 'qwen4'], ['later', 8, 'incomplete']]);
+  const file = fixture(t, bytes.subarray(0, bytes.length - 5));
+  let opens = 0;
+  const fsImpl = { ...fs, openSync(...args) { opens += 1; return fs.openSync(...args); } };
+  const cache = new Map();
+  assert.equal(readGgufArchitecture(file, { fsImpl, cache }), 'qwen4');
+  assert.throws(() => ggufContextFacts(file, undefined, { fsImpl, cache }));
+  assert.throws(() => ggufContextFacts(file, undefined, { fsImpl, cache }));
+  assert.equal(opens, 1);
+  fs.writeFileSync(file, 'not a GGUF');
+  assert.equal(readGgufArchitecture(file, { fsImpl, cache }), null);
+  assert.throws(() => ggufContextFacts(file, undefined, { fsImpl, cache }));
+  assert.throws(() => ggufContextFacts(`${file}.missing`, undefined, { fsImpl, cache }));
+});
+
+test('an injected header reader still decides the facts, and the shared cache evicts oldest first at 512', (t) => {
+  const read = () => ({ architecture: 'x', kv: { 'x.context_length': 4096, 'general.size_label': ' 7B ' } });
+  assert.deepEqual(ggufContextFacts('anything.gguf', read), { trainedContext: 4096, sizeLabel: '7B' });
+  const file = fixture(t, gguf(factsPairs));
+  const cache = new Map();
+  const fsImpl = { ...fs, statSync: () => fs.statSync(file), openSync: () => fs.openSync(file, 'r') };
+  for (let index = 0; index < 513; index += 1) readGgufFacts(`model-${index}`, { fsImpl, cache });
+  assert.equal(cache.size, 512);
+  assert.equal(cache.has('model-0'), false);
+  readGgufFacts('model-1', { fsImpl, cache });
+  readGgufFacts('model-513', { fsImpl, cache });
+  assert.equal(cache.has('model-1'), false, 'a hit does not refresh an entry: first in, first out');
+  assert.equal(cache.has('model-2'), true);
 });

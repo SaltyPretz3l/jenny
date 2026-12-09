@@ -20,6 +20,7 @@ from sidecar.ai.routing.delegate_contracts import (
     extract_tool_observed_evidence,
     validate_delegate_arguments,
 )
+from sidecar.ai.routing.delegation_contract import output_char_limit
 from sidecar.ai.routing.loop_runtime import LoopRuntime
 from sidecar.ai.routing.router import ChatDecision, ToolExecutionOutcome
 from sidecar.ai.routing.sub_agent_invocation import SubAgentInvocationResult
@@ -168,30 +169,32 @@ def test_compact_output_drops_high_ordinal_evidence_before_answers() -> None:
         for ordinal in (1, 2, 3)
     ]
 
+    # A 1,300-character answer budget keeps the output at the 8,000 floor, which
+    # these three reports overflow until evidence goes.
     settlement = build_compact_delegate_settlement(
         execution="parallel",
         task_reports=reports,
+        answer_chars=1_300,
     )
 
+    assert output_char_limit(1_300) == MAX_DELEGATE_OUTPUT_CHARS
     assert len(settlement.output) <= MAX_DELEGATE_OUTPUT_CHARS
-    assert all(
-        len(result["answer"]) <= MAX_DELEGATE_ANSWER_CHARS
-        for result in settlement.report["results"]
-    )
+    assert all(len(result["answer"]) <= 1_300 for result in settlement.report["results"])
     assert len(settlement.report["results"][2]["evidence"]) <= len(
         settlement.report["results"][0]["evidence"]
     )
 
 
 def test_three_full_budget_answers_fit_the_parent_output_cap() -> None:
-    assert MAX_DELEGATE_ANSWER_CHARS == 2_500
-    assert 3 * MAX_DELEGATE_ANSWER_CHARS < MAX_DELEGATE_OUTPUT_CHARS
+    assert MAX_DELEGATE_ANSWER_CHARS == 8_000
+    assert 3 * MAX_DELEGATE_ANSWER_CHARS < output_char_limit(MAX_DELEGATE_ANSWER_CHARS)
+    assert output_char_limit(100) == MAX_DELEGATE_OUTPUT_CHARS  # never under the floor
     reports = [
-        {"ordinal": ordinal, "status": "completed", "summary": "a" * 2_400, "evidence": []}
+        {"ordinal": ordinal, "status": "completed", "summary": "a" * 7_900, "evidence": []}
         for ordinal in (1, 2, 3)
     ]
     reports.append(
-        {"ordinal": 4, "status": "completed", "summary": "b" * 3_000, "evidence": []}
+        {"ordinal": 4, "status": "completed", "summary": "b" * 8_500, "evidence": []}
     )
 
     settlement = build_compact_delegate_settlement(
@@ -199,8 +202,8 @@ def test_three_full_budget_answers_fit_the_parent_output_cap() -> None:
     )
     clipped = build_compact_delegate_settlement(execution="single", task_reports=reports[3:])
 
-    assert len(settlement.output) <= MAX_DELEGATE_OUTPUT_CHARS
-    assert [len(result["answer"]) for result in settlement.report["results"]] == [2_400] * 3
+    assert len(settlement.output) <= output_char_limit(MAX_DELEGATE_ANSWER_CHARS)
+    assert [len(result["answer"]) for result in settlement.report["results"]] == [7_900] * 3
     clipped_answer = clipped.report["results"][0]["answer"]
     assert len(clipped_answer) == MAX_DELEGATE_ANSWER_CHARS
     assert clipped_answer.endswith("…")
@@ -247,6 +250,40 @@ def test_evidence_is_derived_only_from_successful_supported_tool_outcomes() -> N
     assert evidence[0]["line_start"] == 8
     assert evidence[1]["relative_path"] == "src/app.py"
     assert evidence[2]["fact"] == "branch"
+
+
+def test_evidence_reads_grouped_grep_output() -> None:
+    # Row 108: a path line, then its matches. A "12:" inside the text is not a path,
+    # a form feed does not end a file, a file may be named "Found ...", and a PDF's
+    # page-line rows are not file lines.
+    output = (
+        "path: . (workspace-relative)\n\n"
+        "Found 4 matches in 3 files for pattern 'run':\n"
+        "src/app.py (2 of 9 matches)\n12:run {80:8080}\x0c\x0c!\n--\n40:run_tests()\n\n"
+        "docs/guide.pdf\np3:L7:run the suite\n\n"
+        "Found it.md\n3:run()\n"
+        "Displayed 4 of 11 matches.\n"
+        "Files with matches not shown: src/c.py (7). Narrow path to see them."
+    )
+    decision = _decision(
+        "answer",
+        outcomes=(
+            ToolExecutionOutcome(
+                tool_name="grep_search",
+                output=output,
+                success=True,
+                metadata={"output_format": "grouped"},
+            ),
+        ),
+    )
+
+    evidence = extract_tool_observed_evidence(decision)
+
+    assert [(item["relative_path"], item["line_start"], item["quote"]) for item in evidence] == [
+        ("src/app.py", 12, "run {80:8080}!"),  # the quote is sanitized
+        ("src/app.py", 40, "run_tests()"),
+        ("Found it.md", 3, "run()"),
+    ]
 
 
 def test_evidence_paths_preserve_dotfiles_and_reject_windows_drive_paths() -> None:
@@ -1121,6 +1158,7 @@ def test_parent_cancel_keeps_completed_child_report_on_interrupted_result(
 def test_cloud_budget_gives_the_parent_a_long_answer_whole() -> None:
     answer = "x" * 12_000
     report = {"ordinal": 1, "status": "completed", "answer": answer, "evidence": []}
+    assert MAX_DELEGATE_ANSWER_CHARS < len(answer)
 
     local = build_compact_delegate_settlement(execution="single", task_reports=[report])
     cloud = build_compact_delegate_settlement(
@@ -1131,7 +1169,7 @@ def test_cloud_budget_gives_the_parent_a_long_answer_whole() -> None:
     assert "answer_truncated" not in cloud.report["results"][0]
     assert len(local.report["results"][0]["answer"]) <= MAX_DELEGATE_ANSWER_CHARS
     assert local.report["results"][0]["answer_truncated"] is True
-    assert len(local.output) <= MAX_DELEGATE_OUTPUT_CHARS
+    assert len(local.output) <= output_char_limit(MAX_DELEGATE_ANSWER_CHARS)
 
 
 def test_cloud_output_bound_still_holds_for_three_long_answers() -> None:

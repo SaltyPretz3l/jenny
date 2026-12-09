@@ -112,7 +112,7 @@ function hydrateRuntimeContinuation({ work, checkpointStore, conversationStore, 
       userMessageId: captured.userMessageId });
   }
 
-  function buildMessages({ hydrateHistory = rows => rows } = {}) {
+  function buildMessages({ hydrateHistory = rows => rows, speakers = null } = {}) {
     const request = source.input?.request;
     if (!request || typeof request.prompt !== 'string' || typeof hydrateHistory !== 'function') {
       fail('runtime_resume_request_unavailable');
@@ -130,12 +130,15 @@ function hydrateRuntimeContinuation({ work, checkpointStore, conversationStore, 
       && !pending.has(row.tool_call?.call_id || row.tool_result?.call_id));
     const messages = buildPreparedMessages(history, request.prompt, {
       attachments: (request.attachments || []).filter(isTextAttachment),
-      contextPreferences: { history_scope: captured.historySelector.history_scope },
+      // The scope the captured send recorded; `session` is the whole history.
+      historyScopeFallback: captured.historySelector.history_scope,
       // The persisted user row holds the resolved skill, as the live send did.
       skillInvocation: users[0].skill_invocation,
       imagePromptPin: users[0].image_prompt_pin,
       // Keep admitted mail rows; the managed send drops them again when not negotiated.
       sessionMessages: true,
+      // Row 223: the same speakers as the live send.
+      speakers,
     });
     messages.push(...(decision || continuation.completed_effect_refs ? buildDecisionPrefix(copy(captured.turnEvents), continuation.completed_effect_refs, copy(captured.turnMessages)) : dependency ? buildDependencyPrefix(copy(prefix), copy(captured.turnEvents.filter(event => !pending.has(event.tool_call_id))))
       : buildPreparedContinuationPrefix(copy(prefix), copy(captured.turnEvents))));
@@ -169,8 +172,10 @@ function hydrateRuntimeContinuation({ work, checkpointStore, conversationStore, 
     && event.payload?.tool_name === 'exit_plan_mode' && event.payload.success === true
     && event.payload.metadata?.result_kind === 'plan_mode_transition'
     && event.payload.metadata.plan_mode_cleared === true);
+  // A saved card: the turn was asking when it paused, even in an Auto chat (idle guard, streak cap).
+  const resumesSavedCard = decision && continuation.decision?.kind === 'approval';
   return Object.freeze({ userMessageId: captured.userMessageId, assertSourceCurrent, historyView,
-    reserveIdentity, buildMessages, buildResumeFields, planModeExited });
+    reserveIdentity, buildMessages, buildResumeFields, planModeExited, resumesSavedCard });
 }
 
 function pausedOutcome(managed, providerSettled) {

@@ -55,9 +55,10 @@ function strataModelEntries(service) {
 }
 
 // The boot target follows the last load that took: a Strata load marks Strata
-// last-used (and the caller clears the other two targets); any other non-team
-// load clears it so the next boot cannot reverse the switch.
-function persistStrataBootTarget(service, { strataLoad, teamSelection }) {
+// last-used (and the caller clears the other two targets); any other local
+// load clears it so the next boot cannot reverse the switch. `keepBootTargets`
+// marks a team or cloud load, which never changes what starts at boot.
+function persistStrataBootTarget(service, { strataLoad, keepBootTargets }) {
   const config = service.configService;
   if (strataLoad) {
     config?.updatePreferredEngineType?.(ENGINE_TYPE);
@@ -65,7 +66,7 @@ function persistStrataBootTarget(service, { strataLoad, teamSelection }) {
     if (config?.getLocalEngines?.()?.openaiCompatible?.managed?.lastUsedTag) config?.updateManagedLlamaServer?.({ lastUsedTag: '' });
     return;
   }
-  if (!teamSelection && config?.getLocalEngines?.()?.strata?.lastUsed === true) config?.updateStrataSettings?.({ lastUsed: false });
+  if (!keepBootTargets && config?.getLocalEngines?.()?.strata?.lastUsed === true) config?.updateStrataSettings?.({ lastUsed: false });
 }
 
 module.exports = {

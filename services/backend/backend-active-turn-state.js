@@ -1,11 +1,8 @@
 const { normalizeString: normalizeToken } = require('../shared/normalize');
 const { roundApprovalEventFields } = require('./round-approval-gate');
+const { isRecord: isPlainObject } = require('../value-utils');
 
 const MAX_PENDING_APPROVAL_SUMMARY_CHARS = 500;
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 function hasActiveStreamRegistry(service) {
   return Boolean(service?.activeStreams && typeof service.activeStreams.has === 'function');

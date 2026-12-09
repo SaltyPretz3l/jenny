@@ -90,6 +90,17 @@ test('a reason with stray whitespace is painted once: a repaint settles instead 
   assert.equal(h.row(D.count).getAttribute('data-state'), 'error');
 });
 
+test('Electron\'s IPC wrapper is stripped: the row shows the main process\'s own reason (2026-12-06, EBUSY)', async (t) => {
+  const h = harness();
+  t.after(() => h.dispose());
+  const line = () => h.row(D.flag).querySelector('.settings-field-error');
+  h.setMode('reject');
+  h.setRejectMessage("Error invoking remote method 'features:update-settings': Error: Settings could not be saved. Try again in a moment.");
+  h.toggle('bindTestFlag', false);
+  await flush();
+  assert.equal(line().textContent, 'Settings could not be saved. Try again in a moment.');
+});
+
 test('a rebind takes over: the replaced binding\'s reason is dropped and never painted again', async (t) => {
   const h = harness();
   t.after(() => h.dispose());

@@ -134,3 +134,19 @@ test('a change the Team notifier announces redraws the section without a chrome 
   h.window.dispatchEvent(new h.window.Event('jenny:team-attention'));
   assert.equal(h.rowEls().length, 1);
 });
+
+test('C17: a Team approval row with a since reads "Waiting since {time}"; a question and a row with no since keep their tails', (t) => {
+  const approvalBlock = require('../renderer/chat/renderer-approval-block');
+  const since = Date.now() - 60 * 1000;
+  const h = teamHarness({ waiting: [waitingItem({ since }), waitingItem({ since, unattended: true, sessionId: S2, title: 'Two' }),
+    waitingItem({ since, kind: 'question', sessionId: 'sess_' + 'c'.repeat(32), title: 'Three' }), waitingItem({ since: 'bad', sessionId: 'sess_' + 'd'.repeat(32), title: 'Four' })] });
+  t.after(h.restore);
+  h.controller.render();
+  const notes = new Map(h.rowEls().map((row) => [row.querySelector('.attention-inbox__open').textContent, row.querySelector('.attention-inbox__note').textContent]));
+  const when = approvalBlock.formatParkedWhen(since, Date.now());
+  assert.ok(when, 'a time is formatted');
+  assert.equal(notes.get('Palette loader cleanup'), 'Team · Palette · Waiting since ' + when);
+  assert.equal(notes.get('Two'), 'Team · Palette · Waiting since ' + when);
+  assert.equal(notes.get('Three'), 'Team · Palette · 1 question waiting');
+  assert.equal(notes.get('Four'), 'Team · Palette · Your turn');
+});

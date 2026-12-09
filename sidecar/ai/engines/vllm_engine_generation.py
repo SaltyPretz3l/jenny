@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
 import logging
 import time
@@ -19,23 +18,29 @@ from sidecar.ai.engines.provider_http import ProviderHttpError
 from sidecar.ai.engines.provider_metrics import ProviderMetrics
 from sidecar.ai.engines.request_route import route_token_headers
 from sidecar.ai.engines.vllm_engine_completion import _VLLMCompletionMixin
+from sidecar.ai.engines.vllm_engine_generation_stream import (
+    _SSE_DONE,
+    _SSE_SKIP,
+    _consume_frame,
+    _decode_sse_line,
+    _flush_reasoning_tail,
+    _new_stream_state,
+    _prepare_stream_request,
+    _resolve_finish_reason,
+)
 from sidecar.ai.engines.vllm_json_mode import _JsonModeMixin, _retry_json_mode_once
 from sidecar.ai.engines.vllm_sse_stream import (
     LlamaPrefillStream,
     _iter_bounded_sse_lines,  # noqa: F401 - compatibility re-export
     _iter_cancel_aware_sse_lines,
-    _parse_usage,
     _resolve_vllm_stream_finish_reason,
     _terminal_gap_diagnostics,
-    has_generated_delta,
 )
 from sidecar.ai.engines.vllm_tool_stream import (
     THINKING_BUDGET_ABORT_EVENT,
     _collect_normalized_tool_calls,
-    _log_native_reasoning_suppressed,
     _raise_if_cancelled,
     _stream_tool_response,
-    log_guard_trip,
     log_guard_verdict,
     log_rejected_tool_input,
     log_truncated_tool_calls,
@@ -48,9 +53,7 @@ from sidecar.ai.routing.provider_stream_normalizer import (
     ProviderStreamNormalizer,
 )
 from sidecar.ai.thinking_guard import (
-    budget_trip_check,
     resolve_thinking_budget_chars,
-    thinking_budget_abort_enabled,
 )
 from sidecar.ai.tools.models import ToolCallRequest
 from sidecar.runtime.vllm_engine_support import (
@@ -63,8 +66,6 @@ from sidecar.runtime.vllm_engine_support import (
     StreamingEvent,
     ThinkingRepetitionGuard,
     _build_tools_payload,
-    _normalize_content,
-    extract_reasoning_delta,
     log_vllm_stream_terminal_gap,
 )
 
@@ -74,8 +75,6 @@ logger = logging.getLogger(__name__)
 _EVENT = THINKING_BUDGET_ABORT_EVENT
 
 _STREAM_TIMEOUT_SECONDS = 120.0
-_SSE_DATA_PREFIX = "data: "
-_SSE_DONE_SENTINEL = "[DONE]"
 
 
 class _VLLMGenerationMixin(_JsonModeMixin, _VLLMCompletionMixin):
@@ -84,7 +83,7 @@ class _VLLMGenerationMixin(_JsonModeMixin, _VLLMCompletionMixin):
     _SENDS_ROUTE_TOKEN: bool = False
 
     @_retry_json_mode_once
-    def stream(  # noqa: C901, PLR0912, PLR0915 - BaseEngine transport contract.
+    def stream(  # BaseEngine transport contract.
         self,
         prompt: str,
         max_tokens: int = 256,
@@ -105,7 +104,8 @@ class _VLLMGenerationMixin(_JsonModeMixin, _VLLMCompletionMixin):
         # existing caller (and every subclass/mock implementing the ABC)
         # signature-compatible.
         self._assert_ready()
-        payload = self._build_payload(
+        request = _prepare_stream_request(
+            self,
             prompt=prompt,
             max_tokens=max_tokens,
             temperature=temperature,
@@ -115,61 +115,12 @@ class _VLLMGenerationMixin(_JsonModeMixin, _VLLMCompletionMixin):
             messages=messages,
             response_format=response_format,
         )
-        payload["stream"] = True
-        prefill = LlamaPrefillStream(self)
-        prefill.configure_request(payload)
-        num_predict = self._fit_output_to_window(payload)
-        # Opt into the OpenAI-style final usage chunk so streaming turns can
-        # surface provider-reported prompt/completion token counts (and, when
-        # the server has prefix caching enabled, cached_tokens for cache hit-
-        # rate). Servers that do not recognize this option simply ignore it.
-        existing_stream_options = payload.get("stream_options")
-        if isinstance(existing_stream_options, dict):
-            existing_stream_options.setdefault("include_usage", True)
-        else:
-            payload["stream_options"] = {"include_usage": True}
-        payload_messages = payload.get("messages")
-        message_count = len(payload_messages) if isinstance(payload_messages, list) else 0
-        reasoning_output_enabled = self._reasoning_output_enabled()
-        self._record_provider_request(
-            think_enabled=reasoning_output_enabled,
-            num_predict=num_predict,
-            temperature=float(payload.get("temperature") or temperature),
-            message_count=message_count,
-            tool_count=0,
-            tool_capable=False,
-            provider_sampler=payload,
-            final_output_tokens=max_tokens,
-            thinking_headroom_tokens=max(num_predict - max_tokens, 0),
-        )
-
+        prefill = request.prefill
         finalizer = ProviderCallFinalizer(self)
         metrics = ProviderMetrics.for_engine(self)
         try:
-            reasoning_parser = self._create_request_reasoning_parser()
-            thinking_guard = (
-                ThinkingRepetitionGuard(
-                    max_chars=resolve_thinking_budget_chars(self, max_tokens)
-                )
-                if reasoning_output_enabled
-                else None
-            )
-            budget_tripped = budget_trip_check(thinking_guard)
-            thinking_suppression_logged = False
-            native_thinking_seen = False
-            # Layered alongside the existing parser: see ollama_runtime for the
-            # rationale; the normalizer tracks counters and reasoning-only state.
-            normalizer = ProviderStreamNormalizer(provider="vllm")
-            finalizer.normalizer = normalizer
-            # Terminal-evidence tracking (F10): the sentinel is not the only clean
-            # ending -- a chunk carrying ``finish_reason`` is provider truth too,
-            # and the normalizer already records it.
-            saw_sentinel = False
-            inband_error = ""
-            stream_usage: GenerationUsage | None = None
-            thinking_budget_aborted = False
-            started_at = time.monotonic()
-
+            state = _new_stream_state(self, max_tokens, request.reasoning_output_enabled)
+            finalizer.normalizer = state.normalizer
             request_timeout = clamp_timeout_to_deadline(
                 _STREAM_TIMEOUT_SECONDS,
                 wall_clock_deadline,
@@ -183,172 +134,29 @@ class _VLLMGenerationMixin(_JsonModeMixin, _VLLMCompletionMixin):
             with self._service.stream_response(
                 "POST",
                 "/chat/completions",
-                json=payload,
+                json=request.payload,
                 timeout=request_timeout,
                 **self._completion_header_kwargs(),
             ) as response:
                 self._raise_for_stream_status(response)
                 yield from prefill.start_events()
                 for line in _iter_cancel_aware_sse_lines(response, cancel_handle):
-                    if not line:
+                    chunk = _decode_sse_line(line)
+                    if chunk is _SSE_SKIP:
                         continue
-                    if not line.startswith(_SSE_DATA_PREFIX):
-                        continue
-                    data_str = line[len(_SSE_DATA_PREFIX) :]
-                    if data_str.strip() == _SSE_DONE_SENTINEL:
-                        saw_sentinel = True
+                    if chunk is _SSE_DONE:
+                        state.saw_sentinel = True
                         break
-                    try:
-                        chunk = json.loads(data_str)
-                    except json.JSONDecodeError:
-                        continue
-                    _probe.note_frame(chunk)
-                    if str(chunk.get("object") or "") == FINISH_REASON_PROVIDER_ERROR:
-                        # In-band error frame: terminal, but not success.
-                        inband_error = str(
-                            chunk.get("error") or chunk.get("message") or ""
-                        )[:200]
+                    if (yield from _consume_frame(self, state, chunk, _probe, prefill, metrics)):
                         break
-                    # The final include_usage chunk typically carries
-                    # usage with empty/missing choices — capture it
-                    # before the choices-required short-circuit below.
-                    if isinstance(chunk.get("usage"), dict):
-                        self._record_provider_usage(chunk)
-                        parsed_usage = _parse_usage(
-                            chunk,
-                            model_name=self.model_name,
-                            provider=self._PROVIDER_LABEL,
-                            time_to_first_token_ms=self._current_time_to_first_token_ms(),
-                        )
-                        if parsed_usage is not None:
-                            stream_usage = parsed_usage
-                    yield from prefill.feed(chunk)
-                    yield from metrics.feed(chunk)
-                    normalizer.feed(chunk)  # diagnostic-only; logs and never raises
-                    choices = chunk.get("choices")
-                    if not isinstance(choices, list) or not choices:
-                        continue
-                    delta = choices[0].get("delta", {}) if isinstance(choices[0], dict) else {}
-                    if has_generated_delta(chunk):
-                        self._record_first_chunk()
-
-                    reasoning = extract_reasoning_delta(delta)
-                    if reasoning and not reasoning_output_enabled:
-                        _log_native_reasoning_suppressed(self, reasoning)
-                    if reasoning and reasoning_output_enabled:
-                        native_thinking_seen = True
-                        cleaned = self._sanitize_thinking(reasoning)
-                        if cleaned:
-                            suppressed = thinking_guard is not None and thinking_guard.feed(
-                                cleaned
-                            )
-                            if suppressed:
-                                if not thinking_suppression_logged and thinking_guard:
-                                    log_guard_trip(self, thinking_guard)
-                                    thinking_suppression_logged = True
-                            else:
-                                yield StreamingEvent(kind="thinking", text=cleaned)
-                            if (
-                                not normalizer.saw_terminal_evidence
-                                and budget_tripped()
-                                and thinking_budget_abort_enabled()
-                            ):
-                                thinking_budget_aborted = True
-                                break
-
-                    content = _normalize_content(delta.get("content"))
-                    if content:
-                        visible_text = self._sanitize_content(content)
-                        reasoning_text = ""
-                        if reasoning_parser is not None and not native_thinking_seen:
-                            parsed_reasoning, parsed_visible = reasoning_parser.feed(content)
-                            reasoning_text = self._sanitize_thinking(parsed_reasoning)
-                            visible_text = self._sanitize_content(parsed_visible)
-                            if reasoning_text and reasoning_parser.used_markers:
-                                self._log_reasoning_parser_fallback(
-                                    parser_mode="stream_fallback",
-                                    reasoning_chars=len(reasoning_text),
-                                    visible_chars=len(visible_text),
-                                )
-                        if reasoning_text:
-                            suppressed = thinking_guard is not None and thinking_guard.feed(
-                                reasoning_text
-                            )
-                            if suppressed:
-                                if not thinking_suppression_logged and thinking_guard:
-                                    log_guard_trip(self, thinking_guard)
-                                    thinking_suppression_logged = True
-                            else:
-                                yield StreamingEvent(kind="thinking", text=reasoning_text)
-                            if (
-                                not normalizer.saw_terminal_evidence
-                                and budget_tripped()
-                                and thinking_budget_abort_enabled()
-                            ):
-                                thinking_budget_aborted = True
-                                break
-                        if visible_text:
-                            self._record_visible_output(visible_text)
-                            yield StreamingEvent(kind="content", text=visible_text)
-                if (
-                    not thinking_budget_aborted
-                    and reasoning_parser is not None
-                    and not native_thinking_seen
-                ):
-                    tail_reasoning, tail_visible = reasoning_parser.flush()
-                    sanitized_reasoning = self._sanitize_thinking(tail_reasoning)
-                    sanitized_visible = self._sanitize_content(tail_visible)
-                    if sanitized_reasoning and reasoning_parser.used_markers:
-                        self._log_reasoning_parser_fallback(
-                            parser_mode="stream_fallback",
-                            reasoning_chars=len(sanitized_reasoning),
-                            visible_chars=len(sanitized_visible),
-                        )
-                    if sanitized_reasoning:
-                        suppressed = thinking_guard is not None and thinking_guard.feed(
-                            sanitized_reasoning
-                        )
-                        if not suppressed:
-                            yield StreamingEvent(kind="thinking", text=sanitized_reasoning)
-                    if sanitized_visible:
-                        self._record_visible_output(sanitized_visible)
-                        yield StreamingEvent(kind="content", text=sanitized_visible)
-                # Finalize BEFORE resolving: the reasoning-only verdict comes
-                # from the normalizer's terminal pass (idempotent; the
-                # ``finally`` below repeats it for the counters).
-                with contextlib.suppress(Exception):
-                    normalizer.finalize_for_counters()
-                # The finish reason rides the terminal chunk so the signal
-                # stays request-scoped (a shared engine attribute leaked
-                # reasoning-only verdicts across concurrent/later requests).
-                log_guard_verdict(self, thinking_guard, aborted=thinking_budget_aborted)
-                if thinking_budget_aborted:
-                    stream_finish_reason = FINISH_REASON_THINKING_BUDGET
-                else:
-                    stream_finish_reason = _resolve_vllm_stream_finish_reason(
-                        saw_terminal=(
-                            saw_sentinel or normalizer.saw_terminal_evidence
-                        ),
-                        inband_error=inband_error,
-                        reasoning_only=normalizer.reasoning_only_detected,
-                        terminal_finish_reason=normalizer.terminal_finish_reason,
-                    )
-                    if stream_finish_reason in (
-                        FINISH_REASON_INCOMPLETE,
-                        FINISH_REASON_PROVIDER_ERROR,
-                    ):
-                        log_vllm_stream_terminal_gap(
-                            self,
-                            finish_reason=stream_finish_reason,
-                            inband_error=inband_error,
-                            diagnostics=_terminal_gap_diagnostics(normalizer, [], started_at),
-                        )
+                yield from _flush_reasoning_tail(self, state)
+                stream_finish_reason = _resolve_finish_reason(self, state)
                 finalizer.finish_reason = stream_finish_reason
                 finalizer.finalize(cancel_handle=cancel_handle)
                 yield StreamingEvent(
                     kind="done",
                     finish_reason=stream_finish_reason,
-                    usage=stream_usage,
+                    usage=state.stream_usage,
                 )
         except httpx.ConnectError as exc:
             raise EngineConnectionError(
@@ -412,9 +220,7 @@ class _VLLMGenerationMixin(_JsonModeMixin, _VLLMCompletionMixin):
             reasoning_parser = self._create_request_reasoning_parser()
             needs_guard = self._reasoning_output_enabled() or reasoning_parser is not None
             thinking_guard = (
-                ThinkingRepetitionGuard(
-                    max_chars=resolve_thinking_budget_chars(self, max_tokens)
-                )
+                ThinkingRepetitionGuard(max_chars=resolve_thinking_budget_chars(self, max_tokens))
                 if needs_guard
                 else None
             )
@@ -446,21 +252,24 @@ class _VLLMGenerationMixin(_JsonModeMixin, _VLLMCompletionMixin):
                 self._raise_for_stream_status(response)
                 # The probe keeps the terminal in-band error text for the JSON-mode retry
                 # (an attribute target, so the function gains no statement).
-                usage, saw_sentinel, thinking_budget_aborted, _probe.inband_error = (
-                    yield from _stream_tool_response(
-                        self,
-                        response,
-                        cancel_handle=cancel_handle,
-                        normalizer=normalizer,
-                        content_parts=content_parts,
-                        thinking_parts=thinking_parts,
-                        tool_calls=tool_calls,
-                        parser=reasoning_parser,
-                        guard=thinking_guard,
-                        truncated=truncated_calls,
-                        prefill=prefill,
-                        metrics=metrics,
-                    )
+                (
+                    usage,
+                    saw_sentinel,
+                    thinking_budget_aborted,
+                    _probe.inband_error,
+                ) = yield from _stream_tool_response(
+                    self,
+                    response,
+                    cancel_handle=cancel_handle,
+                    normalizer=normalizer,
+                    content_parts=content_parts,
+                    thinking_parts=thinking_parts,
+                    tool_calls=tool_calls,
+                    parser=reasoning_parser,
+                    guard=thinking_guard,
+                    truncated=truncated_calls,
+                    prefill=prefill,
+                    metrics=metrics,
                 )
             _collect_normalized_tool_calls(
                 list(normalizer.finalize()), tool_calls, truncated=truncated_calls
@@ -560,9 +369,7 @@ class _VLLMGenerationMixin(_JsonModeMixin, _VLLMCompletionMixin):
             think_enabled=self._reasoning_output_enabled(),
             num_predict=num_predict,
             temperature=float(payload.get("temperature") or temperature),
-            message_count=(
-                len(payload_messages) if isinstance(payload_messages, list) else 0
-            ),
+            message_count=(len(payload_messages) if isinstance(payload_messages, list) else 0),
             tool_count=len(tool_defs),
             tool_capable=bool(tool_defs),
             tool_payload_bytes=len(json.dumps(tool_defs)) if tool_defs else 0,

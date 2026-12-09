@@ -279,10 +279,18 @@
       read: function read() { return Promise.resolve(inFlight).then(function reread() { return refresh(); }); } });
     if (documentRef) documentRef.addEventListener('visibilitychange', handleDocumentVisibility);
     function onTeam() { if (!disposed) publish(true); }
+    /* Row 186: approval requests kept for the owner and not answered yet (the attention inbox loads them). */
+    function waitingRequests() {
+      var held = state.parkedToolApprovals;
+      if (!held || typeof held.forEach !== 'function') return 0;
+      var count = 0;
+      held.forEach(function tally(view) { if (view && view.status !== 'approved') count += 1; });
+      return count;
+    }
     if (typeof windowRef.addEventListener === 'function') windowRef.addEventListener(TEAM_EVENT, onTeam);
     return { refresh: refresh, markAllSeen: markAllSeen, noteSessionOpened: noteSessionOpened,
       onChromePass: onChromePass, onRunSettled: function onRunSettled(event) { settleReads.note(event); }, showAll: showAll, readTokens: tokenReader.readTokens, subscribe: subscribe,
-      getSnapshot: function getSnapshot() { return published; }, dispose: dispose };
+      getSnapshot: function getSnapshot() { return published; }, waitingRequests: waitingRequests, dispose: dispose };
   }
 
   function createAwayDigestWidget(deps) {
@@ -462,8 +470,9 @@
       bindBody(body);
       var snapshot = reader.getSnapshot();
       var digest = snapshot.digest;
+      var waiting = typeof reader.waitingRequests === 'function' ? reader.waitingRequests() : 0;
       var renderKey = JSON.stringify([snapshot.readFailed, snapshot.hasRead, digest.unseenCount,
-        digest.runningCount, digest.truncated, digest.rows.map(function key(row) {
+        digest.runningCount, waiting, digest.truncated, digest.rows.map(function key(row) {
           return [row.key, row.sessionTitle, row.sessionGone, row.outcome, row.finishedAt, row.olderThanRetention, row.marker];
         })]);
       if (body.dataset.awayDigestRenderKey === renderKey) return;
@@ -473,6 +482,12 @@
       }
       body.textContent = '';
 
+      if (waiting > 0) {
+        var line = element('div', 'away-digest__progress', jtn('chat.awayDigest.waitingRequests', waiting,
+          { count: formatCount(waiting) }, '{count} request is waiting for your answer', '{count} requests are waiting for your answer'));
+        line.classList.add('away-digest__waiting');
+        body.appendChild(line);
+      }
       if (digest.runningCount > 0) {
         body.appendChild(element('div', 'away-digest__progress', jtn('chat.awayDigest.inProgress', digest.runningCount,
           { count: digest.runningCount }, '{count} still in progress', '{count} still in progress')));

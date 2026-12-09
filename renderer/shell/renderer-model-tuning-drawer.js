@@ -17,15 +17,15 @@
   var GENERATION_PROFILE_BOUNDS = {
     temperature: { min: 0, max: 2 },
     topP: { min: 0, max: 1 },
-    topK: { min: 0, max: 200 },
+    topK: { min: 0, max: 200, integer: true },
     minP: { min: 0, max: 1 },
     presencePenalty: { min: -2, max: 2 },
     repetitionPenalty: { min: 0, max: 2 },
-    maxOutputTokens: { min: 1, max: 200000 },
+    maxOutputTokens: { min: 1, max: 200000, integer: true },
   };
   // The generation-profile fields, in collect order (rows: renderer-model-tuning-rows.js).
   var PROFILE_KEYS = ['temperature', 'topP', 'topK', 'minP', 'repetitionPenalty', 'presencePenalty', 'maxOutputTokens'];
-  var SUPPORTED_ENGINES = new Set(['ollama', 'vllm', 'openai-compatible']);
+  var SUPPORTED_ENGINES = new Set(['ollama', 'vllm', 'openai-compatible', 'api-provider']);
   // Engine restarts owed by model key ({runtimeChanged, launch}): a reflected
   // engine write on the served model whose restart could not run (a chat was
   // streaming, or its tuning follow-up failed). Per window, so they survive the
@@ -61,6 +61,7 @@
     var engineHints = null;
     var engineTypeHint = '';
     // Row 54: an NInfer row's drawer (context window + MTP through jennyShell.ninfer).
+    var apiTuning = rows.api; // an api-provider model's rows
     var ninferModule = root.rendererModelTuningNinfer || (typeof require === 'function' ? require('./renderer-model-tuning-ninfer') : null);
     var ninferSection = null;
     var strataSection = null; // lazy, resolved on open
@@ -115,7 +116,7 @@
           || shellState?.modelList?.engine_type || '').trim().toLowerCase()
         : '';
       // Last: the opener's hint (a Local GGUF card that is neither listed nor served).
-      return servedEngine || engineTypeHint;
+      return servedEngine || engineTypeHint || apiTuning.engineOf(activeModelId);
     }
 
     function supportsTuning() {
@@ -179,12 +180,7 @@
     }
 
     function profileBounds(field) {
-      var fallback = GENERATION_PROFILE_BOUNDS[field];
-      var hydrated = activeState?.generationProfileBounds?.[field] || {};
-      return {
-        min: hydrated.min == null ? fallback.min : hydrated.min,
-        max: hydrated.max == null ? fallback.max : hydrated.max,
-      };
+      return rows.resolveProfileBounds(GENERATION_PROFILE_BOUNDS[field], activeState?.generationProfileBounds?.[field]);
     }
 
     function buildEngineSection() {
@@ -220,7 +216,7 @@
 
     function savedAnything() {
       return Object.keys(resolveProfile()).length > 0 || activeState?.ratioByModel?.[activeModelId] != null
-        || (supportsContextTuning() && activeState?.contextLengthByModel?.[activeModelId] != null);
+        || (supportsContextTuning() && activeState?.contextLengthByModel?.[activeModelId] != null) || activeState?.compactTokensByModel?.[activeModelId] != null;
     }
 
     function buildBodyHtml() {
@@ -238,7 +234,7 @@
       var profile = resolveProfile();
       // Decided once the profile has loaded (the loading render must not close it).
       if (advancedOpen == null && activeState) advancedOpen = rows.advancedHasValues(profile);
-      var sections = rows.tuningSectionsHtml({
+      var sections = rows.tuningSectionsHtml(apiTuning.extend(engineType, activeState, activeModelId, {
         escapeHtml: escapeHtml, actionButton: actionButton, selectField: selectField, numberInput: numberInput,
         disabled: controlsDisabled, profile: profile, profileBounds: profileBounds,
         ratioValue: activeState?.ratioByModel?.[activeModelId],
@@ -249,12 +245,12 @@
         contextBounds: contextBounds(), formatContextLength: formatContextLength,
         contextNote: engineUtils.servedContextNote(engineView, serverStatus, formatContextLength),
         advancedOpen: advancedOpen === true,
-      });
+      }));
       var engineSection = buildEngineSection();
       return ''
         // No Engine section to name the engine: one line does.
         + (engineSection || engineUnknown ? '' : '<p class="model-tuning-drawer-subtitle">'
-          + escapeHtml(jt('models.tuning.runsOn', 'Runs on {engine}.', { engine: engineLabel(engineType) })) + '</p>')
+          + escapeHtml(engineType === 'api-provider' ? apiTuning.subtitle(activeModelId) : jt('models.tuning.runsOn', 'Runs on {engine}.', { engine: engineLabel(engineType) })) + '</p>')
         + (engineUnknown
           ? '<div class="model-tuning-drawer-warning" role="status"><span>' + escapeHtml(jt('models.tuning.engineUnverified', 'Jenny can\'t verify this model\'s engine yet, so tuning is paused.')) + '</span>'
             + actionButton({ id: 'recheck-model-tuning-engine', label: jt('models.tuning.recheck', 'Re-check'), variant: 'ghost', size: 'sm' })
@@ -313,15 +309,12 @@
         var input = host?.querySelector?.('[data-model-tuning-field="' + key + '"]');
         if (input && !numericValuesMatch(input.value, profile[key])) dirty.push(key);
       });
-      // Summarize at is a percentage field over a stored ratio.
+      // Summarize at is a percentage field over a stored ratio (an api-provider model's is a token point).
       var ratio = host?.querySelector?.('#modelTuningRatio');
-      if (ratio && !numericValuesMatch(ratio.value, rows.ratioPercent(activeState?.ratioByModel?.[activeModelId]))) {
-        dirty.push('ratio');
-      }
+      if (ratio && !numericValuesMatch(ratio.value, rows.ratioPercent(activeState?.ratioByModel?.[activeModelId]))) dirty.push('ratio');
       var contextValue = rows.readContextValue(host);
-      if (contextValue != null && !numericValuesMatch(contextValue, activeState?.contextLengthByModel?.[activeModelId])) {
-        dirty.push('contextLength');
-      }
+      if (contextValue != null && !numericValuesMatch(contextValue, activeState?.contextLengthByModel?.[activeModelId])) dirty.push('contextLength');
+      if (apiTuning.dirty(host, activeState, activeModelId)) dirty.push('compactTokens');
       if (engineSectionEnabled() && engineDraft) {
         dirty.push.apply(dirty, engineUtils.engineDirtyFields(engineView, engineDraft));
       }
@@ -333,7 +326,8 @@
       var dirty = dirtyFields(host);
       var dirtySet = new Set(dirty);
       var busy = pending || Boolean(managedSection()?.busy());
-      var contextInvalid = rows.contextValueInvalid(host, contextBounds());
+      var contextInvalid = rows.contextValueInvalid(host, contextBounds()) || apiTuning.sync(host, activeState, activeModelId);
+      var profileInvalid = rows.syncProfileFieldStates(host, PROFILE_KEYS, profileBounds);
       var saveButton = host?.querySelector?.('[data-action="save-model-tuning"]');
       if (saveButton) {
         saveButton.textContent = busy
@@ -341,7 +335,7 @@
           : dirty.length
             ? jtn('models.tuning.applyChanges', dirty.length, { count: dirty.length }, 'Apply {count} change', 'Apply {count} changes')
             : jt('models.tuning.noChanges', 'No changes');
-        saveButton.disabled = busy || !supportsTuning() || dirty.length === 0 || contextInvalid;
+        saveButton.disabled = busy || !supportsTuning() || dirty.length === 0 || contextInvalid || profileInvalid || Boolean(engineUtils.extraArgs()?.invalid(engineDraft));
       }
       var discard = host?.querySelector?.('[data-action="discard-model-tuning"]');
       if (discard) Object.assign(discard, { hidden: dirty.length === 0, disabled: busy });
@@ -406,10 +400,7 @@
     function handleEngineChange(event) {
       if (event?.detail?.id !== 'modelTuningEngine' || !engineDraft) return;
       engineDraft.engine = event.detail.value;
-      var mtpRow = boundActionsHost?.querySelector?.('[data-model-tuning-row="mtp"]');
-      if (mtpRow) mtpRow.hidden = engineDraft.engine !== 'llama-server';
-      var runtimeRow = boundActionsHost?.querySelector?.('[data-model-tuning-row="runtimePath"]');
-      if (runtimeRow) runtimeRow.hidden = engineDraft.engine !== 'llama-server';
+      engineUtils.syncEngineRows(boundActionsHost, engineView, engineDraft);
       var status = boundActionsHost?.querySelector?.('[data-model-tuning-engine] [data-model-tuning-section-status]');
       if (status) status.textContent = engineUtils.engineStatusText(engineView, engineDraft, serverStatus);
       updateDirtyState(boundActionsHost);
@@ -534,7 +525,7 @@
       // Load-bearing: the number-input primitive does not emit a disabled
       // attribute, so the numeric fields are only disabled here.
       var controlsDisabled = pending || !resolveEngineType();
-      host?.querySelectorAll?.('.model-tuning-drawer-grid input, .model-tuning-drawer-grid select').forEach(function (control) {
+      host?.querySelectorAll?.('.model-tuning-drawer-grid input:not([data-model-tuning-locked]), .model-tuning-drawer-grid select:not([data-model-tuning-locked])').forEach(function (control) {
         control.disabled = controlsDisabled;
       });
       host?.querySelector?.('[data-action="save-model-tuning"]')?.addEventListener('click', save);
@@ -547,6 +538,7 @@
       host?.querySelector?.('[data-action="apply-ninfer-tuning"], [data-action="apply-strata-tuning"]')?.addEventListener('click', applyManaged);
       (root.rendererModelTuningCompanions || (typeof require === 'function' ? require('./renderer-model-tuning-companions') : null))
         ?.mount?.(host, { tag: activeModelId, modelPath: engineView?.effectiveModelPath, serving: Boolean(engineView?.serving), restart: function () { return restartManagedServer('engine'); } });
+      engineUtils.extraArgs()?.mount(host, { windowRef: windowRef, tag: activeModelId, view: engineView, draft: engineDraft, pending: pending, onChange: function () { updateDirtyState(host); } });
       updateDirtyState(host);
     }
 
@@ -623,7 +615,13 @@
         var result = await api()?.update?.(Object.assign({ modelId: operationModelId }, patch));
         if (disposed || !visible || generation !== operationGeneration || activeModelId !== operationModelId) return false;
         activeState = result?.state || activeState;
-        statusMessage = engineUtils.applyStatusMessage(result);
+        statusMessage = apiTuning.status(resolveEngineType(), result) || engineUtils.applyStatusMessage(result);
+        // D7: main restarted the server in the same update (restart 'done'), or saved the value for the next start ('pending'),
+        // or put the old value and launch back (rolled_back reads as "The runtime rejected the change. Previous settings were restored.").
+        if (result?.status === 'applied' && result.restart) statusMessage = result.restart === 'done' ? jt('models.tuning.restartSucceeded', 'Restarted llama-server. The new context window is live.') : savedNextRestartText('context');
+        if (result?.restart === 'done' || result?.reason === 'llama_server_restart_failed') {
+          try { serverStatus = await windowRef.jennyShell.llamaServer.getStatus(); deriveEngineState(); } catch (_error) { /* the next open reads it */ }
+        }
         // update() resolves with an object for every outcome, rejections included;
         // only 'applied' means the setting was written.
         keepDraft = result?.status === 'rejected' && DRAFT_KEEPING_REFUSALS[result?.reason] === true;
@@ -721,12 +719,48 @@
       } catch (_error) { /* fail-soft: the saved entry applies at the next launch */ }
     }
 
-    // Makes a saved setting live on the served model. reason 'context' (context
-    // window) or 'engine' (engine, MTP, GGUF file, build) picks the copy; the
-    // flow is shared: a fresh status, confirm only while a chat streams, then restart().
+    // May a restart run now? Only while a fresh status shows this model served (an owed restart brings
+    // the launch it checked), never open()'s: restart() relaunches main's last spec, which may be another
+    // model by now. A failed fetch is not served; no Engine section: no restart. A streaming chat is
+    // confirmed first. null: no (statusMessage says why); else { forced }: yes, forced when the user
+    // confirmed ending a stream. reason 'context' (context window) or 'engine' picks the copy.
+    async function restartGate(reason, opts, stale, operationModelId) {
+      var served = engineView && (opts?.launch || opts?.retry || await servedLaunch(operationModelId));
+      if (stale()) return null;
+      if (!served) { statusMessage = notServedText(reason); return null; }
+      var streaming = streamingCount();
+      if (streaming) {
+        var confirmed = false;
+        if (typeof confirmDialog?.confirm === 'function') {
+          try {
+            confirmed = await confirmDialog.confirm({
+              title: jt('models.tuning.restartConfirmTitle', 'Restart llama-server?'),
+              message: reason === 'engine'
+                ? jtn('models.tuning.restartStreamingWarningEngine', streaming, { count: streaming }, 'A chat is still streaming. Restarting llama-server will end that response. The new engine settings only take effect after a restart.', '{count} chats are still streaming. Restarting llama-server will end those responses. The new engine settings only take effect after a restart.')
+                : jtn('models.tuning.restartStreamingWarning', streaming, { count: streaming }, 'A chat is still streaming. Restarting llama-server will end that response. The new context window only takes effect after a restart.', '{count} chats are still streaming. Restarting llama-server will end those responses. The new context window only takes effect after a restart.'),
+              confirmLabel: jt('models.tuning.restartAnyway', 'Restart anyway'), cancelLabel: jt('models.tuning.notNow', 'Not now'), variant: 'danger',
+            });
+          } catch (_error) { /* unavailable confirmations cancel safely */ }
+        }
+        if (!confirmed) {
+          if (!stale()) statusMessage = savedNextRestartText(reason);
+          return null;
+        }
+        // The dialog can stay open while llama-server moves on: check again. An
+        // owed restart still needs its own launch, and drops silently otherwise.
+        served = await servedLaunch(operationModelId);
+        if (stale()) return null;
+        if ((!served && !opts?.retry) || (opts?.launch && served !== opts.launch)) {
+          if (!opts?.launch) statusMessage = notServedText(reason);
+          return null;
+        }
+      }
+      return { forced: streaming > 0 };
+    }
+
+    // Makes a saved setting live on the served model: restartGate, then restart().
     async function restartManagedServer(reason, opts) {
       if (pending || disposed) return false;
-      var engineChange = reason === 'engine';
       var operationGeneration = generation;
       var operationModelId = activeModelId;
       var stale = function () {
@@ -734,65 +768,13 @@
       };
       pending = true;
       try {
-        // Only while a fresh status shows this model served (an owed restart
-        // brings the launch it checked), never open()'s: restart() relaunches
-        // main's last spec, which may be another model by now, and a model
-        // served since open() needs the restart too. A failed fetch is not
-        // served; the drawer closed meanwhile: nothing. No Engine section: no restart.
-        var served = engineView && (opts?.launch || opts?.retry || await servedLaunch(operationModelId));
-        if (stale()) return false;
-        if (!served) {
-          statusMessage = notServedText(reason);
-          return false;
-        }
-        var streaming = streamingCount();
-        if (streaming) {
-          var confirmed = false;
-          if (typeof confirmDialog?.confirm === 'function') {
-            try {
-              confirmed = await confirmDialog.confirm({
-                title: jt('models.tuning.restartConfirmTitle', 'Restart llama-server?'),
-                message: engineChange
-                  ? jtn('models.tuning.restartStreamingWarningEngine', streaming, { count: streaming }, 'A chat is still streaming. Restarting llama-server will end that response. The new engine settings only take effect after a restart.', '{count} chats are still streaming. Restarting llama-server will end those responses. The new engine settings only take effect after a restart.')
-                  : jtn('models.tuning.restartStreamingWarning', streaming, { count: streaming }, 'A chat is still streaming. Restarting llama-server will end that response. The new context window only takes effect after a restart.', '{count} chats are still streaming. Restarting llama-server will end those responses. The new context window only takes effect after a restart.'),
-                confirmLabel: jt('models.tuning.restartAnyway', 'Restart anyway'),
-                cancelLabel: jt('models.tuning.notNow', 'Not now'),
-                variant: 'danger',
-              });
-            } catch (_error) { /* unavailable confirmations cancel safely */ }
-          }
-          if (!confirmed) {
-            if (!stale()) statusMessage = savedNextRestartText(reason);
-            return false;
-          }
-          // The dialog can stay open while llama-server moves on: check again. An
-          // owed restart still needs its own launch, and drops silently otherwise.
-          served = await servedLaunch(operationModelId);
-          if (stale()) return false;
-          if ((!served && !opts?.retry) || (opts?.launch && served !== opts.launch)) {
-            if (!opts?.launch) statusMessage = notServedText(reason);
-            return false;
-          }
-        }
+        if (!(await restartGate(reason, opts, stale, operationModelId))) return false;
         statusMessage = opts?.status || jt('models.tuning.restartingLlamaServer', 'Restarting llama-server…');
         render();
-        var restartResult = null;
         var restartFailed = false;
-        try {
-          restartResult = await windowRef.jennyShell.llamaServer.restart();
-        } catch (_error) {
-          restartFailed = true;
-        }
-        if (restartResult && typeof restartResult === 'object') {
-          serverStatus = restartResult;
-        } else {
-          try {
-            serverStatus = await windowRef.jennyShell.llamaServer.getStatus();
-          } catch (_error) {
-            serverStatus = null;
-            restartFailed = true;
-          }
-        }
+        var restartResult = await Promise.resolve().then(function () { return windowRef.jennyShell.llamaServer.restart(); }).catch(function () { restartFailed = true; return null; });
+        if (restartResult && typeof restartResult === 'object') serverStatus = restartResult;
+        else try { serverStatus = await windowRef.jennyShell.llamaServer.getStatus(); } catch (_error) { serverStatus = null; restartFailed = true; }
         if (stale()) return false;
         deriveEngineState();
         var restarted = !restartFailed && serverStatus?.ok !== false && engineView?.serving;
@@ -826,14 +808,15 @@
         return disposed || !visible || generation !== operationGeneration || activeModelId !== operationModelId;
       };
       var host = documentRef?.getElementById?.('modelTuningDrawer');
+      if (resolveEngineType() === 'api-provider') return apiTuning.sync(host, activeState, activeModelId) ? undefined : applyPatch({ compactTokens: apiTuning.value(host) }, readTuningDraft(host));
       // NInfer and Strata rows count toward "Apply N changes": Apply commits them too, after the profile.
       var ninferRows = managedSection()?.dirtyRows() || [];
       var dirty = dirtyFields(host).filter(function (field) { return !ninferRows.includes(field); });
       var draft = readTuningDraft(host);
-      var tuningDirty = dirty.filter(function (field) { return !['engine', 'mtp', 'modelPath', 'runtimePath'].includes(field); });
+      var tuningDirty = dirty.filter(function (field) { return !['engine', 'mtp', 'modelPath', 'runtimePath', 'extraArgs'].includes(field); });
       if (rows.contextValueInvalid(host, contextBounds())) return;
       var ratioRaw = String(host?.querySelector?.('#modelTuningRatio')?.value || '').trim();
-      var patch = { generationProfile: collectProfile(host) };
+      var patch = dirty.length === 1 && dirty[0] === 'ratio' ? {} : { generationProfile: collectProfile(host) }; // row 206 C26: the ratio alone is set live
       // Whole percents only: the field shows a rounded percent, so a stored 85.5 could never be typed back.
       if (dirty.includes('ratio')) patch.ratio = ratioRaw ? Math.round(Number(ratioRaw)) / 100 : null;
       var contextRaw = rows.readContextValue(host);
@@ -850,7 +833,14 @@
         return profileApplied && !stale() ? managedSection().apply(function () { if (visible && !disposed) render(); }) : profileApplied;
       }
       if (tuningDirty.length === dirty.length) {
-        var applied = await applyPatch(patch, draft);
+        // D7: a context change on a served model is one update that main restarts the server for (and rolls back there when it
+        // does not come up); the gate runs first. An engine restart this model still owes covers the context, so it keeps the old flow.
+        var viaMain = contextChanged && engineView && !owedRestarts.has(engineView.key);
+        var gate = null;
+        if (viaMain) { pending = true; try { gate = await restartGate('context', null, stale, operationModelId); } finally { pending = false; } }
+        var gateText = statusMessage; // what the gate said when it said no
+        var applied = await applyPatch(gate ? Object.assign({}, patch, { restart: true, forceDuringStream: gate.forced }) : patch, draft);
+        if (viaMain && !gate && applied && !stale()) { statusMessage = gateText; render(); }
         // An engine restart this model still owes runs once now (it covers the context too).
         // Pending while it is checked: a second Apply would cancel the restart below.
         var owedRestart = null;
@@ -859,9 +849,10 @@
           try { owedRestart = await takeOwedRestart(engineView.key, operationModelId, stale); } finally { pending = false; }
         }
         if (owedRestart) await restartManagedServer('engine', owedRestart);
-        else if (applied && contextChanged && !stale()) await restartManagedServer('context');
         return applied;
       }
+      // Row 205 S5b: changed extra arguments are shown in main's dialog first; Cancel leaves the draft as typed.
+      if (dirty.includes('extraArgs') && (!(await engineUtils.extraArgs()?.confirm(windowRef, activeModelId, host, engineView, engineDraft)) || stale())) return;
       var request = engineUtils.buildManagedPatch(activeModelId, engineView, engineDraft);
       var requestKey = engineView.key;
       // Engine write first; the tuning patch follows ONLY when the runtime reflected

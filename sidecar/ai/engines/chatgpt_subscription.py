@@ -31,6 +31,7 @@ from sidecar.runtime.local_engine.request_context import (
 )
 from sidecar.runtime.local_engine.request_context import (
     consume_provider_call_purpose,
+    conversation_cache_key,
     current_diagnostics_store,
     current_request_context,
 )
@@ -45,7 +46,8 @@ _DEFAULT_TIMEOUT_SECONDS = 300.0
 _DEFAULT_MODEL = "gpt-5.5"
 # Reasoning items are replayed per function_call within the active tool loop, so the
 # cache must hold at least as many entries as one turn is allowed to produce -- the
-# cloud profile admits up to cloud_max_tools_per_turn (default 200) calls, and a
+# cloud profile admits up to cloud_max_tools_per_turn (default 500, max 1000, plus the
+# browser's 30 and computer's 60 steps) calls, and a
 # cache smaller than that silently drops the oldest calls' reasoning items partway
 # through a long turn. The factory sizes it from the admitted budget; this is only
 # the floor used by direct construction.
@@ -56,7 +58,7 @@ _DEFAULT_MODEL = "gpt-5.5"
 # entry in every realistic stream, and FIFO keeps the request-build path
 # (_insert_reasoning_items) read-only and re-entrancy-safe.
 #
-# A count bound alone is not enough at 200-500: reasoning items are opaque
+# A count bound alone is not enough at 500-1000: reasoning items are opaque
 # encrypted_content blobs of unbounded size, so an aggregate byte ceiling evicts too.
 #
 # The cache is per-engine-instance and is deliberately NOT persisted across process
@@ -64,7 +66,7 @@ _DEFAULT_MODEL = "gpt-5.5"
 # encrypted_content into a durable store and require a schema + migration, and buys
 # nothing because _insert_reasoning_items already ships calls with no captured item.
 _DEFAULT_MAX_CACHED_REASONING_ITEMS = 32
-_MAX_REASONING_ITEMS_CEILING = 512
+_MAX_REASONING_ITEMS_CEILING = 1090
 _MAX_CACHED_REASONING_BYTES = 8 * 1024 * 1024
 _NOMINAL_REASONING_ITEM_BYTES = 4096
 _DEFAULT_REASONING_REQUEST_KEY = "__default__"
@@ -177,6 +179,8 @@ class ChatGPTSubscriptionEngine(BaseEngine):
     _ENGINE_TYPE = "chatgpt"
 
     MODEL_RESIDENCY = "remote"
+    # Responses ``usage.input_tokens`` is the whole prompt, cached or not.
+    reports_full_prompt_input_tokens = True
 
     # Labels for diagnostics and error text; a subclass speaking the same wire to a
     # different provider (row 78 API-key Responses) overrides them.
@@ -404,6 +408,16 @@ class ChatGPTSubscriptionEngine(BaseEngine):
         _ = (max_tokens, reasoning_effort)
         return payload
 
+    def _sends_prompt_cache_key(self) -> bool:
+        """The ChatGPT backend takes a per-conversation cache key (row 230)."""
+        return True
+
+    def _with_prompt_cache_key(self, payload: dict[str, Any]) -> dict[str, Any]:
+        cache_key = conversation_cache_key(self) if self._sends_prompt_cache_key() else None
+        if cache_key:
+            payload["prompt_cache_key"] = cache_key
+        return payload
+
     def _raise_for_initial_status(self, response: Any) -> None:
         raise_for_initial_status(response)
 
@@ -437,7 +451,9 @@ class ChatGPTSubscriptionEngine(BaseEngine):
             reasoning_by_call_id=self._reasoning_snapshot(request_key),
         )
         payload = self._finalize_payload(
-            payload, max_tokens=max_tokens, reasoning_effort=reasoning_effort
+            self._with_prompt_cache_key(payload),
+            max_tokens=max_tokens,
+            reasoning_effort=reasoning_effort,
         )
         request_timeout = clamp_timeout_to_deadline(
             self._timeout_seconds,

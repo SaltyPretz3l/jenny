@@ -36,6 +36,7 @@ const {
   getProcessCommandLineSync, isPortOpen, isProcessAlive, processCommandMatchesStored, wait, waitForPortToClose,
 } = require('./backend/process-utils');
 const { writeJsonAtomicAsync } = require('./backend/session-storage-fs-utils');
+const { awaitForcedExit, createExitSignal, waitForChildExit } = require('./managed-server-process');
 const { ENGINE_ACTIVITY_THROTTLE_MS } = require('./backend/engine-activity-lines');
 const { requestWithTimeout } = require('./http-fetch-util');
 const {
@@ -309,11 +310,14 @@ async function launch(spec, deps) {
   }
   const outputState = { blockedByWindows: false, exitCode: null };
   watchOutput(child, { apiKey, install, userDataPath, deps, outputState });
-  const childExitedRef = { exited: false };
+  const exitSignal = createExitSignal(); const childExitedRef = exitSignal.ref;
   const stopState = { stopped: false, settled: false };
   let enginePid = 0;
+  const forcedExitConfirmed = () => awaitForcedExit({
+    exitSignal, isGone: () => !deps.isProcessAliveImpl(child.pid), log, kind: 'strata', pid: child.pid,
+  });
   child.on('exit', (code, signal) => {
-    childExitedRef.exited = true;
+    exitSignal.mark();
     outputState.exitCode = Number.isInteger(code) ? code : null;
     clearOwnedPidFile(pidPath, child.pid);
     removeReadyFileSync(readyPath, deps.fsImpl);
@@ -325,7 +329,7 @@ async function launch(spec, deps) {
     }
   });
   child.on('error', (error) => {
-    childExitedRef.exited = true;
+    exitSignal.mark();
     log('ERROR', 'strata.server.spawn_error', { code: String(error && error.code || 'spawn_failed') });
   });
 
@@ -348,12 +352,12 @@ async function launch(spec, deps) {
     if (error.reason === 'child_exited_before_ready' && !outputState.blockedByWindows) await wait(EARLY_EXIT_SETTLE_MS);
     const reason = failureReason(error, outputState);
     log('WARN', 'strata.server.readiness_failed', { reason });
-    const confirmed = killAll('readiness_failed');
+    const confirmed = killAll('readiness_failed') && await forcedExitConfirmed();
     throw lifecycleError(reason, confirmed ? {} : { cleanupUnconfirmed: true });
   }
   if (!result) {
     log('WARN', 'strata.server.readiness_timeout', { pid: child.pid || 0, port, timeoutMs: deps.readinessTimeoutMs });
-    const confirmed = killAll('readiness_timeout');
+    const confirmed = killAll('readiness_timeout') && await forcedExitConfirmed();
     throw lifecycleError('strata_readiness_timeout', confirmed ? {} : { cleanupUnconfirmed: true });
   }
   enginePid = await findEnginePid(child.pid, engineExe, deps.listChildrenImpl);
@@ -366,13 +370,10 @@ async function launch(spec, deps) {
       await unloadBestEffort({ port, apiKey, fetchImpl: deps.fetchImpl });
       if (!enginePid) enginePid = await findEnginePid(child.pid, engineExe, deps.listChildrenImpl);
       try { child.kill(); } catch (_error) { /* already exited */ }
-      const deadline = Date.now() + Math.max(Number(timeoutMs) || DEFAULT_GRACEFUL_STOP_TIMEOUT_MS, 500);
-      while (Date.now() < deadline && !childExitedRef.exited && deps.isProcessAliveImpl(child.pid)) {
-        await wait(100);
-      }
+      await waitForChildExit(exitSignal, Math.max(Number(timeoutMs) || DEFAULT_GRACEFUL_STOP_TIMEOUT_MS, 500));
     }
-    const exitedRef = childExitedRef.exited || !child.pid || !deps.isProcessAliveImpl(child.pid) ? { exited: true } : childExitedRef;
-    const confirmed = killAll('stop', exitedRef);
+    let confirmed = killAll('stop', !child.pid ? { exited: true } : childExitedRef);
+    if (confirmed && child.pid && !childExitedRef.exited) confirmed = await forcedExitConfirmed();
     stopState.settled = confirmed;
     return { confirmed };
   }

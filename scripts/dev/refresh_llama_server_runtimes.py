@@ -7,7 +7,9 @@ Row 142 S3. A dev tool: a person runs it, reads the diff and commits the result.
         --release b12098 --scan-dir G:\\llmmodels\\runtimes\\llama-b12098-cuda13.4
 
 It asks the public GitHub API for the release's assets (name, size, sha256
-digest), keeps the Windows x64 CUDA 13.4 pair and the CPU zip, and derives the
+digest), keeps the newest Windows x64 CUDA pair the release ships (upstream
+renames it as it moves CUDA versions: 13.4 at b12098, 13.5 at b12977) and the
+CPU zip, and derives the
 architecture list from an extracted copy of that release. The list is the
 architecture names that llama-arch.cpp (the release's own source, the table
 llama-server reads architectures from) declares, kept only when the extracted
@@ -16,6 +18,11 @@ Jenny's chooser makes at run time. The raw DLL string pool alone holds noise
 (error text, tensor names), so the source table is the filter.
 
 It refuses to write when an asset has no sha256 digest. Standard library only.
+
+`reads_from` is written by hand, never derived: it names the first build a
+person saw load an architecture whose name older builds already carry (b12098
+has "qwen4exp" and cannot load Qwen4). The tool carries the existing entries
+over and drops one whose architecture the new release no longer lists.
 """
 
 import argparse
@@ -36,13 +43,11 @@ ARCHITECTURE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,39}$")
 SHA256 = re.compile(r"^sha256:([0-9a-f]{64})$")
 ARCH_ENTRY = re.compile(r'\{\s*LLM_ARCH_[A-Z0-9_]+\s*,\s*"([^"]+)"\s*\}')
 
+CUDA_PROGRAM = "llama-{release}-bin-win-cuda-{cuda}-x64.zip"
+CUDA_RUNTIME = "cudart-llama-bin-win-cuda-{cuda}-x64.zip"
+CUDA_VERSION = re.compile(r"^\d{1,3}\.\d{1,3}$")
+
 VARIANTS = {
-    "win-x64-cuda-13.4": {
-        "platform": "win32",
-        "arch": "x64",
-        "gpu": "nvidia",
-        "assets": ["llama-{release}-bin-win-cuda-13.4-x64.zip", "cudart-llama-bin-win-cuda-13.4-x64.zip"],
-    },
     "win-x64-cpu": {
         "platform": "win32",
         "arch": "x64",
@@ -58,10 +63,40 @@ def fetch(url):
         return response.read()
 
 
+def newest_cuda(release, names):
+    """The highest CUDA version for which the release has both the program zip and its runtime zip."""
+    prefix, suffix = CUDA_PROGRAM.format(release=release, cuda="\0").split("\0")
+    versions = []
+    for name in names:
+        if not isinstance(name, str) or not name.startswith(prefix) or not name.endswith(suffix):
+            continue
+        cuda = name[len(prefix):len(name) - len(suffix)]
+        if CUDA_VERSION.match(cuda) and CUDA_RUNTIME.format(cuda=cuda) in names:
+            versions.append(cuda)
+    if not versions:
+        raise SystemExit("release has no Windows x64 CUDA pair (program zip plus cudart zip)")
+    return max(versions, key=lambda value: tuple(int(part) for part in value.split(".")))
+
+
+def variant_specs(release, names):
+    """The CUDA variant first: the download service offers the first nvidia variant it reads."""
+    cuda = newest_cuda(release, names)
+    specs = {
+        "win-x64-cuda-" + cuda: {
+            "platform": "win32",
+            "arch": "x64",
+            "gpu": "nvidia",
+            "assets": [CUDA_PROGRAM.replace("{cuda}", cuda), CUDA_RUNTIME.format(cuda=cuda)],
+        },
+    }
+    specs.update(VARIANTS)
+    return specs
+
+
 def build_variants(release, assets):
     by_name = {asset.get("name"): asset for asset in assets}
     variants = {}
-    for variant_id, spec in VARIANTS.items():
+    for variant_id, spec in variant_specs(release, set(by_name)).items():
         entries = []
         for template in spec["assets"]:
             name = template.format(release=release)
@@ -101,6 +136,20 @@ def scan_architectures(release, scan_dir):
     return found
 
 
+def carried_reads_from(out, architectures):
+    """The hand-written build floors of the old catalog, kept for names the new release lists."""
+    try:
+        previous = json.loads(Path(out).read_text(encoding="utf-8")).get("reads_from")
+    except (OSError, ValueError, AttributeError):
+        return {}
+    if not isinstance(previous, dict):
+        return {}
+    return {
+        name: floor for name, floor in sorted(previous.items())
+        if name in architectures and type(floor) is int and floor > 0
+    }
+
+
 def render(catalog):
     """JSON with the long architecture list wrapped, so the file stays short and diffs stay readable."""
     names = catalog["architectures"]
@@ -133,10 +182,14 @@ def main(argv):
         "release": args.release,
         "build": int(args.release[1:]),
         "checkedOn": date.today().isoformat(),
-        "architectures": scan_architectures(args.release, args.scan_dir),
-        "variants": build_variants(args.release, release_json.get("assets") or []),
     }
     out = Path(args.out)
+    architectures = scan_architectures(args.release, args.scan_dir)
+    reads_from = carried_reads_from(out, set(architectures))
+    if reads_from:
+        catalog["reads_from"] = reads_from
+    catalog["architectures"] = architectures
+    catalog["variants"] = build_variants(args.release, release_json.get("assets") or [])
     out.parent.mkdir(parents=True, exist_ok=True)
     with open(out, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(render(catalog))

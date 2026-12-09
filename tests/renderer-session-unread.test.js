@@ -207,3 +207,62 @@ test('bindSessionsChangedSync tolerates a missing bridge or refresh', () => {
   assert.equal(typeof unread.bindSessionsChangedSync({ bridge: null, refresh() {} }), 'function');
   assert.equal(typeof unread.bindSessionsChangedSync({ bridge: sessionsBridge() }), 'function');
 });
+
+// Remote Control: a phone-started turn stored its prompt row, so an open chat re-reads its rows.
+test('bindSessionsChangedSync passes chats whose rows changed as flags.messageSessionIds, each once per batch', async () => {
+  const timers = makeTimers();
+  const bridge = sessionsBridge();
+  const flagsSeen = [];
+  const idsSeen = [];
+  const dispose = unread.bindSessionsChangedSync({
+    bridge, refresh: async (ids, flags) => { idsSeen.push(ids); flagsSeen.push(flags); }, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout,
+  });
+  bridge.emit({ session_ids: ['s1'], reason: 'primary_chat_manage', messages_changed: true });
+  bridge.emit({ session_ids: ['s2'], reason: 'primary_chat_manage' });
+  bridge.emit({ session_ids: ['s1', 's3', 9, ''], messages_changed: true });
+  bridge.emit({ session_ids: ['s4'], messages_changed: 'yes' });
+  assert.equal(timers.queue.length, 1);
+  timers.run();
+  await flush();
+  assert.equal(idsSeen.length, 1);
+  assert.deepEqual(idsSeen[0], ['s1', 's2', 's3', 's4']);
+  assert.deepEqual(flagsSeen[0].messageSessionIds, ['s1', 's3']);
+  assert.equal(flagsSeen[0].projectsChanged, false);
+  dispose();
+});
+
+test('bindSessionsChangedSync gives an empty messageSessionIds without the field and clears the set between batches', async () => {
+  const timers = makeTimers();
+  const bridge = sessionsBridge();
+  const flagsSeen = [];
+  const dispose = unread.bindSessionsChangedSync({
+    bridge, refresh: async (ids, flags) => { flagsSeen.push(flags); }, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout,
+  });
+  bridge.emit({ session_ids: ['a'], reason: 'primary_chat_manage' });
+  timers.run();
+  await flush();
+  bridge.emit({ session_ids: ['b'], messages_changed: true });
+  timers.run();
+  await flush();
+  bridge.emit({ session_ids: ['c'], projects_changed: true });
+  timers.run();
+  await flush();
+  assert.deepEqual(flagsSeen.map((flags) => flags.messageSessionIds), [[], ['b'], []]);
+  assert.deepEqual(flagsSeen.map((flags) => flags.projectsChanged), [false, false, true]);
+  dispose();
+});
+
+test('bindSessionsChangedSync bounds the changed-rows set at 200 chats', async () => {
+  const timers = makeTimers();
+  const bridge = sessionsBridge();
+  const flagsSeen = [];
+  const dispose = unread.bindSessionsChangedSync({
+    bridge, refresh: async (ids, flags) => { flagsSeen.push(flags); }, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout,
+  });
+  const many = Array.from({ length: 300 }, (_unused, index) => 'chat-' + index);
+  bridge.emit({ session_ids: many, messages_changed: true });
+  timers.run();
+  await flush();
+  assert.equal(flagsSeen[0].messageSessionIds.length, 200);
+  dispose();
+});

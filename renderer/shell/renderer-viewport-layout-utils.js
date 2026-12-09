@@ -29,6 +29,8 @@
       ? callbacks.scheduleMessageViewportSync
       : function noopScheduleMessageViewportSync() {};
     const layoutRuntime = {
+      threadColumnWidth: 0,
+      columnResized: false,
       measureCanvas: null,
       measureContext: null,
       resizeObserver: null,
@@ -186,7 +188,10 @@
       }
       layoutRuntime.measuredStageHeight = Math.round(stageRect.height);
       const stageBottom = Number.isFinite(stageRect.bottom) ? stageRect.bottom : (stageRect.top + stageRect.height);
-      const composerTop = Number.isFinite(composerRect.top) ? composerRect.top : 0;
+      // Row 206 C11: an open permission dock is a row between the stage and the message box, not a gap to pad.
+      const dock = composerWrap.previousElementSibling;
+      const lowerRect = dock && dock.hidden !== true && dock.hasAttribute?.('data-approval-dock') ? dock.getBoundingClientRect() : composerRect;
+      const composerTop = Number.isFinite(lowerRect.top) ? lowerRect.top : 0;
       const stageToComposerGap = Math.max(Math.ceil(composerTop - stageBottom), 0);
       return Math.max(stageToComposerGap + SAFE_OFFSET_MINIMUM_PX, SAFE_OFFSET_MINIMUM_PX);
     }
@@ -229,6 +234,16 @@
       }
     }
 
+    // A new column width (a side panel) forces the next sync, which keeps a follower
+    // at the bottom (2026-12-06). A hidden column keeps its width.
+    function noteThreadColumnResize(entries) {
+      const entry = entries?.find?.((candidate) => candidate.target === chatThreadColumn);
+      const width = Math.round(Number(entry?.contentRect?.width) || 0);
+      if (!(width > 0) || width === layoutRuntime.threadColumnWidth) return;
+      if (layoutRuntime.threadColumnWidth > 0) layoutRuntime.columnResized = true;
+      layoutRuntime.threadColumnWidth = width;
+    }
+
     function initializeComposerLayoutObserver() {
       if ((!composerWrap && !chatView) || layoutRuntime.resizeObserver) {
         updateComposerSafeOffset({ force: true });
@@ -238,7 +253,8 @@
         updateComposerSafeOffset({ force: true });
         return;
       }
-      layoutRuntime.resizeObserver = new ResizeObserver(() => {
+      layoutRuntime.resizeObserver = new ResizeObserver((entries) => {
+        noteThreadColumnResize(entries);
         // Coalesce a burst of RO callbacks into a single measurement per frame:
         // each updateComposerSafeOffset does ~5 getBoundingClientRect reads and
         // writes CSS custom props onto observed elements, which can re-fire the
@@ -250,7 +266,9 @@
         layoutRuntime.pendingResizeFrame = RESIZE_FRAME_SCHEDULED;
         const handle = requestLayoutFrame(() => {
           layoutRuntime.pendingResizeFrame = 0;
-          updateComposerSafeOffset({ syncViewport: true });
+          const force = layoutRuntime.columnResized;
+          layoutRuntime.columnResized = false;
+          updateComposerSafeOffset({ syncViewport: true, force });
         });
         // A synchronous rAF (or the no-rAF fallback) already reset the marker to 0
         // inside the callback above; only a still-pending async frame keeps the

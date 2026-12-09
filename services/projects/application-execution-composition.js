@@ -45,6 +45,9 @@ function initializeSessionExecutionAuthority(service) {
     resolveWorktreeService: () => (service.hostMode === 'server' || service.featureFlags?.helper_worktrees === false
       ? null : service.worktreeService || null),
     logger: (level, event, details) => service._emitServiceLog?.(level, event, details),
+    // Row 224: desktop only; a hosted or Team server never hands a command a host environment.
+    resolveCommandOverlay: (rootPath) => (service.hostMode === 'server'
+      ? null : service.workspaceToolchain?.commandOverlay?.(rootPath) || null),
     resolveSessionDisabledTools: (sessionId) => resolveSessionToolDenyList(
       typeof service.sessionStore.getSessionSummary === 'function'
         ? service.sessionStore.getSessionSummary(sessionId)

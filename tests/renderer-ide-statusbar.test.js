@@ -351,3 +351,184 @@ test('the right-hand chips keep the VS Code order: indentation, encoding, EOL, l
   const order = [...bar.querySelectorAll('[data-ide-status-action]')].map((el) => el.dataset.ideStatusAction);
   assert.deepEqual(order.filter((a) => ['indentation', 'encoding', 'eol', 'language'].includes(a)), ['indentation', 'encoding', 'eol', 'language']);
 });
+
+// ── Row 224 slice A4: the project-environment item ───────────────────────────
+
+test('the environment item sits right after the branch and opens its card from itself', () => {
+  const opened = [];
+  const { bar } = mountStatusBar({
+    getBranch: () => 'main',
+    getEnvironment: () => ({ state: 'ready', tone: 'ok', text: '.env · 6 variables', title: 'Project environment', disabled: false }),
+    onOpenEnvironment: (chip) => opened.push(chip),
+  });
+  const actions = [...bar.querySelectorAll('[data-ide-status-action]')].map((el) => el.dataset.ideStatusAction);
+  assert.deepEqual(actions.slice(0, 2), ['switch-branch', 'environment']);
+  const item = bar.querySelector('[data-ide-status-action="environment"]');
+  assert.equal(item.tagName, 'BUTTON');
+  assert.equal(item.textContent, '.env · 6 variables');
+  assert.ok(item.querySelector('.status-dot.status-dot--ok'));
+  assert.equal(item.getAttribute('aria-haspopup'), 'dialog');
+  assert.equal(item.hasAttribute('aria-description'), false);
+  item.click();
+  assert.deepEqual(opened, [item]);
+});
+
+test('the environment item shows each tone as its status dot', () => {
+  for (const tone of ['active', 'warn', 'error', 'muted']) {
+    const { bar } = mountStatusBar({ getEnvironment: () => ({ state: 'x', tone, text: 'Environment', title: 't', disabled: false }) });
+    assert.ok(bar.querySelector(`[data-ide-status-action="environment"] .status-dot--${tone}`), tone);
+  }
+});
+
+test('there is no environment item until something supplies one', () => {
+  const { bar } = mountStatusBar({});
+  assert.equal(bar.querySelector('[data-ide-status-action="environment"]'), null);
+});
+
+test('with the feature off the item stays, greyed, with the reason as its title', () => {
+  const { bar } = mountStatusBar({
+    getEnvironment: () => ({ state: 'disabled', tone: 'muted', text: 'No environment', title: 'Project environments are switched off', disabled: true }),
+  });
+  const item = bar.querySelector('[data-ide-status-action="environment"]');
+  assert.equal(item.getAttribute('aria-description'), item.getAttribute('title'));
+  assert.equal(item.title, 'Project environments are switched off');
+  assert.ok(item.classList.contains('ide-statusbar-env--off'));
+});
+
+test('a hostile item text is escaped, and attachEnvironment wires the item after construction', () => {
+  const { bar, statusBar } = mountStatusBar({});
+  const opened = [];
+  statusBar.attachEnvironment({
+    getStatus: () => ({ state: 'ready', tone: 'ok', text: '<img src=x onerror=1>.env · 1 variable', title: '"><b>x</b>', disabled: false }),
+    onOpen: (chip) => opened.push(chip),
+  });
+  assert.equal(bar.querySelector('img'), null);
+  assert.equal(bar.querySelector('b'), null);
+  const item = bar.querySelector('[data-ide-status-action="environment"]');
+  assert.ok(item.textContent.includes('<img src=x onerror=1>.env'));
+  item.click();
+  assert.equal(opened.length, 1);
+});
+
+// ── Row 224 slice B5: the target item ─────────────────────────────────────────
+
+test('the target item sits right after the environment item and opens the picker from itself', () => {
+  const { bar, statusBar } = mountStatusBar({
+    getBranch: () => 'main',
+    getEnvironment: () => ({ state: 'ready', tone: 'ok', text: '.env · 6 variables', title: 'Project environment', disabled: false }),
+  });
+  const opened = [];
+  statusBar.attachTargets({
+    getStatus: () => ({ text: 'Target: demo', tone: 'active', title: 'Active target: demo', disabled: false }),
+    onOpen: (chip) => opened.push(chip),
+  });
+  const actions = [...bar.querySelectorAll('[data-ide-status-action]')].map((el) => el.dataset.ideStatusAction);
+  assert.deepEqual(actions.slice(0, 3), ['switch-branch', 'environment', 'targets']);
+  const item = bar.querySelector('[data-ide-status-action="targets"]');
+  assert.equal(item.tagName, 'BUTTON');
+  assert.ok(item.classList.contains('ide-statusbar-target'));
+  assert.ok(item.classList.contains('ide-statusbar-action'));
+  assert.equal(item.textContent, 'Target: demo');
+  assert.ok(item.querySelector('.status-dot.status-dot--active'));
+  assert.equal(item.getAttribute('title'), 'Active target: demo');
+  assert.equal(item.getAttribute('aria-haspopup'), 'dialog');
+  assert.equal(item.hasAttribute('aria-description'), false);
+  item.click();
+  assert.deepEqual(opened, [item]);
+});
+
+test('with targets switched off the item stays, greyed, and reads its reason out', () => {
+  const { bar, statusBar } = mountStatusBar({});
+  assert.equal(bar.querySelector('[data-ide-status-action="targets"]'), null, 'no item until something supplies one');
+  statusBar.attachTargets({
+    getStatus: () => ({ text: 'Target: none', tone: 'muted', title: 'Project targets are switched off.', disabled: true }),
+    onOpen: () => {},
+  });
+  const item = bar.querySelector('[data-ide-status-action="targets"]');
+  assert.equal(item.getAttribute('aria-description'), 'Project targets are switched off.');
+  assert.ok(item.classList.contains('ide-statusbar-target--off'));
+  assert.ok(item.querySelector('.status-dot--muted'));
+});
+
+// ── Row 224 C2: the language-server item ──────────────────────────────────────
+
+test('the language-server item sits right before the language segment and routes its click', () => {
+  const { bar, statusBar } = mountStatusBar({ getBranch: () => 'main' });
+  assert.equal(bar.querySelector('[data-ide-status-action="lsp"]'), null, 'no item until something supplies one');
+  const opened = [];
+  statusBar.attachLsp({
+    getStatus: () => ({ text: 'Python · pyright', tone: 'ok', title: 'Ready.', disabled: false }),
+    onOpen: (chip) => opened.push(chip),
+  });
+  const actions = [...bar.querySelectorAll('[data-ide-status-action]')].map((el) => el.dataset.ideStatusAction);
+  assert.equal(actions.indexOf('lsp'), actions.indexOf('language') - 1);
+  const item = bar.querySelector('[data-ide-status-action="lsp"]');
+  assert.equal(item.tagName, 'BUTTON');
+  assert.ok(item.classList.contains('ide-statusbar-lsp'));
+  assert.equal(item.classList.contains('ide-statusbar-lsp--off'), false);
+  assert.equal(item.textContent, 'Python · pyright');
+  assert.ok(item.querySelector('.status-dot.status-dot--ok'));
+  assert.equal(item.getAttribute('aria-haspopup'), 'dialog');
+  assert.equal(item.hasAttribute('aria-description'), false);
+  item.click();
+  assert.deepEqual(opened, [item]);
+});
+
+test('no language-server item for a null status, and a switched-off one stays greyed with its reason', () => {
+  const { bar, statusBar } = mountStatusBar({});
+  let status = null;
+  statusBar.attachLsp({ getStatus: () => status, onOpen: () => {} });
+  assert.equal(bar.querySelector('[data-ide-status-action="lsp"]'), null);
+  status = { text: '<img src=x onerror=1>Language tools: off', tone: 'muted', title: 'Turned off (JENNY_ENABLE_IDE_LSP=0)', disabled: true };
+  statusBar.render();
+  const item = bar.querySelector('[data-ide-status-action="lsp"]');
+  assert.equal(bar.querySelector('img'), null);
+  assert.equal(item.getAttribute('aria-description'), 'Turned off (JENNY_ENABLE_IDE_LSP=0)');
+  assert.ok(item.classList.contains('ide-statusbar-lsp--off'));
+  assert.ok(item.querySelector('.status-dot--muted'));
+});
+
+test('C6: the debug item shows only while paused, after the target item, escaped, and opens the debugger', () => {
+  const { bar, statusBar } = mountStatusBar({ getBranch: () => 'main' });
+  let status = null;
+  const opened = [];
+  statusBar.attachTargets({ getStatus: () => ({ text: 'app', tone: 'ok', title: 't', disabled: false }), onOpen: () => {} });
+  statusBar.attachDebug({ getStatus: () => status, onOpen: (chip) => opened.push(chip) });
+  assert.equal(bar.querySelector('[data-ide-status-action="debug"]'), null);
+  status = { text: 'Paused at <b>app.py</b>:7', title: 'Paused at src/app.py:7 (open the debugger)' };
+  statusBar.render();
+  const item = bar.querySelector('[data-ide-status-action="debug"]');
+  assert.equal(item.tagName, 'BUTTON');
+  assert.equal(bar.querySelector('b'), null);
+  assert.equal(item.textContent, 'Paused at <b>app.py</b>:7');
+  assert.ok(item.querySelector('.status-dot--warn'));
+  const actions = [...bar.querySelectorAll('[data-ide-status-action]')].map((el) => el.dataset.ideStatusAction);
+  assert.equal(actions.indexOf('debug'), actions.indexOf('targets') + 1);
+  item.click();
+  assert.deepEqual(opened, [item]);
+});
+
+test('the setup item follows the location item, shows only for a view, and its click runs the open handler', () => {
+  const { bar, statusBar } = mountStatusBar({ getBranch: () => 'main' });
+  let status = null;
+  const opened = [];
+  let disposed = 0;
+  statusBar.attachLocation({ getStatus: () => ({ text: 'This PC', title: 'Where this project runs' }), onOpen: () => {} });
+  statusBar.attachSetup({ getStatus: () => status, onOpen: (chip) => opened.push(chip), dispose: () => { disposed += 1; } });
+  assert.equal(bar.querySelector('[data-ide-status-action="setup"]'), null);
+  status = { text: 'Setup: <b>2</b> missing', title: 'Tools this project can use that are not on this PC', count: 2 };
+  statusBar.render();
+  const item = bar.querySelector('[data-ide-status-action="setup"]');
+  assert.equal(item.tagName, 'BUTTON');
+  assert.ok(item.classList.contains('ide-statusbar-setup'));
+  assert.equal(item.textContent, 'Setup: <b>2</b> missing');
+  assert.equal(bar.querySelector('b'), null);
+  assert.ok(item.querySelector('.status-dot.status-dot--warn'));
+  assert.equal(item.getAttribute('title'), 'Tools this project can use that are not on this PC');
+  const actions = [...bar.querySelectorAll('[data-ide-status-action]')].map((el) => el.dataset.ideStatusAction);
+  assert.equal(actions.indexOf('setup'), actions.indexOf('location') + 1);
+  item.click();
+  assert.deepEqual(opened, [item]);
+  statusBar.dispose();
+  assert.equal(disposed, 1);
+});

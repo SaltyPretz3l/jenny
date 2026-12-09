@@ -22,9 +22,10 @@ path. ``conversation_tokens`` is that history's size and ``foldable_tokens``
 the part older than the latest round, which a summary would replace. The live
 request's prompt block and tool schemas are not part of this request.
 
-The manual circuit breaker is a module-level singleton shared across requests
-and resets after its five-minute cooldown. The auto path instead uses its
-per-session breaker registry and lifecycle.
+Manual and automatic compaction share the router's per-session breaker
+registry (row 230): one breaker per session, reset after its five-minute
+cooldown, so a manual failure and an automatic one count against the same
+session and never against another session's.
 """
 
 from __future__ import annotations
@@ -37,13 +38,14 @@ from typing import Any, Callable
 from sidecar.ai.config import resolve_effective_max_tokens
 from sidecar.ai.container import BrainContainer
 from sidecar.ai.context.compaction import (
-    CompactionCircuitBreaker,
     CompactionResult,
-    _split_latest_user_round,
     _split_leading_system_run,
     compact_context,
+    compaction_policy,
 )
 from sidecar.ai.context.compaction_prompts import resolve_compaction_prompt
+from sidecar.ai.context.compaction_window import split_for_compaction
+from sidecar.ai.context.context_count import normalize_context_calibration, resolve_token_scale
 from sidecar.ai.context.token_budget import (
     apply_budget_check,
     check_budget,
@@ -76,11 +78,6 @@ NOT_INITIALIZED_CODE = -32002
 PROTOCOL_VERSION_MISMATCH = CMP_PROTO_VERSION_MISMATCH
 
 _ERROR_DETAIL_MAX_CHARS = 300
-
-# Shared across manual compact requests so consecutive manual failures trip the
-# breaker; monkeypatched in tests.
-_MANUAL_COMPACTION_BREAKER = CompactionCircuitBreaker()
-
 
 @dataclass(frozen=True)
 class _ManualCompaction:
@@ -145,17 +142,34 @@ def _compactable_messages(params: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _split_rounds(
     messages: list[dict[str, Any]],
+    budget: Any,
+    backend: Any,
+    reserved_tokens: int = 0,
 ) -> tuple[list[dict[str, Any]], str]:
     """The rows a summary would fold, and why there are none.
 
-    Same split ``compact_context`` uses: the latest user-anchored round is kept
-    verbatim, so only what precedes it (after any leading system run) folds.
+    The same manual cut ``compact_context`` makes (compaction_split): the tail
+    starts on a user row and keeps about six recent messages, so only what
+    precedes it (after any leading system run) folds.
     """
-    _leading_system, conversation = _split_leading_system_run(messages)
-    foldable, latest_round = _split_latest_user_round(conversation)
-    if not latest_round:
-        return foldable, "no_user_round"
-    return foldable, "" if foldable else "single_round"
+    leading_system, conversation = _split_leading_system_run(messages)
+    split = split_for_compaction(
+        conversation,
+        budget,
+        backend,
+        mode="manual",
+        num_tools=0,
+        threshold=budget.auto_compact_threshold(0),
+        fixed_tokens=estimate_messages_tokens(leading_system, backend) + reserved_tokens,
+    )
+    if not split.tail:
+        return split.summary_source, "no_user_round"
+    return split.summary_source, "" if split.summary_source else "single_round"
+
+
+def _session_breaker(context: _CompactRequestContext) -> Any:
+    """The session's breaker from the router's registry (shared with the auto path)."""
+    return context.brain_container.stack.router._compaction_breakers.for_key(context.session_id)
 
 
 def process_compact_method(  # noqa: PLR0911, PLR0913 -- uniform dispatch hook contract
@@ -280,7 +294,7 @@ def _process_compact_request(context: _CompactRequestContext) -> ProcessOutcome:
     # Single evaluation: seconds_until_reset() auto-closes an elapsed window
     # via its internal is_open() and returns > 0 iff the breaker is open, so
     # the guard and the reported retry window can never disagree.
-    retry_after_seconds = _MANUAL_COMPACTION_BREAKER.seconds_until_reset()
+    retry_after_seconds = _session_breaker(context).seconds_until_reset()
     if retry_after_seconds > 0:
         return _error_result(
             initialized,
@@ -347,6 +361,7 @@ def _process_compact_request(context: _CompactRequestContext) -> ProcessOutcome:
                         "tokens_before": compaction_result.tokens_before,
                         "tokens_after": compaction_result.tokens_after,
                         "summary_source_dropped_messages": summary_source_dropped,
+                        "target_met": compaction_result.target_met,
                     },
                 )
             )
@@ -367,6 +382,7 @@ def _process_compact_request(context: _CompactRequestContext) -> ProcessOutcome:
                 "conversation_tokens": compaction_result.tokens_before,
                 "foldable_tokens": manual.foldable_tokens,
                 "summary_source_dropped_messages": summary_source_dropped,
+                "target_met": compaction_result.target_met,
                 **({"reason": not_needed_reason} if not_needed_reason else {}),
                 # JCA-003: the compacted replacement history. Electron owns
                 # canonical history, so the result must carry the messages or
@@ -383,6 +399,21 @@ def _process_compact_request(context: _CompactRequestContext) -> ProcessOutcome:
     )
 
 
+def _next_request_overhead(params: dict[str, Any], budget: Any) -> int:
+    """What the next chat.send adds to these messages: system prompt and tool schemas.
+
+    Canonical history carries neither, so a tail sized without them can leave the
+    next turn over its own compaction point (row 230 audit M6). Electron sends the
+    figure from the content-free context preview; without it a quarter of the window
+    is held back, the cap the tool reserve itself takes.
+    """
+    window = int(budget.context_window)
+    raw = params.get("fixed_overhead_tokens")
+    if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0:
+        return min(raw, window // 2)  # a client figure claims at most half the window
+    return window // 4
+
+
 def _run_manual_compaction(
     context: _CompactRequestContext,
     messages: list[dict[str, Any]],
@@ -392,12 +423,26 @@ def _run_manual_compaction(
     stack = context.brain_container.stack
     config = stack.config
     try:
+        # The session's last calibration counts in the provider's units, as chat.send does.
+        token_scale, scale_source = resolve_token_scale(
+            engine=stack.engine,
+            config=config,
+            messages=messages,
+            tool_payload=(),
+            calibration=normalize_context_calibration(context.params.get("context_calibration")),
+            allow_exact=False,
+        )
         _messages, budget, tracker = apply_budget_check(
             messages,
             config,
             stack.engine,
             num_tools=0,
+            token_scale=token_scale,
+            scale_source=scale_source,
         )
+        # Reserved for the kept tail and target only: the summariser's own request
+        # carries no system prompt or tools, so its input limit keeps the whole window.
+        overhead = _next_request_overhead(context.params, budget) if budget is not None else 0
         if budget is None or tracker is None or tracker.backend is None:
             return _error_result(
                 context.initialized,
@@ -430,7 +475,7 @@ def _run_manual_compaction(
         # the result (JCA-003): Electron persists them as a session-owned
         # compaction snapshot and substitutes them for the summarized prefix on
         # future chat.send calls.
-        foldable, not_needed_reason = _split_rounds(messages)
+        foldable, not_needed_reason = _split_rounds(messages, budget, tracker.backend, overhead)
         result = compact_context(
             messages,
             budget,
@@ -438,8 +483,13 @@ def _run_manual_compaction(
             generate_fn=generate_fn,
             num_tools=0,
             base_prompt=resolve_compaction_prompt(config),
-            circuit_breaker=_MANUAL_COMPACTION_BREAKER,
+            circuit_breaker=_session_breaker(context),
             force=True,
+            mode="manual",
+            # The summary prompt says the touched-files list is appended after it (row
+            # 230 audit): manual compaction carries the policy that appends it, as preflight.
+            policy=compaction_policy(feature_flags),
+            reserved_tokens=overhead,
         )
         if result.error is None and result.compacted:
             post_compaction_tokens = estimate_messages_tokens(result.messages, tracker.backend)

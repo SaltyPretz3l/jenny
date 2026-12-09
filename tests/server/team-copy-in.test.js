@@ -39,7 +39,9 @@ async function setup(t, files = { 'a.txt': 'alpha', 'sub/b.bin': Buffer.from([0,
 
 // Nothing of a copy stays behind: no staged upload, no install folder.
 function assertNoLeftovers(fx) {
-  assert.deepEqual(fs.readdirSync(path.join(fx.profile, 'team-uploads')), [], 'staging empty');
+  // A copy refused before staging starts never makes the folder (first seen on Linux, where the link cases run).
+  const staging = path.join(fx.profile, 'team-uploads');
+  assert.deepEqual(fs.existsSync(staging) ? fs.readdirSync(staging) : [], [], 'staging empty');
   assert.deepEqual(fs.readdirSync(fx.projects).filter((name) => name.startsWith('.')), [], 'no install folder');
 }
 

@@ -4,7 +4,7 @@
  * cluster. Badge at the caption role (never under the 12px floor), the
  * accessible name carries every visible segment, the Auto chip is its own
  * button, and the popover's facts carry CPU / GPU / VRAM with a "Show load in
- * title bar" action. */
+ * title bar" switch. */
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -18,6 +18,7 @@ const {
 } = require('../renderer/shell/renderer-health-pill-markup-utils');
 const { createHealthPillController, combineHealthSignal } = require('../renderer/shell/renderer-health-pill-utils');
 const { nameSignal } = require('../renderer/shell/renderer-health-pill-gpu');
+const { initToggleHandlers } = require('../renderer/inventory/toggle-switch');
 
 const ROOT = path.resolve(__dirname, '..');
 const readCss = (name) => fs.readFileSync(path.join(ROOT, 'styles', name), 'utf8');
@@ -109,18 +110,23 @@ test('popover facts carry CPU, GPU and VRAM when telemetry is available', () => 
   assert.equal(none.querySelector('[data-health-fact="load"]'), null, 'no stats yet: no fabricated zeros');
 });
 
-test('popover actions: Diagnostics, Logs and the title-bar read-out toggle, all localized', () => {
+test('popover links and the title-bar read-out switch', () => {
   const state = { toneLabel: READY, error: '' };
   const off = fragment(buildPopoverMarkup(state, SNAPSHOT, { systemStats: STATS, titlebarLoad: false }));
-  const actions = [...off.querySelectorAll('.workbench-health-popover-actions [data-health-pill-action]')]
+  const links = [...off.querySelectorAll('nav.workbench-health-popover-nav [data-health-pill-action]')]
     .map((node) => [node.dataset.healthPillAction, node.textContent]);
-  assert.deepEqual(actions, [
+  assert.deepEqual(links, [
+    ['open-models', 'Models'],
     ['open-runtime-health', 'Diagnostics'],
     ['open-logs', 'Logs'],
-    ['toggle-titlebar-load', 'Show load in title bar'],
   ]);
+  assert.equal(off.querySelector('[data-health-pill-action="toggle-titlebar-load"]'), null, 'the old toggle button is gone');
+  const switchOf = (host) => host.querySelector('.workbench-health-popover-pref [role="switch"]');
+  assert.equal(switchOf(off).getAttribute('aria-checked'), 'false');
+  assert.equal(off.querySelector('.workbench-health-popover-pref').textContent, 'Show load in title bar');
   const on = fragment(buildPopoverMarkup(state, SNAPSHOT, { systemStats: STATS, titlebarLoad: true }));
-  assert.equal(on.querySelector('[data-health-pill-action="toggle-titlebar-load"]').textContent, 'Hide load from title bar');
+  assert.equal(switchOf(on).getAttribute('aria-checked'), 'true');
+  assert.equal(on.querySelector('.workbench-health-popover-pref').textContent, 'Show load in title bar', 'one label, whatever the state');
 });
 
 test('popover copy renders through the translator: actions, status and the pluralized issue count', (t) => {
@@ -136,9 +142,10 @@ test('popover copy renders through the translator: actions, status and the plura
   const translated = require(MARKUP_MODULE);
   const state = { toneLabel: READY, error: '' };
   const host = fragment(translated.buildPopoverMarkup(state, SNAPSHOT, { systemStats: STATS, titlebarLoad: false }));
-  const labels = [...host.querySelectorAll('.workbench-health-popover-actions [data-health-pill-action]')].map((node) => node.textContent);
-  assert.ok(labels.length >= 3);
-  for (const label of labels) assert.match(label, /^«[\w.]+»$/, `action "${label}" is translated`);
+  const labels = [...host.querySelectorAll('.workbench-health-popover-nav [data-health-pill-action], .workbench-health-popover-pref .inv-toggle-label')].map((node) => node.textContent);
+  assert.equal(labels.length, 4);
+  for (const label of labels) assert.match(label, /^«[\w.]+»$/, `link or switch label "${label}" is translated`);
+  assert.equal(host.querySelector('.workbench-health-popover-nav').getAttribute('aria-label'), '«healthPill.popover.navLabel»');
   const failed = fragment(translated.buildPopoverMarkup({ toneLabel: READY, error: 'boom' }, SNAPSHOT, {}));
   assert.equal(failed.querySelector('.workbench-health-popover-status span:last-child').textContent, '«healthPill.error»');
   const pending = fragment(translated.buildPopoverMarkup(state, null, {}));
@@ -232,7 +239,7 @@ test('in split view the chip focuses the switcher in the focused pane, not in pa
   assert.equal(paneOneSummaryClicks, 1, 'the compact settings group in the focused pane opens');
 });
 
-test('the popover reads machine load only while open, and the toggle asks Settings to flip the read-out', async (t) => {
+test('the popover reads machine load only while open, in its fold, and the switch asks Settings to flip the read-out', async (t) => {
   const h = createControllerHarness(t);
   await h.controller.refresh?.();
   assert.equal(h.statsListeners.size, 0, 'no stats subscription while closed');
@@ -241,17 +248,50 @@ test('the popover reads machine load only while open, and the toggle asks Settin
   assert.equal(h.statsListeners.size, 1);
   assert.deepEqual(h.watches, [{ source: 'popover', watched: true }], 'opening declares the popover a stats watcher');
   const popover = h.window.document.getElementById('workbenchHealthPopover');
-  assert.equal(popover.querySelector('[data-health-fact="load"]').textContent, 'CPU 21% · GPU 93% · VRAM 13.6 / 15.9 GB');
-  for (const listener of h.statsListeners) listener({ ...STATS, cpuPercent: 64 });
-  assert.match(h.window.document.querySelector('[data-health-fact="load"]').textContent, /^CPU 64%/, 'live while open');
+  const system = () => [...popover.querySelectorAll('.workbench-health-popover-grid dt')].find((dt) => dt.textContent === 'System').nextElementSibling.textContent;
+  const push = (stats) => { for (const listener of h.statsListeners) listener(stats); };
+  push({ ...STATS, cpuPercent: 64 });
+  popover.querySelector('.workbench-health-popover-tech').open = true;
+  await settle();
+  assert.equal(system(), 'CPU 64% · GPU 93% · RAM 40%', 'opening the fold shows the current load');
+  push({ ...STATS, cpuPercent: 12 });
+  assert.match(system(), /^CPU 12%/, 'live while the fold is open');
 
+  const metricList = h.window.document.getElementById('metricList');
   const requests = [];
-  h.window.document.addEventListener('jenny:titlebar-load-toggle', (event) => requests.push(event.detail));
-  h.window.document.querySelector('[data-health-pill-action="toggle-titlebar-load"]').click();
-  assert.deepEqual(requests, [{ enabled: true }], 'the read-out is hidden, so the action shows it');
+  h.window.document.addEventListener('jenny:titlebar-load-toggle', (event) => {
+    requests.push(event.detail);
+    metricList.hidden = !event.detail.enabled; // Settings flips the read-out synchronously
+  });
+  initToggleHandlers(h.window.document); // the inventory barrel installs this once in the app
+  const toggle = popover.querySelector('[data-inv-toggle="health-titlebar-load"]');
+  assert.equal(toggle.getAttribute('aria-checked'), 'false');
+  toggle.click();
+  assert.deepEqual(requests, [{ enabled: true }], 'the read-out is hidden, so the switch shows it');
+  assert.equal(h.controller.isPopoverOpen(), true, 'the switch keeps the popover open');
+  assert.equal(popover.querySelector('[data-inv-toggle="health-titlebar-load"]'), toggle, 'patched in place');
+  assert.equal(toggle.getAttribute('aria-checked'), 'true');
+  toggle.click();
+  assert.deepEqual(requests.at(-1), { enabled: false });
+  assert.equal(toggle.getAttribute('aria-checked'), 'false', 'the switch follows the record Settings keeps');
+
+  h.slot.querySelector('#workbenchHealthPillButton').click();
   assert.equal(h.controller.isPopoverOpen(), false);
   assert.equal(h.statsListeners.size, 0, 'closing drops the subscription');
   assert.deepEqual(h.watches.at(-1), { source: 'popover', watched: false }, 'and releases the watch');
+});
+
+test('a switch request Settings never applies is undone at the next refresh', async (t) => {
+  const h = createControllerHarness(t);
+  await h.controller.refresh?.();
+  h.slot.querySelector('#workbenchHealthPillButton').click();
+  await settle();
+  initToggleHandlers(h.window.document);
+  const toggle = h.window.document.querySelector('[data-inv-toggle="health-titlebar-load"]');
+  toggle.click();
+  assert.equal(toggle.getAttribute('aria-checked'), 'true', 'the switch moves at once');
+  for (const listener of h.statsListeners) listener({ ...STATS, cpuPercent: 30 });
+  assert.equal(toggle.getAttribute('aria-checked'), 'false', 'the read-out never changed, so the switch follows it back');
 });
 
 test('the control names the model beside the dot, with the hint in its tooltip', () => {
@@ -281,7 +321,8 @@ test('warnings and errors keep priority over the model name', () => {
 
 test('the named control and the engine popover lift the approved rules', () => {
   const css = readCss('workbench-health-pill.css');
+  const card = readCss('workbench-health-popover-card.css');
   assert.match(ruleBody(css, '.workbench-health-pill--named .workbench-health-pill-label'), /max-inline-size:\s*22ch;/);
-  assert.match(ruleBody(css, '.workbench-health-popover--engine'), /width:\s*340px;/);
-  assert.match(ruleBody(css, '.workbench-health-popover-tech > summary'), /cursor:\s*pointer;/);
+  assert.match(ruleBody(card, '.workbench-health-popover--engine'), /width:\s*360px;/);
+  assert.match(ruleBody(card, '.workbench-health-popover-tech > summary'), /cursor:\s*pointer;/);
 });

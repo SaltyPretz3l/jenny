@@ -331,7 +331,7 @@ test('managed sidecar listModels merges Ollama models when the requested engine 
 
   const models = await service.listModels();
 
-  assert.deepEqual(requestedEngines, ['chatgpt', 'ollama']);
+  assert.deepEqual([...requestedEngines].sort(), ['chatgpt', 'ollama']); // read together
   assert.equal(models.available, true);
   assert.equal(models.primary_available, true);
   assert.equal(models.engine_type, 'chatgpt');

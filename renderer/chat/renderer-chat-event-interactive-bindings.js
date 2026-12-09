@@ -130,6 +130,32 @@
     return items.concat(base);
   }
 
+  // The menu's Paste for a clipboard that holds a picture. navigator.clipboard.readText() sees
+  // only text, so the menu once inserted nothing for a copied image. The picture is read with
+  // clipboard.read() and handed to the composer as a paste event on its field, so the same
+  // listeners that take Ctrl+V attach it. Resolves true when a listener took the event.
+  function pasteClipboardImages(chatInput, view) {
+    const clipboard = view && view.navigator && view.navigator.clipboard;
+    if (!clipboard || typeof clipboard.read !== 'function'
+      || typeof view.DataTransfer !== 'function' || typeof view.ClipboardEvent !== 'function') return Promise.resolve(false);
+    return Promise.resolve().then(() => clipboard.read()).then(async (items) => {
+      const transfer = new view.DataTransfer();
+      let pictures = 0;
+      for (const item of Array.from(items || [])) {
+        const type = Array.from(item.types || []).find((entry) => String(entry).startsWith('image/'));
+        if (!type) continue;
+        const blob = await item.getType(type);
+        const extension = type.split('/')[1] || 'png';
+        transfer.items.add(new view.File([blob], `image.${extension}`, { type }));
+        pictures += 1;
+      }
+      if (!pictures) return false;
+      const event = new view.ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true });
+      chatInput.dispatchEvent(event);
+      return event.defaultPrevented;
+    }).catch(() => false); // no permission, an empty clipboard or a format it cannot read: the text path runs
+  }
+
   function buildComposerClipboardItems(options) {
     const { chatInput, doc, view, handleComposerPaste } = options || {};
     const hasSelection = chatInput.selectionStart !== chatInput.selectionEnd;
@@ -145,7 +171,9 @@
         shortcutHint: 'Ctrl+V',
         action: () => {
           chatInput.focus();
-          return view.navigator.clipboard.readText().then((text) => {
+          // An image on the clipboard attaches as it does with Ctrl+V: the composer's own paste
+          // listeners get it; only when none takes it does the text path below run.
+          return pasteClipboardImages(chatInput, view).then((handled) => (handled ? null : view.navigator.clipboard.readText().then((text) => {
             const pasteResult = handleComposerPaste({
               clipboardData: { getData: (type) => (type === 'text/plain' ? text : '') },
               preventDefault: () => {},
@@ -153,7 +181,7 @@
             if (pasteResult && pasteResult.accepted === false) return null;
             doc.execCommand('insertText', false, text);
             return null;
-          });
+          })));
         },
       },
       { separator: true },

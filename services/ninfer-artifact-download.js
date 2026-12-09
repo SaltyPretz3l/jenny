@@ -33,7 +33,11 @@ async function resolveHuggingFaceAssetUrl(url, { fetchImpl, abortController } = 
       ...(abortController ? { signal: abortController.signal } : {}) });
     if (response?.status === 200) return { ok: true, url };
     if (![301, 302, 307, 308].includes(response?.status)) return { ok: false, reason: 'download_failed' };
-    const location = new URL(response.headers?.get?.('location'));
+    // Small (non-LFS) files answer a relative 307 (/api/resolve-cache/...): resolve it
+    // against the request URL; the scheme and host checks below still apply to the result.
+    const header = response.headers?.get?.('location');
+    if (typeof header !== 'string' || !header) return { ok: false, reason: 'download_failed' };
+    const location = new URL(header, url);
     if (location.protocol !== 'https:') return { ok: false, reason: 'redirect_scheme_rejected' };
     if (!isHuggingFaceDownloadHost(location.hostname) || location.username || location.password) {
       return { ok: false, reason: 'redirect_host_rejected' };

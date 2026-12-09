@@ -111,6 +111,7 @@
 
   // Path-centric diagnostics view-model for the Problems panel: file-model
   // markers only, mapped from the jenny-workspace model URI to a rel path.
+  // Each marker also carries its `owner` when Monaco reports one.
   function readMarkers(monacoApi) {
     const editorApi = monacoApi?.editor;
     if (typeof editorApi?.getModelMarkers !== 'function') {
@@ -124,7 +125,7 @@
         : '';
       if (!path) { return []; }
       const code = m.code && typeof m.code === 'object' ? m.code.value : m.code;
-      return [{
+      const marker = {
         path,
         severity: MARKER_SEVERITY[m.severity] || 'info',
         message: String(m.message || '').trim(),
@@ -132,7 +133,10 @@
         column: Number(m.startColumn) || 1,
         source: String(m.source || ''),
         code: String(code == null ? '' : code),
-      }];
+      };
+      // Who set it ('lsp' for a language server, 'task' for Run output); absent when Monaco gave none.
+      if (typeof m.owner === 'string' && m.owner) marker.owner = m.owner;
+      return [marker];
     });
   }
 

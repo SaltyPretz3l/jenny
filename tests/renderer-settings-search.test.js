@@ -68,8 +68,8 @@ test('merged Skills section routes search hits to its Extensions host', () => {
 test('searchSettingsIndex is a case-insensitive substring match over label + description + section label', () => {
   const index = buildSettingsSearchIndex();
 
-  const byLabel = searchSettingsIndex(index, 'HISTORY SCOPE');
-  assert.ok(byLabel.some((hit) => hit.id === 'contextHistoryScopeSelect'));
+  const byLabel = searchSettingsIndex(index, 'USE MEMORY IN THIS CHAT');
+  assert.ok(byLabel.some((hit) => hit.id === 'contextIncludeMemoryToggle'));
 
   const byDescription = searchSettingsIndex(index, 'wait after you stop typing');
   assert.ok(byDescription.some((hit) => hit.id === 'editorAutoSaveDelayInput'));
@@ -156,7 +156,7 @@ function buildNavDom() {
         <div class="settings-content-scroll">
           <section class="settings-card" data-settings-section="models"></section>
           <section class="settings-card" data-settings-section="chat">
-            <div data-settings-field="contextHistoryScopeSelect"></div>
+            <div data-settings-field="contextIncludeMemoryToggle"></div>
           </section>
           <section class="settings-card" data-settings-section="tools"></section>
           <section class="settings-card" data-settings-section="account"></section>
@@ -205,12 +205,12 @@ test('createSettingsSearchController renders results and filters the nav rail', 
   assert.equal(input.getAttribute('aria-describedby'), searchStatusDomId);
   assert.equal(input.getAttribute('aria-expanded'), 'false');
 
-  controller.runQuery('history scope');
+  controller.runQuery('use memory in this chat');
   assert.equal(results.hidden, false);
   assert.equal(input.getAttribute('aria-expanded'), 'true');
   const hits = controller.getActiveHits();
   assert.ok(hits.length >= 1);
-  assert.equal(hits[0].id, 'contextHistoryScopeSelect');
+  assert.equal(hits[0].id, 'contextIncludeMemoryToggle');
 
   const contextItem = settingsNav.querySelector('[data-settings-section="chat"]');
   const modelsItem = settingsNav.querySelector('[data-settings-section="models"]');
@@ -263,7 +263,7 @@ test('UIUX-038: a nonblank query with zero matches announces no-results and filt
 
   // A real match afterwards clears the no-results announcement and restores
   // that section's nav visibility.
-  controller.runQuery('history scope');
+  controller.runQuery('use memory in this chat');
   assert.equal(status.textContent, '', 'a real match clears the no-results announcement');
   const contextItem = settingsNav.querySelector('[data-settings-section="chat"]');
   assert.equal(contextItem.classList.contains('settings-nav-item-search-hidden'), false);
@@ -296,12 +296,12 @@ test('activating a result navigates to the host section and flashes the hit row'
   });
   controller.bind();
 
-  controller.runQuery('history scope');
+  controller.runQuery('use memory in this chat');
   const input = documentRef.getElementById(searchInputDomId);
   input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
 
   assert.deepEqual(activated, ['chat']);
-  const toggleWrapper = documentRef.querySelector('[data-settings-field="contextHistoryScopeSelect"]');
+  const toggleWrapper = documentRef.querySelector('[data-settings-field="contextIncludeMemoryToggle"]');
   assert.equal(toggleWrapper.getAttribute('data-search-hit'), 'true');
 
   controller.dispose();
@@ -325,15 +325,15 @@ test('activating a result with no data-inv-toggle/id falls back to [data-setting
   });
   controller.bind();
 
-  controller.runQuery('history scope');
+  controller.runQuery('use memory in this chat');
   const hits = controller.getActiveHits();
-  assert.ok(hits.some((hit) => hit.id === 'contextHistoryScopeSelect'));
+  assert.ok(hits.some((hit) => hit.id === 'contextIncludeMemoryToggle'));
 
   const input = documentRef.getElementById(searchInputDomId);
   input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
 
   assert.deepEqual(activated, ['chat']);
-  const target = documentRef.querySelector('[data-settings-field="contextHistoryScopeSelect"]');
+  const target = documentRef.querySelector('[data-settings-field="contextIncludeMemoryToggle"]');
   assert.equal(target.getAttribute('data-search-hit'), 'true');
 
   controller.dispose();
@@ -355,9 +355,9 @@ test('Escape clears the query and restores the full nav rail', (t) => {
   });
   controller.bind();
 
-  controller.runQuery('history scope');
+  controller.runQuery('use memory in this chat');
   const input = documentRef.getElementById(searchInputDomId);
-  input.value = 'history scope';
+  input.value = 'use memory in this chat';
   input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
 
   assert.equal(input.value, '');
@@ -434,12 +434,12 @@ test('activating a hit whose section refresh is pending flashes only after the r
   });
   controller.bind();
 
-  controller.runQuery('history scope');
+  controller.runQuery('use memory in this chat');
   const input = documentRef.getElementById(searchInputDomId);
   input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
 
   assert.deepEqual(activated, ['chat']);
-  const toggleWrapper = documentRef.querySelector('[data-settings-field="contextHistoryScopeSelect"]');
+  const toggleWrapper = documentRef.querySelector('[data-settings-field="contextIncludeMemoryToggle"]');
   assert.equal(toggleWrapper.getAttribute('data-search-hit'), null, 'must not flash while the section refresh is still pending');
 
   resolveRefresh();
@@ -471,12 +471,12 @@ test('activating a hit into an already-ready section still flashes on the single
   });
   controller.bind();
 
-  controller.runQuery('history scope');
+  controller.runQuery('use memory in this chat');
   const input = documentRef.getElementById(searchInputDomId);
   input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
 
   assert.deepEqual(activated, ['chat']);
-  const toggleWrapper = documentRef.querySelector('[data-settings-field="contextHistoryScopeSelect"]');
+  const toggleWrapper = documentRef.querySelector('[data-settings-field="contextIncludeMemoryToggle"]');
   assert.equal(toggleWrapper.getAttribute('data-search-hit'), 'true', 'flashes immediately on the rAF path');
   assert.equal(rafCalls, 1, 'exactly one rAF hop — no double-flash');
 
@@ -502,12 +502,12 @@ test('activateHit falls back to the single-rAF path when getSectionRefreshPromis
   });
   controller.bind();
 
-  controller.runQuery('history scope');
+  controller.runQuery('use memory in this chat');
   const input = documentRef.getElementById(searchInputDomId);
   input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
 
   assert.deepEqual(activated, ['chat']);
-  const toggleWrapper = documentRef.querySelector('[data-settings-field="contextHistoryScopeSelect"]');
+  const toggleWrapper = documentRef.querySelector('[data-settings-field="contextIncludeMemoryToggle"]');
   assert.equal(toggleWrapper.getAttribute('data-search-hit'), 'true');
 
   controller.dispose();
@@ -541,13 +541,13 @@ test('createSettingsNavController wires the search input', (t) => {
   const state = { ui: { activeSettingsSection: 'models' } };
   const controller = createSettingsNavController({ state, settingsNav, settingsContentScroll });
   controller.bind();
-  input.value = 'history scope';
+  input.value = 'use memory in this chat';
   input.dispatchEvent(new window.Event('input', { bubbles: true }));
   assert.equal(results.hidden, false, 'results list opens for a matching query');
   assert.ok(results.children.length >= 1, 'at least one result row rendered');
   assert.equal(
     results.querySelector('.settings-search-result-label').textContent,
-    'History scope'
+    'Use memory in this chat'
   );
   controller.dispose();
 });

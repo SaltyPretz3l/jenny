@@ -375,7 +375,7 @@ def test_a_schema_2_catalog_reindexes_overlap_locators_and_truncation_once(
         rebuilt = store._connection.execute("SELECT chunk_id FROM chunks").fetchall()
         catalog.close()
         reopened = CatalogStore(db_path)  # schema 3 now: the migration does not run again
-        assert reopened.schema_version == 3
+        assert reopened.schema_version == 4
         assert reopened._connection.execute("SELECT chunk_id FROM chunks").fetchall() == rebuilt
         reopened.close()
     finally:

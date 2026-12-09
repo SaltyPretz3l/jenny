@@ -286,3 +286,62 @@ test('a refused or failed ad switch stays where the page says it is', async () =
     assert.equal(adSwitch(ctx).getAttribute('aria-checked'), 'true');
   }
 });
+
+const cuesSwitch = (ctx) => ctx.doc.querySelector('.bu-pop-more [data-browser-use-action="toggle-cues"] [role="switch"]');
+const adsSwitch = (ctx) => ctx.doc.querySelector('.bu-pop-more [data-browser-use-action="toggle-ads"] [role="switch"]');
+const withCuesBridge = (ctx) => {
+  ctx.windowRef.jennyShell.browserUse.setActionCues = (payload) => {
+    ctx.calls.push(['setActionCues', payload]);
+    return Promise.resolve({ ok: true });
+  };
+};
+
+test('More has the cues switch right under the ad switch and its note, on unless the page says off', async () => {
+  const ctx = await withOpenPanel(openPage());
+  ctx.action('more').click();
+  const rows = [...ctx.doc.querySelectorAll('.bu-pop-more .bu-menu-switch')].map((row) => row.dataset.browserUseAction);
+  assert.deepEqual(rows, ['toggle-ads', 'toggle-cues']);
+  const row = ctx.doc.querySelector('[data-browser-use-action="toggle-cues"]');
+  assert.equal(row.previousElementSibling.tagName, 'P', 'the ad note sits between the two rows');
+  assert.match(row.textContent, /Show action cues/u);
+  assert.equal(cuesSwitch(ctx).getAttribute('aria-labelledby'), row.querySelector('span').id);
+  assert.equal(cuesSwitch(ctx).getAttribute('aria-checked'), 'true');
+  assert.match(row.nextElementSibling.textContent, /cursor and step highlights/u);
+
+  const explicit = await withOpenPanel(openPage({ action_cues: true }));
+  explicit.action('more').click();
+  assert.equal(cuesSwitch(explicit).getAttribute('aria-checked'), 'true');
+  const off = await withOpenPanel(openPage({ action_cues: false }));
+  off.action('more').click();
+  assert.equal(cuesSwitch(off).getAttribute('aria-checked'), 'false');
+});
+
+test('the cues switch asks for the opposite for this chat', async () => {
+  const ctx = await withOpenPanel(openPage({ action_cues: true }));
+  withCuesBridge(ctx);
+  ctx.action('more').click();
+  cuesSwitch(ctx).click();
+  await settle();
+  assert.deepEqual(ctx.named('setActionCues'), [['setActionCues', { session_id: 's1', enabled: false }]]);
+  ctx.changed(openPage({ action_cues: false }));
+  assert.equal(ctx.doc.querySelector('.bu-pop-more').hidden, false, 'the menu stays open');
+  cuesSwitch(ctx).click();
+  await settle();
+  assert.deepEqual(ctx.named('setActionCues').at(-1), ['setActionCues', { session_id: 's1', enabled: true }]);
+});
+
+test('each switch follows its own page field and leaves the other alone', async () => {
+  const ctx = await withOpenPanel(openPage());
+  ctx.action('more').click();
+  ctx.changed(openPage({ action_cues: false }));
+  assert.equal(cuesSwitch(ctx).getAttribute('aria-checked'), 'false');
+  assert.equal(adsSwitch(ctx).getAttribute('aria-checked'), 'true');
+  ctx.changed(openPage({ action_cues: false, ad_block: false }));
+  assert.equal(cuesSwitch(ctx).getAttribute('aria-checked'), 'false');
+  assert.equal(adsSwitch(ctx).getAttribute('aria-checked'), 'false');
+  ctx.changed(openPage({ action_cues: true, ad_block: false }));
+  assert.equal(cuesSwitch(ctx).getAttribute('aria-checked'), 'true');
+  assert.equal(adsSwitch(ctx).getAttribute('aria-checked'), 'false');
+  assert.match(ctx.doc.querySelector('.bu-ad-note').textContent, /Off for this chat/u, 'the cues note is not the ad note');
+  assert.match(ctx.doc.querySelector('.bu-cue-note').textContent, /cursor and step highlights/u);
+});

@@ -11,9 +11,15 @@ from sidecar.ai.context.compaction_window import (
 )
 from sidecar.ai.context.messages import compact_semantic_messages, sanitize_semantic_message
 from sidecar.ai.engines.base import ModelModality
+from sidecar.ai.engines.media_input import AudioClip
 from sidecar.ai.engines.vision_input import VisionImage
 from sidecar.ai.routing.vision_turn import (
+    AUDIO_REFUSAL_MESSAGE,
+    VisionAnchorError,
+    audio_token_surcharge,
     current_turn_anchor_index,
+    engine_messages_with_vision_degradation,
+    engine_supports_audio,
     engine_supports_vision,
     vision_token_surcharge,
 )
@@ -154,3 +160,111 @@ def test_current_turn_anchor_index_matches_a_prefixed_stub() -> None:
         {"role": "user", "content": "corrective"},
     ]
     assert current_turn_anchor_index(messages, anchor_text="Build M4") == 1
+
+
+def _clip(duration_ms: int = 1000) -> AudioClip:
+    return AudioClip(duration_ms=duration_ms, data=b"RIFF-wav-bytes")
+
+
+def test_engine_supports_audio_via_modalities_or_capabilities() -> None:
+    assert engine_supports_audio(
+        SimpleNamespace(supported_modalities={ModelModality.AUDIO}, capabilities={})
+    )
+    assert engine_supports_audio(
+        SimpleNamespace(supported_modalities=set(), capabilities={"audio": True})
+    )
+    assert not engine_supports_audio(
+        SimpleNamespace(supported_modalities={ModelModality.VISION}, capabilities={"vision": True})
+    )
+    assert not engine_supports_audio(SimpleNamespace())
+    assert AUDIO_REFUSAL_MESSAGE == "The active model does not support audio attachments."
+
+
+@pytest.mark.parametrize(
+    ("durations", "expected"),
+    [((), 0), ((1000,), 13 + 16), ((1500,), 20 + 16), ((1000, 2000), (13 + 16) + (26 + 16))],
+)
+def test_audio_token_surcharge(durations: tuple[int, ...], expected: int) -> None:
+    assert audio_token_surcharge(tuple(_clip(ms) for ms in durations)) == expected
+
+
+def _recording_builder(seen: list[dict[str, object]], *, lose_anchor: bool = False):
+    def build(messages: object, *, primary_system_text: str, **kwargs: object) -> list[object]:
+        seen.append(dict(kwargs))
+        if lose_anchor and kwargs:
+            raise VisionAnchorError("anchor lost")
+        return []
+
+    return build
+
+
+def test_degradation_passes_audio_through_to_the_builder() -> None:
+    seen: list[dict[str, object]] = []
+    clip = _clip()
+    runtime = SimpleNamespace(request_context=SimpleNamespace(audio_clips=(clip,)))
+
+    engine_messages_with_vision_degradation(
+        _recording_builder(seen),
+        [],
+        primary_system_text="",
+        vision_images=(),
+        vision_anchor_text="describe",
+        runtime=runtime,
+        on_anchor_lost=lambda *_a: None,
+    )
+
+    assert seen == [{"vision_anchor_text": "describe", "audio_clips": (clip,)}]
+
+
+def test_degradation_without_media_passes_no_extra_keywords() -> None:
+    seen: list[dict[str, object]] = []
+
+    engine_messages_with_vision_degradation(
+        _recording_builder(seen),
+        [],
+        primary_system_text="",
+        vision_images=(),
+        vision_anchor_text="",
+        runtime=SimpleNamespace(request_context=SimpleNamespace(audio_clips=())),
+        on_anchor_lost=lambda *_a: None,
+    )
+
+    assert seen == [{}]
+
+
+def test_lost_anchor_drops_audio_with_the_images_after_generation_one() -> None:
+    seen: list[dict[str, object]] = []
+    lost: list[tuple[int, int]] = []
+    runtime = SimpleNamespace(
+        current_iteration=2, request_context=SimpleNamespace(audio_clips=(_clip(),))
+    )
+
+    engine_messages_with_vision_degradation(
+        _recording_builder(seen, lose_anchor=True),
+        [],
+        primary_system_text="",
+        vision_images=(_image(),),
+        vision_anchor_text="x",
+        runtime=runtime,
+        on_anchor_lost=lambda iteration, count: lost.append((iteration, count)),
+    )
+
+    assert seen[-1] == {}, "the retry carries neither images nor audio"
+    assert lost == [(2, 2)]
+
+
+def test_lost_anchor_on_the_first_generation_fails_closed_for_audio() -> None:
+    runtime = SimpleNamespace(
+        current_iteration=1, request_context=SimpleNamespace(audio_clips=(_clip(),))
+    )
+
+    with pytest.raises(VisionAnchorError):
+        engine_messages_with_vision_degradation(
+            _recording_builder([], lose_anchor=True),
+            [],
+            primary_system_text="",
+            vision_images=(),
+            vision_anchor_text="x",
+            runtime=runtime,
+            on_anchor_lost=lambda *_a: None,
+        )

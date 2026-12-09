@@ -20,14 +20,17 @@ from pathlib import Path
 from typing import Any
 
 from sidecar.ai.error_codes import CMP_CATALOG_INDEX_UNAVAILABLE
+from sidecar.ai.semantic.code_paths import CODE_SUFFIXES
 from sidecar.ai.semantic.vectors import pack_vector
 from sidecar.exceptions import CompanionError
 
 logger = logging.getLogger(__name__)
 
-SEMANTIC_CATALOG_SCHEMA_VERSION = 3
+SEMANTIC_CATALOG_SCHEMA_VERSION = 4
 # Schema 2 stored multi-chunk documents before overlap-aware locators and truncation receipts.
 _LEGACY_LOCATOR_SCHEMA_VERSION = 2
+# Schema 3 chunked code files as prose, splitting a function wherever the size budget fell.
+_PROSE_CODE_SCHEMA_VERSION = 3
 MAX_CATALOG_ROOTS = 32
 MAX_CATALOG_DOCUMENTS = 20_000
 MAX_CATALOG_CHUNKS = 20_000
@@ -241,6 +244,19 @@ class CatalogStore:
                     "UPDATE documents SET status='pending', reason=NULL, sha256=NULL,"
                     f" extraction_json=NULL WHERE doc_id IN ({stale})")
                 connection.execute(f"DELETE FROM chunks WHERE doc_id IN ({stale})")
+            elif version == _PROSE_CODE_SCHEMA_VERSION:
+                # Derived cache only: a multi-chunk code file was chunked as prose. Re-chunk
+                # it at definition boundaries (chunks and vectors dropped, receipt cleared);
+                # a single chunk has no boundary to move, and non-code documents are unchanged.
+                suffixes = sorted(CODE_SUFFIXES)
+                is_code = " OR ".join("lower(rel_path) LIKE ?" for _ in suffixes)
+                stale = (f"SELECT doc_id FROM documents WHERE ({is_code}) AND doc_id IN"
+                         " (SELECT doc_id FROM chunks GROUP BY doc_id HAVING COUNT(*) > 1)")
+                like = [f"%{suffix}" for suffix in suffixes]
+                connection.execute(
+                    "UPDATE documents SET status='pending', reason=NULL, sha256=NULL,"
+                    f" extraction_json=NULL WHERE doc_id IN ({stale})", like)
+                connection.execute(f"DELETE FROM chunks WHERE doc_id IN ({stale})", like)
             for statement in _SCHEMA:
                 connection.execute(statement)
             connection.execute(

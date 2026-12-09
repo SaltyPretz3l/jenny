@@ -32,7 +32,11 @@
  * number (`waitingCount`, `onWaiting`). The switch is one row for every team (Settings > Notifications,
  * `categories.teamProject`, under the Team row), a deviation from D2's per-team list. Row 175 F13 (D8): an `asked` notice (a
  * teammate asked this member to look, or to decide an approval) toasts "<Name> asked you to …" every time, also while that
- * conversation is open, and opens it on a click; it adds no Needs-you row and no digest notice. */
+ * conversation is open, and opens it on a click; it adds no Needs-you row and no digest notice.
+ *
+ * Row 223 Phase 7 (C13): a `conversation` intent may carry `messageId` (the chat loads back to it and tints it) and `panel: 'changes'` with
+ * `scope: 'project'`; the `project`, `files` and `board` intents open a project's page at a place, its Files explorer at a path, and a board.
+ * Every id is shape-checked; one of the wrong shape does nothing. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('./renderer-team-chat-store'), require('./renderer-team-channels'));
@@ -50,10 +54,17 @@
   const BOTTOM_SLACK_PX = 48;
   const PENDING_MS = 10000;
   const PROJECT_TITLE_MAX = 80;
+  const ASK_NOTE_MAX = 200;
   const WAITING_MAX = 2000;
   const SESSION_ID = /^sess_[A-Za-z0-9_-]{1,123}$/;
   const PROJECT_ID = /^project_[A-Za-z0-9_-]{1,128}$/;
   const NOTICE_ID = /^[0-9]{1,15}$/;
+  // Row 223 Phase 7 (C13): ids an intent names are untrusted until they match their shape.
+  const MESSAGE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+  const BOARD_ID = /^board_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  const CARD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/; // a board's card (the board then selects it)
+  const DECISION_ID = /^dec_[0-9A-HJKMNP-TV-Z]{26}$/;
+  const SECTION_ID = /^[a-z][a-z0-9-]{0,31}$/;
   // Row 175 F10: what Home, the Needs-you inbox and the away digest read (in memory only, bounded).
   const ATTENTION_MAX = 50;
   const ATTENTION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -126,8 +137,12 @@
       focusSearch: () => tab.focusSearch(null),
       call: tab.call,
       exportStart: (teamId, scope, channelId) => tab.exportStart(teamId, scope, channelId),
-      // Row 175 F1: true when the conversation was shown, false when it is no longer listed.
-      openConversation: (teamId, sessionId) => (typeof tab.openConversation === 'function' ? tab.openConversation(teamId, sessionId) : Promise.resolve(false)),
+      // Row 175 F1: true when the conversation was shown, false when it is no longer listed. `landing`: { messageId?, panel?, scope? }.
+      openConversation: (teamId, sessionId, landing) => (typeof tab.openConversation === 'function' ? tab.openConversation(teamId, sessionId, landing) : Promise.resolve(false)),
+      // Row 223 Phase 7 (C13): a project's page, `place` ({ view, section, decisionId }) opened on it: { name }, or null when no longer listed.
+      openProject: (teamId, projectId, place) => (typeof tab.openProject === 'function' ? tab.openProject(teamId, projectId, place) : Promise.resolve(null)),
+      // The shown team's frame element a `team:file-preview` is sent from.
+      shell() { const f = frame(); return f && f.shell ? f.shell : null; },
       shown() {
         const f = frame();
         // A project conversation is shown as the page `conv:<session id>`; Home marks its row "on screen" (row 175 F16).
@@ -160,6 +175,7 @@
       if (kind === 'person') { await openPerson(api, teamId, intent.memberId); return; }
       if (kind === 'export') { api.exportStart(teamId, intent.scope, intent.channelId); return; }
       if (kind === 'conversation') { await openConversation(api, intent); return; }
+      if (kind === 'project' || kind === 'files' || kind === 'board') { await openProjectIntent(api, intent); return; }
       if (kind !== 'open' || !intent.channelId) return;
       api.show(teamId, intent.channelId);
       // Offline the channel opens with what this PC has; the jump needs the host.
@@ -173,7 +189,55 @@
   async function openConversation(api, intent) {
     if (typeof intent.sessionId !== 'string' || !SESSION_ID.test(intent.sessionId)) return;
     api.show(intent.teamId);
-    if (!(await api.openConversation(intent.teamId, intent.sessionId))) api.note(jt('team.notify.conversationGone', 'That conversation is no longer here.'));
+    // Row 223 Phase 7 (C13): a message id lands on that message; `panel: 'changes'` (with `scope: 'project'`) opens the Changes tab.
+    const landing = {};
+    if (typeof intent.messageId === 'string' && MESSAGE_ID.test(intent.messageId)) landing.messageId = intent.messageId;
+    if (intent.panel === 'changes') { landing.panel = 'changes'; if (intent.scope === 'project') landing.scope = 'project'; }
+    if (!(await api.openConversation(intent.teamId, intent.sessionId, Object.keys(landing).length ? landing : null))) api.note(jt('team.notify.conversationGone', 'That conversation is no longer here.'));
+  }
+
+  function filesModule() { return globalThis.rendererTeamProjectFiles || (typeof require === 'function' ? require('./renderer-team-project-files') : null); }
+
+  // Row 223 Phase 7 (C13): `{ kind: 'project', teamId, projectId, view: 'home' | 'settings', section?, decisionId? }` shows the project's page
+  // and opens that place on it; `{ kind: 'files', teamId, projectId, path }` shows it and opens the Files explorer at the path; `{ kind: 'board',
+  // teamId, projectId, boardId }` opens the board as Project Home's board row does. A project no longer listed says so; an id of the wrong
+  // shape does nothing.
+  async function openProjectIntent(api, intent) {
+    const { kind, teamId, projectId } = intent;
+    if (typeof teamId !== 'string' || !teamId || typeof projectId !== 'string' || !PROJECT_ID.test(projectId)) return;
+    const gone = () => api.note(jt('team.notify.projectGone', 'That project is no longer here.'));
+    if (kind === 'board') {
+      if (typeof intent.boardId !== 'string' || !BOARD_ID.test(intent.boardId)) return;
+      await openBoard(api, teamId, projectId, intent.boardId, typeof intent.cardId === 'string' && CARD_ID.test(intent.cardId) ? intent.cardId : '');
+      return;
+    }
+    if (kind === 'files') {
+      const files = filesModule();
+      if (!files || !files.detailFor({ teamId, projectId, path: intent.path })) return;
+      api.show(teamId);
+      const shown = await api.openProject(teamId, projectId, null);
+      if (!shown) { gone(); return; }
+      const from = api.shell();
+      if (from) files.open({ teamId, projectId, projectName: shown.name, path: intent.path || '', ...(Number.isSafeInteger(intent.line) && intent.line >= 1 ? { line: intent.line } : {}), from });
+      return;
+    }
+    const place = {};
+    if (intent.view === 'home' || intent.view === 'settings') place.view = intent.view;
+    if (intent.section !== undefined) { if (typeof intent.section !== 'string' || !SECTION_ID.test(intent.section)) return; place.section = intent.section; }
+    if (intent.decisionId !== undefined) { if (typeof intent.decisionId !== 'string' || !DECISION_ID.test(intent.decisionId)) return; place.decisionId = intent.decisionId; }
+    api.show(teamId);
+    if (!(await api.openProject(teamId, projectId, place))) gone();
+  }
+
+  // The Board tab's own opener, asked as Project Home's board row asks it (renderer-team-project-home.js `openBoard`).
+  async function openBoard(api, teamId, projectId, boardId, cardId = '') {
+    const w = globalThis;
+    const lists = w.rendererSettingsScriptManifest;
+    if (!w.rendererBoardTeam && lists && lists.teamBoard && w.rendererTeamTabGate) await Promise.resolve(w.rendererTeamTabGate.ensureTeamAssets({ windowRef: w, scripts: lists.teamBoard, styles: ['styles/board-team.css'] })).catch(() => false);
+    const nav = shell();
+    if (w.rendererBoardTeam && typeof w.rendererBoardTeam.requestOpen === 'function' && w.rendererBoardTeam.requestOpen({ teamId, projectId, boardId, ...(cardId ? { cardId } : {}) })
+      && nav && typeof nav.openBoardView === 'function' && nav.openBoardView() === true) return;
+    api.note(jt('team.projects.boardsFailed', 'The Board tab could not be opened. Try again.'));
   }
 
   // A person: your one-to-one conversation with them when it exists (no create call); else chatDmOpen makes the empty
@@ -239,6 +303,7 @@
       bounded(seen, record.id, SEEN_MAX);
       if (known || record.deleted || record.edited_at) return null;
       const author = record.author;
+      if (author.kind === 'system') return null; // a milestone row never tells anyone (row 223 Phase 3)
       const me = team.member_id;
       const mentions = Array.isArray(record.mentions) ? record.mentions : [];
       const root = typeof record.thread_root_id === 'string' ? record.thread_root_id : '';
@@ -298,12 +363,36 @@
     function askedBody(payload) {
       if (typeof payload.asker_member_id !== 'string' || !MEMBER_ID.test(payload.asker_member_id)) return '';
       const params = { name: clip(nameOf(payload.team_id, payload.asker_member_id), 64), title: clip(payload.title, PROJECT_TITLE_MAX) || jt('team.notify.projectUntitled', 'A project conversation') };
-      return typeof payload.approval_id === 'string' ? jt('team.notify.askedApproval', '{name} asked you to decide an approval in {title}', params) : jt('team.notify.asked', '{name} asked you to look at {title}', params);
+      let body;
+      if (typeof payload.approval_id !== 'string') body = jt('team.notify.asked', '{name} asked you to look at {title}', params);
+      else if (payload.tagged === true) body = jt('team.notify.askedReview', '{name} asked you to review an approval in {title}', params);
+      else body = jt('team.notify.askedApproval', '{name} asked you to decide an approval in {title}', params);
+      // Row 223 Phase 5: the asker's note, one plain-text line under the sentence (the toast draws text, never markup).
+      const note = clip(payload.note, ASK_NOTE_MAX);
+      return note ? body + '\n' + note : body;
     }
 
     function tellWaiting() { try { onWaiting(); } catch (_error) { /* the number must not stop the pushes */ } }
 
-    function setWaiting(teamId, sessionId, count) {
+    // Row 223 Phase 5: a durable wait the host counted (it carries `since`: after a restart or a resync) is a Needs-you row
+    // too, from the push's own facts. A live card with no `since` makes none here: its notice does (or, while viewed, nothing).
+    function seedRow(teamId, sessionId, extra) {
+      const rowKey = waitKey(teamId, sessionId, 'approval');
+      const since = typeof extra.since === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(extra.since) ? Date.parse(extra.since) : NaN;
+      const have = wait.get(rowKey);
+      if (have) {
+        if (Number.isFinite(since) && have.since !== since) { wait.set(rowKey, { ...have, since }); announce(); }
+        return;
+      }
+      if (!Number.isFinite(since)) return;
+      const projectId = typeof extra.project_id === 'string' && PROJECT_ID.test(extra.project_id) ? extra.project_id : '';
+      wait.set(rowKey, { teamId, sessionId, projectId, kind: 'approval', unattended: false, count: 1, at: now(), since,
+        title: clip(extra.title, PROJECT_TITLE_MAX) || jt('team.notify.projectUntitled', 'A project conversation') });
+      while (wait.size > ATTENTION_MAX) wait.delete(wait.keys().next().value);
+      announce();
+    }
+
+    function setWaiting(teamId, sessionId, count, extra = {}) {
       const key = teamId + '\u0000' + sessionId;
       const before = waiting.get(key) || 0;
       const next = Number.isSafeInteger(count) && count > 0 ? count : 0;
@@ -312,6 +401,7 @@
       if (!next && forget(teamId, sessionId, 'approval')) announce();
       const back = next ? parked.get(rowKey) : null;
       if (back) { parked.delete(rowKey); if (now() - back.at < ATTENTION_TTL_MS) { wait.set(rowKey, back); announce(); } }
+      if (next && (before !== next || wait.has(rowKey))) seedRow(teamId, sessionId, extra);
       if (before === next || (next && !before && waiting.size >= WAITING_MAX)) return;
       if (next) waiting.set(key, next); else waiting.delete(key);
       tellWaiting();
@@ -354,8 +444,9 @@
       if (word === 'approval' || word === 'unattended' || word === 'question') {
         const kind = word === 'question' ? 'question' : 'approval';
         const key = waitKey(base.teamId, base.sessionId, kind);
+        const since = wait.get(key)?.since;
         wait.delete(key);
-        wait.set(key, { ...base, kind, unattended: word === 'unattended', count: 1 });
+        wait.set(key, { ...base, kind, unattended: word === 'unattended', count: 1, ...(since ? { since } : {}) });
         while (wait.size > ATTENTION_MAX) wait.delete(wait.keys().next().value);
       } else {
         forget(base.teamId, base.sessionId, 'question');
@@ -388,14 +479,15 @@
       if (!shownOnHome()) return ATTENTION_EMPTY;
       const cutoff = now() - ATTENTION_TTL_MS;
       const frame = tabApi && state && state.ui && state.ui.activeView === 'team' ? tabApi.shown() : null;
-      const fresh = (row) => row.at >= cutoff && Boolean(teamOf(row.teamId));
+      // A durable wait (`since`) stays while the host still counts it: it may wait 7 days, past the 24 h a notice lives.
+      const fresh = (row) => (row.at >= cutoff || (row.since > 0 && waiting.has(row.teamId + '\u0000' + row.sessionId))) && Boolean(teamOf(row.teamId));
       const rows = [...wait.values()].filter(fresh).map((row) => ({ kind: row.kind, unattended: row.unattended, teamId: row.teamId,
-        projectId: row.projectId, sessionId: row.sessionId, title: row.title, where: whereOf(row.teamId, row.projectId), count: row.count,
+        ...(row.since ? { since: row.since } : {}), projectId: row.projectId, sessionId: row.sessionId, title: row.title, where: whereOf(row.teamId, row.projectId), count: row.count,
         onScreen: Boolean(frame && frame.teamId === row.teamId && frame.sessionId === row.sessionId) }));
       const notices = done.filter(fresh).map((row) => ({ notice: row.notice, teamId: row.teamId, projectId: row.projectId, sessionId: row.sessionId,
         title: row.title, where: whereOf(row.teamId, row.projectId), at: row.at, id: row.id }));
       if (!rows.length && !notices.length) return ATTENTION_EMPTY;
-      const key = rows.map((r) => [r.kind, r.unattended, r.teamId, r.sessionId, r.title, r.where, r.count, r.onScreen].join('\u0002')).join('\u0001')
+      const key = rows.map((r) => [r.kind, r.unattended, r.teamId, r.sessionId, r.title, r.where, r.count, r.onScreen, r.since || 0].join('\u0002')).join('\u0001')
         + '\u0003' + notices.map((n) => [n.teamId, n.id, n.notice, n.title, n.where, n.at].join('\u0002')).join('\u0001');
       return { key, waiting: rows, notices };
     }
@@ -403,7 +495,7 @@
     function onProject(payload) {
       if (!payload || typeof payload !== 'object' || typeof payload.team_id !== 'string') return;
       if (payload.kind === 'team_gone') { dropTeam(payload.team_id); return; }
-      if (payload.kind === 'project_waiting' && typeof payload.session_id === 'string') { setWaiting(payload.team_id, payload.session_id, payload.count); return; }
+      if (payload.kind === 'project_waiting' && typeof payload.session_id === 'string') { setWaiting(payload.team_id, payload.session_id, payload.count, payload); return; }
       if (payload.kind !== 'project_notice') return;
       const candidate = projectCandidate(payload);
       if (candidate && payload.notice !== 'asked') remember(payload, candidate);

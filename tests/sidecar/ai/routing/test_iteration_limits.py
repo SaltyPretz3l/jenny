@@ -9,7 +9,6 @@ from sidecar.ai.config import MCPServerConfig, parse_runtime_config
 from sidecar.ai.routing.delegation_contract import delegate_answer_chars
 from sidecar.ai.routing.iteration_limits import (
     AGENT_SURFACE_SUB_AGENT,
-    CLOUD_SUB_AGENT_LOOP_ITERATIONS,
     append_sub_agent_finalization_message,
     effective_chunk_inactivity_seconds,
     effective_max_loop_wall_seconds,
@@ -35,7 +34,7 @@ LOCAL_ENGINE_TYPES = ("ollama", "vllm", "openai-compatible", "mock", "replay")
 def test_max_iterations_for_mode_uses_q38_chat_and_task_defaults() -> None:
     config = parse_runtime_config({})
 
-    assert max_iterations_for_mode(config, mode="chat") == 40
+    assert max_iterations_for_mode(config, mode="chat") == 300
     assert max_iterations_for_mode(config, mode="assist") == 300
     assert max_iterations_for_mode(config, mode="autonomous") == 300
 
@@ -46,10 +45,27 @@ def test_wind_down_threshold_uses_floor_75_percent_q38_defaults() -> None:
     assert wind_down_threshold(10) == 7
 
 
+def test_wind_down_threshold_leaves_at_most_twenty_rounds_of_headroom() -> None:
+    caps = (1, 8, 40, 300, 1000)
+
+    assert tuple(wind_down_threshold(cap) for cap in caps) == (1, 6, 30, 280, 980)
+
+
+@pytest.mark.parametrize("engine_type", ("chatgpt", "ollama"))
+def test_helper_rounds_read_one_setting_on_every_profile(engine_type: str) -> None:
+    unset = parse_runtime_config({"engine_type": engine_type})
+    explicit = parse_runtime_config(
+        {"engine_type": engine_type, "max_sub_agent_loop_iterations": 77}
+    )
+
+    assert effective_sub_agent_iteration_budget(unset) == 60
+    assert effective_sub_agent_iteration_budget(explicit) == 77
+
+
 def test_max_iterations_for_agent_surface_uses_q38_sub_agent_default() -> None:
     config = parse_runtime_config({})
 
-    assert max_iterations_for_agent_surface(config, mode="assist", agent_surface=AGENT_SURFACE_SUB_AGENT) == 10
+    assert max_iterations_for_agent_surface(config, mode="assist", agent_surface=AGENT_SURFACE_SUB_AGENT) == 60
 
 
 def test_sub_agent_final_iteration_is_reserved_for_tool_free_report_synthesis() -> None:
@@ -110,7 +126,7 @@ def test_max_iterations_for_mode_handles_malformed_config_values() -> None:
         max_loop_iterations="bad",
     )
 
-    assert max_iterations_for_mode(config, mode="chat") == 40
+    assert max_iterations_for_mode(config, mode="chat") == 300
     assert max_iterations_for_mode(config, mode="task") == 300
 
 
@@ -122,7 +138,7 @@ def test_cloud_engines_get_the_widened_iteration_caps(engine_type: str) -> None:
     config = parse_runtime_config({"engine_type": engine_type})
 
     assert loop_profile_name(config) == "cloud"
-    assert max_iterations_for_mode(config, mode="chat") == 40
+    assert max_iterations_for_mode(config, mode="chat") == 300
     assert max_iterations_for_mode(config, mode="task") == 300
     assert max_iterations_for_mode(config, mode="autonomous") == 300
 
@@ -138,7 +154,7 @@ def test_stale_cloud_loop_profile_key_is_ignored(engine_type: str) -> None:
 
     assert config.feature_flags.get("cloud_loop_profile") is False
     assert loop_profile_name(config) == "cloud"
-    assert max_iterations_for_mode(config, mode="chat") == 40
+    assert max_iterations_for_mode(config, mode="chat") == 300
 
 
 @pytest.mark.parametrize("engine_type", LOCAL_ENGINE_TYPES)
@@ -146,7 +162,7 @@ def test_local_engines_get_the_local_iteration_caps(engine_type: str) -> None:
     config = parse_runtime_config({"engine_type": engine_type})
 
     assert loop_profile_name(config) == "local"
-    assert max_iterations_for_mode(config, mode="chat") == 40
+    assert max_iterations_for_mode(config, mode="chat") == 300
     assert max_iterations_for_mode(config, mode="task") == 300
 
 
@@ -172,7 +188,7 @@ def test_cloud_values_are_config_overridable() -> None:
     assert max_iterations_for_mode(config, mode="task") == 120
     assert effective_max_tools_per_turn(config) == 64
     # Untouched cloud keys keep their profile defaults.
-    assert max_iterations_for_mode(config, mode="chat") == 40
+    assert max_iterations_for_mode(config, mode="chat") == 300
 
 
 def test_wind_down_threshold_scales_with_the_cloud_task_cap() -> None:
@@ -180,16 +196,16 @@ def test_wind_down_threshold_scales_with_the_cloud_task_cap() -> None:
     max_iterations = max_iterations_for_mode(config, mode="task")
 
     assert max_iterations == 300
-    assert wind_down_threshold(max_iterations) == 225
+    assert wind_down_threshold(max_iterations) == 280
     assert should_emit_wind_down(
-        iteration=224, max_iterations=max_iterations, already_emitted=False
+        iteration=279, max_iterations=max_iterations, already_emitted=False
     ) is False
     assert should_emit_wind_down(
-        iteration=225, max_iterations=max_iterations, already_emitted=False
+        iteration=280, max_iterations=max_iterations, already_emitted=False
     ) is True
 
 
-def test_cloud_sub_agent_budget_is_wider_than_the_local_setting() -> None:
+def test_cloud_and_local_helpers_share_one_budget_and_differ_only_in_answer_size() -> None:
     cloud = parse_runtime_config({"engine_type": "chatgpt"})
     local = parse_runtime_config({})
 
@@ -198,11 +214,10 @@ def test_cloud_sub_agent_budget_is_wider_than_the_local_setting() -> None:
             config, mode="task", agent_surface=AGENT_SURFACE_SUB_AGENT
         )
 
-    assert budget(cloud) == CLOUD_SUB_AGENT_LOOP_ITERATIONS == 60
-    assert budget(local) == 10
+    assert budget(cloud) == budget(local) == 60
     assert effective_sub_agent_iteration_budget(cloud) == 60
     assert delegate_answer_chars(cloud) == 16_000
-    assert delegate_answer_chars(local) == 2_500
+    assert delegate_answer_chars(local) == 8_000
     assert max_iterations_for_agent_surface(cloud, mode="task", agent_surface="main") == 300
 
 
@@ -211,8 +226,8 @@ def test_cloud_profile_uses_the_cloud_chat_cap_when_resource_discipline_is_off()
         {"engine_type": "chatgpt", "feature_flags": {"resource_discipline": False}}
     )
 
-    assert max_iterations_for_mode(config, mode="chat") == 40
-    assert max_iterations_for_mode(config, mode="task") == 40
+    assert max_iterations_for_mode(config, mode="chat") == 300
+    assert max_iterations_for_mode(config, mode="task") == 300
     # Sub-agents stay on the legacy single cap, exactly as for a local engine.
     assert (
         max_iterations_for_agent_surface(
@@ -232,12 +247,12 @@ def test_effective_helpers_select_local_versus_cloud_values() -> None:
     assert effective_tools_execution_timeout_seconds(cloud) == 1_800.0
     assert effective_chunk_inactivity_seconds(local) == 120.0
     assert effective_chunk_inactivity_seconds(cloud) == 300.0
-    assert effective_max_tools_per_turn(local) == 200
-    assert effective_max_tools_per_turn(cloud) == 200
-    assert effective_max_tool_calls_per_session(local) == 2_000
-    assert effective_max_tool_calls_per_session(cloud) == 2_000
-    assert effective_max_web_tool_calls_per_turn(local) == 30
-    assert effective_max_web_tool_calls_per_turn(cloud) == 30
+    assert effective_max_tools_per_turn(local) == 500
+    assert effective_max_tools_per_turn(cloud) == 500
+    assert effective_max_tool_calls_per_session(local) == 10_000
+    assert effective_max_tool_calls_per_session(cloud) == 10_000
+    assert effective_max_web_tool_calls_per_turn(local) == 100
+    assert effective_max_web_tool_calls_per_turn(cloud) == 100
     assert effective_sub_agent_concurrency_budget(local) == 1
     assert effective_sub_agent_concurrency_budget(cloud) == 3
 
@@ -271,10 +286,10 @@ def test_effective_helpers_fail_open_on_malformed_and_missing_attributes() -> No
     assert effective_max_loop_wall_seconds(local_malformed) == 7_200.0
     assert effective_tools_execution_timeout_seconds(malformed) == 1_800.0
     assert effective_chunk_inactivity_seconds(malformed) == 300.0
-    assert effective_max_tools_per_turn(malformed) == 200
+    assert effective_max_tools_per_turn(malformed) == 500
     # Attributes missing entirely (pre-field config objects) fall back too.
-    assert effective_max_tool_calls_per_session(malformed) == 2_000
-    assert effective_max_web_tool_calls_per_turn(SimpleNamespace()) == 30
+    assert effective_max_tool_calls_per_session(malformed) == 10_000
+    assert effective_max_web_tool_calls_per_turn(SimpleNamespace()) == 100
 
 
 @pytest.mark.parametrize("host_mode,version,requested,expected", [

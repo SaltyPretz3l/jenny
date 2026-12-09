@@ -1,3 +1,4 @@
+const { isPlainObject } = require('../value-utils');
 /**
  * Message-level bounds for session import and archive restore.
  *
@@ -58,12 +59,6 @@ const TEXT_LIMIT_PATHS = new Set([
 
 // Bounded by the attachment decoder at the asset-store limits instead.
 const EXEMPT_PATHS = new Set(['attachments[]._exportedData', 'attachments[]._exportedMime']);
-
-function isPlainObject(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
-}
 
 function stripUnknownImportedMessageKeys(message) {
   const source = isPlainObject(message) ? message : {};

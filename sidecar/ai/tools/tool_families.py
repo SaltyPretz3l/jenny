@@ -124,7 +124,7 @@ TOOL_FAMILY_NAMES: dict[str, tuple[str, ...]] = {
     "web": ("web_search", "fetch_url"),
     "workspace": (
         "workspace_present", "preview_test", "verify", "image_generate",
-        "run_view_look", "run_view_restart",
+        "run_view_look", "run_view_restart", "list_build_targets",
     ),
 }
 
@@ -295,6 +295,7 @@ TOOL_ALIASES: dict[str, tuple[str, ...]] = {
     "worktree_list": ("worktree list", "list worktrees", "git worktrees"),
     "worktree_create": ("worktree create", "create worktree", "new worktree"),
     "automation_list": ("automation list", "list automations", "scheduled tasks"),
+    "list_build_targets": ("build targets", "list targets", "npm scripts", "test targets"),
     "delegate": (
         "delegate",
         "subagent",

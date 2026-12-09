@@ -46,7 +46,9 @@
         p.gutterDecorations?.schedule(path);
         p.autoSave?.onChange(path);
       },
-      onGlyphMarginClick(line) { p.navBookmarks?.toggleAtGlyph(line); },
+      onGroupModelShown(path) { p.gutterDecorations?.schedule(path); },
+      // Row 224 C6: a breakpoint in a file that can be debugged, else a bookmark.
+      onGlyphMarginClick(line) { if (p.debugWiring?.handleGlyphClick(line) !== true) p.navBookmarks?.toggleAtGlyph(line); },
       onMonacoReady(monacoApi) {
         // Swap the load-time vs-dark default for the palette-matched theme.
         p.themeBridge?.handleMonacoReady(monacoApi);
@@ -55,6 +57,8 @@
         p.wordWrap?.registerAction(monacoApi);
         p.debugInspector?.registerActions(); p.runScripts?.registerActions(); p.ideCommands?.registerMonacoKeymap(monacoApi); // row 82: Ctrl+K chords
         p.symbolNav?.handleMonacoReady(monacoApi);
+        p.lspWiring?.handleMonacoReady(monacoApi); // row 224 C2: language-server providers
+        p.debugWiring?.handleMonacoReady(monacoApi); // row 224 C6: gutter breakpoints
       },
     }) || null;
   }
@@ -72,7 +76,8 @@
       isViewAvailable: (id) => (id === 'activity' ? state.features?.featureFlags?.activity_monitor === true : id === 'test-runner' ? p.testRunnerWiring?.isAvailable() !== false
         : id === 'chat' || id === 'changes' ? state?.features?.featureFlags?.ide_chat_dock === true
           : id === 'problems' ? p.problemsPanel?.hasMarkers?.() === true
-            : id === 'test-output' ? p.testOutputPanel?.hasOutput() === true : true),
+            : id === 'test-output' ? p.testOutputPanel?.hasOutput() === true
+              : id === 'debug' ? p.debugWiring?.isEnabled() === true : true),
       counts: {
         'source-control': () => p.gitFeature?.getDirtyCount() || 0,
         problems: () => p.problemCount(),
@@ -90,9 +95,20 @@
     }) || null;
   }
 
+  // The "Setup: n missing" item. It asks main only when the bar first draws it for a project folder (never at boot).
+  function attachSetupItem(bar, p) {
+    const setupUtils = globalThis.rendererIdeSetupStatus || (typeof require === 'function' ? require('./renderer-ide-setup-status') : null);
+    if (!bar?.attachSetup || !setupUtils?.createSetupStatus) return;
+    const item = setupUtils.createSetupStatus({
+      getApi: () => p.windowRef?.jennyShell?.workspaceSetup || null, getRootKey: () => String(p.state?.workspaceRoot?.path || ''),
+      onChange: () => bar.render(), onOpen: () => p.callbacks?.openSettingsSection?.('editor'),
+    });
+    bar.attachSetup({ getStatus: () => item.getStatus(), onOpen: () => item.open(), dispose: () => item.dispose() });
+  }
+
   function createStatusBar(p) {
     const { mods, getDom, escapeHtml, getIde, isReviewTab } = p;
-    return mods.statusBarUtils.createIdeStatusBar?.({
+    const bar = mods.statusBarUtils.createIdeStatusBar?.({
       getDom,
       escapeHtml,
       getIde: () => getIde(),
@@ -119,6 +135,8 @@
         getFollowJenny: () => p.qol?.follow?.getSwitch() ?? null, onToggleFollowJenny: () => p.qol?.follow?.toggleSwitch(),
       },
     }) || null;
+    attachSetupItem(bar, p);
+    return bar;
   }
 
   function createTabsController(p) {
@@ -326,7 +344,7 @@
       revealInExplorer, commitEditorPreference, reopenClosedTab, showPanel,
     } = p;
     return mods.commandsUtils.createViewKeydownHandler?.({
-      state, getIde, saveActiveFile, saveFile, tabsController: p.tabsController, quickOpen: p.quickOpen, editorHost: p.editorHost, workbenchWiring: p.workbenchWiring, chipPicker: p.chipPicker, appendClientLog, showToastMessage, isRepo: () => p.gitFeature?.isRepo?.() === true,
+      state, getIde, saveActiveFile, saveFile, tabsController: p.tabsController, quickOpen: p.quickOpen, editorHost: p.editorHost, workbenchWiring: p.workbenchWiring, chipPicker: p.chipPicker, debug: p.debugWiring, appendClientLog, showToastMessage, isRepo: () => p.gitFeature?.isRepo?.() === true,
       bottomPanel: p.bottomPanel, newTerminal: () => p.newTerminalAction()?.(), canAddTerminal: () => p.terminals?.canAdd?.() === true, terminals: p.terminals, getActiveTerminalViewId: () => p.terminals?.activeViewId?.() || p.workbenchWiring?.workbench?.getActiveView?.('terminal') || 'terminal',
       revealInExplorer, chooseWorkspaceRoot: () => p.chooseWorkspaceRoot(), getWorkspaceRoot: () => state.workspaceRoot || null, getClipboardApi: () => windowRef.jennyShell?.clipboard || null, getCloseOrchestrator: () => p.closeOrchestrator, getFileLifecycle: () => p.fileLifecycle, problemsPanel: p.problemsPanel, runScripts: p.runScripts,
       commitEditorPreference, applyEditorPrefs: () => mods.editorPrefsUtils.applyEditorPrefs?.(getIde(), p.editorHost, p.chipPicker), previewActiveFile: () => p.qol?.previewStage?.openActiveFile(),
@@ -337,7 +355,7 @@
       navBack: () => p.navBookmarks?.back(),
       navForward: () => p.navBookmarks?.forward(),
       ...(p.navBookmarks?.bookmarkActions),
-      ideCommands: p.ideCommands, follow: p.qol?.follow || null,
+      ideCommands: p.ideCommands, follow: p.qol?.follow || null, targets: p.targets, // row 224 B5: Ctrl+Shift+B builds the active target
       keyboardUtils: mods.keyboardUtils, getStageSurface: () => p.qol?.stageSurface?.getEffectiveSurface?.() || 'editor', exitStageSurface: () => p.qol?.stageSurface?.activate('editor'),
       windowRef,
     }) || (() => {});

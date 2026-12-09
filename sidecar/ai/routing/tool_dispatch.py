@@ -20,7 +20,7 @@ _PROCESS_BACKED_BUILTINS = frozenset({
 })
 _ELECTRON_RESOURCE_START_TOOLS = frozenset({
     "jenny_status", "worktree_list", "worktree_create", "worktree_select", "worktree_delete",
-    "automation_list", "workspace_present", "preview_test",
+    "automation_list", "workspace_present", "list_build_targets", "lsp", "preview_test",
     "home", "task_board", "project_notes", "verify", "image_generate", "run_command",
     "propose_git_action", "propose_command", "propose_session",
     "session_message", "conversations_recent", "conversation_open", "conversations_search",

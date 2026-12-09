@@ -53,7 +53,15 @@ function sanitizeTimestamp(date = new Date()) {
   return date.toISOString().replace(/[:.]/g, '-');
 }
 
-function buildDefaultArchiveRoot(documentsPath) {
+// A moved profile (JENNY_PROFILE_DIR) keeps its archives beside it, off the
+// system drive, but only when it is the profile in use: a throwaway
+// JENNY_USER_DATA_DIR profile never archives next to the owner's real one.
+function buildDefaultArchiveRoot(documentsPath, env = process.env, userDataPath = '') {
+  const profileDir = String((env || {}).JENNY_PROFILE_DIR || '').trim();
+  const inUse = String(userDataPath || '').trim();
+  if (profileDir && inUse && path.resolve(profileDir).toLowerCase() === path.resolve(inUse).toLowerCase()) {
+    return path.join(path.dirname(path.resolve(profileDir)), 'Archives');
+  }
   return path.join(String(documentsPath || ''), 'Jenny Archives');
 }
 

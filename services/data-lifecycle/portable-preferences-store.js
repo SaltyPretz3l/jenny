@@ -69,6 +69,7 @@ const SHELL_CONFIG_PORTABILITY = deepFreeze({
     defaultRunMode: 'Default run mode.',
     uiLanguage: 'Interface language.',
     use24HourTime: 'Clock format.',
+    browserUseActionCues: 'Whether the browser panel shows the Jenny cursor and step cues.',
     drawingInstructions: 'Which diagram language the model is told about.',
     safetyMode: 'Safety mode.',
     autoApproveStreakCap: 'Auto-approve streak cap, never restored above the default.',
@@ -92,6 +93,7 @@ const SHELL_CONFIG_PORTABILITY = deepFreeze({
     setup: 'Onboarding progress, including the machine-bound workspace and model steps.',
     offlineIntelligence: 'Offline mode names a locally installed model.',
     localEngines: 'Engine ports, model and runtime paths, managed servers and GPU watchdog.',
+    storage: 'The models folder is a path on this machine, set only by main-side tools.',
     localSubagentEngine: 'The local subagent engine names a model installed on this machine.',
     lastChatgptModel: 'Last-used model target recorded by this machine.',
     chatgptModelsEnabled: 'Retired-plugin migration marker (null until migrated).',
@@ -99,6 +101,7 @@ const SHELL_CONFIG_PORTABILITY = deepFreeze({
     followUps: 'Follow-up records with free-form source metadata, not preferences.',
     workspace: 'Open chat tabs and split panes of this window.',
     browserOnInNewChats: 'Remembered Browser switch for new chats; only the composer here may turn it on.',
+    remoteControl: 'Remote Control is switched on per PC: its port, network address and tray choice belong to this machine, and a restore must never open it.',
   },
   excludedSubkeys: {
     'windowUi.appZoomPercent': 'Display scaling chosen for this monitor.',

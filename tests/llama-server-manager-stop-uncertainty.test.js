@@ -246,3 +246,72 @@ test('a clean stop and a clean failure leave later stops clean', async () => {
   assert.equal((await h.manager.stop()).lastError, '');
   assert.equal(h.state.reaps, 0, 'no reconcile without pending uncertainty');
 });
+
+test('stop publishes who asked for it on the stopped status, and the next launch clears it', async () => {
+  const h = makeHarness();
+  await h.manager.ensureRunning({ modelTag: 'gemma4:12b' });
+  assert.equal(h.manager.getStatus().stoppedBy, '');
+  const switched = await h.manager.stop({ stoppedBy: 'engine_switch' });
+  assert.equal(switched.state, 'stopped');
+  assert.equal(switched.stoppedBy, 'engine_switch');
+  await h.manager.ensureRunning({ modelTag: 'gemma4:12b' });
+  assert.equal(h.manager.getStatus().stoppedBy, '');
+  assert.equal((await h.manager.stop()).stoppedBy, '');
+});
+
+test('a start queued behind stopSync never spawns, and no later start does', async () => {
+  const h = makeHarness();
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const killed = [];
+  h.state.startBehavior = async (options) => {
+    await gate;
+    return {
+      pid: 4343, baseUrl: `http://127.0.0.1:${options.port}`, reused: false, mmproj: '', apiKey: 'k',
+      async stop() { return { confirmed: true }; },
+      stopSync() { killed.push(4343); },
+    };
+  };
+  const first = h.manager.ensureRunning({ modelTag: 'gemma4:12b' });
+  const queued = h.manager.ensureRunning({ modelTag: 'qwen3:8b' });
+  for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(h.state.starts, 1);
+  h.manager.stopSync();
+  release();
+  await first;
+  const queuedStatus = await queued;
+  assert.equal(h.state.starts, 1, 'the queued start never reached the lifecycle');
+  assert.equal(queuedStatus.state, 'stopped');
+  assert.deepEqual(killed, [4343], 'the late child of the retired launch is killed');
+  assert.equal((await h.manager.restart({ modelTag: 'gemma4:12b' })).state, 'stopped');
+  assert.equal((await h.manager.ensureRunning({ modelTag: 'gemma4:12b' })).state, 'stopped');
+  assert.equal(h.state.starts, 1, 'no start after the emergency stop spawns');
+});
+
+test('cleanupUnconfirmed() is true while a stop could not confirm the exit, and clears on proof', async () => {
+  const h = makeHarness();
+  assert.equal(h.manager.cleanupUnconfirmed(), false);
+  assert.equal(h.state.reaps, 0, 'no reconcile without pending uncertainty');
+  await h.manager.ensureRunning({ modelTag: 'gemma4:12b' });
+  h.state.record = { pid: 4242 };
+  h.state.stopBehavior = async () => ({ confirmed: false });
+  await h.manager.stop();
+  assert.equal(h.manager.cleanupUnconfirmed(), true);
+  const startsBefore = h.state.starts;
+  assert.equal((await h.manager.ensureRunning({ modelTag: 'gemma4:12b' })).lastError, 'stop_unconfirmed');
+  assert.equal(h.state.starts, startsBefore, 'the launch is refused while cleanup is unconfirmed');
+  h.state.reapKills = true;
+  assert.equal(h.manager.cleanupUnconfirmed(), false);
+  h.state.stopBehavior = null;
+  assert.equal((await h.manager.ensureRunning({ modelTag: 'gemma4:12b' })).state, 'ready');
+});
+
+test('an unconfirmed stop does not claim to be an engine switch', async () => {
+  const h = makeHarness();
+  await h.manager.ensureRunning({ modelTag: 'gemma4:12b' });
+  h.state.record = { pid: 4242 };
+  h.state.stopBehavior = () => ({ confirmed: false });
+  const stopped = await h.manager.stop({ stoppedBy: 'engine_switch' });
+  assert.equal(stopped.lastError, 'stop_unconfirmed');
+  assert.equal(stopped.stoppedBy, '');
+});

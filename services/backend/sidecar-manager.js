@@ -11,6 +11,7 @@ const {
   processCommandMatchesStored,
 } = require('./process-utils');
 const { sanitizeSpawnEnv } = require('./sanitize-spawn-env');
+const { buildProfileSidecarEnv } = require('./sidecar-profile-env');
 const { endSidecarInput } = require('./sidecar-client-shutdown');
 const { SidecarLogLineDecoder } = require('./sidecar-log-line-decoder');
 const { hostedSidecarEnvironment } = require('../host/sidecar-environment');
@@ -273,6 +274,7 @@ class SidecarManager extends EventEmitter {
       // dies, guarding against orphaned sidecars when Electron is SIGKILLed.
       JENNY_PARENT_PID: String(process.pid),
     };
+    Object.assign(env, buildProfileSidecarEnv(this.userDataPath));
     // Main-owned env read at every spawn (the PDF reading add-on directory);
     // an empty value drops an inherited key.
     for (const [key, value] of Object.entries(this._resolveExtraEnv?.() || {})) {

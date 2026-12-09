@@ -1,4 +1,5 @@
 'use strict';
+const { isRecord: isPlainObject } = require('./value-utils');
 
 // Desktop (OS) notification preferences, nested under windowUi.notifications.
 // The normalizer is total and idempotent: any input yields a full object of
@@ -33,10 +34,6 @@ const DEFAULT_NOTIFICATION_SETTINGS = Object.freeze({
     teamProject: true,
   }),
 });
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 // Own properties only: an inherited field (a crafted prototype) never counts.
 function readBoolean(source, key, fallback) {

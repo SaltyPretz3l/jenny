@@ -43,7 +43,7 @@ test('/context reads camelCase preferences and labels fallback usage as estimate
   const result = harness.handler({ sessionId: 's1' });
   assert.equal(result.ok, true);
   const text = harness.outputs[0][0];
-  assert.match(text, /History\s+\u00B7+\s+recent/);
+  assert.doesNotMatch(text, /History\s+\u00B7/, 'no History scope row: the whole session is always sent');
   assert.match(text, /Personality and notes\s+\u00B7+\s+on/);
   assert.match(text, /Memory\s+\u00B7+\s+off/);
   assert.doesNotMatch(text, /Research/);
@@ -68,8 +68,9 @@ test('/context uses authoritative usage from the last completed request', () => 
   assert.match(text, /Used\s+\u00B7+\s+7,000 tokens/);
   assert.doesNotMatch(text, /Used[^\n]+~/);
   assert.match(text, /Freshness\s+\u00B7+\s+last request/);
-  assert.match(text, /Remaining\s+\u00B7+\s+1,000 tokens/);
-  assert.match(text, /Target\s+\u00B7+\s+auto-compact threshold/);
+  // Row 206 C25: the reading is against the window, as the ring and Session show it.
+  assert.match(text, /Remaining\s+\u00B7+\s+3,000 tokens/);
+  assert.match(text, /Target\s+\u00B7+\s+context window/);
 });
 
 test('/context does not fan out through optional bridge services', () => {

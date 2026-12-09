@@ -3,7 +3,10 @@
 Owns ``stream_generate_with_tools`` and its exclusive stream-reader helper
 cluster. Hub-defined and monkeypatched dependencies are resolved late-bound
 through ``sidecar.ai.routing.generation_runtime`` so the test suite's patches
-on the hub module object keep working.
+on the hub module object keep working. The generation's shared emit state
+lives in ``generation_runtime_stream_state`` and its named phases and chunk
+handlers in ``generation_runtime_stream_phases``; both read this module's names
+(including the ones tests patch here) at call time.
 """
 
 from __future__ import annotations
@@ -15,7 +18,7 @@ import time
 from collections.abc import Callable
 from contextlib import suppress
 from contextvars import copy_context
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any
 
 from sidecar.ai import engine_liveness as _engine_liveness
@@ -24,17 +27,9 @@ from sidecar.ai import feature_flags as _feature_flags
 from sidecar.ai import thinking_guard as _thinking_guard
 from sidecar.ai.engines import engine_events as _engine_events
 from sidecar.ai.engines.admitted import mark_provider_cleanup_uncertain
-from sidecar.ai.routing import loop_events as _loop_events
-from sidecar.ai.routing import tool_call_canonicalization as _tool_call_canonicalization
-from sidecar.ai.routing import tool_observation as _tool_observation
+from sidecar.ai.routing import generation_runtime_stream_phases as _phases
+from sidecar.ai.routing import generation_runtime_stream_state as _turn_state
 from sidecar.ai.tools import models as _tool_models
-from sidecar.ai.tools import sanitization as _tool_sanitization
-from sidecar.protocol import CHAT_THINKING_KIND_REASONING, CHAT_THINKING_KIND_STATUS
-from sidecar.runtime.local_engine.request_context import (
-    current_app_profile_behavior,
-    current_diagnostics_store,
-    set_thinking_budget_scale,
-)
 
 # Emit under the generation-runtime hub's logger name (not this module's) so
 # the streamed-generation log records keep their pre-split logger identity —
@@ -59,33 +54,15 @@ ENGINE_EVENT_TOOL_CALL_COMPLETED = _engine_events.ENGINE_EVENT_TOOL_CALL_COMPLET
 ENGINE_EVENT_TOOL_CALL_DELTA = _engine_events.ENGINE_EVENT_TOOL_CALL_DELTA
 ThinkingRepetitionGuard = _thinking_guard.ThinkingRepetitionGuard
 resolve_thinking_budget_chars = _thinking_guard.resolve_thinking_budget_chars
-thinking_budget_abort_enabled = _thinking_guard.thinking_budget_abort_enabled
 THINKING_STATUS_EVENT_KIND = _thinking_guard.THINKING_STATUS_EVENT_KIND
-REPETITION_HIDDEN_STATUS_TEXT = _thinking_guard.REPETITION_HIDDEN_STATUS_TEXT
-BUDGET_HIDDEN_STATUS_TEXT = _thinking_guard.BUDGET_HIDDEN_STATUS_TEXT
-KIND_MODEL_REASONING_DELTA = _tool_observation.KIND_MODEL_REASONING_DELTA
-KIND_MODEL_VISIBLE_TEXT_DELTA = _tool_observation.KIND_MODEL_VISIBLE_TEXT_DELTA
-ThinkingEvent = _loop_events.ThinkingEvent
-TokenDeltaEvent = _loop_events.TokenDeltaEvent
-PhaseStartedEvent = _loop_events.PhaseStartedEvent
-PhaseCompletedEvent = _loop_events.PhaseCompletedEvent
 GenerationResult = _tool_models.GenerationResult
 StreamChunk = _tool_models.StreamChunk
-StreamingEvent = _tool_models.StreamingEvent
-STREAMING_EVENT_KIND_TOOL_ARGUMENTS_PROGRESS = (
-    _tool_models.STREAMING_EVENT_KIND_TOOL_ARGUMENTS_PROGRESS
-)
-ThinkingDelta = _tool_models.ThinkingDelta
-ToolCallRequest = _tool_models.ToolCallRequest
-_POST_RESPONSE_ANALYSIS_RE = _tool_sanitization._POST_RESPONSE_ANALYSIS_RE
-drop_special_tokens = _tool_sanitization.drop_special_tokens
-has_control_tokens = _tool_sanitization.has_control_tokens
-strip_visible_thought_sentinels = _tool_sanitization.strip_visible_thought_sentinels
 
 _STREAM_READER_QUEUE_MAXSIZE = 32
 _STREAM_READER_SHUTDOWN_GRACE_SECONDS = 0.5
 _STREAM_CANCEL_POLL_SECONDS = 0.1
 _STREAM_READER_CAP = 16
+_PROVIDER_INTERRUPT_MESSAGE = "turn working-time limit exceeded during provider generation"
 
 # Process-wide reader ownership. A wedged provider iterator retains its slot
 # until its daemon reader actually exits, so sequential stalls cannot grow
@@ -368,261 +345,18 @@ def _stream_generate_with_tools(
     response_format: Any | None = None,
     event_types_sink: set[str] | None = None,
 ) -> tuple[GenerationResult, set[str]]:
+    """Run one streamed generation: open the stream, read chunks under the watchdog, close.
+
+    Shared emit state lives on ``_StreamTurnState``; each phase and chunk kind
+    is one named function in ``generation_runtime_stream_phases``.
+    """
     import sidecar.ai.routing.generation_runtime as _gr_hub
 
-    emitted_event_types = event_types_sink if event_types_sink is not None else set()
-    emitted_event_types.clear()
-    content_parts: list[str] = []
-    content_text = ""
-    thinking_parts: list[str] = []
-    token_index = 0
-    content_suppressed = False
-    iteration = max(int(getattr(runtime, "current_iteration", 0) or 0), 0)
-    # Drop the prior iteration's unflushed buffer: if a STOP needed it,
-    # ``tool_loop.run_tool_loop`` already drained it before reaching here.
-    runtime.last_iteration_unflushed = []
-    thinking_id = (
-        f"think_{runtime.request_id}_iter{iteration}"
-        if iteration > 0
-        else f"think_{runtime.request_id}_model"
+    state = _turn_state._begin_stream_turn(
+        kernel, runtime=runtime, max_tokens=max_tokens, event_types_sink=event_types_sink
     )
-    phase_events_enabled = is_feature_flag_enabled(
-        getattr(kernel._config, "feature_flags", {}) or {},
-        FEATURE_PHASE_EVENTS,
-    )
-    current_phase: dict[str, Any] | None = None
-    phase_index = 0
-    # One-shot like the phase summary below: a checkpoint leg's reduced budget.
-    set_thinking_budget_scale(kernel._engine, getattr(runtime, "next_thinking_budget_scale", None))
-    runtime.next_thinking_budget_scale = None
-    thinking_budget_chars = resolve_thinking_budget_chars(kernel._engine, max_tokens)
-    thinking_guard = ThinkingRepetitionGuard(max_chars=thinking_budget_chars)
-    # One-shot phase summary staged by the checkpoint rung for THIS generation
-    # only: pop it unconditionally so a generation that never enters a
-    # reasoning phase cannot leak it onto a later, unrelated phase.
-    pending_phase_summary = getattr(runtime, "next_reasoning_phase_summary", None)
-    runtime.next_reasoning_phase_summary = None
-    thinking_suppression_logged = False
-    thinking_has_content = False
-    thinking_budget_aborted = False
-    # Cursor into ``content_parts`` so ``flush_content`` is incremental:
-    # text arriving on either side of a mid-stream tool boundary surfaces
-    # as separate ``chat.token`` notifications without re-emitting deltas
-    # already flushed.
-    content_flush_cursor = 0
-
-    def transition_phase(
-        next_kind: str | None,
-        *,
-        next_thinking_id: str | None = None,
-        summary: str | None = None,
-    ) -> None:
-        nonlocal current_phase, phase_index
-        if not phase_events_enabled:
-            return
-        if current_phase is not None:
-            runtime.emit(
-                PhaseCompletedEvent(
-                    phase_id=current_phase["phase_id"],
-                    phase_kind=current_phase["phase_kind"],
-                    iteration=current_phase["iteration"],
-                    thinking_id=current_phase.get("thinking_id"),
-                    summary=current_phase.get("summary"),
-                )
-            )
-            current_phase = None
-        if not next_kind:
-            return
-        phase_index += 1
-        phase_id = (
-            f"phase_{next_kind}_{runtime.request_id}_iter{iteration}_{phase_index}"
-            if iteration > 0
-            else f"phase_{next_kind}_{runtime.request_id}_{phase_index}"
-        )
-        current_phase = {
-            "phase_id": phase_id,
-            "phase_kind": next_kind,
-            "iteration": iteration,
-            "thinking_id": next_thinking_id,
-            "summary": summary,
-        }
-        runtime.emit(
-            PhaseStartedEvent(
-                phase_id=phase_id,
-                phase_kind=next_kind,
-                iteration=iteration,
-                thinking_id=next_thinking_id,
-                summary=summary,
-            )
-        )
-
-    def buffer_content(delta: str) -> None:
-        nonlocal content_suppressed, content_text
-        if not delta or content_suppressed:
-            return
-        if has_control_tokens(delta):
-            if content_parts:
-                content_suppressed = True
-                return
-            delta = drop_special_tokens(delta)
-            if not delta:
-                return
-        tentative = content_text + delta
-        if _POST_RESPONSE_ANALYSIS_RE.search(tentative):
-            content_suppressed = True
-            return
-        delta = drop_special_tokens(delta)
-        if not content_parts:
-            delta = strip_visible_thought_sentinels(delta)
-        if not delta:
-            return
-        content_parts.append(delta)
-        content_text += delta
-
-    def flush_content() -> None:
-        """Emit each not-yet-flushed delta in ``content_parts`` as a token.
-
-        Incremental: tracks a cursor so calling ``flush_content`` twice
-        emits only the deltas appended since the prior call.
-        """
-        nonlocal token_index, content_flush_cursor
-        if content_flush_cursor >= len(content_parts):
-            return
-        if current_phase is None or current_phase.get("phase_kind") != "text":
-            transition_phase("text", summary="Writing response")
-        while content_flush_cursor < len(content_parts):
-            delta = content_parts[content_flush_cursor]
-            content_flush_cursor += 1
-            if not delta:
-                continue
-            token_index += 1
-            runtime.emit(TokenDeltaEvent(delta=delta, token_index=token_index))
-            runtime.audit(KIND_MODEL_VISIBLE_TEXT_DELTA, summary=f"len={len(delta)}")
-            emitted_event_types.add("chat.token")
-
-    def record_unflushed_content(reason: str) -> None:
-        unflushed_parts = content_parts[content_flush_cursor:]
-        if not unflushed_parts:
-            return
-        # Stash on the runtime so a downstream STOP (semantic stuck-loop guard,
-        # wall-clock, budget, cycle) can drain the preamble as ``chat.token``
-        # events instead of leaving the user with only the stop-reason stub.
-        runtime.last_iteration_unflushed = list(unflushed_parts)
-        store = current_diagnostics_store(kernel._engine)
-        if store is None or not hasattr(store, "record_buffered_visible_output"):
-            return
-        store.record_buffered_visible_output(
-            request_id=runtime.request_id,
-            text="".join(unflushed_parts),
-            reason=str(reason or "").strip() or "unknown",
-        )
-
-    def end_reasoning_phase() -> None:
-        # Reasoning ends at the first tool-call output, not when the provider
-        # call ends: arguments carry no visible text, so a large write kept the
-        # phase (and its "Thought for Xs") open for minutes (gate B1 F19).
-        nonlocal thinking_has_content
-        if current_phase is not None and current_phase.get("phase_kind") == "reasoning":
-            transition_phase(None)
-            thinking_has_content = False
-
-    def emit_thinking_status(text: str) -> None:
-        runtime.emit(
-            ThinkingEvent(
-                thinking_id=thinking_id,
-                delta=text,
-                kind=CHAT_THINKING_KIND_STATUS,
-                persist=False,
-            )
-        )
-        emitted_event_types.add("chat.thinking")
-
-    def emit_thinking(delta: str, *, persist: bool) -> None:
-        nonlocal pending_phase_summary, thinking_budget_aborted, thinking_has_content
-        nonlocal thinking_suppression_logged
-        if (
-            phase_events_enabled
-            and current_phase is not None
-            and current_phase.get("phase_kind") != "reasoning"
-        ):
-            thinking_has_content = False
-        if not delta.strip() and not thinking_has_content:
-            return
-        if thinking_guard.feed(delta):
-            # Either trip ends the generation when the abort is on, so the
-            # checkpoint continuation runs instead of a silent row (HB-004).
-            abort = thinking_guard.tripped_for_abort() and thinking_budget_abort_enabled()
-            if not thinking_suppression_logged:
-                _gr_hub.log_event(
-                    logger,
-                    logging.INFO,
-                    component="ai.router",
-                    event="ai.router.thinking_guard_tripped",
-                    message="Suppressing tool-loop thinking after guard tripped.",
-                    status="degraded",
-                    data={
-                        "provider": getattr(kernel._config, "engine_type", ""),
-                        "reason": thinking_guard.stop_reason,
-                        "abort": abort,
-                        **thinking_guard.verdict_data(),
-                        "model": getattr(kernel._config, "model", ""),
-                    },
-                    request_id=getattr(runtime, "request_id", ""),
-                )
-                thinking_suppression_logged = True
-            if abort:
-                thinking_budget_aborted = True
-            elif thinking_guard.claim_hidden_notice():
-                # Abort off: either trip hides the rest while generation runs on.
-                emit_thinking_status(
-                    REPETITION_HIDDEN_STATUS_TEXT
-                    if thinking_guard.first_trip_reason == "repetition"
-                    else BUDGET_HIDDEN_STATUS_TEXT
-                )
-            return
-        if current_phase is None or current_phase.get("phase_kind") != "reasoning":
-            phase_summary = pending_phase_summary
-            pending_phase_summary = None
-            transition_phase(
-                "reasoning",
-                next_thinking_id=thinking_id,
-                summary=phase_summary or "Reasoning through the turn",
-            )
-        runtime.emit(
-            ThinkingEvent(
-                thinking_id=thinking_id,
-                delta=delta,
-                kind=CHAT_THINKING_KIND_REASONING,
-                persist=persist,
-                thinking_budget_chars=thinking_budget_chars,
-            )
-        )
-        runtime.audit(KIND_MODEL_REASONING_DELTA, summary=f"len={len(delta)}")
-        emitted_event_types.add("chat.thinking")
-        thinking_parts.append(delta)
-        thinking_has_content = True
-
     stream_method = kernel._engine.stream_with_tools
-    # One line per generation of the effective sampler inputs. An empty
-    # app_profile_behavior means no profile bound for this model/engine pair,
-    # so the engine fell back to config defaults - the exact mismatch that is
-    # otherwise invisible until a degeneration shows up in llama.cpp logs.
-    _gr_hub.log_event(
-        logger,
-        logging.DEBUG,
-        component="ai.generation_runtime",
-        event="ai.generation_runtime.sampler_params",
-        message="Effective sampler params resolved.",
-        status="start",
-        data={
-            "model": str(getattr(kernel._config, "model", "") or ""),
-            "engine_type": str(getattr(kernel._config, "engine_type", "") or ""),
-            "config_temperature": kernel._config.temperature,
-            "reasoning_effort": reasoning_effort or kernel._config.reasoning_effort or "",
-            "app_profile_behavior": current_app_profile_behavior(kernel._engine),
-        },
-        request_id=getattr(runtime, "request_id", ""),
-    )
+    _phases._log_sampler_params(kernel, runtime, reasoning_effort)
     stream = stream_method(
         prompt=latest_user_content,
         tools=tool_schemas,
@@ -631,9 +365,7 @@ def _stream_generate_with_tools(
         reasoning_effort=reasoning_effort or kernel._config.reasoning_effort or None,
         prompt_cache_enabled=prompt_cache_enabled,
         system=_gr_hub._system_prompt_for_generation(
-            kernel,
-            system_prompt,
-            prompt_cache_enabled=prompt_cache_enabled,
+            kernel, system_prompt, prompt_cache_enabled=prompt_cache_enabled
         ),
         messages=prompt_messages,
         response_format=response_format,
@@ -641,50 +373,14 @@ def _stream_generate_with_tools(
         wall_clock_deadline=getattr(runtime, "wall_clock_deadline", None),
     )
     inactivity_limit = runtime.chunk_inactivity_seconds
-    # The wait for the FIRST chunk also covers a model (re)load into VRAM, which
-    # on local hardware can legitimately take longer than the between-token
-    # inactivity window and emits no output (the engine blocks on the provider's
-    # first byte). Govern that first wait by a separate, longer model-load grace
-    # so a slow load is not mistaken for an engine stall; once any chunk arrives
-    # the model is alive and the unchanged inactivity window governs every
-    # subsequent wait. ``max`` keeps the grace from ever being shorter than the
-    # inter-token window even if misconfigured below it.
-    model_load_grace = max(
-        inactivity_limit,
-        float(
-            getattr(runtime, "model_load_grace_seconds", inactivity_limit)
-            or inactivity_limit
-        ),
-    )
+    model_load_grace = _phases._model_load_grace(runtime, inactivity_limit)
     try:
         stream_reader = _spawn_stream_reader(stream)
     except _StreamReaderCapacityExceeded:
-        close_stream = getattr(stream, "close", None)
-        if callable(close_stream):
-            try:
-                close_stream()
-            except Exception:  # noqa: BLE001 - provider close is best-effort.
-                pass
-        reason = "Provider stream reader capacity exhausted"
-        logger.warning(
-            reason,
-            extra={
-                "event": "generation.stream_reader_capacity_rejected",
-                "request_id": str(getattr(runtime, "request_id", "") or ""),
-                "reader_limit": _STREAM_READER_CAP,
-                "live_reader_count": live_stream_reader_count(),
-                "quarantined_reader_count": quarantined_reader_count(),
-            },
-        )
-        runtime.emit(_loop_events.StopEvent(reason=reason, code=CMP_RESOURCE_EXCEEDED))
-        synthetic = "Generation could not start because provider stream capacity is exhausted."
-        buffer_content(synthetic)
-        flush_content()
-        transition_phase(None)
-        return GenerationResult(content=synthetic, finish_reason="error"), emitted_event_types
+        return _phases._reject_for_reader_capacity(state, stream)
     cleanup_reason = "provider_exit"
     from sidecar.ai.routing.inference_performance import GenerationStatus
-    prefill_status = GenerationStatus(runtime, thinking_id)
+    prefill_status = GenerationStatus(runtime, state.thinking_id)
     try:
         stream_reader.abort_transport = abort_transport
         stream_queue = stream_reader.queue
@@ -694,14 +390,10 @@ def _stream_generate_with_tools(
         liveness_deferrals = 0
         while True:
             try:
-                runtime.raise_if_interrupted(
-                    message="turn working-time limit exceeded during provider generation",
-                )
+                runtime.raise_if_interrupted(message=_PROVIDER_INTERRUPT_MESSAGE)
             except Exception:
                 cleanup_reason = "request_interrupted"
-                with suppress(Exception):  # Preserve interruption if cleanup emission fails.
-                    record_unflushed_content(getattr(runtime.cancel_handle, "reason", "timeout"))
-                    transition_phase(None)
+                _phases._record_interruption(state, "timeout")
                 raise
             base_window = inactivity_limit if received_first_chunk else model_load_grace
             # Once deferring, re-check on the short interval so a subsequently-dead
@@ -709,101 +401,41 @@ def _stream_generate_with_tools(
             current_timeout = (
                 _ENGINE_LIVENESS_RECHECK_SECONDS if liveness_deferrals else base_window
             )
-            now = time.monotonic()
-            prefill_status.flush(now)
-            wait_timeout = prefill_status.wait_timeout(now, max(0.001, next_watchdog_at - now))
-            remaining_deadline = runtime.remaining_wall_clock_seconds(now=now)
-            if remaining_deadline is not None:
-                wait_timeout = min(wait_timeout, max(0.001, remaining_deadline))
-            if getattr(runtime, "cancel_handle", None) is not None:
-                wait_timeout = min(wait_timeout, _STREAM_CANCEL_POLL_SECONDS)
+            wait_timeout = _phases._queue_wait_timeout(runtime, prefill_status, next_watchdog_at)
             try:
                 chunk = stream_queue.get(timeout=wait_timeout)
             except queue.Empty:
                 try:
-                    runtime.raise_if_interrupted(
-                        message="turn working-time limit exceeded during provider generation",
-                    )
+                    runtime.raise_if_interrupted(message=_PROVIDER_INTERRUPT_MESSAGE)
                 except Exception:
                     cleanup_reason = "request_interrupted"
-                    with suppress(Exception):  # Preserve the original interruption.
-                        record_unflushed_content(
-                            getattr(runtime.cancel_handle, "reason", "timeout")
-                        )
-                        transition_phase(None)
+                    _phases._record_interruption(state, "timeout")
                     raise
                 now = time.monotonic()
                 if now < next_watchdog_at:
                     continue
                 silent_for = now - silence_started
-                engine_age = _engine_liveness.seconds_since_engine_activity()
-                if (
-                    engine_age is not None
-                    and engine_age <= _ENGINE_ACTIVITY_FRESH_SECONDS
-                    and silent_for < _ENGINE_SILENCE_CEILING_SECONDS
-                    # The activity clock is process-wide, so it only ATTRIBUTES to
-                    # this generation when it is the sole one in flight — with a
-                    # concurrent generation running (e.g. a background.run worker),
-                    # a healthy sibling's telemetry must not mask THIS request
-                    # being wedged. Ambiguity falls back to the fixed window.
-                    and _engine_liveness.active_generation_count() <= 1
-                    ):
+                engine_age = _phases._fresh_engine_activity_age(silent_for)
+                if engine_age is not None:
                     liveness_deferrals += 1
                     next_watchdog_at = now + _ENGINE_LIVENESS_RECHECK_SECONDS
-                    if liveness_deferrals == 1 or liveness_deferrals % 8 == 0:
-                        logger.info(
-                            "Stream silent %.0fs but the managed engine reported "
-                            "activity %.1fs ago; deferring the stall verdict "
-                            "(deferral %d)",
-                            silent_for,
-                            engine_age,
-                            liveness_deferrals,
-                            extra={
-                                "event": "generation.stall_deferred_engine_active",
-                                "silent_seconds": round(silent_for, 1),
-                                "engine_activity_age_seconds": round(engine_age, 1),
-                                "deferral_count": liveness_deferrals,
-                            },
-                        )
+                    _phases._log_stall_deferred(silent_for, engine_age, liveness_deferrals)
                     continue
-                stall_phase = "inactivity" if received_first_chunk else "model_load"
-                if stall_phase == "model_load":
-                    stall_reason = (
-                        f"Model load stalled (no output for {current_timeout:.0f}s "
-                        "while loading the model)"
-                    )
-                    synthetic = "Generation timed out before the model produced any output."
-                else:
-                    stall_reason = f"Engine stalled (no output for {current_timeout:.0f}s)"
-                    synthetic = "Generation timed out due to engine inactivity."
-                if liveness_deferrals:
-                    stall_reason += (
-                        f" after {silent_for:.0f}s of silence"
-                        f" ({liveness_deferrals} engine-liveness deferrals)"
-                    )
-                # Record the phase so ``tool_loop`` builds a phase-accurate user
-                # message, and whether the engine was provably still working while
-                # the stream was silent -- blaming the machine is wrong when it
-                # was. Never let a diagnostics write break the turn.
-                try:
-                    runtime.stall_phase = stall_phase
-                    runtime.stall_engine_was_active = bool(liveness_deferrals)
-                except Exception:  # noqa: BLE001 - diagnostics are best-effort
-                    pass
-                cleanup_reason = "provider_stalled"
-                runtime.emit(
-                    _loop_events.StopEvent(
-                        reason=stall_reason,
-                        code=CMP_LOOP_ENGINE_STALLED,
-                    )
+                stall_reason, synthetic = _phases._record_stall(
+                    runtime,
+                    received_first_chunk=received_first_chunk,
+                    current_timeout=current_timeout,
+                    silent_for=silent_for,
+                    liveness_deferrals=liveness_deferrals,
                 )
-                buffer_content(synthetic)
-                flush_content()
-                transition_phase(None)
-                return GenerationResult(
-                    content=synthetic,
+                cleanup_reason = "provider_stalled"
+                return _phases._stop_with_synthetic(
+                    state,
+                    reason=stall_reason,
+                    code=CMP_LOOP_ENGINE_STALLED,
+                    synthetic=synthetic,
                     finish_reason="timeout",
-                ), emitted_event_types
+                )
             is_prefill, moved = prefill_status.accept(chunk, time.monotonic())
             if is_prefill:
                 if moved:
@@ -819,186 +451,24 @@ def _stream_generate_with_tools(
             next_watchdog_at = silence_started + inactivity_limit
             liveness_deferrals = 0
             try:
-                runtime.raise_if_interrupted(
-                    message="turn working-time limit exceeded during provider generation",
-                )
+                runtime.raise_if_interrupted(message=_PROVIDER_INTERRUPT_MESSAGE)
             except Exception:
                 cleanup_reason = "request_interrupted"
-                with suppress(Exception):  # Preserve interruption if cleanup emission fails.
-                    record_unflushed_content(getattr(runtime.cancel_handle, "reason", "cancelled"))
-                    transition_phase(None)
+                _phases._record_interruption(state, "cancelled")
                 raise
             if isinstance(chunk, _StreamFailure):
                 cleanup_reason = "provider_failure"
                 with suppress(Exception):  # Diagnostics cannot replace the provider error.
-                    record_unflushed_content("stream_failure")
+                    state.record_unflushed_content("stream_failure")
                 raise chunk.error
             if isinstance(chunk, _StreamTerminal):
                 cleanup_reason = "provider_terminal"
-                result = _gr_hub._to_generation_result(chunk.result)
-                final_thinking = str(result.thinking_text or "").strip()
-                if final_thinking and not thinking_parts:
-                    # No budget-abort break here: this is the provider's clean
-                    # terminal, so generation is already over and the result may
-                    # carry tool calls that must dispatch (mirrors the engine
-                    # guards, which gate their aborts on ``not chunk_done``).
-                    emit_thinking(final_thinking, persist=True)
-                if str(result.content or "") and not content_parts:
-                    buffer_content(str(result.content))
-                if content_parts and not str(result.content or ""):
-                    result = replace(
-                        result,
-                        content="".join(content_parts).strip(),
-                    )
-                if thinking_parts and not final_thinking:
-                    result = replace(
-                        result,
-                        thinking_text="".join(thinking_parts).strip(),
-                    )
-                result = _tool_call_canonicalization.canonicalize_generation_result(
-                    result, request_id=getattr(runtime, "request_id", ""),
-                    log_event=_gr_hub.log_event, logger=logger,
-                )
-                # Two terminal-shape fail-closed signals: ``finish_reason ==
-                # "tool_calls"`` with no parsed tool_calls (the normalizer
-                # suppressed them as malformed), and reasoning-only completions
-                # (thinking only, no content, no tool). Either short-circuits
-                # the visible-text flush.
-                finish_reason_lower = str(result.finish_reason or "").strip().lower()
-                has_visible = bool(content_parts) or bool(
-                    str(result.content or "").strip()
-                )
-                has_tool_calls = bool(result.tool_calls)
-                has_thinking = bool(thinking_parts) or bool(final_thinking)
-                if finish_reason_lower == "tool_calls" and not has_tool_calls:
-                    record_unflushed_content("malformed_tool_arguments")
-                    runtime.emit(
-                        _loop_events.StopEvent(
-                            reason="tool_call arguments could not be parsed",
-                            code=CMP_LOOP_INVALID_TOOL_CALL,
-                        )
-                    )
-                    transition_phase(None)
-                    return result, emitted_event_types
-                if (
-                    not has_visible
-                    and not has_tool_calls
-                    and has_thinking
-                    # A reasoning-only shape with a bad stream terminal is surfaced
-                    # by the tool-loop fence as retryable CMP-STREAM-INCOMPLETE.
-                    # This non-retryable stop is reserved for clean terminals.
-                    and finish_reason_lower
-                    not in ("incomplete", "error", "thinking_budget", "length")
-                ):
-                    runtime.emit(
-                        _loop_events.StopEvent(
-                            reason=(
-                                "Reasoning-only completion (no visible text "
-                                "and no tool call)"
-                            ),
-                            code=CMP_STREAM_REASONING_ONLY,
-                        )
-                    )
-                    transition_phase(None)
-                    return result, emitted_event_types
-                # Visible text always surfaces as ``chat.token`` before the loop
-                # dispatches tool calls, whether it streamed mid-flight or arrived
-                # only in the terminal result; the tool loop's stream reset clears
-                # the provisional preamble when the loop continues past the tools.
-                flush_content()
-                transition_phase(None)
-                return result, emitted_event_types
-
-            if isinstance(chunk, EngineEvent):
-                kind = str(chunk.kind or "").strip().lower()
-                if kind == ENGINE_EVENT_TEXT_DELTA:
-                    buffer_content(str(chunk.text or ""))
-                    flush_content()
-                    continue
-                if kind == ENGINE_EVENT_REASONING_DELTA:
-                    emit_thinking(str(chunk.text or ""), persist=bool(chunk.is_complete))
-                    if thinking_budget_aborted:
-                        break
-                    continue
-                if kind == ENGINE_EVENT_TOOL_CALL_BOUNDARY:
-                    end_reasoning_phase()
-                    if content_parts:
-                        flush_content()
-                    continue
-                if kind == ENGINE_EVENT_TOOL_CALL_DELTA:
-                    end_reasoning_phase()
-                    runtime.emit(
-                        _loop_events.ToolCallDeltaEvent(
-                            call_id=str(chunk.tool_call_id or ""),
-                            tool_name=chunk.tool_name,
-                            arguments_delta=str(chunk.arguments_delta or ""),
-                            sequence=int(chunk.sequence),
-                        )
-                    )
-                    continue
-                if kind == ENGINE_EVENT_TOOL_CALL_COMPLETED:
-                    end_reasoning_phase()
-                    runtime.emit(
-                        _loop_events.ToolCallCompletedEvent(
-                            call_id=str(chunk.tool_call_id or ""),
-                            tool_name=str(chunk.tool_name or ""),
-                            arguments=dict(chunk.arguments),
-                            sequence=int(chunk.sequence),
-                        )
-                    )
-                    continue
-                if kind == ENGINE_EVENT_FAILED:
-                    runtime.emit(
-                        _loop_events.StopEvent(
-                            reason=str(chunk.text or "Engine stream failed."),
-                            code=CMP_LOOP_GENERATION_FAILED,
-                        )
-                    )
-                    continue
-                if kind == ENGINE_EVENT_DONE:
-                    continue
-                continue
-
-            if isinstance(chunk, ToolCallRequest):
-                # Mid-stream tool boundary: flush pre-boundary text so it
-                # surfaces before the tool-call signal reaches the loop.
-                end_reasoning_phase()
-                if content_parts:
-                    flush_content()
-                continue
-            if isinstance(chunk, ThinkingDelta):
-                emit_thinking(str(chunk.text or ""), persist=chunk.is_complete)
-                if thinking_budget_aborted:
-                    break
-                continue
-            if isinstance(chunk, StreamingEvent):
-                kind = str(chunk.kind or "content").strip().lower()
-                if kind == "thinking":
-                    emit_thinking(str(chunk.text or ""), persist=True)
-                    if thinking_budget_aborted:
-                        break
-                    continue
-                if kind == "content":
-                    buffer_content(str(chunk.text or ""))
-                    flush_content()
-                    continue
-                if kind == STREAMING_EVENT_KIND_TOOL_ARGUMENTS_PROGRESS:
-                    end_reasoning_phase()
-                elif kind == THINKING_STATUS_EVENT_KIND and str(chunk.text or "").strip():
-                    # The engine's guard hid the rest of the reasoning without
-                    # ending the generation: say so on the live row.
-                    emit_thinking_status(str(chunk.text))
-                continue
-            buffer_content(str(chunk or ""))
-            flush_content()
+                return _phases._handle_terminal_chunk(state, chunk.result)
+            if _phases._handle_stream_chunk(state, chunk) is _phases._ChunkSignal.BUDGET_ABORT:
+                break
 
         cleanup_reason = "thinking_budget"
-        transition_phase(None)
-        return GenerationResult(
-            content="".join(content_parts).strip(),
-            finish_reason="thinking_budget",
-            thinking_text="".join(thinking_parts).strip(),
-        ), emitted_event_types
+        return _phases._thinking_budget_result(state)
     finally:
         with suppress(Exception):  # Cleanup must preserve the original provider failure.
             prefill_status.finish(cleanup_reason)

@@ -81,7 +81,18 @@ def _stub_plan(
 def test_clamp_approval_plan_ttl_bounds_values() -> None:
     assert clamp_approval_plan_ttl(1.0) == 60.0
     assert clamp_approval_plan_ttl(120.0) == 120.0
-    assert clamp_approval_plan_ttl(10_000.0) == 600.0
+    assert clamp_approval_plan_ttl(10_000.0) == 10_000.0
+    assert clamp_approval_plan_ttl(100_000.0) == 4 * 60 * 60.0
+
+
+def test_a_plan_may_live_as_long_as_the_longest_wait_the_dispatcher_arms() -> None:
+    from sidecar.runtime.request_dispatch_chat import (
+        TOOL_APPROVAL_TIMEOUT_SECONDS,
+        UNATTENDED_PAUSE_APPROVAL_TIMEOUT_SECONDS,
+    )
+
+    for wait_seconds in (TOOL_APPROVAL_TIMEOUT_SECONDS, UNATTENDED_PAUSE_APPROVAL_TIMEOUT_SECONDS):
+        assert clamp_approval_plan_ttl(wait_seconds) == wait_seconds
 
 
 def test_approval_plan_cache_put_consume_and_expire() -> None:

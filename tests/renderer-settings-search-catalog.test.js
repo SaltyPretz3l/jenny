@@ -32,7 +32,7 @@ function buildNavDom() {
         <div class="settings-content-scroll">
           <section class="settings-card" data-settings-section="models"></section>
           <section class="settings-card" data-settings-section="context">
-            <div data-settings-field="contextHistoryScopeSelect"></div>
+            <div data-settings-field="contextIncludeMemoryToggle"></div>
           </section>
           <section class="settings-card" data-settings-section="tools"></section>
           <section class="settings-card" data-settings-section="account"></section>

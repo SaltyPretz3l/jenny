@@ -66,6 +66,27 @@
     ctx.registerRendererCleanup(() => healthPillController.dispose?.());
     healthPillController.refresh?.({ silent: true }).catch(() => null);
   }
+  /* Row 229 C7/C8: Remote Control's popover row and added-phone toast; a lazy module started once the app is idle.
+   * The popover closes through the pill (its own toggle), since the health pill controller has no close method. */
+  let remoteWatch = null;
+  let remoteWatchDisposed = false;
+  const startRemoteWatch = () => {
+    const win = ctx.window;
+    if (remoteWatchDisposed || !win.jennyShell?.remote) return;
+    Promise.resolve(win.scriptLoaderUtils?.ensureScript?.({ src: 'renderer/shell/renderer-remote-watch.js', isReady: () => Boolean(win.rendererRemoteWatch) })).then((ok) => {
+      if (!ok || remoteWatchDisposed) return;
+      remoteWatch = win.rendererRemoteWatch.createRemoteWatch({
+        bridge: win.jennyShell.remote,
+        showToastMessage: (...a) => ctx.showToastMessage(...a),
+        openSettingsSection: (sectionId) => ctx.openSettingsSection(sectionId),
+        documentRef: ctx.document,
+        closePopover: () => { if (healthPillController?.isPopoverOpen?.()) ctx.document.getElementById('workbenchHealthPillButton')?.click(); },
+      });
+      remoteWatch.start();
+    }).catch(() => null);
+  };
+  ctx.registerRendererCleanup(() => { remoteWatchDisposed = true; remoteWatch?.stop(); });
+  (ctx.window.requestIdleCallback ? (fn) => ctx.window.requestIdleCallback(fn, { timeout: 4000 }) : (fn) => ctx.window.setTimeout(fn, 1500))(startRemoteWatch);
   const backendStatusTaskFence = ctx.window.rendererAsyncFence.createDisposalFence();
   const backendStatusTimeoutHandles = new Set();
   function scheduleBackendStatusTask(task) {

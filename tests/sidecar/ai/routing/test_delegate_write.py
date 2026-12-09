@@ -287,6 +287,7 @@ def test_the_admission_answers_with_the_worktree_and_builtins_bind_to_it(tmp_pat
     assert parent_admission.calls == [{"admit": {
         "operation_id": "op", "tool_name": "write_file", "arguments": {"path": "a.txt"}}}]
     assert envelope["root_path"] == str(helper_root)
+    assert "command_overlay" not in envelope
     assert admit.acquire_resource() == "lease"
     assert not hasattr(admit, "helper_worktree")
     scope = builtin_request_scope(
@@ -369,3 +370,20 @@ def test_worktree_changes_counts_edits_new_files_and_commits(tmp_path: Path) -> 
     assert head is not None, "a linked worktree passes the git tools' root validation"
     (helper / "c.txt").write_text("c\n", encoding="utf-8")
     assert worktree_changes(str(helper), head)["files_changed"] == 1
+
+
+def test_a_helper_command_keeps_the_project_environment_of_its_own_call(tmp_path: Path) -> None:
+    helper_root = (tmp_path / "helper").resolve()
+    helper_root.mkdir()
+    overlay = {"version": 1, "env": {"APP_ENV": "dev"}, "unset": ["CONDA_PREFIX"]}
+    answers = [{"schema_version": 1, "root_path": "parent", "command_overlay": overlay}, {"schema_version": 1}]
+    write_context = replace(
+        _context_for(tmp_path.resolve()), root_path=str(helper_root), root_id=_root_id(helper_root),
+        device_id=str(helper_root.stat().st_dev), inode=str(helper_root.stat().st_ino),
+    )
+    admit = helper_write_admission(lambda **_fields: answers.pop(0), write_context)
+    first = admit(operation_id="op1", tool_name="run_command", arguments={"command": "npm test"})
+    assert first["root_path"] == str(helper_root)
+    assert first["command_overlay"] == overlay
+    # The next call's envelope starts clean: nothing is kept between calls.
+    assert "command_overlay" not in admit(operation_id="op2", tool_name="read_file", arguments={"path": "a"})

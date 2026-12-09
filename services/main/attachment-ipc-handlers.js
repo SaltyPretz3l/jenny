@@ -3,22 +3,38 @@
 const path = require('node:path');
 const { createRejectedEntry } = require('../attachment-service');
 const { t } = require('../i18n-main');
+const { MEDIA_AUDIO_EXTENSIONS, prepareMixedEntries } = require('../attachment-media-intake');
 const { ensureSessionAttachmentAuthority } = require('../projects/session-attachment-authority');
 const IMAGE_DROP_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp']);
 
 function createAttachmentIpcHandlers({ backendService, shellConfigService, dialog, getMainWindow,
-  prepareAttachmentEntries, attachmentAssetStore, processRef, isChildPath, log }) {
+  prepareAttachmentEntries, attachmentAssetStore, processRef, isChildPath, log,
+  isMediaAttachmentsEnabled = () => false, getMediaWorker = null }) {
+  // Row 143: with the flag on and a worker available, audio paths take the async
+  // decode intake; otherwise everything goes to the sync path, which rejects audio.
+  const mediaEnabled = () => typeof getMediaWorker === 'function' && isMediaAttachmentsEnabled() === true;
+  async function prepareEntries(paths, options) {
+    if (!mediaEnabled()) return prepareAttachmentEntries(paths, options);
+    return prepareMixedEntries(paths, {
+      prepareSync: (rest) => prepareAttachmentEntries(rest, options),
+      getMediaWorker, assetStore: attachmentAssetStore, log,
+    });
+  }
+  const isUserGrantedExtension = (filePath) => {
+    const extension = path.extname(String(filePath || '')).toLowerCase();
+    return IMAGE_DROP_EXTENSIONS.has(extension) || (mediaEnabled() && MEDIA_AUDIO_EXTENSIONS.has(extension));
+  };
   function captureImport(scope) {
     const owner = backendService?.projectAuthority ? ensureSessionAttachmentAuthority(backendService) : null;
     return { owner, token: owner?.captureImportScope(scope?.session_id || '') };
   }
   function publishImport(captured, result) {
-    const images = (result?.accepted || []).filter(entry => entry.kind === 'image');
+    const images = (result?.accepted || []).filter(entry => entry.kind === 'image' || entry.kind === 'audio');
     try {
       if (images.length && backendService?.projectAuthority && !captured.owner) {
         throw new Error(t('main.attachments.assetUnavailable', 'attachment asset is unavailable'));
       }
-      captured.owner?.registerImportedImages(captured.token, result.accepted);
+      captured.owner?.registerImportedAssets(captured.token, result.accepted);
       return result;
     } catch (error) {
       // Only this operation's freshly imported assets are eligible for cleanup.
@@ -40,6 +56,7 @@ function createAttachmentIpcHandlers({ backendService, shellConfigService, dialo
               'htm', 'xml', 'yaml', 'yml', 'toml', 'ini', 'cfg', 'py', 'rb', 'go', 'rs', 'java', 'kt',
               'c', 'cc', 'cpp', 'h', 'hpp', 'cs', 'php', 'sh', 'ps1', 'sql', 'csv', 'log',
               'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp',
+              ...(mediaEnabled() ? [...MEDIA_AUDIO_EXTENSIONS].map((extension) => extension.slice(1)) : []),
             ],
           },
           { name: t('main.dialog.attachments.allFiles', 'All files'), extensions: ['*'] },
@@ -48,7 +65,7 @@ function createAttachmentIpcHandlers({ backendService, shellConfigService, dialo
       if (result.canceled) {
         return { accepted: [], rejected: [] };
       }
-      return publishImport(captured, prepareAttachmentEntries(result.filePaths, {
+      return publishImport(captured, await prepareEntries(result.filePaths, {
         cwd: processRef.cwd(),
         assetStore: attachmentAssetStore,
       }));
@@ -56,16 +73,16 @@ function createAttachmentIpcHandlers({ backendService, shellConfigService, dialo
     // Reached only from the preload (never exposed to the page): the paths are
     // what webUtils resolved from Files the user dropped, as user-granted as a
     // picker selection, so they get the picker's rules instead of the root check.
-    'attachments.prepareDroppedPaths': (_, filePaths, scope = {}) => {
+    'attachments.prepareDroppedPaths': async (_, filePaths, scope = {}) => {
       const captured = captureImport(scope);
       const paths = (Array.isArray(filePaths) ? filePaths : [])
         .filter((filePath) => typeof filePath === 'string' && filePath.trim());
-      return publishImport(captured, prepareAttachmentEntries(paths, {
+      return publishImport(captured, await prepareEntries(paths, {
         cwd: processRef.cwd(),
         assetStore: attachmentAssetStore,
       }));
     },
-    'attachments.prepare': (_, filePaths, scope = {}) => {
+    'attachments.prepare': async (_, filePaths, scope = {}) => {
       const captured = captureImport(scope);
       const allowedRoots = [];
       const authorityOwner = backendService?.projectAuthority;
@@ -89,10 +106,7 @@ function createAttachmentIpcHandlers({ backendService, shellConfigService, dialo
       const safePaths = [];
       const rejectedOutsideRoots = [];
       for (const filePath of Array.isArray(filePaths) ? filePaths : []) {
-        if (
-          IMAGE_DROP_EXTENSIONS.has(path.extname(String(filePath || '')).toLowerCase())
-          || allowedRoots.some((root) => isChildPath(root, filePath))
-        ) {
+        if (isUserGrantedExtension(filePath) || allowedRoots.some((root) => isChildPath(root, filePath))) {
           safePaths.push(filePath);
           continue;
         }
@@ -109,7 +123,7 @@ function createAttachmentIpcHandlers({ backendService, shellConfigService, dialo
             : 'Set a tools workspace root in Settings before attaching dropped files.'
         ));
       }
-      const prepared = prepareAttachmentEntries(safePaths, {
+      const prepared = await prepareEntries(safePaths, {
         cwd: workspaceRoot || processRef.cwd(),
         assetStore: attachmentAssetStore,
         ...(authorityOwner ? { textRoot: workspaceRoot || null, assertAuthority } : {}),

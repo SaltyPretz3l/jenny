@@ -684,7 +684,7 @@ test('context.compacted emits and collects one context_compacted event with a su
   ctx.transcriptCollector.noteContextCompaction = (entry) => collected.push(entry);
   const params = {
     strategy: 'macro', tokens_before: 5000, tokens_after: 1200,
-    summary_message: { content: ` summary\n ${'x'.repeat(1300)} ` },
+    summary_message: { content: ` summary\n ${'x'.repeat(8100)} ` },
   };
   handleNotification(ctx, { method: 'context.compacted', params }, {
     toolContext: {}, handleToolNotification: makeHandleToolNotification(ctx),
@@ -695,8 +695,9 @@ test('context.compacted emits and collects one context_compacted event with a su
     ['context_compacted', 'macro', 5000, 1200]);
   assert.equal(payload.compactionPhase, 'preflight', 'the site travels as compactionPhase, never as `phase`');
   assert.equal(Object.prototype.hasOwnProperty.call(payload, 'phase'), false);
-  assert.equal(payload.summaryExcerpt.length, 1200);
-  assert.equal(payload.summaryExcerpt.startsWith('summary x'), true);
+  assert.equal(payload.summaryExcerpt.length, 8000);
+  // Line breaks are kept for the divider's summary tray (row 230 C9).
+  assert.equal(payload.summaryExcerpt.startsWith('summary\n x'), true);
   assert.deepEqual(options, { channel: 'control' });
   assert.equal(collected.length, 1);
   const { occurredAt, phase, ...storedValues } = collected[0];

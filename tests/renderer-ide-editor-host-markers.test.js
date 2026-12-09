@@ -23,6 +23,13 @@ function makeFakeMonaco() {
     setValue() {},
     getAlternativeVersionId: () => 1,
     getLanguageId: () => 'javascript',
+    // Row 224 C6: records the decoration lanes (the real model answers new ids for new decorations).
+    decorationBatches: [],
+    deltaDecorations(oldIds, decorations) {
+      const ids = decorations.map((_item, index) => `d${model.decorationBatches.length}-${index}`);
+      model.decorationBatches.push({ oldIds, decorations, ids });
+      return ids;
+    },
     dispose() {},
   };
   const api = {
@@ -37,6 +44,7 @@ function makeFakeMonaco() {
       onDidChangeMarkers: (cb) => { captured.markerCb = cb; return { dispose() {} }; },
     },
   };
+  state.model = model;
   return { api, state, fireMarkers: () => captured.markerCb && captured.markerCb() };
 }
 
@@ -206,4 +214,42 @@ test('dispose() releases the global marker subscription exactly once per host li
   assert.equal(counts.subscribed, 2, 'a fresh host resubscribes');
   host2.dispose();
   assert.equal(counts.disposed, 2, 'the second host releases its own subscription too');
+});
+
+test('getMarkers carries the owner when Monaco reports one (lsp, task) and leaves it off otherwise', async () => {
+  const { host, fake } = await bootHost();
+  fake.state.markers = [
+    rawMarker('jenny-workspace', '/a.js', 8, { owner: 'lsp' }),
+    rawMarker('jenny-workspace', '/b.js', 8, { owner: 'task' }),
+    rawMarker('jenny-workspace', '/c.js', 8, { owner: '' }),
+    rawMarker('jenny-workspace', '/d.js', 8),
+  ];
+  const out = host.getMarkers();
+  assert.deepEqual(out.map((m) => m.owner), ['lsp', 'task', undefined, undefined]);
+  assert.equal('owner' in out[3], false);
+});
+
+test('the breakpoint and paused-line lanes keep their own decoration ids', async () => {
+  const { host, fake } = await bootHost();
+  const model = fake.state.model;
+  const glyph = { range: { startLineNumber: 3, startColumn: 1, endLineNumber: 3, endColumn: 1 }, options: { description: 'jenny-breakpoint' } };
+  const tint = { range: { startLineNumber: 3, startColumn: 1, endLineNumber: 3, endColumn: 1 }, options: { description: 'jenny-debug-line', isWholeLine: true } };
+
+  assert.equal(host.setBreakpointDecorations('src/app.js', [glyph]), 1);
+  assert.equal(host.setDebugLineDecorations('src/app.js', [tint]), 1);
+  const [glyphBatch, tintBatch] = model.decorationBatches;
+  assert.deepEqual(glyphBatch.oldIds, []);
+  assert.deepEqual(tintBatch.oldIds, [], 'the tint lane does not inherit the glyph ids');
+
+  // A second call replaces only its own lane's previous ids.
+  assert.equal(host.setBreakpointDecorations('src/app.js', []), 0);
+  assert.deepEqual(model.decorationBatches[2].oldIds, glyphBatch.ids);
+  assert.equal(host.setDebugLineDecorations('src/app.js', []), 0);
+  assert.deepEqual(model.decorationBatches[3].oldIds, tintBatch.ids);
+
+  // A file that is not open answers 0 and touches nothing.
+  const before = model.decorationBatches.length;
+  assert.equal(host.setBreakpointDecorations('missing.js', [glyph]), 0);
+  assert.equal(host.setDebugLineDecorations('missing.js', [tint]), 0);
+  assert.equal(model.decorationBatches.length, before);
 });

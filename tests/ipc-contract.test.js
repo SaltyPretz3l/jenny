@@ -562,7 +562,7 @@ test('row 88 descriptors pin the settings change broadcasts and the appearance r
     ['appearance.onRelayRequest', 'appearance.respondRelay']);
 });
 
-test('apiProviders descriptors pin the ten invoke channels and the changed subscription (row 78)', () => {
+test('apiProviders descriptors pin the twelve invoke channels and the changed subscription (row 78)', () => {
   const invoke = {
     getState: 'api-providers:get-state',
     addInstance: 'api-providers:add-instance',
@@ -571,8 +571,8 @@ test('apiProviders descriptors pin the ten invoke channels and the changed subsc
     setKey: 'api-providers:set-key',
     clearKey: 'api-providers:clear-key',
     discover: 'api-providers:discover',
-    setModelEnabled: 'api-providers:set-model-enabled',
-    setModelPin: 'api-providers:set-model-pin',
+    setModelEnabled: 'api-providers:set-model-enabled', setModelPin: 'api-providers:set-model-pin',
+    setCacheTtl: 'api-providers:set-cache-ttl', setCredit: 'api-providers:set-credit',
     acknowledgeNotice: 'api-providers:acknowledge-notice',
   };
   for (const [method, channel] of Object.entries(invoke)) {
@@ -580,7 +580,7 @@ test('apiProviders descriptors pin the ten invoke channels and the changed subsc
   }
   assert.deepEqual(JENNY_SHELL_BRIDGE_DESCRIPTORS['apiProviders.onChanged'], { kind: 'subscribe', channel: 'api-providers:changed' });
   const keys = Object.keys(JENNY_SHELL_BRIDGE_DESCRIPTORS).filter((key) => key.startsWith('apiProviders.'));
-  assert.equal(keys.length, 11);
+  assert.equal(keys.length, 13);
   assert.equal(keys.some((key) => /get-?key|readKey/i.test(key)), false);
 });
 

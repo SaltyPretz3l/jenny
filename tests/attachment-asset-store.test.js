@@ -280,3 +280,90 @@ test('AttachmentAssetStore rejects symlinked managed audio paths that resolve ou
   assert.equal(store.isManagedAssetPath(symlinkPath), true);
   assert.equal(store.resolveManagedAssetRealPath(symlinkPath, { kind: 'audio' }), '');
 });
+
+// Row 216 step 1.2: conversations keep the absolute asset path of the profile
+// they were written in. After the profile moves, those saved paths name the old
+// root, while the files live under the new one.
+function movedProfile(prefix) {
+  const base = createTrackedTempDir(prefix);
+  const oldRoot = path.join(base, 'old-profile', 'attachments');
+  const rootDir = path.join(base, 'new-profile', 'attachments');
+  const store = new AttachmentAssetStore({ rootDir });
+  const imagesDir = store.ensureKindDir('image');
+  const audioDir = store.ensureKindDir('audio');
+  const write = (dir, name, ageDays) => {
+    const filePath = path.join(dir, name);
+    fs.writeFileSync(filePath, 'bytes');
+    const when = (Date.now() - ageDays * 24 * 60 * 60 * 1000) / 1000;
+    fs.utimesSync(filePath, when, when);
+    return filePath;
+  };
+  return { base, oldRoot, rootDir, store, imagesDir, audioDir, write };
+}
+
+test('the startup sweep keeps moved images referenced by their old-root paths and still sweeps true orphans', () => {
+  const { oldRoot, store, imagesDir, audioDir, write } = movedProfile('jenny-attachment-moved-sweep-');
+  const kept = write(imagesDir, '1700000000000_aaaaaaaaaaaa.png', 90);
+  const keptAudio = write(audioDir, '1700000000001_bbbbbbbbbbbb.wav', 90);
+  const orphan = write(imagesDir, '1700000000002_cccccccccccc.png', 90);
+  const references = [
+    path.join(oldRoot, 'images', path.basename(kept)),
+    path.join(oldRoot, 'audio', path.basename(keptAudio)),
+  ];
+
+  const result = store.pruneUnreferencedAssets(references);
+
+  assert.deepEqual(result.deletedPaths, [orphan]);
+  assert.equal(fs.existsSync(kept), true);
+  assert.equal(fs.existsSync(keptAudio), true);
+});
+
+test('an old-root image path resolves, reads and deletes under the current root', () => {
+  const { oldRoot, store, imagesDir, write } = movedProfile('jenny-attachment-moved-read-');
+  const file = write(imagesDir, '1700000000000_dddddddddddd.png', 1);
+  const saved = path.join(oldRoot, 'images', path.basename(file));
+  const real = fs.realpathSync.native(file);
+
+  assert.equal(store.normalizeAssetPath(saved), file);
+  assert.equal(store.isManagedAssetPath(saved), true);
+  assert.equal(store.resolveManagedAssetRealPath(saved, { kind: 'image' }), real);
+  assert.equal(store.resolveSafePath(saved), real);
+  assert.equal(store.resolveManagedAssetRealPath(saved, { kind: 'audio' }), '', 'an image is not an audio asset');
+  assert.deepEqual(store.deleteAssets([saved]).deletedPaths, [file]);
+  assert.equal(fs.existsSync(file), false);
+});
+
+test('old-root mapping refuses dot-dot tails, extra segments, other kinds and other folder names', () => {
+  const { base, oldRoot, store, imagesDir, write } = movedProfile('jenny-attachment-moved-refuse-');
+  const name = '1700000000000_eeeeeeeeeeee.png';
+  write(imagesDir, name, 1);
+  fs.mkdirSync(path.join(imagesDir, 'sub'));
+  write(path.join(imagesDir, 'sub'), name, 1);
+  const refused = [
+    `${path.join(oldRoot, 'images', 'x')}${path.sep}..${path.sep}${name}`,
+    path.join(oldRoot, 'images', 'sub', name),
+    path.join(oldRoot, 'other', name),
+    path.join(base, 'old-profile', 'not-attachments', 'images', name),
+    path.join(oldRoot, 'images'),
+  ];
+  for (const saved of refused) {
+    assert.equal(store.normalizeAssetPath(saved), path.resolve(saved), saved);
+    assert.equal(store.isManagedAssetPath(saved), false, saved);
+    assert.equal(store.resolveManagedAssetRealPath(saved, { kind: 'image' }), '', saved);
+  }
+  assert.equal(store.normalizeAssetPath(''), '');
+});
+
+test('an old-root path naming a link inside the kind folder is refused', { skip: process.platform !== 'win32' && 'junctions are Windows-only' }, () => {
+  const { oldRoot, store, imagesDir } = movedProfile('jenny-attachment-moved-link-');
+  const outside = createTrackedTempDir('jenny-attachment-moved-link-outside-');
+  fs.symlinkSync(outside, path.join(imagesDir, 'linked.png'), 'junction');
+
+  assert.equal(store.resolveManagedAssetRealPath(path.join(oldRoot, 'images', 'linked.png'), { kind: 'image' }), '');
+});
+
+test('a relative saved path is never mapped to the current root', () => {
+  const { store } = movedProfile('jenny-attachment-moved-relative-');
+  const relative = path.join('attachments', 'images', '1700000000000_ffffffffffff.png');
+  assert.equal(store.normalizeAssetPath(relative), path.resolve(relative));
+});

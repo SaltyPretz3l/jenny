@@ -504,6 +504,38 @@ test('team.file_tools is optional: absent and false load off, true needs a proje
     fixture.write(rootSource(fixture, projects, { file_tools: value }));
     assert.equal(fileToolsReason(fixture.configPath, posix), 'team_file_tools_invalid', String(value));
   }
+  // Row 225: the owner's project storage preset is optional; only a preset's name is taken.
+  fixture.write(rootSource(fixture, projects, {}));
+  assert.equal(Object.hasOwn(loadHostConfig(fixture.configPath, posix).team, 'storage'), false);
+  fixture.write(rootSource(fixture, projects, { storage: 'large' }));
+  assert.equal(loadHostConfig(fixture.configPath, posix).team.storage, 'large');
+  for (const value of ['huge', 'toString', 1, null]) {
+    fixture.write(rootSource(fixture, projects, { storage: value }));
+    assert.equal(fileToolsReason(fixture.configPath, posix), 'team_storage_invalid', String(value));
+  }
+}));
+
+// Row 145 (TEAM_SHARED_EXECUTION_2026-12-07.md, E0): the host owner's optional `team.execution` switch.
+test('team.execution is optional and off: both booleans, prepare only with execution on, on needs a projects root', () => withFixture((fixture) => {
+  const projects = path.join(fixture.root, 'projects');
+  const posix = { platform: 'linux' };
+  fixture.write(rootSource(fixture, projects));
+  assert.equal(loadHostConfig(fixture.configPath, posix).team.execution, undefined, 'absent is off');
+  fixture.write(rootSource(fixture, projects, { execution: { enabled: false, allow_dep_prepare: false } }));
+  assert.deepEqual(loadHostConfig(fixture.configPath, posix).team.execution, { enabled: false, allowDepPrepare: false });
+  fixture.write(rootSource(fixture, projects, { execution: { enabled: true, allow_dep_prepare: true } }));
+  assert.deepEqual(loadHostConfig(fixture.configPath, posix).team.execution, { enabled: true, allowDepPrepare: true });
+  fixture.write(rootSource(fixture, projects, { execution: { enabled: true, allow_dep_prepare: false } }));
+  assert.deepEqual(loadHostConfig(fixture.configPath, posix).team.execution, { enabled: true, allowDepPrepare: false });
+  fixture.write(rootSource(fixture, undefined, { execution: { enabled: true, allow_dep_prepare: false } }));
+  assert.equal(fileToolsReason(fixture.configPath, posix), 'team_execution_no_projects_root');
+  fixture.write(rootSource(fixture, undefined, { execution: { enabled: false, allow_dep_prepare: false } }));
+  assert.equal(fileToolsReason(fixture.configPath, posix), null, 'off needs no projects root');
+  for (const value of [true, null, {}, { enabled: true }, { enabled: 'yes', allow_dep_prepare: false },
+    { enabled: false, allow_dep_prepare: true }, { enabled: true, allow_dep_prepare: false, extra: 1 }]) {
+    fixture.write(rootSource(fixture, projects, { execution: value }));
+    assert.equal(fileToolsReason(fixture.configPath, posix), 'team_execution_invalid', JSON.stringify(value));
+  }
 }));
 
 test('on win32 team.file_tools loads only while the reviewed constant is true (W14 passed)', () => withFixture((fixture) => {
@@ -520,4 +552,22 @@ test('on win32 team.file_tools loads only while the reviewed constant is true (W
     fixture.write(rootSource(fixture, projects, { file_tools: true }));
     assert.equal(fileToolsReason(fixture.configPath), null, 'the default platform');
   }
+}));
+
+// Row 218: `team.pairing`, written only by the desktop deploy (key over the parent channel).
+test('team.pairing is optional, boolean, and true only with a parent-channel key', () => withFixture((fixture) => {
+  fixture.write(rootSource(fixture));
+  assert.equal(loadHostConfig(fixture.configPath).team.pairing, undefined, 'absent is off');
+  const keySource = fixture.teamSource().team.key_source;
+  fixture.write(rootSource(fixture, undefined, { pairing: false }));
+  assert.equal(loadHostConfig(fixture.configPath).team.pairing, false);
+  fixture.write(rootSource(fixture, undefined, { pairing: true, key_source: 'parent_channel' }));
+  assert.equal(loadHostConfig(fixture.configPath).team.pairing, true);
+  fixture.write(rootSource(fixture, undefined, { pairing: true, key_source: 'secret_file' }));
+  assert.equal(fileToolsReason(fixture.configPath), 'team_pairing_invalid', 'a headless host never pairs');
+  for (const value of [1, 'true', null, {}]) {
+    fixture.write(rootSource(fixture, undefined, { pairing: value }));
+    assert.equal(fileToolsReason(fixture.configPath), 'team_pairing_invalid', String(value));
+  }
+  assert.ok(['parent_channel', 'secret_file'].includes(keySource));
 }));

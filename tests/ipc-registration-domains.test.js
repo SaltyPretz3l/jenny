@@ -112,7 +112,7 @@ const CASES = [
     + ' compaction.getTuning compaction.setTuning chat.getNextTurnContextSummary'],
   [toolsIpc.registerToolIpcHandlers, 'ipcAuthorization', {},
     'tools.list tools.approve tools.buildAcceptedPlan tools.deny tools.getPermissions tools.clearPermission'
-    + ' tools.removePermissionRule'],
+    + ' tools.removePermissionRule tools.listParked tools.answerParked'],
 ];
 
 describe('ipc-registration domain modules', () => {

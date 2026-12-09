@@ -2,12 +2,16 @@
 
 // new-test-file: the project box had no own file; concurrent wave owns the conversation tests.
 // The Team approval card shows the exact change a write_file or edit_file asks for (row 175 F5, owner decision D10).
+// Row 221 (C1, C2): the card is answered in Local Chat's dock above the message box; those cases mount the conversation.
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { JSDOM } = require('jsdom');
 
 const box = require('../renderer/team/renderer-team-project-box');
+const approvalDock = require('../renderer/chat/renderer-approval-dock');
+const { DOT, MAYA, LENA, message, approval, snapshot, flush } = require('./helpers/team-project-renderer-host');
+const { mount, field } = require('./helpers/team-conversation-mount');
 
 // The caret is built by the shared button primitive.
 globalThis.inventory = { ...(globalThis.inventory || {}), actionButton: require('../renderer/inventory/action-button') };
@@ -46,12 +50,15 @@ test('a writer sees the exact fields and Allow once', () => {
   assert.ok(card.querySelector('.tool-deny-btn'));
 });
 
-test('a reader sees the exact fields and no Allow or Deny', () => {
+test('a reader sees the exact fields, and Allow and Deny greyed with the reason (row 221 D1: never hidden)', () => {
   const card = draw({ ...BASE, exact_approval: EXACT }, { role: 'reader' });
   assert.equal(card.querySelectorAll('[data-approval-exact-field]').length, 2);
-  assert.equal(card.querySelector('.tool-approve-btn'), null);
-  assert.equal(card.querySelector('.tool-deny-btn'), null);
-  assert.equal(card.querySelector('.tool-approval-actions'), null);
+  const why = 'Only members who can write in this project can answer.';
+  const buttons = [...card.querySelectorAll('.tool-approval-actions button')];
+  assert.deepEqual(buttons.map((b) => b.textContent), ['Allow', 'Deny']);
+  for (const b of buttons) assert.deepEqual([b.disabled, b.title, b.getAttribute('aria-description')], [true, why, why], b.textContent);
+  assert.equal(card.querySelector('.tool-approval-who').textContent, 'Ada’s turn asked. ' + why, 'the reason is also in the who-line');
+  assert.equal(draw({ ...BASE, exact_approval: EXACT }, { role: 'reader', prompter: '' }).querySelector('.tool-approval-who').textContent, why);
 });
 
 test('a too-large presentation shows its note and withholds Allow', () => {
@@ -70,7 +77,8 @@ test('a write whose presentation is missing (null) fails closed: no Allow, Deny 
 test('an older host sends no exact_approval: today\'s summary card stays, with Allow', () => {
   const card = draw(BASE);
   assert.equal(card.querySelectorAll('[data-approval-exact-field]').length, 0);
-  assert.match(card.querySelector('.tool-approval-prompt').textContent, /Write notes\/a\.md/);
+  assert.equal(card.querySelector('.tool-approval-prompt').textContent, 'Allow write_file?');
+  assert.equal(card.querySelector('.tool-approval-command').textContent, BASE.summary, "the host's summary is quoted under the question");
   assert.ok(card.querySelector('.tool-approve-btn[data-approval-scope="once"]'));
 });
 
@@ -123,4 +131,194 @@ test('D1: no caret without an always choice (Plan mode, paused, a reader, anothe
 test('D1: a busy card greys the caret too', () => {
   const caret = draw({ ...BASE, tool_name: 'edit_file', exact_approval: EXACT }, { busy: true }).querySelector('.tool-approve-caret');
   assert.equal(caret.disabled, true);
+});
+
+// ------------------------------------------------------------ row 221 (C1, C2): the dock above the message box
+
+const second = () => approval({ approval_id: 'appr_2', call_id: 'call_2', decision_revision: 'rev_2', tool_name: 'write_file' });
+const waiting = (list) => ({ ok: true, snapshot: snapshot({ messages: [message('u1', 'user', 'Write it', { author: { kind: 'member', member_id: LENA }, turn_id: 'turn_1' })],
+  active_turn: { stream_id: 'stream_1', turn_id: 'turn_1', user_message_id: 'u1', status: 'running' }, pending_approvals: list }) });
+const shownCards = (m) => [...m.root.querySelectorAll('.approval-dock .approval-gap-row')].filter((card) => !card.hidden);
+const allow = (m) => shownCards(m)[0].querySelector('.tool-approve-btn[data-approval-scope="once"]');
+const decided = (m) => m.sent('conversationDecide').map((p) => p.approval_id);
+
+test('row 221 C1: a waiting approval draws exactly one card, in the dock directly above the message box; none in the turn or the work view', async (t) => {
+  const m = mount(t, { open: waiting([approval()]) });
+  await flush();
+  const dock = m.q('.approval-dock');
+  const cards = [...m.root.querySelectorAll('.tool-approval-block')].filter((card) => card.querySelector('.tool-approval-actions'));
+  assert.equal(cards.length, 1, 'one card');
+  assert.deepEqual([dock.hidden, dock.contains(cards[0]), dock.getAttribute('role')], [false, true, 'region']);
+  assert.deepEqual([dock.previousElementSibling, dock.nextElementSibling], [m.q('[data-conv-box="above"]'), m.q('.team-composer-root')], 'between the lines above the box and the box');
+  assert.ok(cards[0].querySelector('.tool-approval-who') && cards[0].querySelector('[data-conv-act="ask"]'), 'the who-line and Ask a teammate stay on the card');
+  const row = m.q('.team-conv__scroll .approval-gap-row');
+  assert.deepEqual([row.getAttribute('data-approval-status'), row.childNodes.length], ['docked', 0], 'the turn keeps an empty row for it');
+  assert.equal(m.q('.team-conv__scroll .tool-approval-block'), null, 'none in the turn');
+  assert.equal(m.window.document.querySelector('.approval-gap-row[data-approval-status="pending"]'), null, 'not one of Local Chat’s own pending cards');
+  // Row 221 C3: her live line (it says what waits) stands under her words; the work view never repeats the card.
+  assert.deepEqual([...m.q('.team-msg[data-turn-id] .team-msg__body').children].map((el) => el.className.split(' ')[0]), ['team-msg__meta', 'team-msg__text', 'team-live-line']);
+  assert.match(m.q('.team-live-line[data-state="asks"] .team-live-line__label').textContent, /Waiting for approval/);
+  m.q('.team-live-line .team-steps__more').click();
+  assert.ok(m.q('[data-conv-region="pop"]').firstElementChild, 'the work view is open');
+  assert.equal(m.q('[data-conv-region="pop"] .tool-approval-block'), null, 'no second card there');
+  assert.match(m.q('[data-conv-region="pop"] .team-pop-waits').textContent, /^Waiting for approval · .+\. Answer it above the message box\.$/, 'one line says where it is answered');
+  m.event('decision_changed', { stream_id: 'stream_1', approval_id: 'appr_1', approver_member_id: LENA, prompter_member_id: LENA, approved: true });
+  assert.deepEqual([dock.hidden, dock.querySelector('.tool-approval-block')], [true, null], 'answered: the dock is empty and hidden');
+});
+
+test('row 221 C1: two waiting approvals show "1 of 2" and step with the arrows; an arrow answers nothing', async (t) => {
+  const m = mount(t, { open: waiting([approval(), second()]) });
+  await flush();
+  const state = () => [shownCards(m).map((card) => card.getAttribute('data-tool-call-id')), m.q('.tool-approval-count').textContent];
+  assert.equal(m.root.querySelectorAll('.approval-dock .approval-gap-row').length, 2, 'both cards are in the dock');
+  assert.deepEqual(state(), [['appr_1'], '1 of 2']);
+  m.q('[data-approval-dock-nav="next"]').click();
+  assert.deepEqual(state(), [['appr_2'], '2 of 2']);
+  m.q('[data-approval-dock-nav="previous"]').click();
+  assert.deepEqual(state(), [['appr_1'], '1 of 2']);
+  assert.deepEqual(decided(m), []);
+});
+
+test('row 221 C2: a click right after a card took its place answers nothing; a later one goes through the one decision call', async (t) => {
+  const m = mount(t, { open: waiting([approval(), second()]) });
+  await flush();
+  allow(m).click();
+  await flush();
+  assert.deepEqual(decided(m), [], 'aimed at what stood there before');
+  m.advance(approvalDock.PLACE_GUARD_MS);
+  allow(m).click();
+  await flush();
+  assert.deepEqual(decided(m), ['appr_1']);
+  assert.deepEqual(shownCards(m).map((card) => card.getAttribute('data-tool-call-id')), ['appr_2'], 'the next card took the place');
+  allow(m).click();
+  await flush();
+  assert.deepEqual(decided(m), ['appr_1'], 'a second click meant for the first card does not answer the second');
+});
+
+test('row 221: an answered card hands the keyboard to the card that takes its place, then to the message box', async (t) => {
+  const m = mount(t, { open: waiting([approval(), second()]) });
+  await flush();
+  const doc = m.window.document;
+  m.settle();
+  allow(m).focus();
+  allow(m).click();
+  assert.equal(doc.activeElement, m.q('.approval-dock'), 'while the answer is out the dock holds it');
+  await flush();
+  assert.equal(doc.activeElement, allow(m), 'the next card’s Allow');
+  assert.equal(shownCards(m)[0].getAttribute('data-tool-call-id'), 'appr_2');
+  m.settle();
+  allow(m).click();
+  await flush();
+  assert.equal(doc.activeElement, field(m), 'nothing waits: the message box');
+});
+
+test('row 221 D1: a reader’s docked card is greyed and a click on it answers nothing', async (t) => {
+  const m = mount(t, { role: 'reader', open: waiting([approval()]) });
+  await flush();
+  m.settle();
+  const deny = shownCards(m)[0].querySelector('.tool-deny-btn');
+  assert.deepEqual([allow(m).disabled, deny.disabled], [true, true]);
+  // Not the greyed attribute alone: a click that does arrive is refused by the answer path itself.
+  for (const b of [allow(m), deny]) { b.disabled = false; b.click(); }
+  await flush();
+  assert.deepEqual(decided(m), []);
+  assert.equal(m.conv.dispose(), undefined);
+  assert.equal(m.window.document.querySelector('.approval-dock'), null, 'a closed conversation leaves no dock');
+});
+
+test('row 221: a card drawn again gives the keyboard back to the same control, never to Allow; no dock is made while nothing waits', async (t) => {
+  const quiet = mount(t, { open: waiting([]) });
+  await flush();
+  assert.equal(quiet.q('.approval-dock'), null);
+  const m = mount(t, { open: waiting([approval()]) });
+  await flush();
+  const deny = () => shownCards(m)[0].querySelector('.tool-deny-btn');
+  deny().focus();
+  const before = deny();
+  m.conv.push({ kind: 'snapshot', snapshot: waiting([approval({ tool_name: 'write_file' })]).snapshot });
+  await flush();
+  assert.notEqual(deny(), before, 'the card was drawn again');
+  assert.equal(m.window.document.activeElement, deny(), 'Deny again, not Allow');
+});
+
+// ------------------------------------------------------------ row 223 L27: guidance that could not go into a box holding a draft
+
+const parked = (over = {}) => ({ approval_id: 'appr_p1', decision_revision: 'parked_p1', stream_id: 'stream_1', call_id: 'call_p1', tool_name: 'edit_file', summary: 'Edit a.css',
+  prompter_member_id: LENA, requested_reviewer: null, protected_path: null, state: 'parked', decision: null, parked_at: '2026-12-07T15:03:00.000Z', expires_at: '2026-12-14T15:03:00.000Z',
+  target_path: 'a.css', ...over });
+const durable = () => ({ ok: true, snapshot: snapshot({ active_turn: null, pending_approvals: [], parked_approvals: [parked()], review: null }) });
+const typeIn = (m, el, value) => { el.value = value; el.dispatchEvent(new m.window.Event('input', { bubbles: true })); };
+// A draft in the box, then Deny… with a note on the waiting card.
+async function deniedWithDraft(t, draft, extra = {}) {
+  const m = mount(t, { answers: { conversationDecide: { ok: true } }, open: durable(), ...extra });
+  await flush();
+  if (draft) typeIn(m, field(m), draft);
+  m.settle();
+  m.q('.approval-dock .tool-deny-btn').click();
+  await flush();
+  typeIn(m, m.q('.approval-dock .team-approval-guidance textarea'), 'Reuse the accent tokens.');
+  m.settle();
+  m.q('.approval-dock [data-action="guidance-send"]').click();
+  await flush();
+  return m;
+}
+const kept = (m) => m.q('[data-conv-box="below"] [data-kept-guidance-note]');
+const keptButton = (m, which) => m.q('[data-conv-box="below"] [data-kept-guidance="' + which + '"]');
+
+test('L27: with an empty box the guidance is put in it as before and nothing is kept; with a draft it stays on screen and Put in message box appends it on a new line', async (t) => {
+  const empty = await deniedWithDraft(t, '');
+  assert.equal(field(empty).value, '@Jenny Reuse the accent tokens.');
+  assert.equal(kept(empty), null, 'in the box already: nothing to keep');
+  const m = await deniedWithDraft(t, 'half a thought');
+  assert.equal(field(m).value, 'half a thought', 'a draft is never overwritten');
+  assert.match(kept(m).textContent, /Reuse the accent tokens\./);
+  assert.deepEqual(['put', 'copy', 'dismiss'].map((which) => keptButton(m, which).textContent), ['Put in message box', 'Copy', 'Dismiss']);
+  keptButton(m, 'put').click();
+  assert.equal(field(m).value, 'half a thought\n@Jenny Reuse the accent tokens.');
+  assert.equal(kept(m), null, 'it is in the box now');
+});
+
+test('L27: Copy takes the guidance to the clipboard and keeps the note; Dismiss ends it; a send ends it too', async (t) => {
+  const copied = [];
+  const m = await deniedWithDraft(t, 'a draft', { clipboard: { writeText: async (text) => { copied.push(text); } }, answers: { conversationDecide: { ok: true }, conversationMessagePost: { ok: true } } });
+  keptButton(m, 'copy').click();
+  await flush();
+  assert.deepEqual(copied, ['Reuse the accent tokens.']);
+  assert.ok(kept(m), 'copying keeps the note');
+  keptButton(m, 'dismiss').click();
+  assert.equal(kept(m), null);
+  const sent = await deniedWithDraft(t, 'ship it', { answers: { conversationDecide: { ok: true }, conversationMessagePost: { ok: true } } });
+  assert.ok(kept(sent));
+  sent.q('[data-project-action="send"]').click();
+  await flush();
+  assert.equal(sent.sent('conversationMessagePost').length, 1);
+  assert.equal(kept(sent), null, 'sending ends the note');
+});
+
+// ------------------------------------------------------------ row 223 L10: a queued ask that starts is this member's turn
+
+test('L10: an ask that joined Next up is this member\'s turn once it leaves the queue to start, so Stop shows on it; a cancelled one is not', async (t) => {
+  const Q = 'q_0123456789ABCDEFGHJKMNPQRS';
+  const maya = message('u1', 'user', 'Go', { author: { kind: 'member', member_id: MAYA }, turn_id: 'turn_1' });
+  const first = { stream_id: 'stream_1', turn_id: 'turn_1', user_message_id: 'u1', status: 'running' };
+  const queued = snapshot({ messages: [maya], active_turn: first, queue: [{ queue_id: Q, member_id: DOT, prompt: 'Mine next', position: 1 }] });
+  const second = snapshot({ messages: [maya], active_turn: { stream_id: 'stream_2', turn_id: 'turn_2', user_message_id: 'u2', status: 'running' }, queue: [] });
+  const stop = (m) => m.q('.team-live-line [data-project-action="stop"]');
+  const run = async (cancelled) => {
+    const m = mount(t, { answers: { conversationSend: { ok: true, revision: 'r2', queued: true, queue_id: Q, position: 1 }, conversationQueueRemove: { ok: true } }, open: { ok: true, snapshot: snapshot({ messages: [maya], active_turn: first }) } });
+    await flush();
+    typeIn(m, field(m), 'Mine next');
+    m.q('[data-project-action="ask"]').click();
+    await flush();
+    assert.equal(m.sent('conversationSend').length, 1);
+    m.conv.push({ kind: 'snapshot', snapshot: queued });
+    if (cancelled) { m.q('[data-project-action="queue-cancel"]').click(); await flush(); }
+    m.conv.push({ kind: 'snapshot', snapshot: second });
+    m.event('chat_stream', { stream_id: 'stream_2', event: { type: 'started', turn_id: 'turn_2' } });
+    m.frame();
+    await flush();
+    return m;
+  };
+  assert.ok(stop(await run(false)), 'it started: Dot may stop it');
+  assert.equal(stop(await run(true)), null, 'cancelled before it started: the turn that follows is not Dot\'s');
 });

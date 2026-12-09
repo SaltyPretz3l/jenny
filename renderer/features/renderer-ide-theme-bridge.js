@@ -30,6 +30,11 @@
     line: '--line',
     danger: '--text-danger-emphasis',
     success: '--text-success-soft',
+    // Git change marks (gutter strip, scrollbar, minimap): the state palette the
+    // tree, Source Control badges and the gutter CSS share.
+    gitAdded: '--state-success',
+    gitModified: '--state-warning',
+    gitDeleted: '--state-danger',
     // Optional per-palette syntax token colors. Palettes that omit these
     // resolve to null, so buildJennyMonacoTheme leaves rules empty and Monaco
     // keeps its built-in vs/vs-dark syntax for that palette.
@@ -136,7 +141,7 @@
   function buildJennyMonacoTheme(resolved = {}) {
     const {
       base, surface, panel, textPrimary, textSecondary, textMuted,
-      accent, line, danger, success,
+      accent, line, danger, success, gitAdded, gitModified, gitDeleted,
       syntaxKeyword, syntaxString, syntaxComment, syntaxNumber,
       syntaxFunction, syntaxType, syntaxVariable, syntaxConstant,
     } = resolved;
@@ -181,6 +186,11 @@
     put('editorBracketHighlight.foreground1', toMonacoHex(accent));
     put('editorBracketHighlight.foreground2', toMonacoHex(success));
     put('editorBracketHighlight.foreground3', toMonacoHex(textSecondary));
+    // Git change marks on the scrollbar overview ruler and the minimap gutter
+    // (renderer-ide-gutter-decorations.js names these ids as ThemeColors).
+    put('editorGutter.addedBackground', toMonacoHex(gitAdded));
+    put('editorGutter.modifiedBackground', toMonacoHex(gitModified));
+    put('editorGutter.deletedBackground', toMonacoHex(gitDeleted));
     // editor.lineHighlightBackground used surface as a fallback tone when
     // textPrimary is unavailable.
     if (!colors['editor.lineHighlightBackground'] && surface) {

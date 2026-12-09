@@ -86,7 +86,16 @@ function createHarness(t, options = {}) {
         calls.order.push('tuning');
         calls.tuning.push(payload);
         await options.tuningGate?.();
-        return tuningResults.shift() || { status: 'applied', state: tuningState() };
+        const scripted = tuningResults.shift();
+        if (scripted || payload.restart !== true) return scripted || { status: 'applied', state: tuningState() };
+        // D7: a context change on the served model is restarted by main inside the update; this stands in for it.
+        calls.order.push('restart');
+        calls.restart.push([]);
+        const next = restarts.shift();
+        if (next instanceof Error || (next && next.state !== 'ready')) {
+          return { status: 'rolled_back', reason: 'llama_server_restart_failed', restored: true, state: tuningState() };
+        }
+        return { status: 'applied', restart: next?.reused === true || next?.runtimeLabel === 'unknown' ? 'pending' : 'done', state: tuningState() };
       },
     },
     engines: {
@@ -394,13 +403,13 @@ test('a failed restart names the fix when lastError carries a launch code', asyn
     assert.equal(statusText(host), expected, label);
   }
 
-  // A context-only restart keeps its own flow and strings, and names the same fixes.
+  // A context-only restart that fails is rolled back by main (D7): the drawer says so with its existing rollback copy.
   const context = createHarness(t, { entry: ON_FORK, restarts: [stopped('llama_server_runtime_missing:b10683')] });
   const host = await openServed(context);
   setField(host, '#modelTuningContextLength', '8192');
   await apply(host);
   assert.deepEqual(context.calls.order, ['tuning', 'restart']);
-  assert.equal(statusText(host), `Could not start ${TAG}: its llama-server build (b10683) is missing. Choose a build in Tune.`);
+  assert.equal(statusText(host), 'The runtime rejected the change. Previous settings were restored.');
 });
 
 test('an engine Apply that moves the served model off llama-server never restarts it, context change included', async (t) => {

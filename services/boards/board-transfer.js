@@ -18,6 +18,9 @@
 //   bytes actually read; then unpack, the pictures through the asset store's add (a refusal skips that picture and is
 //   counted), and the board through the service. The project must exist and be under its cap, checked in the index
 //   queue as create does. A name a live board of the project already has gets " (imported)", then a number.
+// - A picked file whose name ends in .canvas is read as JSON Canvas instead (row 189, board-canvas-format.js): the board
+//   is named after the file, a file node becomes a file card only when the project's own folder holds that file (the
+//   board files' checkProjectFile), and the answer carries `changes` { cut, converted, dropped }.
 // - Nothing from a file reaches a log line: sizes, counts and reason codes only.
 // Residual, as in board-store.js: a local process swapping the picked file for a link between the lstat and the open.
 
@@ -29,6 +32,7 @@ const { removeFileSync } = require('../fs-remove-no-follow');
 const model = require('./board-model');
 const ids = require('./board-ids');
 const pkg = require('./board-package');
+const canvasFormat = require('./board-canvas-format');
 const { MIME_BY_EXT } = require('./board-image-info');
 
 const { LIMITS } = model;
@@ -37,6 +41,8 @@ const FILE_NAME_MAX = 120;
 const READ_CHUNK = 1024 * 1024;
 const IMPORTED = ' (imported)';
 const FILTERS = Object.freeze([{ name: 'Jenny board', extensions: ['jennyboard'] }]);
+const IMPORT_FILTERS = Object.freeze([{ name: 'Jenny board or JSON Canvas', extensions: ['jennyboard', 'canvas'] }]);
+const CANVAS_EXT_RE = /\.canvas$/i;
 const EXT_BY_MIME = Object.freeze(Object.fromEntries(Object.entries(MIME_BY_EXT).map(([ext, mime]) => [mime, ext])));
 
 const fail = (reason, extra) => (extra ? { ok: false, reason, ...extra } : { ok: false, reason });
@@ -72,14 +78,16 @@ function uniqueName(base, taken) {
 
 /**
  * The friend function (see the header): stores an imported board as `create` stores a new one. Resolves
- * { ok: true, board, skippedPictures } or a refusal; the cap is checked before any picture is stored.
+ * { ok: true, board, skippedPictures } or a refusal; the cap is checked before any picture is stored. `canvas`
+ * ({ name, checkFile }) reads the text as a JSON Canvas file, and the answer then carries its `changes`.
  */
-function storeImportedBoard(service, { projectId, text, assets, taken }) {
+function storeImportedBoard(service, { projectId, text, assets, taken, canvas = null }) {
   return service._call(() => service._run('index', () => {
     service._purge();
     if (!service._projectKnown(projectId)) return fail('not_found');
     if (service._countLive(projectId) >= LIMITS.boards_per_project) return fail('limit', { limit: 'boards_per_project' });
-    const unpacked = pkg.unpack(text, { makeId: () => service._makeId(), now: service._stamp(), projectId, newBoardId: service._newBoardId() });
+    const frame = { makeId: () => service._makeId(), now: service._stamp(), projectId, newBoardId: service._newBoardId() };
+    const unpacked = canvas ? canvasFormat.fromCanvas(text, { ...frame, name: canvas.name, checkFile: canvas.checkFile }) : pkg.unpack(text, frame);
     if (!unpacked.ok) return unpacked;
     let board = unpacked.board;
     const name = uniqueName(board.name, taken);
@@ -95,12 +103,13 @@ function storeImportedBoard(service, { projectId, text, assets, taken }) {
       if (!added || added.ok !== true) skipped += 1;
     }
     const stored = service._storeNewBoard(board);
-    return stored.ok ? { ok: true, board: stored.board, skippedPictures: skipped } : stored;
+    if (!stored.ok) return stored;
+    return { ok: true, board: stored.board, skippedPictures: skipped, ...(unpacked.changes ? { changes: unpacked.changes } : {}) };
   }));
 }
 
 function createBoardTransfer({
-  getService, getAssets, dialog, fs = nodeFs, now = () => new Date(), makeId = () => crypto.randomUUID(),
+  getService, getAssets, getFiles = null, dialog, fs = nodeFs, now = () => new Date(), makeId = () => crypto.randomUUID(),
   logger = () => {}, protectedRoots = () => [], maxBytes = pkg.PACKAGE_MAX_BYTES,
 } = {}) {
   if (typeof getService !== 'function' || typeof getAssets !== 'function' || !dialog) throw new Error('createBoardTransfer requires getService, getAssets and dialog.');
@@ -181,17 +190,17 @@ function createBoardTransfer({
   }
 
   // A regular file read whole, refused past maxBytes from its stat and again on what was read: { ok, text, bytes } | refusal.
-  function readBounded(filePath) {
+  function readBounded(filePath, maxBytes, refusal) {
     let stat;
     try { stat = fs.lstatSync(filePath); } catch (_error) { return fail('not_file'); }
     if (stat.isSymbolicLink() || !stat.isFile()) return fail('not_file');
-    if (stat.size > maxBytes) return fail('too_large');
+    if (stat.size > maxBytes) return refusal;
     let fd = null;
     try {
       fd = fs.openSync(filePath, 'r');
       const opened = fs.fstatSync(fd);
       if (!opened.isFile()) return fail('not_file');
-      if (opened.size > maxBytes) return fail('too_large');
+      if (opened.size > maxBytes) return refusal;
       const chunks = [];
       let total = 0;
       for (;;) {
@@ -200,7 +209,7 @@ function createBoardTransfer({
         if (read <= 0) break;
         chunks.push(chunk.subarray(0, read));
         total += read;
-        if (total > maxBytes) return fail('too_large');
+        if (total > maxBytes) return refusal;
       }
       let text;
       try { text = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, total)); } catch (_error) { return fail('not_json'); }
@@ -213,6 +222,14 @@ function createBoardTransfer({
     }
   }
 
+  // A .canvas file: the board's name is the file's, and a file node is checked against the project's own folder.
+  function canvasSource(projectId, filePath) {
+    const checkFile = (candidate) => {
+      try { return getFiles().checkProjectFile({ projectId, path: candidate }); } catch (_error) { return null; }
+    };
+    return { name: path.basename(filePath).replace(CANVAS_EXT_RE, ''), checkFile };
+  }
+
   async function importFile(raw) {
     const args = readArgs(raw, ['projectId']);
     if (!args || !ids.isProjectId(args.projectId)) return fail('invalid');
@@ -220,21 +237,26 @@ function createBoardTransfer({
     const before = await service.list({ projectId: args.projectId });
     if (!before || before.ok !== true) return fail(before && typeof before.reason === 'string' ? before.reason : 'io');
     if (before.boards.length >= LIMITS.boards_per_project) return fail('limit', { limit: 'boards_per_project' });
-    const picked = await dialog.showOpenDialog({ properties: ['openFile'], filters: FILTERS });
+    const picked = await dialog.showOpenDialog({ properties: ['openFile'], filters: IMPORT_FILTERS });
     const filePath = picked && !picked.canceled && Array.isArray(picked.filePaths) ? picked.filePaths[0] : null;
     if (typeof filePath !== 'string' || !filePath) return fail('cancelled');
-    const read = readBounded(path.resolve(filePath));
+    const canvas = CANVAS_EXT_RE.test(filePath) ? canvasSource(args.projectId, filePath) : null;
+    // A canvas file has its own, lower cap (it is parsed whole in this process), and its refusal says so.
+    const read = canvas ? readBounded(path.resolve(filePath), Math.min(maxBytes, canvasFormat.CANVAS_MAX_BYTES), fail('too_large', { limit: 'canvas_bytes' }))
+      : readBounded(path.resolve(filePath), maxBytes, fail('too_large'));
     if (!read.ok) {
       log('INFO', 'boards.import_refused', { reason: read.reason });
-      return read;
+      // A .canvas that is not UTF-8 text is not a canvas; its refusal must not read "not a Jenny board".
+      return canvas && read.reason === 'not_json' ? fail('canvas_format') : read;
     }
     const listed = await service.list({ projectId: args.projectId });
     const taken = new Set(listed && listed.ok === true ? listed.boards.map((board) => board.name) : []);
     const assets = assetStore();
     if (!assets) return fail('io');
-    const result = await storeImportedBoard(service, { projectId: args.projectId, text: read.text, assets, taken });
+    const result = await storeImportedBoard(service, { projectId: args.projectId, text: read.text, assets, taken, canvas });
     if (result.ok) {
-      log('INFO', 'boards.import_done', { bytes: read.bytes, cards: Object.keys(result.board.cards).length, skipped: result.skippedPictures });
+      log('INFO', 'boards.import_done', { bytes: read.bytes, cards: Object.keys(result.board.cards).length, skipped: result.skippedPictures,
+        ...(result.changes || {}) });
     } else {
       log('INFO', 'boards.import_refused', { reason: String(result.reason).slice(0, 40), bytes: read.bytes });
     }

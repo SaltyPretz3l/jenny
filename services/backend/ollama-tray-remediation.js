@@ -14,6 +14,7 @@ const { spawnSync } = require('child_process');
 const { detectOllamaTrayConflictSync, findOllamaStartupShortcutsSync, getWindowsStartupFolderPath } =
   require('./ollama-tray-conflict');
 const { forceKillByPidSync } = require('./ollama-shutdown');
+const { resolveOwnerProfileDir } = require('../main/profile-location');
 
 // Quit every detected Ollama tray-app process by pid. No-op off win32. Each
 // kill attempt is isolated (try/catch) so one throwing pid does not stop the
@@ -78,7 +79,7 @@ function quitOllamaTrayAppSync({
 }
 
 // Move every discovered Ollama*.lnk OUT of the Windows Startup folder into a
-// quarantine directory (%APPDATA%\jenny\disabled-startup-shortcuts\, as
+// quarantine directory (<userData>\disabled-startup-shortcuts\, as
 // "<name>.disabled") so the shortcut no longer launches at login while
 // staying recoverable (not deleted). It must leave the Startup folder
 // entirely: Windows attempts to open every file there at login regardless of
@@ -95,8 +96,11 @@ function safeExistsSync(existsImpl, targetPath) {
   }
 }
 
-function getQuarantineDirPath(env = process.env) {
-  return path.join(String(env.APPDATA || ''), 'jenny', 'disabled-startup-shortcuts');
+// userData is the profile folder the caller already knows (the profile may have
+// moved off %APPDATA%); with none injected, the resolved owner profile.
+function getQuarantineDirPath({ env = process.env, userDataPath = '' } = {}) {
+  const base = String(userDataPath || '').trim() || resolveOwnerProfileDir({ env });
+  return path.join(base, 'disabled-startup-shortcuts');
 }
 
 // First free "<name>.disabled[-N]" path inside the quarantine dir, so a
@@ -119,6 +123,7 @@ function pickQuarantineTargetPath(exists, quarantineDir, basename) {
 function disableOllamaStartupShortcutsSync({
   platform = process.platform,
   env = process.env,
+  userDataPath = '',
   readdirSyncImpl,
   renameSyncImpl,
   existsSyncImpl,
@@ -131,7 +136,7 @@ function disableOllamaStartupShortcutsSync({
 
   const shortcuts = findOllamaStartupShortcutsSync({ env, readdirSyncImpl });
   const startupDir = getWindowsStartupFolderPath(env);
-  const quarantineDir = getQuarantineDirPath(env);
+  const quarantineDir = getQuarantineDirPath({ env, userDataPath });
 
   if (shortcuts.length === 0) {
     return { ok: true, disabled: [], skipped: [] };

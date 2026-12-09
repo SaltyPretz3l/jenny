@@ -14,18 +14,25 @@
 //
 // A create writes channel.json then index.json (`_create`). Names and topics are never logged: logs carry ids,
 // revisions and counts.
+//
+// Row 223 Phase 3: a project's sub-channel (`project_sub`) is a custom channel scoped to its project: the same name
+// and topic rules, replay receipt, change records, archive and audit; its name is unique within the project (not
+// host-wide), at most 16 are live per project (`team_psub_cap`) and they do not count toward the 32 custom channels.
 
 const { hostFailure } = require('../../server/api-contract');
+const { LIMITS: COLLAB_LIMITS } = require('../../server/team/collab-contract');
 const schema = require('./team-chat-schema');
 const channels = require('./team-chat-channel');
 const names = require('./team-chat-names');
 const { corrupt, logChannel, refuse } = require('./team-chat-files');
+const { PROFILE_KINDS } = require('./team-chat-kinds');
 
 const { LIMITS } = schema;
-// The kinds with a name and topic; the others take no profile operation.
-const PROFILE_KINDS = new Set(['team', 'channel']);
+// The kinds whose name is one team-wide namespace; a sub-channel's name is only unique in its project.
+const TEAM_NAME_KINDS = new Set(['team', 'channel']);
 const TEAM_NAME_KEY = names.nameKey('team');
 const ID_ATTEMPTS = 3;
+const SUB_CAP = COLLAB_LIMITS.SUB_CHANNELS_PER_PROJECT_MAX;
 
 const iso = (ms) => new Date(ms).toISOString();
 const withChanges = (doc, added) => [...doc.changes, ...added].slice(-LIMITS.CHANNEL_CHANGES_MAX);
@@ -52,7 +59,7 @@ const manageMethods = {
       const topic = input.topic === undefined ? '' : schema.channelTopic(input.topic);
       if (topic === null) refuse('invalid', 'team_chat_channel_topic_invalid');
       const digest = channels.digestOf('channel_create', [key.actorId, name, topic]);
-      const replay = this._createReplay(key, digest);
+      const replay = this._createReplay(key, digest, 'channel');
       if (replay) return replay;
       this._nameFree(name, null);
       if (this._liveCustomCount() >= LIMITS.CUSTOM_CHANNELS_MAX) refuse('limit', 'team_chat_channel_cap');
@@ -67,8 +74,38 @@ const manageMethods = {
     });
   },
 
-  // A new name, a new topic or both on the team channel (topic only) or a custom channel: { ok, rev, changed,
-  // replayed }. Values equal to the stored ones change nothing and answer the current revision.
+  // A sub-channel of a project named by its creator: { ok, channel_id, rev, replayed }. The caller has checked the
+  // creator's project role. Its id is `chan_psub_<project_id>_<16 base32>`; its name is unique in the project, archived
+  // ones included. A retry with the same device and request id answers the channel it made.
+  createSubChannel(input = {}) {
+    return this._mutate(() => {
+      const key = this._requestKey(input);
+      const { projectId } = input;
+      if (typeof projectId !== 'string' || !schema.PATTERNS.project.test(projectId)) {
+        refuse('invalid', 'team_chat_request_invalid');
+      }
+      const name = schema.channelName(input.name);
+      if (name === null) refuse('invalid', 'team_chat_channel_name_invalid');
+      const topic = input.topic === undefined ? '' : schema.channelTopic(input.topic);
+      if (topic === null) refuse('invalid', 'team_chat_channel_topic_invalid');
+      const digest = channels.digestOf('psub_create', [key.actorId, projectId, name, topic]);
+      const replay = this._createReplay(key, digest, 'project_sub');
+      if (replay) return replay;
+      this._subNameFree(projectId, name, null);
+      if (this._liveSubCount(projectId) >= SUB_CAP) refuse('limit', 'team_psub_cap');
+      const channelId = this._newSubChannelId(projectId);
+      const now = this._clock();
+      const made = this._create(channelId, null, (createdAt) => ({
+        name, topic, created_by: key.actorId, rev: 1, profile_rev: 1,
+        changes: [{ kind: 'created', by: key.actorId, at: createdAt, seq_after: 0 }],
+        requests: channels.requestsWith({ requests: [] }, key, digest, { rev: 1 }, now),
+      }));
+      return { ok: true, channel_id: made.channel_id, rev: made.rev, replayed: false };
+    });
+  },
+
+  // A new name, a new topic or both on the team channel (topic only), a custom channel or a sub-channel: { ok, rev,
+  // changed, replayed }. Values equal to the stored ones change nothing and answer the current revision.
   updateChannel(input = {}) {
     return this._mutate(() => {
       const state = this._channelDoc(input.channelId);
@@ -94,7 +131,7 @@ const manageMethods = {
       const renamed = name !== undefined && name !== doc.name;
       const retopic = topic !== undefined && topic !== doc.topic;
       if (!renamed && !retopic) return { ok: true, rev: doc.rev, changed: false, replayed: false };
-      if (renamed) this._nameFree(name, doc.channel_id);
+      if (renamed) this._checkName(doc, name);
       const stamp = { by: key.actorId, at: iso(this._clock()), seq_after: doc.next_seq - 1 };
       const added = [...(renamed ? [{ kind: 'renamed', ...stamp, from: doc.name, to: name }] : []),
         ...(retopic ? [{ kind: 'topic', ...stamp }] : [])];
@@ -106,7 +143,7 @@ const manageMethods = {
   },
 
   // Archive (`on` true, the default) or unarchive: { ok, rev, changed, replayed }. With an actor (the channel
-  // operations) only a custom channel, with a replay receipt and the actor recorded; without one the host archives
+  // operations) only a custom channel or a sub-channel, with a replay receipt and the actor recorded; without one the host archives
   // any channel and `by` is null. Archiving an archived channel or unarchiving a live one answers the current
   // revision with `changed: false`. `audit(name)` runs before the commit (the channel operations pass it).
   archiveChannel(input = {}) {
@@ -116,13 +153,16 @@ const manageMethods = {
       const key = input.actorId === undefined ? null : this._requestKey(input);
       if (typeof on !== 'boolean' || (key === null && !on)) refuse('invalid', 'team_chat_request_invalid');
       const { doc } = state;
-      if (key && doc.kind !== 'channel') refuse('forbidden', 'team_chat_channel_fixed');
+      if (key && doc.kind !== 'channel' && doc.kind !== 'project_sub') refuse('forbidden', 'team_chat_channel_fixed');
       const digest = key ? channels.digestOf('channel_archive', [key.actorId, doc.channel_id, on]) : null;
       const replay = key ? this._replay(state, key, digest) : null;
       if (replay) return replay;
       if ((doc.archived !== null) === on) return { ok: true, rev: doc.rev, changed: false, replayed: false };
       // Unarchiving makes a channel live again, so it counts against the live cap.
       if (!on && doc.kind === 'channel' && this._liveCustomCount() >= LIMITS.CUSTOM_CHANNELS_MAX) refuse('limit', 'team_chat_channel_cap');
+      if (!on && doc.kind === 'project_sub' && this._liveSubCount(doc.project_id) >= SUB_CAP) {
+        refuse('limit', 'team_psub_cap');
+      }
       audited(input.audit, doc.name);
       const by = key ? key.actorId : null;
       const at = iso(this._clock());
@@ -134,11 +174,11 @@ const manageMethods = {
     });
   },
 
-  // A create's receipt lives in the channel it made: every custom channel is asked (at most CHANNELS_MAX).
-  _createReplay(key, digest) {
+  // A create's receipt lives in the channel it made: every channel of that kind is asked (at most CHANNELS_MAX).
+  _createReplay(key, digest, kind) {
     const now = this._clock();
     for (const state of this._channels.values()) {
-      if (state.doc.kind !== 'channel') continue;
+      if (state.doc.kind !== kind) continue;
       const entry = channels.findRequest(state.doc, key, now);
       if (!entry) continue;
       if (entry.digest !== digest) refuse('conflict', 'request_payload_changed');
@@ -154,9 +194,34 @@ const manageMethods = {
     if (wanted === TEAM_NAME_KEY && exceptId !== 'chan_team') refuse('invalid', 'team_chat_channel_name_taken');
     for (const state of this._channels.values()) {
       const { doc } = state;
-      if (doc.channel_id !== exceptId && PROFILE_KINDS.has(doc.kind) && typeof doc.name === 'string'
+      if (doc.channel_id !== exceptId && TEAM_NAME_KINDS.has(doc.kind) && typeof doc.name === 'string'
         && names.nameKey(doc.name) === wanted) refuse('invalid', 'team_chat_channel_name_taken');
     }
+  },
+
+  // A rename's name rule: a sub-channel's name is unique in its project, any other is the team-wide rule.
+  _checkName(doc, name) {
+    if (doc.kind === 'project_sub') this._subNameFree(doc.project_id, name, doc.channel_id);
+    else this._nameFree(name, doc.channel_id);
+  },
+
+  // Refuses a name another sub-channel of the project holds, archived ones included, case ignored. A team or custom
+  // channel's name, and another project's sub-channel's, are not the project's.
+  _subNameFree(projectId, name, exceptId) {
+    const wanted = names.nameKey(name);
+    for (const state of this._channels.values()) {
+      const { doc } = state;
+      if (doc.kind === 'project_sub' && doc.project_id === projectId && doc.channel_id !== exceptId
+        && names.nameKey(doc.name) === wanted) refuse('invalid', 'team_chat_channel_name_taken');
+    }
+  },
+
+  _liveSubCount(projectId) {
+    let live = 0;
+    for (const state of this._channels.values()) {
+      if (state.doc.kind === 'project_sub' && state.doc.project_id === projectId && state.doc.archived === null) live += 1;
+    }
+    return live;
   },
 
   _liveCustomCount() {
@@ -172,6 +237,16 @@ const manageMethods = {
       if (!this._channels.has(channelId)) return channelId;
     }
     this._log('WARN', 'team_chat.id_collision', { kind: 'channel' });
+    return refuse('persistence', 'team_chat_store_failed');
+  },
+
+  // A sub-channel id for the project; draws again on a collision, repeated collisions are refused.
+  _newSubChannelId(projectId) {
+    for (let attempt = 0; attempt < ID_ATTEMPTS; attempt += 1) {
+      const channelId = schema.subChannelId(projectId, names.newIdSuffix(this._randomBytes));
+      if (!this._channels.has(channelId)) return channelId;
+    }
+    this._log('WARN', 'team_chat.id_collision', { kind: 'project_sub' });
     return refuse('persistence', 'team_chat_store_failed');
   },
 

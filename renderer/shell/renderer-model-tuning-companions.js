@@ -1,15 +1,17 @@
 // Tune drawer > Engine > "Drafter file" and "Vision" rows (row 140): the state of
 // a GGUF model's companion files and the one button that fetches, cancels or
 // retries one. The Engine section renders both rows hidden (engine utils); this
-// module fills and unhides them from llamaServer.companionStatus. Pure builders
+// module fills and unhides them from llamaServer.companionStatus. A model the
+// catalog does not list gets a repo box and Look up (Step 5): main asks Hugging
+// Face, and a file it finds is offered as not checked by Jenny. Pure builders
 // first, then the controller that owns the click, the poll and the status line.
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(root, require('./renderer-model-tuning-engine-utils'), require('../inventory/action-button'), require('../inventory/progress-bar'));
+    module.exports = factory(root, require('./renderer-model-tuning-engine-utils'), require('../inventory/action-button'), require('../inventory/progress-bar'), require('../inventory/text-field'));
     return;
   }
-  root.rendererModelTuningCompanions = factory(root, root.rendererModelTuningEngineUtils, root.inventoryActionButton, root.inventoryProgressBar);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (root, engineUtils, bundledActionButton, bundledProgressBar) {
+  root.rendererModelTuningCompanions = factory(root, root.rendererModelTuningEngineUtils, root.inventoryActionButton, root.inventoryProgressBar, root.inventoryTextField);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (root, engineUtils, bundledActionButton, bundledProgressBar, bundledTextField) {
   'use strict';
 
   var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
@@ -47,12 +49,16 @@
   function noteText(kind, status) {
     var vision = kind === 'vision';
     var reason = String(status.reason || '');
+    var named = { repo: String(status.repo || '') };
     switch (reason) {
       case 'local_only': return jt('models.library.tuning.companion.localOnly', 'Local only is on, so Jenny downloads nothing.');
       case 'ollama_copy': return jt('models.library.tuning.companion.ollamaCopy', 'This is Ollama\'s copy. Move the model into a GGUF folder to add files beside it.');
-      case 'not_in_catalog': return vision
-        ? jt('models.library.tuning.companion.visionNotListed', 'Jenny doesn\'t know a vision file for this model yet.')
-        : jt('models.library.tuning.companion.drafterNotListed', 'Jenny doesn\'t know a drafter for this model yet. You can still put an mtp-*.gguf beside it.');
+      case 'lookup_none': return vision
+        ? jt('models.library.tuning.companion.lookupNoVision', 'No F16 vision file in {repo}.', named)
+        : jt('models.library.tuning.companion.lookupNoDrafter', 'No mtp-*.gguf drafter in {repo}.', named);
+      case 'lookup_not_found': return jt('models.library.tuning.companion.lookupNotFound', 'Hugging Face has no public repo {repo}.', named);
+      case 'lookup_failed': return jt('models.library.tuning.companion.lookupFailed', 'Jenny couldn\'t read {repo} on Hugging Face. Try again.', named);
+      case 'invalid_repo': return jt('models.library.tuning.companion.invalidRepo', 'Type a Hugging Face repo as owner/name.');
       case 'not_paired': return jt('models.library.tuning.companion.notPaired', 'Jenny wouldn\'t use this file beside the other models in this folder. Move the model into a folder of its own.');
       case 'name_taken': return jt('models.library.tuning.companion.nameTaken', 'Another file already has this name beside the model. Jenny never replaces it.');
       case 'folder_rejected': return jt('models.library.tuning.companion.folderRejected', 'Jenny can\'t write to this model\'s folder.');
@@ -93,6 +99,17 @@
       : '';
   }
 
+  // What a lookup row says before the first lookup.
+  function lookupIntro(kind) {
+    return kind === 'vision'
+      ? jt('models.library.tuning.companion.lookupVision', 'Jenny doesn\'t list a vision file for this model. Look in a Hugging Face repo; Jenny can\'t check what it finds.')
+      : jt('models.library.tuning.companion.lookupDrafter', 'Jenny doesn\'t list a drafter for this model. Look in a Hugging Face repo; Jenny can\'t check what it finds.');
+  }
+
+  function lookupAction() {
+    return { id: 'lookup', label: jt('models.library.tuning.companion.lookup', 'Look up'), disabled: false };
+  }
+
   // The row's state as data (plan section 3.5). `serving` is true only while the
   // file arrived after the running server started (the controller decides).
   // opts.download is the bridge's { receivedBytes, totalBytes } for this kind.
@@ -103,8 +120,11 @@
       return { kind: kind, hidden: true, valueHtml: '', note: '', tone: '', action: null, progress: null, state: '' };
     }
     var state = String(status.state || '');
-    var view = { kind: kind, hidden: false, valueHtml: emptyValueHtml(kind), note: '', tone: '', action: null, progress: null, state: state };
+    var view = { kind: kind, hidden: false, valueHtml: emptyValueHtml(kind), note: '', tone: '', action: null, progress: null, state: state, repo: null };
     var fileName = String(status.fileName || '');
+    // A file found on Hugging Face keeps its repo box, so another repo can be tried.
+    var fromHub = status.source === 'huggingface' && (state === 'available' || state === 'failed');
+    if (fromHub || state === 'lookup') view.repo = String(status.repo || '');
     if (state === 'installed') {
       view.valueHtml = fileValueHtml(fileName);
       if (options.serving) {
@@ -126,6 +146,16 @@
         view.note = jt('models.library.tuning.companion.embeddedNoGain', 'This model carries its own MTP head, so no separate file is needed.');
         view.tone = 'muted';
       }
+    } else if (state === 'lookup') {
+      var reason = String(status.reason || '');
+      view.note = reason ? noteText(kind, status) : lookupIntro(kind);
+      view.tone = reason === 'lookup_none' || reason === 'not_paired' ? 'muted' : reason ? 'warn' : '';
+      view.action = lookupAction();
+    } else if (state === 'available' && fromHub) {
+      view.note = jt('models.library.tuning.companion.hubOffer', 'Found {file} in {repo}: {size} download. Not checked by Jenny; its checksum comes from Hugging Face.', {
+        file: fileName, repo: view.repo, size: gbText(status.bytes),
+      });
+      view.action = { id: 'get', label: getLabel(kind), disabled: false };
     } else if (state === 'available') {
       view.note = (kind === 'vision'
         ? jt('models.library.tuning.companion.visionOffer', '{size} download, checked before use. Uses about {memory} more VRAM.', { size: gbText(status.bytes), memory: vramText(status.vramMb) })
@@ -162,6 +192,16 @@
     return '<span class="model-tuning-row-actions">' + button + '</span>';
   }
 
+  function repoFieldHtml(view, textField) {
+    if (typeof textField !== 'function') return '';
+    return textField({
+      id: 'model-tuning-companion-repo-' + view.kind, value: view.repo || '', spellcheck: false, maxLength: 200,
+      ariaLabel: jt('models.library.tuning.companion.repoLabel', 'Hugging Face repo'),
+      placeholder: jt('models.library.tuning.companion.repoPlaceholder', 'owner/name-GGUF'),
+      className: 'model-tuning-companion-repo', dataset: { 'model-tuning-companion-repo': view.kind },
+    });
+  }
+
   function progressText(progress) {
     return jt('models.library.tuning.companion.bytesOf', '{received} of {total}', {
       received: receivedText(progress.receivedBytes), total: gbText(progress.totalBytes),
@@ -171,7 +211,7 @@
   // The control column: the value (or the progress bar and its bytes) and the one action.
   function rowControlHtml(view, deps) {
     var d = deps || {};
-    var inner = view.valueHtml || '';
+    var inner = view.repo !== null && view.repo !== undefined ? repoFieldHtml(view, d.textField) : (view.valueHtml || '');
     if (view.progress) {
       var bar = typeof d.progressBar === 'function' ? d.progressBar : null;
       var label = view.kind === 'vision'
@@ -246,7 +286,9 @@
       var note = row.querySelector('[data-model-tuning-note]');
       var control = row.querySelector('.model-tuning-row-control');
       if (!note || !control) return;
-      var shape = [view.state, view.note, view.tone, view.action ? view.action.id + view.action.disabled : '', view.valueHtml].join('\u0001');
+      var shape = [view.state, view.note, view.tone, view.action ? view.action.id + view.action.disabled : '', view.valueHtml, view.repo].join('\u0001');
+      // An unchanged row is left alone, so a repo the user is typing survives the other row's poll.
+      if (!view.progress && rendered[kind] === shape) return;
       var progressNode = view.progress ? control.querySelector('.inv-progress') : null;
       if (progressNode && rendered[kind] === shape) {
         // Same downloading row: move the bar and the bytes, keep the button the user may be pressing.
@@ -266,6 +308,7 @@
       control.innerHTML = rowControlHtml(view, {
         actionButton: bundledActionButton || root.inventoryActionButton,
         progressBar: bundledProgressBar || root.inventoryProgressBar,
+        textField: bundledTextField || root.inventoryTextField,
       });
       rendered[kind] = shape;
       focusAfter(row, hadFocus);
@@ -364,6 +407,7 @@
         await refresh();
         return;
       }
+      if (action === 'lookup') { await lookUp(kind, button); return; }
       if (action !== 'get' && action !== 'retry') return;
       var result;
       try {
@@ -378,6 +422,77 @@
       await refresh();
     }
 
+    function repoInput(kind) {
+      var row = rowOf(kind);
+      return row ? row.querySelector('[data-model-tuning-companion-repo]') : null;
+    }
+
+    async function lookUp(kind, button) {
+      var input = repoInput(kind);
+      var repo = input ? String(input.value || '').trim() : '';
+      if (typeof bridge.lookupCompanion !== 'function') return;
+      var doc = host.ownerDocument;
+      var hadFocus = Boolean(doc && (doc.activeElement === button || doc.activeElement === input));
+      button.disabled = true;
+      button.setAttribute('aria-busy', 'true');
+      button.textContent = jt('models.library.tuning.companion.lookingUp', 'Looking…');
+      var result;
+      try {
+        result = await bridge.lookupCompanion({ tag: o.tag, modelPath: o.modelPath, kind: KINDS[kind].wire, repo: repo });
+      } catch (_error) {
+        result = { ok: false, reason: 'lookup_failed' };
+      }
+      if (disposed) return;
+      // The row repaints from the new status even when its shape did not change.
+      delete rendered[kind];
+      // A newer lookup took over: this row only gets its button back.
+      if (result && result.reason === 'superseded') { patchRow(kind); return; }
+      var reason = result && result.ok !== true ? String(result.reason || 'lookup_failed') : '';
+      await refresh();
+      // A status that did not answer still gives the button back.
+      if (rendered[kind] === undefined) patchRow(kind);
+      // Disabling the pressed button dropped focus; give it to the row's new control.
+      var row = rowOf(kind);
+      if (hadFocus && row && !(doc.activeElement && row.contains(doc.activeElement))) focusAfter(row, true);
+      // A reason the row cannot show (a typo, the folder, Local only) goes to the status line.
+      announce(reason && ['lookup_failed', 'lookup_not_found', 'hf_gated'].indexOf(reason) < 0
+        ? companionView(kind, { state: 'lookup', reason: reason, repo: repo }, {}).note
+        : viewFor(kind).note);
+    }
+
+    // The repo box an event came from, with its row's kind and action button, or null.
+    function repoBoxOf(event) {
+      var input = event && event.target && event.target.closest ? event.target.closest('[data-model-tuning-companion-repo]') : null;
+      if (!input) return null;
+      var kind = kindOf(input.dataset.modelTuningCompanionRepo);
+      var row = rowOf(kind);
+      return { input: input, kind: kind, button: row ? row.querySelector('[data-model-tuning-companion-action]') : null };
+    }
+
+    // In a found row, a changed repo turns Get into Look up, and back when it matches again.
+    function onRepoInput(event) {
+      var box = repoBoxOf(event);
+      if (!box) return;
+      var input = box.input;
+      var view = viewFor(box.kind);
+      var button = box.button;
+      if (!button || !view.action || view.action.id === 'lookup' || view.repo === null) return;
+      var changed = String(input.value || '').trim() !== view.repo;
+      var next = changed ? lookupAction() : view.action;
+      button.dataset.modelTuningCompanionAction = next.id;
+      button.textContent = next.label;
+    }
+
+    // Enter looks up; it never starts a download (Get stays a deliberate click).
+    function onRepoKey(event) {
+      if (!event || event.key !== 'Enter') return;
+      var box = repoBoxOf(event);
+      if (!box) return;
+      event.preventDefault();
+      var button = box.button;
+      if (button && !button.disabled && button.dataset.modelTuningCompanionAction === 'lookup') button.click();
+    }
+
     // The drawer hides its MTP row with the engine choice; these rows go with it.
     function onEngineChange(event) {
       if (!event || !event.detail || event.detail.id !== 'modelTuningEngine') return;
@@ -390,6 +505,8 @@
       stopPolling();
       host.removeEventListener('click', onClick);
       host.removeEventListener('inv-segmented-change', onEngineChange);
+      host.removeEventListener('input', onRepoInput);
+      host.removeEventListener('keydown', onRepoKey);
       if (controllers.get(host) === controller) controllers.delete(host);
     }
 
@@ -397,6 +514,8 @@
     controllers.set(host, controller);
     host.addEventListener('click', onClick);
     host.addEventListener('inv-segmented-change', onEngineChange);
+    host.addEventListener('input', onRepoInput);
+    host.addEventListener('keydown', onRepoKey);
     if (memory.last) render();
     void refresh();
     return controller;

@@ -1,12 +1,11 @@
 """Microcompaction and the row 60 compaction policy.
 
-Microcompaction stubs old tool output in place, without an LLM call. It is the
-fallback after a failed full summary and, with ``compaction_micro_first``, the
-first step: the summary then runs only when stubbing cannot reach ``MICRO_TARGET``.
+Microcompaction stubs old tool output in place, without an LLM call. It is only
+the fallback after a failed or unavailable full summary (row 230 retired the
+micro-first policy: at the trigger a full summary always runs and is saved).
 
-``compaction_policy(feature_flags)`` is ``None`` when all three row 60 flags are
-OFF, so ``compact_context(policy=None)`` stays byte-identical to the summary-first
-ladder. The touched-files list is derived from the messages being compacted
+``compaction_policy(feature_flags)`` is ``None`` when both row 60 flags are OFF.
+The touched-files list is derived from the messages being compacted
 (successful mutating tool calls plus the list a prior summary row carried), never
 from the model's summary.
 """
@@ -28,14 +27,14 @@ from sidecar.ai.context.compaction_window import (
 )
 from sidecar.ai.context.token_budget import CharEstimationBackend, TokenBudget, TokenizerBackend
 from sidecar.ai.feature_flags import (
-    FEATURE_COMPACTION_MICRO_FIRST,
     FEATURE_COMPACTION_RECALL_TOOL,
     FEATURE_COMPACTION_TOUCHED_FILES,
+    context_cold_trim_enabled,
     is_default_on_flag_enabled,
+    recall_tool_enabled,
 )
 
 MICRO_TARGET = 2 / 3  # fallback lands under the tool-loop trigger, not at it (HB-028)
-MICRO_FIRST_CODE = "micro_first"
 # Preserve the most recent N messages from stripping so the model has
 # immediate context to work with.
 _MICRO_PRESERVE_TAIL = 6
@@ -63,6 +62,164 @@ def is_tool_placeholder(content: str) -> bool:
     )
 
 
+# The cold trim keeps the last completed exchange: it looks back past the newest two user rows.
+_COLD_TRIM_USER_ROWS = 2
+
+
+def _latest_user_indices(messages: list[dict[str, Any]], count: int) -> list[int]:
+    found: list[int] = []
+    for index in range(len(messages) - 1, -1, -1):
+        row = messages[index]
+        if isinstance(row, dict) and row.get("role") == "user":
+            found.append(index)
+            if len(found) == count:
+                break
+    return found
+
+
+def _tool_call_index(messages: list[dict[str, Any]], call_id: str | None) -> int:
+    """Index of the FIRST tool result with ``call_id``, else -1.
+
+    Call ids are unique only within one generation (an engine without ids gets ``call_1``,
+    ``call_2``... each turn), so a mark resolves to its earliest row: a reused id can then only
+    stub less, never a newer exchange.
+    """
+    if not call_id:
+        return -1
+    for index in range(len(messages)):
+        row = messages[index]
+        if (
+            isinstance(row, dict)
+            and row.get("role") == "tool"
+            and str(row.get("tool_call_id") or "") == call_id
+        ):
+            return index
+    return -1
+
+
+def _last_unique_tool_call_before(messages: list[dict[str, Any]], stop: int) -> tuple[str, int]:
+    """The last tool result before ``stop`` whose id no earlier row shares, else ``("", -1)``.
+
+    A stored mark resolves to the first row with its id, so only such a row can be marked; an
+    engine that reused ``call_1`` on every turn would otherwise leave the mark stuck on its
+    first turn for good (row 230 audit M4).
+    """
+    first_index: dict[str, int] = {}
+    for index, row in enumerate(messages):
+        if isinstance(row, dict) and row.get("role") == "tool":
+            first_index.setdefault(str(row.get("tool_call_id") or "").strip(), index)
+    for index in range(stop - 1, -1, -1):
+        row = messages[index]
+        if isinstance(row, dict) and row.get("role") == "tool":
+            call_id = str(row.get("tool_call_id") or "").strip()
+            if call_id and first_index.get(call_id) == index:
+                return call_id, index
+    return "", -1
+
+
+def _stubbable(row: Any) -> bool:
+    """A tool result that still holds its output: the one rule every trim stubs by."""
+    content = row.get("content") if isinstance(row, dict) else None
+    return (
+        isinstance(content, str)
+        and bool(content)
+        and row.get("role") == "tool"
+        and not is_tool_placeholder(content)
+    )
+
+
+def _stub(row: dict[str, Any], recall_hint: bool) -> str:
+    return tool_placeholder(str(row.get("tool_call_id") or ""), recall_hint=recall_hint)
+
+
+def apply_cold_tool_trim(
+    messages: list[dict[str, Any]],
+    *,
+    mark: str | None,
+    idle_seconds: int | None,
+    cache_lifetime_seconds: int,
+    recall_hint: bool,
+) -> tuple[list[dict[str, Any]], str | None]:
+    """Stub old tool output through one persisted mark (row 230 O4).
+
+    Every tool result up to and including the one whose call id is ``mark`` becomes a
+    placeholder (with the recall hint, so ``recall_tool_output`` still reaches the original).
+    When the chat has been idle at least ``cache_lifetime_seconds`` its provider cache is
+    cold, so the mark moves forward for free: to the last tool result before the previous
+    user message, which keeps the last completed exchange whole. Compaction still fires only
+    at its own point; this never summarises.
+
+    Rows are copied, never edited in place: the request's original rows feed the recall
+    index. Returns the messages to send and the mark in effect (``None`` when no mark
+    names a row here, for example after a compaction replaced those rows).
+    """
+    users = _latest_user_indices(messages, _COLD_TRIM_USER_ROWS)
+    mark_index = _tool_call_index(messages, mark)
+    cold = idle_seconds is not None and idle_seconds >= max(1, int(cache_lifetime_seconds))
+    if cold and len(users) == _COLD_TRIM_USER_ROWS:
+        candidate, candidate_index = _last_unique_tool_call_before(messages, users[1])
+        if candidate_index > mark_index:
+            mark, mark_index = candidate, candidate_index
+    if mark_index < 0:
+        return messages, None
+    trimmed = [
+        {**row, "content": _stub(row, recall_hint)}
+        if index <= mark_index and _stubbable(row)
+        else row
+        for index, row in enumerate(messages)
+    ]
+    return trimmed, mark
+
+
+def apply_request_tool_trim(
+    messages: list[dict[str, Any]],
+    *,
+    request: Any,
+    engine: Any,
+    feature_flags: Mapping[str, Any] | None,
+    move: bool = True,
+) -> tuple[list[dict[str, Any]], str | None]:
+    """``apply_cold_tool_trim`` with the request's mark and idle time and the engine's cache
+    lifetime. ``move=False`` (``context.preview``) applies the stored mark only.
+
+    The mark returned is ``None`` when there is nothing to report (no mark, the switch off) and
+    ``""`` when the request's mark names no row any more (a compaction replaced those rows):
+    Electron then clears it rather than keep it for a later turn's reused id to match.
+    """
+    flags = {"feature_flags": dict(feature_flags or {})}
+    if not isinstance(messages, list) or not context_cold_trim_enabled(flags):
+        return messages, None
+    lifetime = getattr(engine, "prompt_cache_lifetime_seconds", None)
+    stored = getattr(request, "tool_trim_mark", None)
+    trimmed, mark = apply_cold_tool_trim(
+        messages,
+        mark=stored,
+        idle_seconds=getattr(request, "idle_seconds", None) if move else None,
+        cache_lifetime_seconds=lifetime if isinstance(lifetime, int) and lifetime > 0 else 3_600,
+        recall_hint=recall_tool_enabled(flags),
+    )
+    if mark is None and isinstance(stored, str) and stored.strip():
+        return trimmed, ""
+    return trimmed, mark
+
+
+# Live browser outlines may hold this share of the compaction threshold (in characters,
+# ~3.5 per token) before older ones are stubbed; 40k characters with no budget.
+BROWSER_OUTLINE_SHARE = 0.30
+_BROWSER_OUTLINE_FLOOR_CHARS = 12_000
+_BROWSER_OUTLINE_DEFAULT_CHARS = 40_000
+
+
+def browser_outline_budget_chars(budget: Any, num_tools: int) -> int:
+    """The character room live ``browser`` outlines get before the oldest are stubbed."""
+    threshold = getattr(budget, "auto_compact_threshold", None)
+    if not callable(threshold):
+        return _BROWSER_OUTLINE_DEFAULT_CHARS
+    return max(
+        _BROWSER_OUTLINE_FLOOR_CHARS, int(threshold(num_tools) * BROWSER_OUTLINE_SHARE * 3.5)
+    )
+
+
 def trim_browser_outlines(
     messages: list[dict[str, Any]],
     *,
@@ -77,28 +234,13 @@ def trim_browser_outlines(
     the newest ``keep`` becomes a placeholder. Tool-call argument rows are never
     touched. Returns the number of rows stubbed.
     """
-    rows = [
-        row
-        for row in messages
-        if isinstance(row, dict)
-        and row.get("role") == "tool"
-        and row.get("name") == "browser"
-        and isinstance(row.get("content"), str)
-        and not is_tool_placeholder(row["content"])
-    ]
+    rows = [row for row in messages if _stubbable(row) and row.get("name") == "browser"]
     if sum(len(row["content"]) for row in rows) <= budget_chars:
         return 0
     stale = rows[: max(0, len(rows) - max(0, keep))]
     for row in stale:
-        row["content"] = tool_placeholder(
-            str(row.get("tool_call_id") or ""), recall_hint=recall_hint
-        )
+        row["content"] = _stub(row, recall_hint)
     return len(stale)
-
-
-def micro_first_accepts(tokens_before: int, tokens_after: int, threshold: int) -> bool:
-    """Stubbing alone is enough when it freed tokens and reached the usual target."""
-    return tokens_after < tokens_before and tokens_after <= int(threshold * MICRO_TARGET)
 
 
 def microcompact(  # noqa: PLR0913  # keyword-only policy knobs
@@ -202,7 +344,6 @@ def microcompact(  # noqa: PLR0913  # keyword-only policy knobs
 
 TOUCHED_FILES_HEADING = "## Files touched this session"
 MAX_TOUCHED_FILES = 40
-DEFAULT_MAX_MICRO_PASSES = 3
 # Scalar path arguments a stubbed call keeps, so a micro pass does not erase which files it touched.
 PATH_ARGUMENT_KEYS = frozenset({"path", "file_path", "source", "destination", "moves"})
 _MUTATING_TOOLS = frozenset({"write_file", "edit_file", "delete_file", "move_file"})
@@ -210,10 +351,8 @@ _MUTATING_TOOLS = frozenset({"write_file", "edit_file", "delete_file", "move_fil
 
 @dataclass(frozen=True)
 class CompactionPolicy:
-    micro_first: bool = False
     recall_hint: bool = False
     touched_files: bool = False
-    max_micro_passes: int = DEFAULT_MAX_MICRO_PASSES
 
     @property
     def keep_argument_keys(self) -> frozenset[str]:
@@ -222,11 +361,10 @@ class CompactionPolicy:
 
 def compaction_policy(feature_flags: Mapping[str, Any] | None) -> CompactionPolicy | None:
     policy = CompactionPolicy(
-        micro_first=is_default_on_flag_enabled(feature_flags, FEATURE_COMPACTION_MICRO_FIRST),
         recall_hint=is_default_on_flag_enabled(feature_flags, FEATURE_COMPACTION_RECALL_TOOL),
         touched_files=is_default_on_flag_enabled(feature_flags, FEATURE_COMPACTION_TOUCHED_FILES),
     )
-    if not (policy.micro_first or policy.recall_hint or policy.touched_files):
+    if not (policy.recall_hint or policy.touched_files):
         return None
     return policy
 

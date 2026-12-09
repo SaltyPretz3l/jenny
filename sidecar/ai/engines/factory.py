@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 _DEFAULT_MOCK_MODEL = "mock-v1"
 _DEFAULT_VLLM_MODEL = "Qwen/Qwen3.5-9B"
 _DEFAULT_CHATGPT_MODEL = "gpt-5.5"
+_TURN_EXTRA_TOOL_STEPS = 90  # browser 30 + computer 60, see iteration_limits.turn_tool_call_limit
 _PROVIDER_ENGINE_EXPORTS = frozenset(
     {
         "CodexCliEngine",
@@ -64,9 +65,8 @@ def _attach_capability_profile_store(engine: BaseEngine, store: Any | None) -> N
     ``load_model`` is the sole writer of provider capability profiles, so the
     store must be attached first.
 
-    Typed ``Any`` deliberately: this module is at the ``sidecar.ai.*`` import
-    fan-out cap (``check_import_fanout.py``), and the setter is already
-    duck-typed via ``hasattr`` for engines that do not record profiles.
+    Typed ``Any`` deliberately: this module is at the ``sidecar.ai.*`` import fan-out cap
+    (``check_import_fanout.py``); the setter is duck-typed (``hasattr``) for engines without one.
     """
     if store is None:
         return
@@ -362,11 +362,10 @@ def _create_chatgpt_selection(
     resolved_model = str(config.model or _DEFAULT_CHATGPT_MODEL).strip() or _DEFAULT_CHATGPT_MODEL
     # Reasoning items are replayed once per admitted function_call, so the cache must
     # cover a whole turn's tool budget or long turns lose their oldest replay items.
-    # Read as plain RuntimeConfig attributes rather than via iteration_limits: this
-    # module is at the sidecar.ai.* import fan-out cap (check_import_fanout.py).
-    # Taking the max of both profiles is correct under either without coupling the
-    # factory to the loop-profile resolver; chatgpt is always a cloud engine.
-    max_reasoning_items = max(
+    # The extra steps are a literal and the settings plain RuntimeConfig attributes, not
+    # iteration_limits: this module is at the sidecar.ai.* import fan-out cap
+    # (check_import_fanout.py). The max of both profiles is correct for a cloud engine.
+    max_reasoning_items = _TURN_EXTRA_TOOL_STEPS + max(
         int(getattr(config, "cloud_max_tools_per_turn", 0) or 0),
         int(getattr(config, "max_tools_per_turn", 0) or 0),
     )
@@ -400,6 +399,7 @@ def _create_api_provider_selection(
     capability_profile_store: Any | None = None,
 ) -> EngineSelection:
     from sidecar.ai.engines.api_provider_engines import api_provider_engine_class
+    from sidecar.ai.engines.provider_descriptor_v6 import TRANSPORT_ANTHROPIC_MESSAGES
 
     descriptor = config.api_provider_descriptor
     limits = config.api_provider_model_limits
@@ -413,12 +413,19 @@ def _create_api_provider_selection(
     # Before the engine exists, so even a construction failure cannot log the key.
     register_exact_secret(config.api_provider_key)
     resolved_model = str(config.model or "").strip()
+    # Row 166 P2a: only the Messages transport has a cache lifetime to set.
+    extra: dict[str, Any] = (
+        {"cache_ttl": config.api_provider_cache_ttl}
+        if descriptor.get("transport") == TRANSPORT_ANTHROPIC_MESSAGES
+        else {}
+    )
 
     def build() -> tuple[BaseEngine, str, Callable[[], None]]:
         engine = engine_class(
             descriptor=descriptor,
             api_key=config.api_provider_key,
             limits=limits,
+            **extra,
         )
         return engine, resolved_model, lambda: engine.load_model(resolved_model)
 
@@ -447,6 +454,7 @@ def _create_ollama_selection(
         engine = engine_class(
             host=config.api_url if config.api_url else None,
             request_timeout_seconds=config.ollama_request_timeout_seconds,
+            allow_auto_pull=config.ollama_allow_auto_pull,
             configured_context_length=config.context_length,
             profile_max_output_tokens=config.resolved_app_profile_max_output_tokens,
             profile_thinking_headroom=config.resolved_app_profile_thinking_token_headroom,

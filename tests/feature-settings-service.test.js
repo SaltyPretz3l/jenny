@@ -43,7 +43,7 @@ test('feature settings payload exposes declarative tool config fields', () => {
     worktree: false,
     richFiles: true,
     subagents: true,
-    lsp: false,
+    lsp: true,
     computer: true,
   });
   const web = payload.toolConfig.fields.find((field) => field.key === 'web');
@@ -228,6 +228,28 @@ test('routing-only feature settings persist without reconfiguring the sidecar', 
 
   assert.deepEqual(calls, []);
   assert.deepEqual(harness.getState().subagentRouting, { codex: { defaultEffort: 'high' } });
+});
+
+// A transient lock on shell-config.json (an outside program) is retried by the real commitWithRetry, waits stubbed.
+test('a save lock is retried and the update resolves; a lasting one rejects with the coded error', async () => {
+  const { commitWithRetry } = require('../services/shell-config-persist-retry');
+  const locked = () => Object.assign(new Error('Settings could not be saved.'), { code: 'CMP-CONFIG-0002', transient: true });
+  const apply = (harness, patch) => applyFeatureSettingsPatch({ patch, shellConfigService: harness.shellConfigService, backendService: {}, env: {}, platform: 'win32' });
+  const harness = createFeaturePatchHarness();
+  const realUpdate = harness.shellConfigService.updateFeatureSettings;
+  const waits = [];
+  let attempts = 0;
+  harness.shellConfigService.updateFeatureSettings = (patch) => { attempts += 1; if (attempts < 3) throw locked(); return realUpdate(patch); };
+  harness.shellConfigService.commitWithRetry = (mutate) => commitWithRetry(mutate, { sleep: async (ms) => { waits.push(ms); } });
+  assert.equal(typeof await apply(harness, { subagentRouting: { codex: { defaultEffort: 'high' } } }), 'object');
+  assert.equal(attempts, 3);
+  assert.deepEqual(waits, [250, 500]);
+  assert.deepEqual(harness.getState().subagentRouting, { codex: { defaultEffort: 'high' } });
+
+  const stuck = createFeaturePatchHarness();
+  stuck.shellConfigService.updateFeatureSettings = () => { throw locked(); };
+  stuck.shellConfigService.commitWithRetry = (mutate) => commitWithRetry(mutate, { sleep: async () => {} });
+  await assert.rejects(() => apply(stuck, { tools: { worktree: true } }), (error) => error.code === 'CMP-CONFIG-0002' && !/EBUSY/.test(error.message));
 });
 
 test('mixed routing and runtime feature settings retain managed refresh behavior', async () => {

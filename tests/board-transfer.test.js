@@ -36,7 +36,7 @@ function tempDir(t, label) {
   return dir;
 }
 
-function env(t, { fsImpl = fs, maxBytes } = {}) {
+function env(t, { fsImpl = fs, maxBytes, getFiles } = {}) {
   const userDataPath = tempDir(t, 'profile');
   const out = tempDir(t, 'out');
   const e = { userDataPath, out, seq: 100, logs: [], dialogs: [], save: null, open: null };
@@ -52,7 +52,7 @@ function env(t, { fsImpl = fs, maxBytes } = {}) {
   e.transfer = createBoardTransfer({
     getService: () => e.service, getAssets: () => e.assets, dialog, fs: fsImpl, now: () => new Date(T0),
     makeId: () => crypto.randomUUID(), logger: (...args) => e.logs.push(args), protectedRoots: () => [userDataPath],
-    ...(maxBytes ? { maxBytes } : {}),
+    ...(maxBytes ? { maxBytes } : {}), ...(getFiles ? { getFiles } : {}),
   });
   e.saveTo = (name) => { e.save = { canceled: false, filePath: path.join(out, name) }; };
   e.openFrom = (filePath) => { e.open = { canceled: false, filePaths: [filePath] }; };
@@ -147,7 +147,7 @@ test('import of an exported file creates a second board with a fresh history, em
   const [kind, options] = e.dialogs.at(-1);
   assert.equal(kind, 'open');
   assert.deepEqual(options.properties, ['openFile']);
-  assert.deepEqual(options.filters[0].extensions, ['jennyboard']);
+  assert.deepEqual(options.filters[0].extensions, ['jennyboard', 'canvas']);
   const again = await e.transfer.importFile({ projectId: PROJECT });
   assert.equal(again.board.name, 'Plan (imported) 2');
   assert.ok(e.logs.every((entry) => !JSON.stringify(entry).includes('Hello') && !JSON.stringify(entry).includes('Plan')));
@@ -228,4 +228,47 @@ test('the size cap: refused from stat before reading, and a file that grew past 
   assert.deepEqual(await grown.transfer.importFile({ projectId: PROJECT }), { ok: false, reason: 'too_large' });
   assert.ok(reads > 0, 'read, and refused on what was read');
   assert.ok(grown.logs.some(([, event, data]) => event === 'boards.import_refused' && data.reason === 'too_large'));
+});
+
+test('a .canvas file is imported as a board named after the file: its file nodes are checked against the project, and what changed is counted', async (t) => {
+  const asked = [];
+  const files = { checkProjectFile: (request) => { asked.push(request); return request.path === 'src/app.js' ? { ok: true, relativePath: 'src/app.js' } : { ok: false, reason: 'outside' }; } };
+  const e = env(t, { getFiles: () => files });
+  const box = { x: 0, y: 0, width: 200, height: 100 };
+  const file = path.join(e.out, 'Road map.CANVAS');
+  fs.writeFileSync(file, JSON.stringify({
+    nodes: [{ id: 'a', type: 'text', text: 'Secret words', ...box }, { id: 'b', type: 'file', file: 'src/app.js', ...box, x: 300 },
+      { id: 'c', type: 'file', file: '../outside/secret.txt', ...box, x: 600 }, { id: 'd', type: 'text', text: 'x'.repeat(5000), ...box, x: 900 }],
+    edges: [{ id: 'e', fromNode: 'a', toNode: 'b' }, { id: 'f', fromNode: 'a', toNode: 'gone' }],
+  }));
+  e.openFrom(file);
+  const result = await e.transfer.importFile({ projectId: PROJECT });
+  assert.equal(result.ok, true, JSON.stringify(result).slice(0, 300));
+  assert.deepEqual([result.board.name, result.skippedPictures, result.changes], ['Road map', 0, { cut: 1, converted: 1, dropped: 1 }]);
+  assert.deepEqual(asked, [{ projectId: PROJECT, path: 'src/app.js' }, { projectId: PROJECT, path: '../outside/secret.txt' }]);
+  const got = await e.service.get({ boardId: result.board.id });
+  assert.deepEqual(Object.values(got.board.cards).sort((a, b) => a.z - b.z).map((card) => card.kind), ['note', 'file', 'note', 'note']);
+  assert.deepEqual([Object.keys(got.board.connectors).length, got.canUndo, got.board.rev], [1, false, 0]);
+  assert.deepEqual(e.events.map((event) => event.kind), ['created']);
+  assert.ok(e.logs.some(([, event, data]) => event === 'boards.import_done' && data.cut === 1 && data.dropped === 1));
+  assert.ok(e.logs.every((entry) => !/Secret|Road|secret\.txt/.test(JSON.stringify(entry))), 'nothing from the file reaches a log line');
+  assert.equal((await e.transfer.importFile({ projectId: PROJECT })).board.name, 'Road map (imported)');
+
+  const bare = env(t); // no board files: every file node is a note
+  fs.writeFileSync(path.join(bare.out, 'x.canvas'), JSON.stringify({ nodes: [{ id: 'b', type: 'file', file: 'src/app.js', ...box }] }));
+  bare.openFrom(path.join(bare.out, 'x.canvas'));
+  const plain = await bare.transfer.importFile({ projectId: PROJECT });
+  assert.deepEqual([Object.values(plain.board.cards)[0].kind, plain.changes.converted], ['note', 1]);
+  fs.writeFileSync(path.join(bare.out, 'list.canvas'), '[1, 2]');
+  bare.openFrom(path.join(bare.out, 'list.canvas'));
+  assert.deepEqual(await bare.transfer.importFile({ projectId: PROJECT }), { ok: false, reason: 'canvas_format' });
+  fs.writeFileSync(path.join(bare.out, 'binary.canvas'), Buffer.from([0xff, 0xfe, 0x00, 0x81]));
+  bare.openFrom(path.join(bare.out, 'binary.canvas'));
+  assert.deepEqual(await bare.transfer.importFile({ projectId: PROJECT }), { ok: false, reason: 'canvas_format' }, 'a .canvas that is not text is not a canvas, not "not a Jenny board"');
+  fs.writeFileSync(path.join(bare.out, 'big.canvas'), `{"nodes":[],"pad":"${'x'.repeat(8 * 1024 * 1024)}"}`);
+  bare.openFrom(path.join(bare.out, 'big.canvas'));
+  assert.deepEqual(await bare.transfer.importFile({ projectId: PROJECT }), { ok: false, reason: 'too_large', limit: 'canvas_bytes' }, 'a canvas file has its own 8 MiB cap');
+  fs.writeFileSync(path.join(bare.out, 'board.jennyboard'), JSON.stringify({ nodes: [] }));
+  bare.openFrom(path.join(bare.out, 'board.jennyboard'));
+  assert.deepEqual(await bare.transfer.importFile({ projectId: PROJECT }), { ok: false, reason: 'format' }, 'the name decides: a .jennyboard file is never read as a canvas');
 });

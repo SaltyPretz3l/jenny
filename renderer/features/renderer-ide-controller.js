@@ -17,6 +17,11 @@
   // The sibling-module table and the extracted wiring + lifecycle (the manifest loads them before this file).
   const { resolveControllerModules } = globalRef.rendererIdeControllerModules || require('./renderer-ide-controller-modules');
   const outsideFilesUtils = globalRef.rendererIdeOutsideFiles || require('./renderer-ide-outside-files'); // row 137
+  const environmentUtils = globalRef.rendererIdeEnvironment || require('./renderer-ide-environment'); // row 224 A4
+  const locationUtils = globalRef.rendererIdeLocation || require('./renderer-ide-location'); // row 224 D4
+  const targetsUtils = globalRef.rendererIdeTargets || require('./renderer-ide-targets'); // row 224 B5
+  const lspWiringUtils = globalRef.rendererIdeLspWiring || require('./renderer-ide-lsp-wiring'); // row 224 C2/C3
+  const debugWiringUtils = globalRef.rendererIdeDebugWiring || require('./renderer-ide-debug-wiring'); // row 224 C6
 
   function createIdeController(deps) {
     const { state } = deps || {};
@@ -76,18 +81,10 @@
       return state.ui.ide;
     }
 
-    function getWorkspaceFsApi() {
-      return windowRef.jennyShell?.workspaceFs || null;
-    }
-    function getWorkspaceIdeApi() {
-      return windowRef.jennyShell?.workspaceIde || null;
-    }
-    function getWorkspaceRootApi() {
-      return workspaceRootService;
-    }
-    function getWorkspacePtyApi() {
-      return windowRef.jennyShell?.workspacePty || null;
-    }
+    function getWorkspaceFsApi() { return windowRef.jennyShell?.workspaceFs || null; }
+    function getWorkspaceIdeApi() { return windowRef.jennyShell?.workspaceIde || null; }
+    function getWorkspaceRootApi() { return workspaceRootService; }
+    function getWorkspacePtyApi() { return windowRef.jennyShell?.workspacePty || null; }
 
     // Lazy getters over this closure for the extracted wiring + lifecycle modules: a name is read when
     // a thunk runs, so a component built later in this function resolves exactly as it did inline.
@@ -121,7 +118,7 @@
       get selectionIntents() { return selectionIntents; }, get showPanel() { return showPanel; },
       get showShellErrorToast() { return showShellErrorToast; }, get showToastMessage() { return showToastMessage; },
       get stageSwitch() { return stageSwitch; }, get state() { return state; }, get statusBar() { return statusBar; },
-      get symbolNav() { return symbolNav; }, get tabRestore() { return tabRestore; }, get tabsController() { return tabsController; },
+      get lspWiring() { return lspWiring; }, get debugWiring() { return debugWiring; }, get symbolNav() { return symbolNav; }, get tabRestore() { return tabRestore; }, get tabsController() { return tabsController; }, get targets() { return targets; },
       get terminals() { return terminals; }, get testOutputPanel() { return testOutputPanel; }, get testRunnerWiring() { return testRunnerWiring; },
       get themeBridge() { return themeBridge; }, get toErrorMessage() { return toErrorMessage; }, get tree() { return tree; },
       get watchController() { return watchController; }, get welcome() { return welcome; }, get windowRef() { return windowRef; },
@@ -136,7 +133,7 @@
       documentRef: windowRef.document || null, appendClientLog,
     }) || null;
     const editorHost = wiring.createEditorHost(parts);
-    // Git gutter change-bars: a green/blue/red strip vs HEAD on the active editor
+    // Git gutter change-bars: a green/amber/red strip vs HEAD on every visible editor
     // (self-contained module - owns its git client, debounce, and lifecycle).
     const gutterDecorations = gutterDecorationsUtils.createIdeGutterDecorations?.({ editorHost, windowRef, appendClientLog, getDom, getIde, showToastMessage, refreshGit: () => gitFeature?.refreshNow() }) || null; // + row 82 G2 peek and blame
     // Cursor-navigation glue behind ONE facade (file-size ceiling): Go
@@ -374,6 +371,45 @@
       requestStatusRender: () => statusBar?.render(), getIndentDefaults: () => ({ insertSpaces: getIde().insertSpaces !== false, tabSize: Number(getIde().tabSize) || 2 }), // row 82 per-tab language/indent picks
     }) || null;
 
+    // Row 224 A4: the project-environment status item, its card and trust prompt (names only reach the renderer).
+    const environment = environmentUtils.createIdeEnvironment?.({
+      getDom, escapeHtml, actionButton: typeof actionButton === 'function' ? actionButton : null,
+      popover: typeof popoverUtils === 'function' ? popoverUtils : popoverUtils?.default,
+      getApi: () => windowRef.jennyShell?.workspaceEnvironment || null, getConfirmDialog: () => confirmDialog,
+      onOpenFile: (path) => openFile(path), requestStatusRender: () => statusBar?.render(), showError: (message) => showShellErrorToast(message),
+    }) || null;
+    statusBar?.attachEnvironment?.({ getStatus: () => environment?.getStatus() || null, onOpen: (chip) => environment?.openCard(chip) });
+    registerCleanup(() => environment?.dispose());
+    environment?.start();
+    // Row 224 D4: the first status item, where the project's processes run (This PC or its dev container), with its menu and trust prompt.
+    locationUtils.wireIdeLocation?.({ getDom, escapeHtml, statusBar, registerCleanup, actionButton, popover: popoverUtils, getConfirmDialog: () => confirmDialog,
+      getApi: () => windowRef.jennyShell?.workspaceDevcontainer || null, getRootKey: () => String(state.workspaceRoot?.path || ''),
+      requestStatusRender: () => statusBar?.render(), showError: (message) => showShellErrorToast(message) });
+
+    // Row 224 C2/C3: language servers in the editor (sync, providers, edits across files, the status item).
+    const lspWiring = lspWiringUtils.createIdeLspWiring?.({
+      editorHost, windowRef, getDom, escapeHtml, jt, statusBar, showToastMessage,
+      openAt: handleSearchResultOpen, // go to definition into a file with no model opens it here
+      getFileOperations: () => fileLifecycle?.fileOperations, getConfirmDialog: () => confirmDialog,
+      actionButton: typeof actionButton === 'function' ? actionButton : null,
+      popover: typeof popoverUtils === 'function' ? popoverUtils : popoverUtils?.default,
+      openEditorSettings: () => callbacks.openSettingsSection?.('editor'),
+      requestStatusRender: () => statusBar?.render(), showError: (message) => showShellErrorToast(message),
+    }) || null;
+    registerCleanup(() => lspWiring?.dispose());
+    // Row 224 C6: the debugger (the Debug tab, gutter breakpoints, F5/F9/F10/F11, "Paused at" in the status bar).
+    const debugWiring = debugWiringUtils.createIdeDebugWiring?.({
+      editorHost, windowRef, escapeHtml, jt, statusBar, showToastMessage, panelDeps: panelDeps('debug'),
+      actionButton: typeof actionButton === 'function' ? actionButton : null,
+      isEnabled: () => state?.features?.featureFlags?.ide_debug !== false, saveForLaunch: (path) => saveForLaunch(path),
+      canDebugPath: (path) => !isReviewTab(path) && !String(path).startsWith('outside://'),
+      revealLine: (path, line) => handleSearchResultOpen(path, line, 1), showPanel: (id) => showPanel(id), workbench: workbenchWiring,
+      getOpenPaths: () => (getIde().openTabs || []).map((tab) => tab.path),
+      requestStatusRender: () => statusBar?.render(), showError: (message) => showShellErrorToast(message),
+      getTargets: () => targets, // row 224 C7: C, C++ and Rust debug the active run target
+    }) || null;
+    registerCleanup(() => debugWiring?.dispose());
+
     // Breadcrumb clicks / "Reveal in Explorer": reveal Files wherever it lives,
     // then route tree focus (which scrolls) to the path.
     function revealInExplorer(path, options) {
@@ -469,7 +505,16 @@
       openRunPanel: (near) => workbenchWiring?.groupBinding?.revealTask('run', near) || bottomPanel?.open('run'), getRunTarget: () => workbenchWiring?.groupBinding?.boundTerminal() || '', onAskJenny: onSendToJenny,
       // The statusbar, and the Run tab's "Run: <script>" label (workbench chrome only).
       onRunStateChange: () => { statusBar?.render(); if (state.ui?.activeView === 'ide') workbenchWiring?.render(); },
+      getRootPath: () => String(state.workspaceRoot?.path || ''), // row 224 B5: a target in a subfolder resolves paths from the root
     }) || null;
+    // Row 224 B5: the target item and its list; a start sends the target id through the Run view.
+    const targets = targetsUtils.createIdeTargets?.({
+      getDom, escapeHtml, getApi: () => windowRef.jennyShell?.workspaceTargets || null, getRunScripts: () => runScripts,
+      getRootKey: () => String(state.workspaceRoot?.path || ''), isEnabled: () => state?.features?.featureFlags?.project_env !== false,
+      requestStatusRender: () => statusBar?.render(), getDebug: () => debugWiring, // row 224 C7: Debug beside Run
+    }) || null;
+    statusBar?.attachTargets?.({ getStatus: () => targets?.getStatus() || null, onOpen: () => { void targets?.openPicker(); } });
+    registerCleanup(() => targets?.dispose());
     const {testRunnerWiring,testOutputPanel,activityView} = activityWiringUtils.createIdeActivityWiring({
       state,workbench:workbenchWiring,windowRef,actionButton,escapeHtml,onAskJenny:onSendToJenny,
       showShellErrorToast,requestRender:renderIde,setActiveView:callbacks.setActiveView});
@@ -488,7 +533,7 @@
       renderProblems: () => problemsPanel?.renderPanel(),
       renderRun: () => runScripts?.renderRunPanel(),
       renderTestRunner: () => testRunnerWiring?.render(),
-      renderTestOutput: () => testOutputPanel?.render(), renderOutline: () => qol?.outline?.render(),
+      renderTestOutput: () => testOutputPanel?.render(), renderOutline: () => qol?.outline?.render(), renderDebug: () => debugWiring?.render(),
       renderActivity: () => {if(state.features?.featureFlags?.activity_monitor === true) activityView?.bind();activityView?.render();},
       chatDock: ideChatDock,
     }) || null;

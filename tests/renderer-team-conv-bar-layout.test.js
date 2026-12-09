@@ -94,3 +94,31 @@ for (const width of [540, 700]) {
     });
   });
 }
+
+/* Row 223 gate run 2026-12-08 (P2-1): the side column's drag edge sat at the window's right edge, not on the border
+ * between the chat and the column, so a pointer could not take it. */
+for (const [label, sideWidth] of [['the default width', ''], ['a width the member set', '--team-side-w:300px;']]) {
+  test(`the side column's drag edge sits on the border between the chat and the column (${label})`, { skip: SKIP }, async () => {
+    await withSharedBrowser(async (browser) => {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 800 }, bypassCSP: true });
+      await page.route('**/*', (route) => (/\.m?js(\?|$)/.test(route.request().url()) ? route.abort() : route.continue()));
+      await page.goto(pathToFileURL(path.join(ROOT, 'index.html')).href);
+      for (const sheet of TEAM_SHEETS) await page.addStyleTag({ url: pathToFileURL(path.join(ROOT, 'styles', sheet)).href });
+      const m = await page.evaluate((style) => {
+        document.getElementById('startupOverlay')?.remove();
+        const host = document.createElement('div');
+        host.id = 'gripHost';
+        host.style.cssText = 'position:fixed;inset:0;display:flex;flex-direction:column;' + style;
+        host.innerHTML = '<div class="team-conv team-conv--channel" data-work><div class="team-conv__stage"></div>'
+          + '<div class="team-turn-pop-host"><div class="team-turn-pop"></div></div>'
+          + '<div class="team-rail-grip" role="separator" data-side="end"></div></div>';
+        document.body.appendChild(host);
+        const grip = document.querySelector('#gripHost .team-rail-grip').getBoundingClientRect();
+        const column = document.querySelector('#gripHost .team-turn-pop-host').getBoundingClientRect();
+        return { gripLeft: grip.left, gripRight: grip.right, columnLeft: column.left, columnWidth: column.width, view: window.innerWidth };
+      }, sideWidth);
+      assert.ok(m.columnWidth > 200 && m.columnWidth < m.view / 2, `the column is ${m.columnWidth}px wide`);
+      assert.ok(m.gripLeft <= m.columnLeft && m.gripRight >= m.columnLeft, `the edge spans ${m.gripLeft}-${m.gripRight}, the border is at ${m.columnLeft}`);
+    });
+  });
+}

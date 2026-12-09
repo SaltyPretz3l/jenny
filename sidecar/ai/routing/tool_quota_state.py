@@ -67,9 +67,9 @@ def normalize_quota_state(value: Any) -> dict[str, Any]:
         value["policy"], {"web_per_turn", "code_per_turn", "session_calls", "cooldown_ms"}
     )
     for key, maximum in {
-        "web_per_turn": 100,
-        "code_per_turn": 100,
-        "session_calls": 2000,
+        "web_per_turn": 500,
+        "code_per_turn": 500,
+        "session_calls": 100000,
         "cooldown_ms": 604800000,
     }.items():
         if type(policy[key]) is not int or not int(key != "cooldown_ms") <= policy[key] <= maximum:

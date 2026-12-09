@@ -126,30 +126,24 @@ class BrainStack:
     engine_fallback_from: str | None = None
     engine_fallback_reason: str | None = None
     secrets: dict[str, Any] = field(default_factory=dict)
+    # Keys of the resources a later configure may reuse (container_reuse).
+    reuse_keys: dict[str, Any] = field(default_factory=dict)
 
 
-def _close_replaced_stack(previous_stack: BrainStack | None) -> None:
+def _close_replaced_stack(previous_stack: BrainStack | None, ledger: Any = None) -> None:
     if previous_stack is None:
         return
-    _close_stack_resource("monitor_manager", previous_stack.monitor_manager.close)
-    _close_stack_resource("mcp_client", previous_stack.mcp_client.close)
-    _close_stack_resource("memory_store", previous_stack.memory_store.close)
-    try:
-        previous_stack.engine.unload_model()
-    except Exception as error:  # noqa: BLE001
-        log_event(
-            logger,
-            logging.WARNING,
-            component="ai.container",
-            event="ai.container.engine_unload_failed",
-            message=f"Engine unload failed during reconfigure: {type(error).__name__}",
-            status="failure",
-            data={"error_type": type(error).__name__},
-        )
-    _close_stack_resource("engine", previous_stack.engine.close)
+    # A resource a later generation still uses stays open until its last user retires.
+    last_user = ledger.release(previous_stack) if ledger is not None else None
+    # Same order as container_reuse.REUSABLE_RESOURCES (imported lazily, so spelled out here).
+    for name in ("monitor_manager", "mcp_client", "memory_store"):
+        resource = getattr(previous_stack, name)
+        if last_user is None or id(resource) in last_user:
+            _close_stack_resource(name, resource.close)
+    _close_engine(previous_stack.engine, "reconfigure")
 
 
-def _close_candidate_engine(engine: BaseEngine) -> None:
+def _close_engine(engine: BaseEngine, phase: str) -> None:
     try:
         engine.unload_model()
     except Exception as error:  # noqa: BLE001
@@ -158,7 +152,7 @@ def _close_candidate_engine(engine: BaseEngine) -> None:
             logging.WARNING,
             component="ai.container",
             event="ai.container.engine_unload_failed",
-            message=f"Engine unload failed during candidate cleanup: {type(error).__name__}",
+            message=f"Engine unload failed during {phase}: {type(error).__name__}",
             status="failure",
             data={"error_type": type(error).__name__},
         )
@@ -188,12 +182,13 @@ def _close_stack_resource(resource_name: str, close_func: Callable[[], object] |
 def _open_memory_service(
     config: RuntimeConfig,
     staged: ExitStack,
+    reuse: Any,
 ) -> tuple[MemoryStore | UnavailableMemoryStore, MemoryService]:
-    store = open_memory_store(
-        resolve_memory_db_path(config),
-        store_factory=MemoryStore,
-    )
-    staged.callback(_close_stack_resource, "memory_store", store.close)
+    db_path = resolve_memory_db_path(config)
+    store = reuse.reusable("memory_store", str(db_path))
+    if store is None:
+        store = open_memory_store(db_path, store_factory=MemoryStore)
+        staged.callback(_close_stack_resource, "memory_store", store.close)
     return store, MemoryService(
         store, hybrid_recall_enabled=config.memory_hybrid_recall_enabled
     )
@@ -237,26 +232,32 @@ def _start_mcp_connect(
 
 
 def _replan_mcp_connect(
-    task: MCPConnectTask,
+    task: MCPConnectTask | None,
     plan: MCPConnectPlan,
     staged: ExitStack,
     reuse_from: MCPClient | None,
-) -> MCPConnectTask:
-    """Keep the early connect when the effective config planned the same one."""
-    if plan == task.plan:
+    shared: MCPClient | None,
+) -> MCPConnectTask | None:
+    """Keep the early connect when the effective config planned the same one.
+
+    A ``shared`` live client from the previous generation ends the connect.
+    """
+    if task is not None and shared is None and plan == task.plan:
         return task
-    task.settle()
-    _close_stack_resource("mcp_client", task.client.close)
-    log_event(
-        logger,
-        logging.INFO,
-        component="ai.container",
-        event="ai.container.mcp_connect_replanned",
-        message="The effective config changed the MCP connect plan; reconnecting.",
-        status="success",
-        data={"servers": len(plan.servers)},
-    )
-    return _start_mcp_connect(plan, staged, reuse_from)
+    if task is not None:
+        task.settle()
+        _close_stack_resource("mcp_client", task.client.close)
+        if shared is None:
+            log_event(
+                logger,
+                logging.INFO,
+                component="ai.container",
+                event="ai.container.mcp_connect_replanned",
+                message="The effective config changed the MCP connect plan; reconnecting.",
+                status="success",
+                data={"servers": len(plan.servers)},
+            )
+    return None if shared is not None else _start_mcp_connect(plan, staged, reuse_from)
 
 
 def _sub_agent_slot_allocator_for_config(config: RuntimeConfig) -> SubAgentSlotAllocator:
@@ -275,12 +276,10 @@ def _resolve_skill_scopes(config: RuntimeConfig) -> tuple[SkillScope, ...]:
 def _with_ollama_load_context_length(config: RuntimeConfig) -> RuntimeConfig:
     """Resolve the context window an Ollama load must warm up with.
 
-    ``load_model`` starts the warmup at once, and Ollama keys the runner on
-    ``n_ctx``: an engine built with the default clamp loaded the model at 32K
-    even when the user had tuned it down, before the override below reached
-    it (an 8K choice OOM-killed the runner on an 8 GiB host, Linux QA
-    2026-10-05). Ollama loads the requested model as named, so the app profile
-    and the per-model override can be resolved before the engine exists.
+    ``load_model`` warms up at once and Ollama keys the runner on ``n_ctx``: a
+    default-clamp engine loaded 32K though the user tuned 8K (OOM on an 8 GiB
+    host, Linux QA 2026-10-05). Ollama loads the model as named, so the app
+    profile and per-model override resolve before the engine exists.
     """
     model = str(config.model or "").strip()
     if str(config.engine_type or "").strip().lower() != "ollama" or not model:
@@ -307,6 +306,7 @@ _BRAIN_CONTAINER_REQUEST_BOUNDARY_ALLOWED_ATTRS: frozenset[str] = frozenset(
         "_desktop_execution_policy_enforced",
         "_desktop_execution_policy_invalid",
         "_desktop_execution_policy_latched",
+        "_resource_ledger",
         "_stack",
         "_stack_generations",
         "_subprocess_manager",
@@ -317,7 +317,11 @@ _BRAIN_CONTAINER_REQUEST_BOUNDARY_ALLOWED_ATTRS: frozenset[str] = frozenset(
 class BrainContainer:
     def __init__(self, *, subprocess_manager: SubprocessManager | None = None) -> None:
         self._stack: BrainStack | None = None
-        self._stack_generations = StackGenerationOwner(_close_replaced_stack)
+        # Created by the first configure; it counts the generations sharing each resource.
+        self._resource_ledger: Any = None
+        self._stack_generations = StackGenerationOwner(
+            lambda stack: _close_replaced_stack(stack, self._resource_ledger)
+        )
         # Request dispatch must not infer hosted policy from a stack that can be
         # absent while the first initialize or a generation replacement is in
         # progress. The hosted intent is latched before stack construction and
@@ -408,9 +412,14 @@ class BrainContainer:
         # config is known (container_mcp_connect).
         previous_stack = self._stack
         reuse_from = previous_stack.mcp_client if previous_stack is not None else None
-        mcp_connect = _start_mcp_connect(
-            _mcp_connect_plan(config, _resolve_workspace_root(config)), staged, reuse_from,
-        )
+        # Lazy: the reuse bookkeeping is configure-time only, so it stays off the import graph.
+        from sidecar.ai.container_reuse import ResourceLedger, ReusePlan
+
+        reuse = ReusePlan(previous_stack)
+        self._resource_ledger = self._resource_ledger or ResourceLedger()
+        early_plan = _mcp_connect_plan(config, _resolve_workspace_root(config))
+        early_reuse = reuse.reusable_mcp(early_plan, final=False) is not None
+        mcp_connect = None if early_reuse else _start_mcp_connect(early_plan, staged, reuse_from)
         # Built BEFORE create_engine and threaded in: create_engine runs
         # `load_model`, which is the SOLE writer of capability profiles. When
         # this store was constructed afterwards and attached to an
@@ -419,19 +428,13 @@ class BrainContainer:
         # `initialize` response and `harness.inspect` -- always returned [].
         provider_capability_profiles = ProviderCapabilityProfileStore()
         engine_config = _with_ollama_load_context_length(config)
-        engine_selection = (
-            create_engine(
-                engine_config,
-                capability_profile_store=provider_capability_profiles,
-            )
-            if progress_callback is None
-            else create_engine(
-                engine_config,
-                progress_callback=progress_callback,
-                capability_profile_store=provider_capability_profiles,
-            )
+        progress: dict[str, Any] = (
+            {} if progress_callback is None else {"progress_callback": progress_callback}
         )
-        staged.callback(_close_candidate_engine, engine_selection.engine)
+        engine_selection = create_engine(
+            engine_config, **progress, capability_profile_store=provider_capability_profiles
+        )
+        staged.callback(_close_engine, engine_selection.engine, "candidate cleanup")
         set_load_failure_listener = getattr(
             engine_selection.engine, "set_load_failure_listener", None,
         )
@@ -443,10 +446,7 @@ class BrainContainer:
         tool_observations = ToolObservationStore()
         if hasattr(engine_selection.engine, "set_tool_observation_store"):
             engine_selection.engine.set_tool_observation_store(tool_observations)
-        # Phase 6 — expose the audit store on the engine via attribute access so
-        # ``LoopRuntime`` construction sites in ``chat_decision`` /
-        # ``runtime.chat`` can pass ``observation_store=``. The setter above
-        # remains the canonical hook when an engine wants to react to it.
+        # Phase 6: ``LoopRuntime`` sites read the audit store off the engine.
         engine_selection.engine._tool_observation_store = tool_observations  # type: ignore[attr-defined]
 
         config, resolved_profile = apply_model_profile(
@@ -489,18 +489,16 @@ class BrainContainer:
         )
         _sync_engine_with_effective_config(engine_selection.engine, effective_config)
         workspace_root = _resolve_workspace_root(effective_config)
-        mcp_connect = _replan_mcp_connect(
-            mcp_connect, _mcp_connect_plan(effective_config, workspace_root), staged, reuse_from,
-        )
-        memory_store, memory_service = _open_memory_service(
-            effective_config,
-            staged,
-        )
-        monitor_manager = MonitorManager(
-            runtime_root=resolve_background_runtime_root(effective_config)
-        )
-        staged.callback(_close_stack_resource, "monitor_manager", monitor_manager.close)
-        monitor_manager.recover_stale_monitors()
+        mcp_plan = _mcp_connect_plan(effective_config, workspace_root)
+        shared_mcp = reuse.reusable_mcp(mcp_plan)
+        mcp_connect = _replan_mcp_connect(mcp_connect, mcp_plan, staged, reuse_from, shared_mcp)
+        memory_store, memory_service = _open_memory_service(effective_config, staged, reuse)
+        monitor_root = resolve_background_runtime_root(effective_config)
+        monitor_manager = reuse.reusable("monitor_manager", str(monitor_root))
+        if monitor_manager is None:
+            monitor_manager = MonitorManager(runtime_root=monitor_root)
+            staged.callback(_close_stack_resource, "monitor_manager", monitor_manager.close)
+            monitor_manager.recover_stale_monitors()
         sub_agent_slot_allocator = _sub_agent_slot_allocator_for_config(effective_config)
         # Hosted tools may still use their explicitly configured filesystem
         # root, but that root must never become prompt/bootstrap context.
@@ -514,19 +512,15 @@ class BrainContainer:
             ),
         )
 
-        mcp_client = mcp_connect.result()
+        mcp_client = shared_mcp if mcp_connect is None else mcp_connect.result()
         effective_config = replace(
             effective_config,
-            mcp_servers=mcp_connect.plan.servers,
+            mcp_servers=mcp_plan.servers,
             agent_workspace_root=str(workspace_root) if workspace_root is not None else None,
         )
 
-        # Enable the tool-call reliability net in THIS (main router) process. Its
-        # is_healing_enabled() gate is read here — in-band tool-call parsing,
-        # reflexive retry, and the per-turn ai.router.tool_call_reliability emit —
-        # but the only other configurator call lives in build_tool_bindings, which
-        # in live chat runs solely in the builtin-tools subprocess. Without this
-        # the net (and its telemetry) stays inert in live chat regardless of config.
+        # The tool-call reliability net is enabled for this main router process in
+        # configure(); build_tool_bindings only runs in the builtin-tools subprocess.
         router = ChatRouter(
             config=effective_config,
             engine=engine_selection.engine,
@@ -567,6 +561,7 @@ class BrainContainer:
             sub_agent_slot_allocator=sub_agent_slot_allocator,
             engine_fallback_from=engine_selection.fallback_from,
             engine_fallback_reason=engine_selection.fallback_reason,
+            reuse_keys=reuse.finish(memory_store),
         )
 
     def configure(
@@ -594,15 +589,22 @@ class BrainContainer:
                 progress_callback=progress_callback,
                 load_failure_callback=load_failure_callback,
             )
+            # A cancelled load never publishes: unwinding closes what this configure built.
+            from sidecar.ai.container_reuse import raise_if_load_cancelled
+
+            raise_if_load_cancelled()
             # Publish process defaults only after every candidate resource and
             # dependency has initialized successfully. Active leased turns bind
             # their own request setting, so this does not rewrite old generations.
             previous_healing_default = default_tool_call_healing_enabled()
+            # Counted before publish, which may retire the previous generation.
+            self._resource_ledger.acquire(candidate)
             try:
                 configure_tool_call_healing(candidate.config)
                 self._stack_generation_owner().publish(candidate)
             except BaseException:
                 restore_tool_call_healing_default(previous_healing_default)
+                self._resource_ledger.release(candidate)
                 raise
             self._stack = candidate
             self._host_policy_enforced = host_policy_is_enforced(candidate.config)

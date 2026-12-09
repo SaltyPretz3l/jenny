@@ -81,7 +81,6 @@ function createFixture({ canonicalizeRoot, writeDebounceMs = 0 } = {}) {
     shadowStore,
     permissionStore,
     isSessionBusy: (sessionId) => busySessions.has(sessionId),
-    now: () => '2026-09-09T12:02:00.000Z',
     ...overrides,
   });
   return {
@@ -202,6 +201,30 @@ test('session assignment rejects actor-busy work and persists canonical plus sha
   assert.equal(assigned.session.project_id, project.id);
   assert.equal(fixture.sessionStore.getSessionSummary(session.id).project_id, project.id);
   assert.equal(fixture.shadowStore.getSession(session.id).project_id, project.id);
+});
+
+// Owner, 2026-12-07 (Open WebUI 0.13.4 review): a move is not activity. The chat keeps its
+// place in time in both stores, as pin and archive do, instead of jumping to Today.
+test('moving a chat between projects keeps its updated_at in the canonical and shadow stores', async () => {
+  const fixture = createFixture();
+  const application = fixture.createApplication();
+  const project = application.createProject({ name: 'Keep my place' }).project;
+  const session = fixture.sessionStore.createSession({ title: 'Old chat' });
+  const original = fixture.sessionStore.getSessionSummary(session.id).updated_at;
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 15));
+
+  await pause();
+  assert.equal(application.assignSessionProject({ session_id: session.id, project_id: project.id }).ok, true);
+  assert.equal(fixture.sessionStore.getSessionSummary(session.id).updated_at, original);
+  // The first move creates the shadow mirror, stamped when it is made; the list reads the canonical store.
+  const shadowAfterFirstMove = fixture.shadowStore.getSession(session.id).updated_at;
+
+  await pause();
+  assert.equal(application.assignSessionProject({ session_id: session.id, project_id: GENERAL_PROJECT_ID }).ok, true);
+  assert.equal(fixture.sessionStore.getSessionSummary(session.id).project_id, GENERAL_PROJECT_ID);
+  assert.equal(fixture.sessionStore.getSessionSummary(session.id).updated_at, original);
+  assert.equal(fixture.shadowStore.getSession(session.id).project_id, GENERAL_PROJECT_ID);
+  assert.equal(fixture.shadowStore.getSession(session.id).updated_at, shadowAfterFirstMove);
 });
 
 test('an idle chat adopts the Workspace folder project; busy or folderless chats are refused legibly', () => {

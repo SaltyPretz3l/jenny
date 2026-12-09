@@ -556,17 +556,18 @@ def engine_messages(
     primary_system_text: str,
     vision_images: Sequence[Any] = (),
     vision_anchor_text: str | None = None,
+    audio_clips: Sequence[Any] = (),
 ) -> list[EngineMessage]:
+    has_media = bool(vision_images or audio_clips)
     anchor_index = None
-    if vision_images:
+    if has_media:
         anchor_index = current_turn_anchor_index(messages, anchor_text=vision_anchor_text)
     pre_demotion_messages = messages
     messages = demote_non_leading_system_messages(messages)
-    if vision_images and len(messages) != len(pre_demotion_messages):
+    if has_media and (anchor_index is None or len(messages) != len(pre_demotion_messages)):
         raise VisionAnchorError(VISION_ANCHOR_MESSAGE)
     normalized: list[EngineMessage] = []
     skipped_primary_system = False
-    attached_images = False
     for source_index, message in enumerate(messages):
         role = str(message.get("role", "")).strip().lower()
         if role == CONTEXT_ROLE:
@@ -591,10 +592,9 @@ def engine_messages(
         entry: EngineMessage = {"role": role, "content": content}
         if role == "assistant" and has_tool_calls:
             entry["tool_calls"] = cast(list[EngineToolCall], raw_tool_calls)
-        anchored = bool(vision_images) and source_index == anchor_index
+        anchored = has_media and source_index == anchor_index
         _apply_row_fields(entry, message, list(vision_images) if anchored else [])
-        attached_images = attached_images or anchored
+        if anchored and audio_clips:
+            entry["audio"] = list(audio_clips)
         normalized.append(entry)
-    if vision_images and not attached_images:
-        raise VisionAnchorError(VISION_ANCHOR_MESSAGE)
     return normalized

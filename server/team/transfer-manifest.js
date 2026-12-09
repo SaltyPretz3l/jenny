@@ -72,7 +72,7 @@ function findCollision(files) {
  * Validate a client manifest. Answers `{ ok: true, files, totalBytes }` with
  * frozen copies of the entries in their given order, or a hostFailure.
  */
-function validateManifest(files, limits = {}) {
+function validateManifest(files, limits = {}, carried = undefined) {
   const maxFiles = capped(limits, 'maxFiles');
   const maxFileBytes = capped(limits, 'maxFileBytes');
   const maxUploadBytes = capped(limits, 'maxUploadBytes');
@@ -86,7 +86,7 @@ function validateManifest(files, limits = {}) {
     if (!Number.isSafeInteger(size) || size < 0) return invalid();
     if (typeof sha256 !== 'string' || !SHA256.test(sha256)) return invalid();
     // E69: a segment on the sensitive list (.git, .github, .vscode, .env, .jenny) is refused like a bad name.
-    if (!validateRelativePath(filePath).ok || sensitiveSegment(filePath) !== null) {
+    if (!validateRelativePath(filePath).ok || sensitiveSegment(filePath, carried) !== null) {
       return hostFailure('invalid', 'team_project_path_invalid');
     }
     if (size > maxFileBytes) return hostFailure('limit', 'team_upload_size_limit');

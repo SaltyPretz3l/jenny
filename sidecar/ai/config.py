@@ -13,11 +13,17 @@ from __future__ import annotations
 import logging
 import math
 import os
+from collections.abc import Callable
 from dataclasses import fields
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from sidecar.ai.config_models import (
+    AUTO_COMPACT_RATIO_MAX,
+    AUTO_COMPACT_RATIO_MIN,
+    COMPACT_TOKENS_MAX,
+    COMPACT_TOKENS_MIN,
     SYSTEM_PROMPT_DEFAULT,  # noqa: F401  (re-exported for backward-compat imports)
     SYSTEM_PROMPT_PROFILE_AUTO,  # noqa: F401  (re-exported for backward-compat imports)
     FallbackModelConfig,  # noqa: F401  (re-exported for backward-compat imports)
@@ -43,6 +49,7 @@ from sidecar.ai.config_parsing import (
     codex_cli_unavailable_reason,  # noqa: F401  (re-exported for backward-compat imports)
     normalize_chatgpt_model_catalog,  # noqa: F401  (re-exported for backward-compat imports)
     parse_conversation_index_config,  # noqa: F401  (re-exported for backward-compat imports)
+    parse_field_table,
     parse_semantic_catalog_config,  # noqa: F401  (re-exported for backward-compat imports)
 )
 from sidecar.ai.config_sections import parse_engine_fields, parse_tool_fields
@@ -144,94 +151,114 @@ def _warn_unknown_top_level_keys(raw_config: dict[str, Any]) -> None:
         )
 
 
+# Plain loop/budget/timeout fields: one row per key, evaluated by parse_field_table.
+# Fields with logic (`... or None`, `... or {}`) are parsed in _parse_limit_fields.
+_LIMIT_FIELDS: dict[str, Callable[[Any], Any]] = {
+    "ollama_request_timeout_seconds": partial(
+        _as_bounded_int, default=300, min_value=30, max_value=3600
+    ),
+    "ollama_allow_auto_pull": partial(_as_bool, default=False),
+    "tools_execution_timeout_seconds": partial(
+        _as_bounded_float, default=120.0, min_value=5.0, max_value=600.0
+    ),
+    # Lockstep with renderer/shared/engine-tuning-schema.js, config_models.py
+    # and iteration_limits.effective_max_loop_wall_seconds.
+    "max_loop_wall_seconds": partial(
+        _as_bounded_float, default=7200.0, min_value=30.0, max_value=86_400.0
+    ),
+    "max_loop_iterations": partial(_as_bounded_int, default=8, min_value=1, max_value=32),
+    # Owner 2026-11-11: the local chat, task, tool and web defaults match the
+    # cloud profile so a capable local model can work a full turn. Lockstep
+    # with config_models.py, iteration_limits.py and the engine-tuning schema.
+    # 2026-12-09: the chat default is 300 (was 40) and the ceiling 1000.
+    "max_chat_loop_iterations": partial(
+        _as_bounded_int, default=300, min_value=1, max_value=1000
+    ),
+    "max_task_loop_iterations": partial(_as_bounded_int, default=300, min_value=1, max_value=1000),
+    # 2026-12-09: 60 (max 200), shared by local and cloud helpers; the cloud
+    # helper was a fixed 60 before, the local one 25.
+    "max_sub_agent_loop_iterations": partial(
+        _as_bounded_int, default=60, min_value=1, max_value=200
+    ),
+    "max_sub_agent_concurrency": partial(_as_bounded_int, default=1, min_value=1, max_value=8),
+    "max_cloud_sub_agent_concurrency": partial(
+        _as_bounded_int, default=3, min_value=1, max_value=3
+    ),
+    "max_budget_usd": partial(
+        _as_optional_bounded_float, min_value=0.000001, max_value=1_000_000.0
+    ),
+    "chunk_inactivity_seconds": partial(
+        _as_bounded_float, default=120.0, min_value=5.0, max_value=300.0
+    ),
+    "chunk_inactivity_seconds_is_override": partial(_as_bool, default=False),
+    "model_load_grace_seconds": partial(
+        _as_bounded_float, default=300.0, min_value=60.0, max_value=1800.0
+    ),
+    "max_inline_payload_bytes": partial(
+        _as_bounded_int, default=65_536, min_value=4096, max_value=2_097_152
+    ),
+    "token_budget_warning_ratio": partial(
+        _as_optional_bounded_float, min_value=0.1, max_value=0.99
+    ),
+    "token_budget_auto_compact_ratio": partial(
+        _as_optional_bounded_float,
+        min_value=AUTO_COMPACT_RATIO_MIN,
+        max_value=AUTO_COMPACT_RATIO_MAX,
+    ),
+    "max_tools_per_turn": partial(_as_bounded_int, default=500, min_value=1, max_value=1000),
+    "max_web_tool_calls_per_turn": partial(
+        _as_bounded_int, default=100, min_value=1, max_value=500
+    ),
+    "max_code_intelligence_tool_calls_per_turn": partial(
+        _as_bounded_int, default=50, min_value=1, max_value=500
+    ),
+    # Per-chat budget: default 10000, ceiling 100000 (owner 2026-12-09). Kept in
+    # lockstep with _MAX_SESSION_TOOL_CALL_CEILING in tool_quotas.py and the
+    # engine-tuning schema.
+    "max_tool_calls_per_session": partial(
+        _as_bounded_int, default=10_000, min_value=1, max_value=100_000
+    ),
+    # Cloud-engine loop profile. Deliberately parsed with WIDER bounds than the
+    # local keys above: the whole point of the profile is limits a local engine
+    # would never be given. Never narrow these to match the local bounds.
+    "cloud_max_chat_loop_iterations": partial(
+        _as_bounded_int, default=300, min_value=1, max_value=1000
+    ),
+    "cloud_max_task_loop_iterations": partial(
+        _as_bounded_int, default=300, min_value=1, max_value=1000
+    ),
+    "cloud_max_loop_wall_seconds": partial(
+        _as_bounded_float, default=28_800.0, min_value=60.0, max_value=86_400.0
+    ),
+    "cloud_max_tools_per_turn": partial(_as_bounded_int, default=500, min_value=1, max_value=1000),
+    # Kept in lockstep with _MAX_SESSION_TOOL_CALL_CEILING in tool_quotas.py:
+    # a value the parser admits but ToolQuotaPolicy rejects would silently
+    # fail open back to the default.
+    "cloud_max_tool_calls_per_session": partial(
+        _as_bounded_int, default=10_000, min_value=1, max_value=100_000
+    ),
+    "cloud_max_web_tool_calls_per_turn": partial(
+        _as_bounded_int, default=100, min_value=1, max_value=500
+    ),
+    "cloud_tools_execution_timeout_seconds": partial(
+        _as_bounded_float, default=1_800.0, min_value=5.0, max_value=3_600.0
+    ),
+    "tools_python_runtime_timeout_seconds": partial(
+        _as_bounded_int, default=30, min_value=1, max_value=600
+    ),
+    "tools_python_runtime_max_memory_mb": partial(
+        _as_bounded_int, default=512, min_value=64, max_value=4096
+    ),
+    "tools_git_timeout_seconds": partial(
+        _as_bounded_float, default=20.0, min_value=1.0, max_value=120.0
+    ),
+}
+
+
 def _parse_limit_fields(raw_config: dict[str, Any]) -> dict[str, Any]:
     """Loop, budget and timeout limits (the engine-tuning schema's sidecar side)."""
-    ollama_request_timeout_seconds = _as_bounded_int(
-        raw_config.get("ollama_request_timeout_seconds"),
-        default=300,
-        min_value=30,
-        max_value=3600,
-    )
-    tools_execution_timeout_seconds = _as_bounded_float(
-        raw_config.get("tools_execution_timeout_seconds"),
-        default=120.0,
-        min_value=5.0,
-        max_value=600.0,
-    )
-    max_loop_wall_seconds = _as_bounded_float(
-        raw_config.get("max_loop_wall_seconds"),
-        # Lockstep with renderer/shared/engine-tuning-schema.js, config_models.py
-        # and iteration_limits.effective_max_loop_wall_seconds.
-        default=7200.0,
-        min_value=30.0,
-        max_value=28_800.0,
-    )
-    max_loop_iterations = _as_bounded_int(
-        raw_config.get("max_loop_iterations"),
-        default=8,
-        min_value=1,
-        max_value=32,
-    )
-    max_chat_loop_iterations = _as_bounded_int(
-        raw_config.get("max_chat_loop_iterations"),
-        # Owner 2026-11-11: the local chat, task, tool and web defaults match the
-        # cloud profile so a capable local model can work a full turn. Lockstep
-        # with config_models.py, iteration_limits.py and the engine-tuning schema.
-        default=40,
-        min_value=1,
-        max_value=250,
-    )
-    max_task_loop_iterations = _as_bounded_int(
-        raw_config.get("max_task_loop_iterations"),
-        default=300,
-        min_value=1,
-        max_value=1000,
-    )
-    max_sub_agent_loop_iterations = _as_bounded_int(
-        raw_config.get("max_sub_agent_loop_iterations"),
-        default=10,
-        min_value=1,
-        max_value=32,
-    )
-    max_sub_agent_concurrency = _as_bounded_int(
-        raw_config.get("max_sub_agent_concurrency"),
-        default=1,
-        min_value=1,
-        max_value=8,
-    )
-    max_cloud_sub_agent_concurrency = _as_bounded_int(
-        raw_config.get("max_cloud_sub_agent_concurrency"),
-        default=3,
-        min_value=1,
-        max_value=3,
-    )
-    max_budget_usd = _as_optional_bounded_float(
-        raw_config.get("max_budget_usd"),
-        min_value=0.000001,
-        max_value=1_000_000.0,
-    )
-    chunk_inactivity_seconds = _as_bounded_float(
-        raw_config.get("chunk_inactivity_seconds"),
-        default=120.0,
-        min_value=5.0,
-        max_value=300.0,
-    )
-    chunk_inactivity_seconds_is_override = _as_bool(
-        raw_config.get("chunk_inactivity_seconds_is_override"), default=False
-    )
-    model_load_grace_seconds = _as_bounded_float(
-        raw_config.get("model_load_grace_seconds"),
-        default=300.0,
-        min_value=60.0,
-        max_value=1800.0,
-    )
-    max_inline_payload_bytes = _as_bounded_int(
-        raw_config.get("max_inline_payload_bytes"),
-        default=65_536,
-        min_value=4096,
-        max_value=2_097_152,
-    )
-    token_budget_reserved_for_summary = (
+    values = parse_field_table(raw_config, _LIMIT_FIELDS)
+    values["token_budget_reserved_for_summary"] = (
         _as_bounded_int(
             raw_config.get("token_budget_reserved_for_summary"),
             default=0,
@@ -240,7 +267,7 @@ def _parse_limit_fields(raw_config: dict[str, Any]) -> dict[str, Any]:
         )
         or None
     )
-    token_budget_tool_overhead = (
+    values["token_budget_tool_overhead"] = (
         _as_bounded_int(
             raw_config.get("token_budget_tool_overhead"),
             default=0,
@@ -249,190 +276,61 @@ def _parse_limit_fields(raw_config: dict[str, Any]) -> dict[str, Any]:
         )
         or None
     )
-    token_budget_warning_ratio = _as_optional_bounded_float(
-        raw_config.get("token_budget_warning_ratio"),
-        min_value=0.1,
-        max_value=0.99,
-    )
-    token_budget_auto_compact_ratio = _as_optional_bounded_float(
-        raw_config.get("token_budget_auto_compact_ratio"),
-        min_value=0.1,
-        max_value=0.99,
-    )
-    token_budget_auto_compact_ratio_by_model = _as_optional_bounded_float_map(
+    # Always a map (row 206 C26): the live map the protocol method updates in place.
+    values["token_budget_auto_compact_ratio_by_model"] = _as_optional_bounded_float_map(
         raw_config.get("token_budget_auto_compact_ratio_by_model"),
-        min_value=0.1,
-        max_value=0.99,
+        min_value=AUTO_COMPACT_RATIO_MIN,
+        max_value=AUTO_COMPACT_RATIO_MAX,
+    ) or {}
+    # Row 166 D3: a per-model compaction point in tokens (the lower of it and the ratio wins).
+    values["token_budget_auto_compact_tokens_by_model"] = _as_compact_tokens_map(
+        raw_config.get("token_budget_auto_compact_tokens_by_model")
     )
-    max_tools_per_turn = _as_bounded_int(
-        raw_config.get("max_tools_per_turn"),
-        default=200,
-        min_value=1,
-        max_value=500,
-    )
-    max_web_tool_calls_per_turn = _as_bounded_int(
-        raw_config.get("max_web_tool_calls_per_turn"),
-        default=30,
-        min_value=1,
-        max_value=100,
-    )
-    max_code_intelligence_tool_calls_per_turn = _as_bounded_int(
-        raw_config.get("max_code_intelligence_tool_calls_per_turn"),
-        default=16,
-        min_value=1,
-        max_value=100,
-    )
-    max_tool_calls_per_session = _as_bounded_int(
-        raw_config.get("max_tool_calls_per_session"),
-        # TR-008 (owner 2026-09-28): the local per-chat budget matches the
-        # cloud profile. Kept in lockstep with _MAX_SESSION_TOOL_CALL_CEILING in
-        # tool_quotas.py and the engine-tuning schema; only lowering is possible.
-        default=2_000,
-        min_value=1,
-        max_value=2_000,
-    )
-    # Cloud-engine loop profile. Deliberately parsed with WIDER bounds than the
-    # local keys above: the whole point of the profile is limits a local engine
-    # would never be given. Never narrow these to match the local bounds.
-    cloud_max_chat_loop_iterations = _as_bounded_int(
-        raw_config.get("cloud_max_chat_loop_iterations"),
-        default=40,
-        min_value=1,
-        max_value=1000,
-    )
-    cloud_max_task_loop_iterations = _as_bounded_int(
-        raw_config.get("cloud_max_task_loop_iterations"),
-        default=300,
-        min_value=1,
-        max_value=1000,
-    )
-    cloud_max_loop_wall_seconds = _as_bounded_float(
-        raw_config.get("cloud_max_loop_wall_seconds"),
-        default=28_800.0,
-        min_value=60.0,
-        max_value=86_400.0,
-    )
-    cloud_max_tools_per_turn = _as_bounded_int(
-        raw_config.get("cloud_max_tools_per_turn"),
-        default=200,
-        min_value=1,
-        max_value=500,
-    )
-    cloud_max_tool_calls_per_session = _as_bounded_int(
-        raw_config.get("cloud_max_tool_calls_per_session"),
-        default=2_000,
-        min_value=1,
-        # Kept in lockstep with _MAX_SESSION_TOOL_CALL_CEILING in tool_quotas.py:
-        # a value the parser admits but ToolQuotaPolicy rejects would silently
-        # fail open back to 200.
-        max_value=2_000,
-    )
-    cloud_max_web_tool_calls_per_turn = _as_bounded_int(
-        raw_config.get("cloud_max_web_tool_calls_per_turn"),
-        default=30,
-        min_value=1,
-        max_value=100,
-    )
-    cloud_tools_execution_timeout_seconds = _as_bounded_float(
-        raw_config.get("cloud_tools_execution_timeout_seconds"),
-        default=1_800.0,
-        min_value=5.0,
-        max_value=3_600.0,
-    )
-    tools_python_runtime_timeout_seconds = _as_bounded_int(
-        raw_config.get("tools_python_runtime_timeout_seconds"),
-        default=30,
-        min_value=1,
-        max_value=600,
-    )
-    tools_python_runtime_max_memory_mb = _as_bounded_int(
-        raw_config.get("tools_python_runtime_max_memory_mb"),
-        default=512,
-        min_value=64,
-        max_value=4096,
-    )
-    tools_git_timeout_seconds = _as_bounded_float(
-        raw_config.get("tools_git_timeout_seconds"),
-        default=20.0,
-        min_value=1.0,
-        max_value=120.0,
-    )
+    return values
 
-    return dict(
-        ollama_request_timeout_seconds=ollama_request_timeout_seconds,
-        tools_execution_timeout_seconds=tools_execution_timeout_seconds,
-        max_loop_wall_seconds=max_loop_wall_seconds,
-        max_loop_iterations=max_loop_iterations,
-        max_chat_loop_iterations=max_chat_loop_iterations,
-        max_task_loop_iterations=max_task_loop_iterations,
-        max_sub_agent_loop_iterations=max_sub_agent_loop_iterations,
-        max_sub_agent_concurrency=max_sub_agent_concurrency,
-        max_cloud_sub_agent_concurrency=max_cloud_sub_agent_concurrency,
-        max_budget_usd=max_budget_usd,
-        chunk_inactivity_seconds=chunk_inactivity_seconds,
-        chunk_inactivity_seconds_is_override=chunk_inactivity_seconds_is_override,
-        model_load_grace_seconds=model_load_grace_seconds,
-        max_inline_payload_bytes=max_inline_payload_bytes,
-        token_budget_reserved_for_summary=token_budget_reserved_for_summary,
-        token_budget_tool_overhead=token_budget_tool_overhead,
-        token_budget_warning_ratio=token_budget_warning_ratio,
-        token_budget_auto_compact_ratio=token_budget_auto_compact_ratio,
-        token_budget_auto_compact_ratio_by_model=token_budget_auto_compact_ratio_by_model,
-        max_tools_per_turn=max_tools_per_turn,
-        max_web_tool_calls_per_turn=max_web_tool_calls_per_turn,
-        max_code_intelligence_tool_calls_per_turn=max_code_intelligence_tool_calls_per_turn,
-        max_tool_calls_per_session=max_tool_calls_per_session,
-        cloud_max_chat_loop_iterations=cloud_max_chat_loop_iterations,
-        cloud_max_task_loop_iterations=cloud_max_task_loop_iterations,
-        cloud_max_loop_wall_seconds=cloud_max_loop_wall_seconds,
-        cloud_max_tools_per_turn=cloud_max_tools_per_turn,
-        cloud_max_tool_calls_per_session=cloud_max_tool_calls_per_session,
-        cloud_max_web_tool_calls_per_turn=cloud_max_web_tool_calls_per_turn,
-        cloud_tools_execution_timeout_seconds=cloud_tools_execution_timeout_seconds,
-        tools_python_runtime_timeout_seconds=tools_python_runtime_timeout_seconds,
-        tools_python_runtime_max_memory_mb=tools_python_runtime_max_memory_mb,
-        tools_git_timeout_seconds=tools_git_timeout_seconds,
-    )
+
+def _as_compact_tokens_map(value: Any) -> dict[str, int]:
+    """Key-wise ``{model id: int tokens}``; entries that are not whole in-range ints are dropped."""
+    if not isinstance(value, dict):
+        return {}
+    normalized: dict[str, int] = {}
+    for raw_key, raw_entry in value.items():
+        key = _as_non_empty_string(raw_key) if isinstance(raw_key, str) else None
+        if key is None or isinstance(raw_entry, bool) or not isinstance(raw_entry, int):
+            continue
+        if COMPACT_TOKENS_MIN <= raw_entry <= COMPACT_TOKENS_MAX:
+            normalized[key] = raw_entry
+    return normalized
+
+
+_STATE_FIELDS: dict[str, Callable[[Any], Any]] = {
+    "tools_workspace_root": _as_nullable_string,
+    "agent_workspace_root": _as_nullable_string,
+    "electron_state_root": _as_nullable_string,
+    "electron_shell_config_path": _as_nullable_string,
+    "electron_sessions_path": _as_nullable_string,
+    "owned_process_ledger_path": _as_nullable_string,
+    "electron_tool_permissions_path": _as_nullable_string,
+    "memory_db_path": _as_nullable_string,
+    "background_runtime_root": _as_nullable_string,
+    "operation_ledger_root": _as_nullable_string,
+    "crash_reporting_opt_in": partial(_as_bool, default=False),
+}
 
 
 def _parse_state_fields(raw_config: dict[str, Any]) -> dict[str, Any]:
     """Workspace roots, Electron state paths, memory and diagnostics settings."""
-    tools_workspace_root = _as_nullable_string(raw_config.get("tools_workspace_root"))
-    agent_workspace_root = _as_nullable_string(raw_config.get("agent_workspace_root"))
-    electron_state_root = _as_nullable_string(raw_config.get("electron_state_root"))
-    electron_shell_config_path = _as_nullable_string(raw_config.get("electron_shell_config_path"))
-    electron_sessions_path = _as_nullable_string(raw_config.get("electron_sessions_path"))
-    electron_tool_permissions_path = _as_nullable_string(
-        raw_config.get("electron_tool_permissions_path")
-    )
-    memory_db_path = _as_nullable_string(raw_config.get("memory_db_path"))
-    memory_hybrid_recall_enabled = _as_bool(
+    values = parse_field_table(raw_config, _STATE_FIELDS)
+    values["memory_hybrid_recall_enabled"] = _as_bool(
         raw_config.get("memory_hybrid_recall_enabled"), default=False
     ) or read_environment_value("JENNY_ENABLE_MEMORY_HYBRID_RECALL") == "1"
-    background_runtime_root = _as_nullable_string(raw_config.get("background_runtime_root"))
-    operation_ledger_root = _as_nullable_string(raw_config.get("operation_ledger_root"))
-    diagnostics_log_level = _as_non_empty_string(raw_config.get("diagnostics_log_level")) or "info"
-    diagnostics_capture_mode = (
+    values["diagnostics_log_level"] = (
+        _as_non_empty_string(raw_config.get("diagnostics_log_level")) or "info"
+    )
+    values["diagnostics_capture_mode"] = (
         _as_non_empty_string(raw_config.get("diagnostics_capture_mode")) or "redacted"
     )
-    crash_reporting_opt_in = _as_bool(raw_config.get("crash_reporting_opt_in"), default=False)
-
-    return dict(
-        tools_workspace_root=tools_workspace_root,
-        agent_workspace_root=agent_workspace_root,
-        electron_state_root=electron_state_root,
-        electron_shell_config_path=electron_shell_config_path,
-        electron_sessions_path=electron_sessions_path,
-        owned_process_ledger_path=_as_nullable_string(raw_config.get("owned_process_ledger_path")),
-        electron_tool_permissions_path=electron_tool_permissions_path,
-        memory_db_path=memory_db_path,
-        memory_hybrid_recall_enabled=memory_hybrid_recall_enabled,
-        background_runtime_root=background_runtime_root,
-        operation_ledger_root=operation_ledger_root,
-        diagnostics_log_level=diagnostics_log_level,
-        diagnostics_capture_mode=diagnostics_capture_mode,
-        crash_reporting_opt_in=crash_reporting_opt_in,
-    )
+    return values
 
 
 def _apply_execution_policy_overrides(

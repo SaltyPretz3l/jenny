@@ -212,6 +212,22 @@ test('a load that succeeds after the soft notice runs the full success continuat
   assert.equal(h.clock.pending(), 0);
 });
 
+test('a load a newer request replaced is a silent no-op: no toast, no failure, controls unlock', async (t) => {
+  const h = clockHarness(t);
+  h.actions.handleUse('model-a');
+  await flush();
+  h.pending[0].resolve({ status: 'superseded', superseded: true, model: 'model-b' });
+  await flush();
+
+  assert.equal(h.actions.activationState().status, 'idle');
+  assert.equal(h.actions.activationState().message, '');
+  assert.deepEqual(h.toasts, []);
+  assert.ok(!h.logs.includes('models.loaded'));
+  assert.ok(!h.logs.includes('model_library.activate_failed'));
+  assert.equal(h.counts.refresh, 1, 'the library re-reads what is loaded now');
+  assert.equal(h.statuses[h.statuses.length - 1], '');
+});
+
 test('a load that fails after the soft notice runs the failure path', async (t) => {
   const h = clockHarness(t);
   h.actions.handleUse('model-a');
@@ -359,12 +375,12 @@ function defaultHarness(t, model, offline = {}) {
   return { actions, saved, statuses, state };
 }
 
-test('a load leaves the default alone and says which model new chats still use', async (t) => {
+test('a load leaves the default alone and says only that it loaded (owner 2026-12-04)', async (t) => {
   const h = defaultHarness(t, { tag: 'model-a', key: 'model-a', displayName: 'Model A', engineType: 'ollama' }, { preferredLocalModel: 'model-b' });
   h.actions.handleUse('model-a');
   await flush();
   assert.deepEqual(h.saved, [], 'no default is written by a load');
-  assert.equal(h.statuses[h.statuses.length - 1], 'Loaded Model A. New chats still use model-b.');
+  assert.equal(h.statuses[h.statuses.length - 1], 'Loaded Model A.', 'a Default chat runs on the loaded model: no default caveat');
 });
 
 test('Set as default writes the default and says so; a cloud model is refused before any save', async (t) => {
@@ -373,8 +389,93 @@ test('Set as default writes the default and says so; a cloud model is refused be
   assert.deepEqual(h.saved, [{ preferredLocalModel: 'model-a' }]);
   assert.equal(h.state.offline.preferredLocalModel, 'model-a');
   assert.equal(h.statuses[h.statuses.length - 1], 'New chats now use Model A.');
+  globalThis.rendererComposerModelPickerUtils = require('../renderer/chat/renderer-composer-model-picker-utils');
+  t.after(() => { delete globalThis.rendererComposerModelPickerUtils; });
+  const other = defaultHarness(t, { tag: 'model-a', key: 'model-a', displayName: 'Model A', engineType: 'ollama' });
+  other.state.status = { model: 'model-b', engine: 'ollama' };
+  await other.actions.handleSetDefault('model-a');
+  assert.equal(other.statuses[other.statuses.length - 1], 'Model A is now your default. New chats use model-b while it stays loaded.',
+    'owner 2026-12-04: another loaded local model carries Default chats');
+  const cloudLoaded = defaultHarness(t, { tag: 'model-a', key: 'model-a', displayName: 'Model A', engineType: 'ollama' });
+  cloudLoaded.state.status = { model: 'gpt-6', engine: 'chatgpt' };
+  await cloudLoaded.actions.handleSetDefault('model-a');
+  assert.equal(cloudLoaded.statuses[cloudLoaded.statuses.length - 1], 'New chats now use Model A.', 'a loaded cloud model does not carry Default chats');
   const cloud = defaultHarness(t, { tag: 'api-provider/openrouter/x', key: 'x', engineType: 'api-provider' });
   cloud.actions.handleSetDefault('api-provider/openrouter/x');
   assert.deepEqual(cloud.saved, []);
   assert.equal(cloud.statuses[0], 'The default is always a model on this PC.');
+});
+
+// P3/D7: a Use used to read models.list twice in sequence (the picker refresh, then the
+// library refresh). The picker's list is now handed to the library read: one list per action.
+function sharedListHarness(t, { pickerCommits = true } = {}) {
+  const { createModelLibrarySource } = require('../renderer/shell/model-library/model-library-sources');
+  const listCalls = [];
+  const state = { offline: {}, modelList: { data: [] } };
+  const windowRef = {
+    setTimeout,
+    clearTimeout,
+    jennyShell: {
+      models: {
+        load: async () => ({ status: 'ok' }),
+        list: async () => { listCalls.push('list'); return { data: [{ id: 'fresh:1b', size: 1, engine_type: 'ollama' }] }; },
+        listOllamaTags: async () => ({ data: [] }),
+      },
+      offline: { updateSettings: async (payload) => payload, getDiagnostics: async () => ({}) },
+    },
+  };
+  const source = createModelLibrarySource({ windowRef });
+  const loaded = [];
+  const actions = createModelLibraryRuntimeActions({
+    windowRef,
+    state,
+    findModel: () => ({ key: 'fresh:1b', tag: 'fresh:1b', engineType: 'ollama' }),
+    activeModel: () => '',
+    refresh: () => source.load({ force: true }).then((result) => { loaded.push(result); return result; }),
+    refreshModelPickers: async () => {
+      const list = await windowRef.jennyShell.models.list();
+      if (pickerCommits) state.modelList = list;
+    },
+    render: () => {},
+    setStatusMessage: () => {},
+    showToastMessage: () => {},
+    appendClientLog: () => {},
+  });
+  t.after(() => actions.dispose());
+  return { actions, listCalls, loaded, windowRef };
+}
+
+test('a Use reads models.list once and the library renders the list the picker fetched', async (t) => {
+  const h = sharedListHarness(t);
+  h.actions.handleUse('fresh:1b');
+  await flush();
+
+  assert.equal(h.listCalls.length, 1, 'one models.list for the picker and the library together');
+  assert.equal(h.loaded.length, 1);
+  assert.deepEqual(h.loaded[0].installed.map((entry) => entry.id), ['fresh:1b']);
+});
+
+test('a picker refresh that committed no new list leaves the library to read its own', async (t) => {
+  const h = sharedListHarness(t, { pickerCommits: false });
+  h.actions.handleUse('fresh:1b');
+  await flush();
+
+  assert.equal(h.listCalls.length, 2);
+  assert.deepEqual(h.loaded[0].installed.map((entry) => entry.id), ['fresh:1b']);
+});
+
+test('a handed-off list older than 500 ms is ignored and consumed only once', async (t) => {
+  const { createModelLibrarySource } = require('../renderer/shell/model-library/model-library-sources');
+  const h = sharedListHarness(t);
+  const source = createModelLibrarySource({ windowRef: h.windowRef });
+  h.windowRef.__jennyModelListHandoff = { list: { data: [{ id: 'stale:1b' }] }, at: Date.now() - 501 };
+  const stale = await source.load({ force: true });
+  assert.deepEqual(stale.installed.map((entry) => entry.id), ['fresh:1b']);
+  assert.equal(h.windowRef.__jennyModelListHandoff, undefined, 'taken even when stale');
+
+  h.windowRef.__jennyModelListHandoff = { list: { data: [{ id: 'handed:1b' }] }, at: Date.now() };
+  const first = await source.load({ force: true });
+  const second = await source.load({ force: true });
+  assert.deepEqual(first.installed.map((entry) => entry.id), ['handed:1b']);
+  assert.deepEqual(second.installed.map((entry) => entry.id), ['fresh:1b']);
 });

@@ -13,6 +13,7 @@ const path = require('node:path');
 const { DATA_ERROR_CODES } = require('../backend/error-codes');
 const { dataLifecycleFailure, dataLifecycleResult } = require('./data-lifecycle-result');
 const { listOwnedDerivedFiles } = require('./cleanup-service');
+const { separateStorageRoot } = require('./storage-root-paths');
 const { resolveContained } = require('../fs-contained');
 const { planArtifacts, planChats } = require('./storage-usage-artifact-plan');
 const { failureList, runChatUnits, runFileUnits } = require('./storage-usage-exec');
@@ -49,6 +50,7 @@ function refusal(status, code, reason) {
 class StorageUsageService {
   constructor({
     userDataPath,
+    storageRoot = '',
     runtimePath = '',
     getWorkspaceRoot = () => '',
     sessionStore = null,
@@ -71,6 +73,8 @@ class StorageUsageService {
   } = {}) {
     if (!String(userDataPath || '').trim()) throw new TypeError('StorageUsageService requires userDataPath.');
     this.userDataPath = userDataPath;
+    // '' unless models, engines and runtimes live in a folder of their own (row 216 phase 2).
+    this.storageRoot = separateStorageRoot(userDataPath, storageRoot, platform);
     this.runtimePath = runtimePath;
     this.getWorkspaceRoot = getWorkspaceRoot;
     this.sessionStore = sessionStore;
@@ -120,6 +124,7 @@ class StorageUsageService {
     } catch (_error) { /* counted as nothing */ }
     return {
       userDataPath: this.userDataPath,
+      storageRoot: this.storageRoot,
       runtimePath: this.runtimePath,
       workspaceRoot: this._workspaceRoot(),
       userDataEntries,

@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from sidecar.ai.config import parse_runtime_config
+from sidecar.ai.routing.tool_quota_state import normalize_quota_state
 from sidecar.ai.routing.tool_quotas import (
     ToolQuotaPolicy,
     ToolQuotaRegistry,
@@ -111,32 +112,61 @@ def test_tool_quota_policy_from_config_fails_open_on_malformed_values() -> None:
     config = SimpleNamespace(
         max_web_tool_calls_per_turn="not-an-int",
         max_code_intelligence_tool_calls_per_turn=10_000,
-        max_tool_calls_per_session=10_000,
+        max_tool_calls_per_session=200_000,
     )
 
     policy = policy_from_config(config)
 
-    assert policy.max_web_tool_calls_per_turn == 30
-    assert policy.max_code_intelligence_tool_calls_per_turn == 16
-    assert policy.max_tool_calls_per_session == 2_000
+    assert policy.max_web_tool_calls_per_turn == 100
+    assert policy.max_code_intelligence_tool_calls_per_turn == 50
+    assert policy.max_tool_calls_per_session == 10_000
 
 
 def test_tool_quota_policy_from_config_uses_the_local_profile_by_default() -> None:
     policy = policy_from_config(parse_runtime_config({}))
 
-    assert policy.max_web_tool_calls_per_turn == 30
+    assert policy.max_web_tool_calls_per_turn == 100
     # TR-008 (owner 2026-09-28): the local per-chat budget matches cloud.
-    assert policy.max_tool_calls_per_session == 2_000
-    assert policy.max_code_intelligence_tool_calls_per_turn == 16
+    assert policy.max_tool_calls_per_session == 10_000
+    assert policy.max_code_intelligence_tool_calls_per_turn == 50
 
 
 def test_tool_quota_policy_from_config_widens_web_and_session_quotas_for_cloud_engines() -> None:
     policy = policy_from_config(parse_runtime_config({"engine_type": "chatgpt"}))
 
-    assert policy.max_web_tool_calls_per_turn == 30
-    assert policy.max_tool_calls_per_session == 2_000
+    assert policy.max_web_tool_calls_per_turn == 100
+    assert policy.max_tool_calls_per_session == 10_000
     # The code-intelligence cap is profile-independent.
-    assert policy.max_code_intelligence_tool_calls_per_turn == 16
+    assert policy.max_code_intelligence_tool_calls_per_turn == 50
+
+
+def test_quota_policy_keeps_values_up_to_the_raised_ceilings() -> None:
+    policy = ToolQuotaPolicy(
+        max_web_tool_calls_per_turn=500,
+        max_code_intelligence_tool_calls_per_turn=500,
+        max_tool_calls_per_session=100_000,
+    )
+
+    assert policy.max_web_tool_calls_per_turn == 500
+    assert policy.max_code_intelligence_tool_calls_per_turn == 500
+    assert policy.max_tool_calls_per_session == 100_000
+
+
+def _state_with_policy(**policy: int) -> dict[str, object]:
+    state = ToolQuotaRegistry().snapshot()
+    state["policy"] = {**state["policy"], **policy}
+    return state
+
+
+def test_quota_state_policy_accepts_the_raised_ceilings_and_refuses_beyond_them() -> None:
+    ceilings = {"web_per_turn": 500, "code_per_turn": 500, "session_calls": 100_000}
+
+    assert normalize_quota_state(_state_with_policy(**ceilings))["policy"] == {
+        **ceilings, "cooldown_ms": 30_000,
+    }
+    for key, value in (("web_per_turn", 501), ("code_per_turn", 501), ("session_calls", 100_001)):
+        with pytest.raises(ValueError, match="quota_state_policy_invalid"):
+            normalize_quota_state(_state_with_policy(**{key: value}))
 
 
 def test_refund_web_call_releases_budget() -> None:

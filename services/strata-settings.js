@@ -1,4 +1,5 @@
 'use strict';
+const { isRecord: isPlainObject } = require('./value-utils');
 
 // The managed Strata runtime's saved settings (row 200), one rule for the shell
 // config (services/shell-config-engines.js), the engine config builder
@@ -18,10 +19,6 @@ const LEARNED_FIT_KEY = /^[124]:(auto|k8v8|k8v4)$/;
 
 const DEFAULT_STRATA_SETTINGS = Object.freeze({ slots: 4, kv: 'k8v8', context: null, vision: true, drafting: 'off' });
 const DEFAULT_STRATA_WATCHDOG = Object.freeze({ enabled: false, maxWatts: 460, maxTempC: 83 });
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 function normalizeStrataSettings(raw) {
   const source = isPlainObject(raw) ? raw : {};

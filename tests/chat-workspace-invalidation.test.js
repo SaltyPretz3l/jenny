@@ -26,6 +26,32 @@ const {
   req,
 } = require('./helpers/chat-workspace-fixtures');
 
+// Row 206: the Context section shows the auto-compact point, so a late estimate that moves only that point is news.
+test('a late preview that differs only in its auto-compact point or detail re-notifies; an identical one stays quiet', async () => {
+  const estimate = (extra = {}) => ({ status: 'estimated', used_tokens: 120, capacity_tokens: 8000, available_tokens: 7880,
+    breakdown: { messages: 0, system_prompt: 120, tools: 0, instructions: 0, skills: 0, other: 0 }, ...extra });
+  const releases = [];
+  const { service, events } = makeService({
+    previewBudgetMs: 20,
+    getContextPreview: () => new Promise((resolve) => releases.push(resolve)),
+  });
+  const settle = async (value) => {
+    await service.getSummary(req());
+    releases.splice(0).forEach((resolve) => resolve(value));
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  await settle(estimate());
+  assert.equal(events.length, 1, 'the first estimate notifies');
+  await settle(estimate());
+  assert.equal(events.length, 1, 'an identical estimate stays quiet');
+  await settle(estimate({ auto_compact_ratio: 0.8 }));
+  assert.equal(events.length, 2, 'a new auto-compact ratio re-notifies');
+  await settle(estimate({ auto_compact_ratio: 0.8, compact_at_tokens: 6400 }));
+  assert.equal(events.length, 3, 'a new auto-compact point re-notifies');
+  await settle(estimate({ auto_compact_ratio: 0.8, compact_at_tokens: 6400, breakdown_detail: [{ key: 'tools', tokens: 0 }] }));
+  assert.equal(events.length, 4, 'a new breakdown detail re-notifies');
+});
+
 test('the notifier emits a quiet session at once and holds a burst to at most four a second with the latest revision', () => {
   const clock = { ms: 1_000_000 };
   const timers = [];

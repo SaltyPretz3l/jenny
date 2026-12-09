@@ -6,15 +6,14 @@ import logging
 import time
 import urllib.parse
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
 from sidecar.ai.engines.local_server_props import (
     ThinkingControl,
+    modality_from_props,
     probe_server_modalities,
     thinking_control_from_props,
     thinking_ladder,
-    vision_from_props,
 )
 from sidecar.ai.engines.model_name import (
     THINKING_MODEL_PREFIXES,
@@ -32,8 +31,12 @@ from sidecar.ai.engines.model_name import (
     uses_qwen38_chat_contract,
 )
 from sidecar.ai.engines.ollama_catalog_cache import (
+    forget_daemon_version,
     load_ollama_catalog_cache,
+    recall_daemon_version,
+    remember_daemon_version,
     resolve_ollama_catalog_cache_path,
+    resolve_ollama_manifest_library_dir,
     write_ollama_catalog_cache,
 )
 from sidecar.ai.engines.provider_http import (
@@ -175,7 +178,9 @@ def _fetch_ollama_tags_within_budget(
             break
         except ProviderHttpError as error:
             last_error = error
-            if attempt >= _OLLAMA_DISCOVERY_RETRY_ATTEMPTS or not error.retryable:
+            # A loopback port that refuses the connection has no daemon behind it: do not wait.
+            out_of_retries = attempt >= _OLLAMA_DISCOVERY_RETRY_ATTEMPTS or not error.retryable
+            if out_of_retries or is_idle_local_server(base_url, error):
                 break
             log_event(
                 logger,
@@ -223,6 +228,7 @@ def discover_ollama_models(
     )
 
     if last_error is not None:
+        forget_daemon_version(base_url)  # unreachable: it may come back as another version
         cache_path = resolve_ollama_catalog_cache_path(state_root)
         cached_catalog = load_ollama_catalog_cache(
             cache_path=cache_path,
@@ -274,7 +280,7 @@ def discover_ollama_models(
         if fallback_models:
             reason = (
                 f"Using local Ollama manifests from "
-                f"{_resolve_ollama_manifest_library_dir(models_dir)} after API query failed"
+                f"{resolve_ollama_manifest_library_dir(models_dir)} after API query failed"
             )
             log_event(
                 logger,
@@ -381,6 +387,8 @@ def _read_ollama_daemon_version(
     base_url: str,
     timeout_seconds: float,
 ) -> str | None:
+    if (known := recall_daemon_version(base_url)) is not None:
+        return known
     try:
         payload = _get_provider_json(
             provider="ollama",
@@ -393,6 +401,8 @@ def _read_ollama_daemon_version(
     if not isinstance(payload, dict):
         return None
     version = str(payload.get("version") or "").strip()
+    if version:
+        remember_daemon_version(base_url, version)
     return version or None
 
 
@@ -708,20 +718,24 @@ def discover_openai_compatible_models(
         headers=headers,
         timeout_seconds=timeout_seconds,
     )
-    props_vision = vision_from_props(props)
     # /props answers for the one model the server holds: stamp its verdict on
     # every row, false included — an absent flag reads as "unknown" downstream
     # (renderer soft notice), a False flag as evidence (Send blocked).
-    if props_vision is not None:
+    answered = {
+        key: verdict
+        for key in ("vision", "audio", "video")
+        if (verdict := modality_from_props(props, key)) is not None
+    }
+    if answered:
         for index, model in enumerate(models):
             if isinstance(model, str):
-                models[index] = {"id": model, "capabilities": {"vision": props_vision}}
+                models[index] = {"id": model, "capabilities": dict(answered)}
                 continue
             capabilities = model.get("capabilities")
             if not isinstance(capabilities, dict):
                 capabilities = {}
                 model["capabilities"] = capabilities
-            capabilities["vision"] = props_vision
+            capabilities.update(answered)
     _stamp_thinking_ladder(models, thinking_control_from_props(props))
     log_event(
         logger,
@@ -902,7 +916,7 @@ def _openai_compatible_thinking_capabilities(model_name: str) -> dict[str, Any]:
 
 
 def discover_ollama_manifest_models(models_dir: str | None = None) -> list[ModelCatalogEntry]:
-    library_dir = _resolve_ollama_manifest_library_dir(models_dir)
+    library_dir = resolve_ollama_manifest_library_dir(models_dir)
     if library_dir is None or not library_dir.is_dir():
         return []
 
@@ -929,29 +943,6 @@ def discover_ollama_manifest_models(models_dir: str | None = None) -> list[Model
                 else:
                     models.append(model_name)
     return models
-
-
-def _resolve_ollama_manifest_library_dir(models_dir: str | None = None) -> Path | None:
-    raw_dir = str(models_dir or "").strip()
-    candidate_roots: list[Path] = []
-    if raw_dir:
-        candidate_roots.append(Path(raw_dir).expanduser())
-    candidate_roots.append(Path.home() / ".ollama" / "models")
-    candidate_roots.append(Path.home() / "AppData" / "Local" / "Ollama" / "models")
-
-    candidate_paths: list[Path] = []
-    for root in candidate_roots:
-        candidate_paths.extend(
-            [
-                root / "manifests" / "registry.ollama.ai" / "library",
-                root / "registry.ollama.ai" / "library",
-            ]
-        )
-
-    for path in candidate_paths:
-        if path.is_dir():
-            return path
-    return None
 
 
 def models_for_engine(engine_type: str) -> list[str]:

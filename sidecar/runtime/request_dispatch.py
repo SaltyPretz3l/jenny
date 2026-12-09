@@ -7,12 +7,9 @@ from time import perf_counter
 from typing import Any, Callable
 
 from sidecar.ai.container import BrainContainer
-from sidecar.ai.engines.catalog import models_for_engine, resolve_ollama_base_url
-from sidecar.ai.engines.ollama_model_info import resolve_ollama_model_blob
-from sidecar.ai.error_codes import (
-    CMP_PROTO_VERSION_MISMATCH,
-    CMP_SRV_INITIALIZE_FAILED,
-)
+from sidecar.ai.engines.catalog import models_for_engine
+from sidecar.ai.engines.ollama_model_info import resolve_ollama_model_blob  # noqa: F401
+from sidecar.ai.error_codes import CMP_SRV_INITIALIZE_FAILED
 from sidecar.ai.feature_flags import is_feature_flag_enabled  # noqa: F401
 from sidecar.ai.host_policy import (
     HOST_ALLOWED_RPC_METHODS,
@@ -24,6 +21,7 @@ from sidecar.protocol import (
     API_VERSION,
     CHAT_SEND_METHOD,
     CONTEXT_PREVIEW_METHOD,
+    CONTEXT_SET_AUTO_COMPACT_RATIO_METHOD,
     HANDOFF_GENERATE_NOTE_METHOD,
     HARDWARE_PROFILE_METHOD,
     HARDWARE_VRAM_USAGE_METHOD,
@@ -56,6 +54,17 @@ from sidecar.runtime.outcomes import ProcessOutcome
 from sidecar.runtime.request_dispatch_background import process_background_method
 from sidecar.runtime.request_dispatch_commit import process_commit_method
 from sidecar.runtime.request_dispatch_compact import process_compact_method
+from sidecar.runtime.request_dispatch_handlers import (
+    INTERNAL_ERROR_CODE,
+    INVALID_PARAMS_CODE,
+    PROTOCOL_VERSION_MISMATCH,
+    _accept_version_gate,
+    _handle_hardware_profile,
+    _handle_hardware_vram_usage,
+    _handle_models_ollama_blob,
+    _handle_models_resident,
+    _reply,
+)
 from sidecar.runtime.request_dispatch_harness import process_harness_method
 from sidecar.runtime.request_dispatch_mcp import process_mcp_method
 from sidecar.runtime.request_dispatch_memory import process_memory_method
@@ -83,10 +92,7 @@ from sidecar.runtime.turn_state import (  # noqa: F401
 
 NOT_INITIALIZED_CODE = -32002
 METHOD_NOT_FOUND_CODE = -32601
-INVALID_PARAMS_CODE = -32602
-INTERNAL_ERROR_CODE = -32000
 INITIALIZE_FAILED = CMP_SRV_INITIALIZE_FAILED
-PROTOCOL_VERSION_MISMATCH = CMP_PROTO_VERSION_MISMATCH
 _APPROVAL_PLAN_CACHE = ApprovalPlanCache()
 
 
@@ -236,6 +242,581 @@ def _apply_telemetry_config(params: Any) -> dict[str, Any]:
     return telemetry_status()
 
 
+def _build_initialize_payload(
+    message_id: Any,
+    params: Any,
+    brain_container: BrainContainer,
+    write_message: Callable[[dict[str, Any]], None],
+) -> dict[str, Any]:
+    """Latch the runtime policies and build the initialize response, streaming progress."""
+    request_id = str(params.get("request_id") or "").strip() if isinstance(params, dict) else ""
+    from sidecar.ai.execution_policy import latch_runtime_policies
+
+    latch_runtime_policies(brain_container, params)
+
+    def emit_runtime_progress(progress: dict[str, Any]) -> None:
+        if request_id:
+            write_message(
+                notification(
+                    RUNTIME_PROGRESS_METHOD,
+                    {**progress, "request_id": request_id},
+                )
+            )
+
+    return initialize_response(
+        message_id,
+        params,
+        api_version=API_VERSION,
+        brain_container=brain_container,
+        progress_callback=emit_runtime_progress if request_id else None,
+        notification_writer=write_message,
+    )
+
+
+def _handle_initialize(
+    *,
+    method: str,
+    message_id: Any,
+    params: Any,
+    initialized: bool,
+    brain_container: BrainContainer,
+    logger: logging.Logger,
+    write_message: Callable[[dict[str, Any]], None],
+) -> ProcessOutcome:
+    """Handle `initialize`: mode check, logging prefs, version check, build the response."""
+    initialize_started_at = perf_counter()
+
+    # Fail-closed guard: resolve/validate `mode` before any
+    # state mutation. A rejected mode must not apply logging
+    # preferences or validate accept_version -- so this runs first,
+    # ahead of both. `initialized=initialized` (the incoming
+    # parameter, not a hardcoded False) is intentional: a rejected
+    # initialize must preserve whatever state the sidecar was already
+    # in, not force it back to uninitialized.
+    mode_resolution = resolve_initialize_mode(params)
+    if not mode_resolution.ok:
+        return _reply(
+            initialized,
+            error_response(
+                message_id,
+                code=INVALID_PARAMS_CODE,
+                message="initialize mode rejected",
+                data={
+                    "reason": mode_resolution.reason,
+                    "mode": mode_resolution.rejected_mode,
+                },
+            ),
+        )
+
+    # No secret merge here: initialize_response lifts brokered secrets
+    # off params["secrets"] itself and never writes them into the config.
+    apply_logging_preferences(params.get("config") if isinstance(params, dict) else {})
+    emit_startup_audit_mark(logger, "rpc-initialize-start")
+    log_event(
+        logger,
+        logging.INFO,
+        component="runtime.request_dispatch",
+        event="sidecar.runtime.initialize.start",
+        message="Processing initialize request",
+        status="start",
+    )
+    version_error = validate_accept_version(
+        method=method,
+        message_id=message_id,
+        params=params,
+        invalid_params_code=INVALID_PARAMS_CODE,
+        version_mismatch_code=PROTOCOL_VERSION_MISMATCH,
+    )
+    if version_error is not None:
+        return _reply(initialized, version_error)
+
+    try:
+        initialize_payload = _build_initialize_payload(
+            message_id, params, brain_container, write_message
+        )
+    except Exception as error:
+        logger.exception("initialize failed")
+        return _reply(
+            initialized,
+            error_response(
+                message_id,
+                code=INTERNAL_ERROR_CODE,
+                message="initialize failed",
+                data={"code": INITIALIZE_FAILED, "detail": str(error)},
+            ),
+        )
+
+    telemetry_payload = _apply_telemetry_config(params)
+    if isinstance(initialize_payload.get("result"), dict):
+        initialize_payload["result"]["telemetry"] = telemetry_payload
+    log_event(
+        logger,
+        logging.INFO,
+        component="runtime.request_dispatch",
+        event="sidecar.runtime.initialize.complete",
+        message="initialize request completed",
+        status="ok",
+    )
+    emit_startup_audit_mark(
+        logger,
+        "rpc-initialize-end",
+        duration_ms=(perf_counter() - initialize_started_at) * 1000,
+    )
+    return _reply(True, initialize_payload)
+
+
+def _handle_shutdown(
+    *, method: str, message_id: Any, params: Any, initialized: bool, logger: logging.Logger
+) -> ProcessOutcome:
+    """Handle `shutdown`: validate the method version, then ask the server loop to stop."""
+    log_event(
+        logger,
+        logging.INFO,
+        component="runtime.request_dispatch",
+        event="sidecar.runtime.shutdown",
+        message="shutdown requested",
+        status="start",
+    )
+    version_error = validate_method_version(
+        method=method,
+        message_id=message_id,
+        params=params,
+        invalid_params_code=INVALID_PARAMS_CODE,
+        version_mismatch_code=PROTOCOL_VERSION_MISMATCH,
+    )
+    if version_error is not None:
+        return _reply(initialized, version_error)
+    return ProcessOutcome(
+        initialized=initialized,
+        shutdown_requested=True,
+        response=result_response(
+            message_id,
+            {
+                "status": "shutting_down",
+            },
+        ),
+        notifications=[],
+    )
+
+
+def _refuse_before_initialize(
+    *, method: str, message_id: Any, initialized: bool, logger: logging.Logger
+) -> ProcessOutcome:
+    """Refuse any other method before `initialize` (a notification gets no reply)."""
+    logger.warning("request before initialize: %s", method)
+    if message_id is None:
+        return _reply(initialized, None)
+    return _reply(
+        initialized,
+        error_response(
+            message_id,
+            code=NOT_INITIALIZED_CODE,
+            message="sidecar not initialized",
+        ),
+    )
+
+
+def _handle_models_list(
+    *,
+    method: str,
+    message_id: Any,
+    params: Any,
+    initialized: bool,
+    brain_container: BrainContainer,
+    logger: logging.Logger,
+) -> ProcessOutcome:
+    """Handle `models.list`: engine catalog filtered by the runtime's model-list config."""
+    log_event(
+        logger,
+        logging.DEBUG,
+        component="runtime.request_dispatch",
+        event="sidecar.runtime.models_list",
+        message="Processing models.list request",
+        status="start",
+    )
+    refusal = _accept_version_gate(method, message_id, params, initialized)
+    if refusal is not None:
+        return refusal
+    models_params: Any = dict(params) if isinstance(params, dict) else {}
+    models_params["_runtime_config"] = model_list_config(
+        models_params, brain_container.stack.config, brain_container.stack.engine
+    )
+    return _reply(
+        initialized,
+        result_response(
+            message_id,
+            models_list_result(models_params, models_for_engine=models_for_engine),
+        ),
+    )
+
+
+def _handle_models_unload(
+    *,
+    method: str,
+    message_id: Any,
+    params: Any,
+    initialized: bool,
+    brain_container: BrainContainer,
+    logger: logging.Logger,
+) -> ProcessOutcome:
+    """Handle `models.unload`: evict the bound model, tagging a timeout failure."""
+    log_event(
+        logger,
+        logging.INFO,
+        component="runtime.request_dispatch",
+        event="sidecar.runtime.models_unload",
+        message="Processing models.unload request",
+        status="start",
+    )
+    refusal = _accept_version_gate(method, message_id, params, initialized)
+    if refusal is not None:
+        return refusal
+    try:
+        unloaded_model = _unload_stack_engine_under_lease(brain_container)
+    except Exception as error:
+        logger.exception("models.unload failed")
+        return _reply(
+            initialized,
+            error_response(
+                message_id,
+                code=INTERNAL_ERROR_CODE,
+                message="models.unload failed",
+                data={
+                    "detail": str(error),
+                    **(
+                        {"category": category}
+                        if (category := _unload_failure_category(error))
+                        else {}
+                    ),
+                },
+            ),
+        )
+    return _reply(
+        initialized,
+        result_response(
+            message_id,
+            {
+                "status": "ok",
+                "model": "",
+                "unloaded_model": unloaded_model,
+            },
+        ),
+    )
+
+
+def _dispatch_models_and_context(
+    *,
+    method: str,
+    message_id: Any,
+    params: Any,
+    initialized: bool,
+    brain_container: BrainContainer,
+    logger: logging.Logger,
+) -> ProcessOutcome | None:
+    """Route `models.list`, `models.unload` and the two `context.*` methods; None if not theirs."""
+    if method == MODELS_LIST_METHOD:
+        return _handle_models_list(
+            method=method,
+            message_id=message_id,
+            params=params,
+            initialized=initialized,
+            brain_container=brain_container,
+            logger=logger,
+        )
+
+    if method == MODELS_UNLOAD_METHOD:
+        return _handle_models_unload(
+            method=method,
+            message_id=message_id,
+            params=params,
+            initialized=initialized,
+            brain_container=brain_container,
+            logger=logger,
+        )
+
+    if method == CONTEXT_PREVIEW_METHOD:
+        from sidecar.runtime.request_dispatch_context import process_context_preview
+
+        return process_context_preview(message_id, params, initialized, brain_container)
+
+    if method == CONTEXT_SET_AUTO_COMPACT_RATIO_METHOD:
+        from sidecar.runtime.request_dispatch_context import process_set_auto_compact_ratio
+
+        return process_set_auto_compact_ratio(message_id, params, initialized, brain_container)
+
+    return None
+
+
+def _dispatch_workspace_families(
+    method: str,
+    message_id: Any,
+    params: Any,
+    initialized: bool,
+    brain_container: BrainContainer,
+    logger: logging.Logger,
+) -> ProcessOutcome | None:
+    """Offer the method to each non-inference family module in turn; None if none claims it."""
+    background_outcome = process_background_method(
+        method, message_id, params, initialized, brain_container, logger
+    )
+    if background_outcome is not None:
+        return background_outcome
+
+    memory_outcome = process_memory_method(
+        method, message_id, params, initialized, brain_container, logger
+    )
+    if memory_outcome is not None:
+        return memory_outcome
+
+    if method.startswith("catalog."):
+        # The semantic catalog loads on its first request, never at startup
+        # (tests/sidecar/test_sidecar_server_import_cost.py).
+        from sidecar.runtime.request_dispatch_catalog import process_catalog_method
+
+        catalog_outcome = process_catalog_method(
+            method, message_id, params, initialized, brain_container, logger
+        )
+        if catalog_outcome is not None:
+            return catalog_outcome
+
+    if method.startswith("conversations."):
+        # Loaded on first use like the catalog: the conversation index is
+        # off the sidecar startup path.
+        from sidecar.runtime.request_dispatch_conversations import (
+            process_conversations_method,
+        )
+
+        conversations_outcome = process_conversations_method(
+            method, message_id, params, initialized, brain_container, logger
+        )
+        if conversations_outcome is not None:
+            return conversations_outcome
+
+    if method.startswith("speech."):
+        # Local dictation loads on its first request, never at startup
+        # (tests/sidecar/test_sidecar_server_import_cost.py).
+        from sidecar.runtime.request_dispatch_speech import process_speech_method
+
+        speech_outcome = process_speech_method(method, message_id, params, initialized, logger)
+        if speech_outcome is not None:
+            return speech_outcome
+
+    mcp_outcome = process_mcp_method(
+        method, message_id, params, initialized, brain_container, logger
+    )
+    if mcp_outcome is not None:
+        return mcp_outcome
+
+    # Lazy: the recovery family drags restore/staging into the import graph and
+    # only runs on a user click, so it stays off the sidecar startup path.
+    from sidecar.runtime.workspace_recovery_rpc import (
+        process_workspace_recovery_method,
+    )
+
+    recovery_outcome = process_workspace_recovery_method(
+        method, message_id, params, initialized, brain_container, logger
+    )
+    if recovery_outcome is not None:
+        return recovery_outcome
+
+    return process_harness_method(
+        method,
+        message_id,
+        params,
+        initialized,
+        brain_container,
+    )
+
+
+def _dispatch_inference_families(
+    method: str,
+    message_id: Any,
+    params: Any,
+    initialized: bool,
+    brain_container: BrainContainer,
+    logger: logging.Logger,
+    write_message: Callable[[dict[str, Any]], None],
+    response_reader_factory: Callable[..., Callable[[float], dict[str, Any]]] | None,
+) -> ProcessOutcome | None:
+    """Offer the method to each family that runs model inference; None if none claims it."""
+    inference_args = (method, message_id, params, initialized, brain_container, logger)
+    suggestions_outcome = process_suggestions_method(
+        *inference_args, write_message=write_message,
+        response_reader_factory=response_reader_factory,
+    )
+    if suggestions_outcome is not None:
+        return suggestions_outcome
+
+    if method == MEMORY_REFLECT_METHOD:
+        # Lazy: memory reflection is request-time only, so the module and its
+        # prompt/check helpers stay off the sidecar startup path.
+        from sidecar.runtime.request_dispatch_memory_reflection import (
+            process_memory_reflect_method,
+        )
+
+        reflect_outcome = process_memory_reflect_method(*inference_args,
+            write_message=write_message, response_reader_factory=response_reader_factory)
+        if reflect_outcome is not None:
+            return reflect_outcome
+
+    commit_outcome = process_commit_method(*inference_args, write_message=write_message,
+        response_reader_factory=response_reader_factory)
+    if commit_outcome is not None:
+        return commit_outcome
+
+    title_outcome = process_session_title_method(*inference_args, write_message=write_message,
+        response_reader_factory=response_reader_factory)
+    if title_outcome is not None:
+        return title_outcome
+
+    compact_outcome = process_compact_method(*inference_args, write_message=write_message,
+        response_reader_factory=response_reader_factory)
+    if compact_outcome is not None:
+        return compact_outcome
+
+    if method == HANDOFF_GENERATE_NOTE_METHOD:
+        # Lazy: the /handoff note is request-time only (startup import cap).
+        from sidecar.runtime.request_dispatch_handoff import process_handoff_method
+
+        handoff_outcome = process_handoff_method(*inference_args,
+            write_message=write_message, response_reader_factory=response_reader_factory)
+        if handoff_outcome is not None:
+            return handoff_outcome
+
+    return None
+
+
+def _dispatch_hardware_and_residency(
+    *,
+    method: str,
+    message_id: Any,
+    params: Any,
+    initialized: bool,
+    brain_container: BrainContainer,
+    logger: logging.Logger,
+) -> ProcessOutcome | None:
+    """Route `hardware.*`, `models.resident` and `models.ollama_blob`; None if not theirs."""
+    if method == HARDWARE_PROFILE_METHOD:
+        return _handle_hardware_profile(
+            message_id=message_id,
+            params=params,
+            initialized=initialized,
+            brain_container=brain_container,
+            logger=logger,
+        )
+
+    if method == HARDWARE_VRAM_USAGE_METHOD:
+        return _handle_hardware_vram_usage(
+            message_id=message_id,
+            params=params,
+            initialized=initialized,
+            logger=logger,
+        )
+
+    if method == MODELS_RESIDENT_METHOD:
+        return _handle_models_resident(
+            message_id=message_id,
+            params=params,
+            initialized=initialized,
+            brain_container=brain_container,
+            logger=logger,
+        )
+
+    if method == MODELS_OLLAMA_BLOB_METHOD:
+        return _handle_models_ollama_blob(
+            message_id=message_id,
+            params=params,
+            initialized=initialized,
+            brain_container=brain_container,
+            logger=logger,
+        )
+
+    return None
+
+
+def _dispatch_initialized_method(
+    *,
+    method: str,
+    message_id: Any,
+    params: Any,
+    initialized: bool,
+    brain_container: BrainContainer,
+    logger: logging.Logger,
+    write_message: Callable[[dict[str, Any]], None],
+    read_message: Callable[[], dict[str, Any]],
+    response_reader_factory: Callable[..., Callable[[float], dict[str, Any]]] | None,
+) -> ProcessOutcome:
+    """Route a method on an initialized, host-permitted sidecar: first claimant wins.
+
+    The order is the dispatch order: models/context, workspace families, inference
+    families, hardware probes, `chat.send`, then the notification/unknown-method tail.
+    """
+    outcome = _dispatch_models_and_context(
+        method=method,
+        message_id=message_id,
+        params=params,
+        initialized=initialized,
+        brain_container=brain_container,
+        logger=logger,
+    )
+    if outcome is not None:
+        return outcome
+
+    outcome = _dispatch_workspace_families(
+        method, message_id, params, initialized, brain_container, logger
+    )
+    if outcome is not None:
+        return outcome
+
+    outcome = _dispatch_inference_families(
+        method,
+        message_id,
+        params,
+        initialized,
+        brain_container,
+        logger,
+        write_message,
+        response_reader_factory,
+    )
+    if outcome is not None:
+        return outcome
+
+    outcome = _dispatch_hardware_and_residency(
+        method=method,
+        message_id=message_id,
+        params=params,
+        initialized=initialized,
+        brain_container=brain_container,
+        logger=logger,
+    )
+    if outcome is not None:
+        return outcome
+
+    if method == CHAT_SEND_METHOD:
+        return process_chat_send_request(
+            message_id=message_id,
+            params=params,
+            initialized=initialized,
+            interactive_approval=False,
+            brain_container=brain_container,
+            logger=logger,
+            write_message=write_message,
+            read_message=read_message,
+        )
+
+    if message_id is None:
+        return _reply(initialized, None)
+
+    return _reply(
+        initialized,
+        error_response(
+            message_id,
+            code=METHOD_NOT_FOUND_CODE,
+            message=f"unknown method: {method}",
+        ),
+    )
+
+
 def process_message(
     message: dict[str, Any],
     initialized: bool,
@@ -253,176 +834,28 @@ def process_message(
 
     with diagnostics_context(**request_context):
         if method == INITIALIZE_METHOD:
-            initialize_started_at = perf_counter()
-
-            # Fail-closed guard: resolve/validate `mode` before any
-            # state mutation. A rejected mode must not apply logging
-            # preferences or validate accept_version -- so this runs first,
-            # ahead of both. `initialized=initialized` (the incoming
-            # parameter, not a hardcoded False) is intentional: a rejected
-            # initialize must preserve whatever state the sidecar was already
-            # in, not force it back to uninitialized.
-            mode_resolution = resolve_initialize_mode(params)
-            if not mode_resolution.ok:
-                return ProcessOutcome(
-                    initialized=initialized,
-                    shutdown_requested=False,
-                    response=error_response(
-                        message_id,
-                        code=INVALID_PARAMS_CODE,
-                        message="initialize mode rejected",
-                        data={
-                            "reason": mode_resolution.reason,
-                            "mode": mode_resolution.rejected_mode,
-                        },
-                    ),
-                    notifications=[],
-                )
-
-            # No secret merge here: initialize_response lifts brokered secrets
-            # off params["secrets"] itself and never writes them into the config.
-            apply_logging_preferences(params.get("config") if isinstance(params, dict) else {})
-            emit_startup_audit_mark(logger, "rpc-initialize-start")
-            log_event(
-                logger,
-                logging.INFO,
-                component="runtime.request_dispatch",
-                event="sidecar.runtime.initialize.start",
-                message="Processing initialize request",
-                status="start",
-            )
-            version_error = validate_accept_version(
+            return _handle_initialize(
                 method=method,
                 message_id=message_id,
                 params=params,
-                invalid_params_code=INVALID_PARAMS_CODE,
-                version_mismatch_code=PROTOCOL_VERSION_MISMATCH,
-            )
-            if version_error is not None:
-                return ProcessOutcome(
-                    initialized=initialized,
-                    shutdown_requested=False,
-                    response=version_error,
-                    notifications=[],
-                )
-
-            try:
-                request_id = (
-                    str(params.get("request_id") or "").strip()
-                    if isinstance(params, dict)
-                    else ""
-                )
-                from sidecar.ai.execution_policy import latch_runtime_policies
-
-                latch_runtime_policies(brain_container, params)
-
-                def emit_runtime_progress(progress: dict[str, Any]) -> None:
-                    if request_id:
-                        write_message(
-                            notification(
-                                RUNTIME_PROGRESS_METHOD,
-                                {**progress, "request_id": request_id},
-                            )
-                        )
-
-                initialize_payload = initialize_response(
-                    message_id,
-                    params,
-                    api_version=API_VERSION,
-                    brain_container=brain_container,
-                    progress_callback=emit_runtime_progress if request_id else None,
-                    notification_writer=write_message,
-                )
-            except Exception as error:
-                logger.exception("initialize failed")
-                return ProcessOutcome(
-                    initialized=initialized,
-                    shutdown_requested=False,
-                    response=error_response(
-                        message_id,
-                        code=INTERNAL_ERROR_CODE,
-                        message="initialize failed",
-                        data={"code": INITIALIZE_FAILED, "detail": str(error)},
-                    ),
-                    notifications=[],
-                )
-
-            telemetry_payload = _apply_telemetry_config(params)
-            if isinstance(initialize_payload.get("result"), dict):
-                initialize_payload["result"]["telemetry"] = telemetry_payload
-            log_event(
-                logger,
-                logging.INFO,
-                component="runtime.request_dispatch",
-                event="sidecar.runtime.initialize.complete",
-                message="initialize request completed",
-                status="ok",
-            )
-            emit_startup_audit_mark(
-                logger,
-                "rpc-initialize-end",
-                duration_ms=(perf_counter() - initialize_started_at) * 1000,
-            )
-            return ProcessOutcome(
-                initialized=True,
-                shutdown_requested=False,
-                response=initialize_payload,
-                notifications=[],
+                initialized=initialized,
+                brain_container=brain_container,
+                logger=logger,
+                write_message=write_message,
             )
 
         if method == SHUTDOWN_METHOD:
-            log_event(
-                logger,
-                logging.INFO,
-                component="runtime.request_dispatch",
-                event="sidecar.runtime.shutdown",
-                message="shutdown requested",
-                status="start",
-            )
-            version_error = validate_method_version(
+            return _handle_shutdown(
                 method=method,
                 message_id=message_id,
                 params=params,
-                invalid_params_code=INVALID_PARAMS_CODE,
-                version_mismatch_code=PROTOCOL_VERSION_MISMATCH,
-            )
-            if version_error is not None:
-                return ProcessOutcome(
-                    initialized=initialized,
-                    shutdown_requested=False,
-                    response=version_error,
-                    notifications=[],
-                )
-            return ProcessOutcome(
                 initialized=initialized,
-                shutdown_requested=True,
-                response=result_response(
-                    message_id,
-                    {
-                        "status": "shutting_down",
-                    },
-                ),
-                notifications=[],
+                logger=logger,
             )
 
         if not initialized:
-            logger.warning("request before initialize: %s", method)
-            if message_id is None:
-                return ProcessOutcome(
-                    initialized=initialized,
-                    shutdown_requested=False,
-                    response=None,
-                    notifications=[],
-                )
-            return ProcessOutcome(
-                initialized=initialized,
-                shutdown_requested=False,
-                response=error_response(
-                    message_id,
-                    code=NOT_INITIALIZED_CODE,
-                    message="sidecar not initialized",
-                ),
-                notifications=[],
+            return _refuse_before_initialize(
+                method=method, message_id=message_id, initialized=initialized, logger=logger
             )
 
         if (
@@ -431,494 +864,14 @@ def process_message(
         ):
             return _hosted_method_rejection(message_id)
 
-        if method == MODELS_LIST_METHOD:
-            log_event(
-                logger,
-                logging.DEBUG,
-                component="runtime.request_dispatch",
-                event="sidecar.runtime.models_list",
-                message="Processing models.list request",
-                status="start",
-            )
-            version_error = validate_accept_version(
-                method=method,
-                message_id=message_id,
-                params=params,
-                invalid_params_code=INVALID_PARAMS_CODE,
-                version_mismatch_code=PROTOCOL_VERSION_MISMATCH,
-            )
-            if version_error is not None:
-                return ProcessOutcome(
-                    initialized=initialized,
-                    shutdown_requested=False,
-                    response=version_error,
-                    notifications=[],
-                )
-            if message_id is None:
-                return ProcessOutcome(
-                    initialized=initialized,
-                    shutdown_requested=False,
-                    response=None,
-                    notifications=[],
-                )
-            models_params: Any = dict(params) if isinstance(params, dict) else {}
-            models_params["_runtime_config"] = model_list_config(
-                models_params, brain_container.stack.config, brain_container.stack.engine
-            )
-            return ProcessOutcome(
-                initialized=initialized,
-                shutdown_requested=False,
-                response=result_response(
-                    message_id,
-                    models_list_result(models_params, models_for_engine=models_for_engine),
-                ),
-                notifications=[],
-            )
-
-        if method == MODELS_UNLOAD_METHOD:
-            log_event(
-                logger,
-                logging.INFO,
-                component="runtime.request_dispatch",
-                event="sidecar.runtime.models_unload",
-                message="Processing models.unload request",
-                status="start",
-            )
-            version_error = validate_accept_version(
-                method=method,
-                message_id=message_id,
-                params=params,
-                invalid_params_code=INVALID_PARAMS_CODE,
-                version_mismatch_code=PROTOCOL_VERSION_MISMATCH,
-            )
-            if version_error is not None:
-                return ProcessOutcome(
-                    initialized=initialized,
-                    shutdown_requested=False,
-                    response=version_error,
-                    notifications=[],
-                )
-            if message_id is None:
-                return ProcessOutcome(
-                    initialized=initialized,
-                    shutdown_requested=False,
-                    response=None,
-                    notifications=[],
-                )
-            try:
-                unloaded_model = _unload_stack_engine_under_lease(brain_container)
-            except Exception as error:
-                logger.exception("models.unload failed")
-                return ProcessOutcome(
-                    initialized=initialized,
-                    shutdown_requested=False,
-                    response=error_response(
-                        message_id,
-                        code=INTERNAL_ERROR_CODE,
-                        message="models.unload failed",
-                        data={
-                            "detail": str(error),
-                            **(
-                                {"category": category}
-                                if (category := _unload_failure_category(error))
-                                else {}
-                            ),
-                        },
-                    ),
-                    notifications=[],
-                )
-            return ProcessOutcome(
-                initialized=initialized,
-                shutdown_requested=False,
-                response=result_response(
-                    message_id,
-                    {
-                        "status": "ok",
-                        "model": "",
-                        "unloaded_model": unloaded_model,
-                    },
-                ),
-                notifications=[],
-            )
-
-        if method == CONTEXT_PREVIEW_METHOD:
-            from sidecar.runtime.request_dispatch_context import process_context_preview
-
-            return process_context_preview(message_id, params, initialized, brain_container)
-
-        background_outcome = process_background_method(
-            method, message_id, params, initialized, brain_container, logger
-        )
-        if background_outcome is not None:
-            return background_outcome
-
-        memory_outcome = process_memory_method(
-            method, message_id, params, initialized, brain_container, logger
-        )
-        if memory_outcome is not None:
-            return memory_outcome
-
-        if method.startswith("catalog."):
-            # The semantic catalog loads on its first request, never at startup
-            # (tests/sidecar/test_sidecar_server_import_cost.py).
-            from sidecar.runtime.request_dispatch_catalog import process_catalog_method
-
-            catalog_outcome = process_catalog_method(
-                method, message_id, params, initialized, brain_container, logger
-            )
-            if catalog_outcome is not None:
-                return catalog_outcome
-
-        if method.startswith("conversations."):
-            # Loaded on first use like the catalog: the conversation index is
-            # off the sidecar startup path.
-            from sidecar.runtime.request_dispatch_conversations import (
-                process_conversations_method,
-            )
-
-            conversations_outcome = process_conversations_method(
-                method, message_id, params, initialized, brain_container, logger
-            )
-            if conversations_outcome is not None:
-                return conversations_outcome
-
-        if method.startswith("speech."):
-            # Local dictation loads on its first request, never at startup
-            # (tests/sidecar/test_sidecar_server_import_cost.py).
-            from sidecar.runtime.request_dispatch_speech import process_speech_method
-
-            speech_outcome = process_speech_method(method, message_id, params, initialized, logger)
-            if speech_outcome is not None:
-                return speech_outcome
-
-        mcp_outcome = process_mcp_method(
-            method, message_id, params, initialized, brain_container, logger
-        )
-        if mcp_outcome is not None:
-            return mcp_outcome
-
-        # Lazy: the recovery family drags restore/staging into the import graph and
-        # only runs on a user click, so it stays off the sidecar startup path.
-        from sidecar.runtime.workspace_recovery_rpc import (
-            process_workspace_recovery_method,
-        )
-
-        recovery_outcome = process_workspace_recovery_method(
-            method, message_id, params, initialized, brain_container, logger
-        )
-        if recovery_outcome is not None:
-            return recovery_outcome
-
-        harness_outcome = process_harness_method(
-            method,
-            message_id,
-            params,
-            initialized,
-            brain_container,
-        )
-        if harness_outcome is not None:
-            return harness_outcome
-
-        inference_args = (method, message_id, params, initialized, brain_container, logger)
-        suggestions_outcome = process_suggestions_method(
-            *inference_args, write_message=write_message,
-            response_reader_factory=response_reader_factory,
-        )
-        if suggestions_outcome is not None:
-            return suggestions_outcome
-
-        if method == MEMORY_REFLECT_METHOD:
-            # Lazy: memory reflection is request-time only, so the module and its
-            # prompt/check helpers stay off the sidecar startup path.
-            from sidecar.runtime.request_dispatch_memory_reflection import (
-                process_memory_reflect_method,
-            )
-
-            reflect_outcome = process_memory_reflect_method(*inference_args,
-                write_message=write_message, response_reader_factory=response_reader_factory)
-            if reflect_outcome is not None:
-                return reflect_outcome
-
-        commit_outcome = process_commit_method(*inference_args, write_message=write_message,
-            response_reader_factory=response_reader_factory)
-        if commit_outcome is not None:
-            return commit_outcome
-
-        title_outcome = process_session_title_method(*inference_args, write_message=write_message,
-            response_reader_factory=response_reader_factory)
-        if title_outcome is not None:
-            return title_outcome
-
-        compact_outcome = process_compact_method(*inference_args, write_message=write_message,
-            response_reader_factory=response_reader_factory)
-        if compact_outcome is not None:
-            return compact_outcome
-
-        if method == HANDOFF_GENERATE_NOTE_METHOD:
-            # Lazy: the /handoff note is request-time only (startup import cap).
-            from sidecar.runtime.request_dispatch_handoff import process_handoff_method
-
-            handoff_outcome = process_handoff_method(*inference_args,
-                write_message=write_message, response_reader_factory=response_reader_factory)
-            if handoff_outcome is not None:
-                return handoff_outcome
-
-        if method == HARDWARE_PROFILE_METHOD:
-            log_event(
-                logger,
-                logging.INFO,
-                component="runtime.request_dispatch",
-                event="sidecar.runtime.hardware_profile",
-                message="Processing hardware.profile request",
-                status="start",
-            )
-            if message_id is None:
-                return ProcessOutcome(
-                    initialized=initialized,
-                    shutdown_requested=False,
-                    response=None,
-                    notifications=[],
-                )
-            version_error = validate_method_version(
-                method=method,
-                message_id=message_id,
-                params=params,
-                invalid_params_code=INVALID_PARAMS_CODE,
-                version_mismatch_code=PROTOCOL_VERSION_MISMATCH,
-            )
-            if version_error is not None:
-                return ProcessOutcome(
-                    initialized=initialized,
-                    shutdown_requested=False,
-                    response=version_error,
-                    notifications=[],
-                )
-            try:
-                from sidecar.runtime.capabilities import _runtime_api_url_for_engine
-                from sidecar.runtime.hardware_profile import get_hardware_profile
-
-                # Only the Ollama engine's URL is an Ollama host: on the managed
-                # llama-server it is that server, and the unauthenticated
-                # /api/version probe drew "Invalid API Key" (gate F28). None
-                # falls back to the default Ollama address.
-                ollama_host = _runtime_api_url_for_engine(brain_container.stack.config, "ollama")
-                model_catalog = params.get("model_catalog") if isinstance(params, dict) else None
-                profile = get_hardware_profile(
-                    ollama_host=ollama_host, model_catalog=model_catalog
-                )
-                return ProcessOutcome(
-                    initialized=initialized,
-                    shutdown_requested=False,
-                    response=result_response(message_id, profile.to_dict()),
-                    notifications=[],
-                )
-            except Exception as error:
-                logger.exception("hardware.profile failed")
-                return ProcessOutcome(
-                    initialized=initialized,
-                    shutdown_requested=False,
-                    response=error_response(
-                        message_id,
-                        code=INTERNAL_ERROR_CODE,
-                        message="hardware.profile failed",
-                        data={"detail": str(error)},
-                    ),
-                    notifications=[],
-                )
-
-        if method == HARDWARE_VRAM_USAGE_METHOD:
-            # Polled every 15 s while the app is open: at INFO it was about
-            # half of all Activity records. Failures still log below.
-            log_event(
-                logger,
-                logging.DEBUG,
-                component="runtime.request_dispatch",
-                event="sidecar.runtime.hardware_vram_usage",
-                message="Processing hardware.vram_usage request",
-                status="start",
-            )
-            version_error = validate_accept_version(
-                method=method,
-                message_id=message_id,
-                params=params,
-                invalid_params_code=INVALID_PARAMS_CODE,
-                version_mismatch_code=PROTOCOL_VERSION_MISMATCH,
-            )
-            if version_error is not None:
-                return ProcessOutcome(
-                    initialized=initialized,
-                    shutdown_requested=False,
-                    response=version_error,
-                    notifications=[],
-                )
-            if message_id is None:
-                return ProcessOutcome(
-                    initialized=initialized,
-                    shutdown_requested=False,
-                    response=None,
-                    notifications=[],
-                )
-            try:
-                from sidecar.runtime.hardware_vram_usage import get_vram_usage
-
-                payload = get_vram_usage()
-                return ProcessOutcome(
-                    initialized=initialized,
-                    shutdown_requested=False,
-                    response=result_response(message_id, payload),
-                    notifications=[],
-                )
-            except Exception:
-                logger.exception("hardware.vram_usage failed")
-                return ProcessOutcome(
-                    initialized=initialized,
-                    shutdown_requested=False,
-                    response=result_response(
-                        message_id,
-                        {
-                            "available": False,
-                            "used_mb": 0,
-                            "total_mb": 0,
-                            "util_available": False,
-                            "util_percent": 0,
-                            "gpu_type": "",
-                            "source": "runtime_fallback",
-                        },
-                    ),
-                    notifications=[],
-                )
-
-        if method == MODELS_RESIDENT_METHOD:
-            log_event(
-                logger,
-                logging.INFO,
-                component="runtime.request_dispatch",
-                event="sidecar.runtime.models_resident",
-                message="Processing models.resident request",
-                status="start",
-            )
-            version_error = validate_accept_version(
-                method=method,
-                message_id=message_id,
-                params=params,
-                invalid_params_code=INVALID_PARAMS_CODE,
-                version_mismatch_code=PROTOCOL_VERSION_MISMATCH,
-            )
-            if version_error is not None:
-                return ProcessOutcome(
-                    initialized=initialized,
-                    shutdown_requested=False,
-                    response=version_error,
-                    notifications=[],
-                )
-            if message_id is None:
-                return ProcessOutcome(
-                    initialized=initialized,
-                    shutdown_requested=False,
-                    response=None,
-                    notifications=[],
-                )
-            try:
-                payload = _build_models_resident_payload(brain_container)
-            except Exception:
-                logger.exception("models.resident failed")
-                payload = {"available": False, "reason": "internal_error", "models": []}
-            return ProcessOutcome(
-                initialized=initialized,
-                shutdown_requested=False,
-                response=result_response(message_id, payload),
-                notifications=[],
-            )
-
-        if method == MODELS_OLLAMA_BLOB_METHOD:
-            log_event(
-                logger,
-                logging.DEBUG,
-                component="runtime.request_dispatch",
-                event="sidecar.runtime.models_ollama_blob",
-                message="Processing models.ollama_blob request",
-                status="start",
-            )
-            version_error = validate_accept_version(
-                method=method,
-                message_id=message_id,
-                params=params,
-                invalid_params_code=INVALID_PARAMS_CODE,
-                version_mismatch_code=PROTOCOL_VERSION_MISMATCH,
-            )
-            if version_error is not None:
-                return ProcessOutcome(
-                    initialized=initialized,
-                    shutdown_requested=False,
-                    response=version_error,
-                    notifications=[],
-                )
-            if message_id is None:
-                return ProcessOutcome(
-                    initialized=initialized,
-                    shutdown_requested=False,
-                    response=None,
-                    notifications=[],
-                )
-            model_id = params.get("model_id") if isinstance(params, dict) else None
-            try:
-                engine = _resolve_resident_models_engine(brain_container)
-                if engine is None:
-                    payload = {
-                        "model_id": str(model_id or ""),
-                        "available": False,
-                        "blob_path": "",
-                        "mmproj_path": "",
-                        "reason": "provider_unavailable",
-                    }
-                else:
-                    payload = resolve_ollama_model_blob(
-                        host=resolve_ollama_base_url(getattr(engine, "host", None)),
-                        model_id=model_id,
-                    )
-            except Exception:
-                logger.exception("models.ollama_blob failed")
-                payload = {
-                    "model_id": str(model_id or ""),
-                    "available": False,
-                    "blob_path": "",
-                    "mmproj_path": "",
-                    "reason": "internal_error",
-                }
-            return ProcessOutcome(
-                initialized=initialized,
-                shutdown_requested=False,
-                response=result_response(message_id, payload),
-                notifications=[],
-            )
-
-        if method == CHAT_SEND_METHOD:
-            return process_chat_send_request(
-                message_id=message_id,
-                params=params,
-                initialized=initialized,
-                interactive_approval=False,
-                brain_container=brain_container,
-                logger=logger,
-                write_message=write_message,
-                read_message=read_message,
-            )
-
-        if message_id is None:
-            return ProcessOutcome(
-                initialized=initialized,
-                shutdown_requested=False,
-                response=None,
-                notifications=[],
-            )
-
-        return ProcessOutcome(
+        return _dispatch_initialized_method(
+            method=method,
+            message_id=message_id,
+            params=params,
             initialized=initialized,
-            shutdown_requested=False,
-            response=error_response(
-                message_id,
-                code=METHOD_NOT_FOUND_CODE,
-                message=f"unknown method: {method}",
-            ),
-            notifications=[],
+            brain_container=brain_container,
+            logger=logger,
+            write_message=write_message,
+            read_message=read_message,
+            response_reader_factory=response_reader_factory,
         )

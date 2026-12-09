@@ -831,3 +831,9 @@ test('actionButton carries an escaped aria-description when given one (row 175: 
   assert.ok(html.includes(' aria-description="Sends when &quot;reconnected&quot; &lt;now&gt;"'), html);
   assert.ok(!actionButton({ label: 'Send' }).includes('aria-description'));
 });
+
+test('actionButton marks a running action with aria-busy only when asked (row 210 D4 A)', () => {
+  assert.ok(actionButton({ label: 'Unloading…', ariaBusy: true }).includes(' aria-busy="true"'));
+  assert.ok(!actionButton({ label: 'Unload' }).includes('aria-busy'));
+  assert.ok(!actionButton({ label: 'Unload', ariaBusy: false }).includes('aria-busy'));
+});

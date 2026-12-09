@@ -39,8 +39,13 @@
  * - Slice 2b-2: a message's chips and pin mark come with its row parts, "Seen by" only for your own latest live
  *   message, and the Markdown is rendered once per (text, edited_at), not per revision, so a reaction does not
  *   render it again. The header's pinned list (renderer-team-pins.js) and the popovers share one popover host.
+ * - Row 223 Phase 3 (renderer-team-channel-jenny.js): a root whose thread has a live Jenny frame says "Jenny is replying..." (a link
+ *   that opens it), her reply carries its quiet line, and a milestone record (a system author with a `pulse`) is a centred note
+ *   of its own, placed by its seq and counted for the day dividers, never a message row.
  * - Row 173: a channel's change records (made, renamed, topic, archived, brought back) are quiet lines after the message each
  *   followed (renderer-team-channel-menu.js `placeChanges`), drawn once the window shows where they go.
+ * - Row 226 (renderer-team-channel-controls.js): the channel's Jenny settings log (a model pick, reading on or off) is quiet lines too, placed
+ *   among the messages by their time, after the change lines.
  * - The message actions (renderer-team-message-actions.js) draw the action
  *   row, the edit box and the foot's outbox words; after Mark unread the
  *   channel is not marked read again until it is opened again (unless the
@@ -64,6 +69,12 @@
   const BOTTOM_SLACK_PX = 24;
 
   function inv() { return globalThis.inventory || {}; }
+  // The @Jenny module (resolved when used: it loads before the rows and after the writes).
+  function jenny() { return globalThis.rendererTeamChannelJenny || (typeof require === 'function' ? require('./renderer-team-channel-jenny') : null); }
+  // Row 226: the daily brief's quiet lines (renderer-team-channel-brief.js, resolved when used).
+  function briefModule() { return globalThis.rendererTeamChannelBrief || (typeof require === 'function' ? require('./renderer-team-channel-brief') : null); }
+  // Row 226: the channel's Jenny settings lines (renderer-team-channel-controls.js, resolved when used).
+  function controlsModule() { return globalThis.rendererTeamChannelControls || (typeof require === 'function' ? require('./renderer-team-channel-controls') : null); }
 
   // `ctx()` answers what the tab knows now about this frame's team: { online, me, nameOf(id), author(author), mentionName(id),
   // channelName, soleOwner, chatLoaded, canWrite, isOwner }. `writes` is the shown channel's writes.
@@ -141,7 +152,14 @@
       const related = rows.relatedEntries(all, channelId);
       // A channel's change records, placed among the messages held; none until the window is loaded.
       const placed = channelMenu.placeChanges(current.loaded && record ? record.changes : [], current.list, { hasMore: current.hasMore, hasNewer: current.hasNewer });
-      const lines = (list) => list.map((change, i) => ({ key: 'chg:' + change.kind + ':' + change.at + ':' + change.seq_after + ':' + i, kind: 'chan', html: channelMenu.changeHtml(change, c, record.changes) }))
+      // Row 226: the quiet lines of the channel's Jenny settings (a model pick, reading on or off), placed by their time among the same.
+      const settings = record && current.loaded && controlsModule() ? controlsModule().timelineNotes({ row: record, list: current.list, nameOf: c.nameOf, timeText: rows.timeText, channelName: c.channelName,
+        hasMore: current.hasMore, hasNewer: current.hasNewer }) : null;
+      if (settings) {
+        placed.lead.push(...settings.lead);
+        for (const [seq, extra] of settings.after) placed.after.set(seq, (placed.after.get(seq) || []).concat(extra));
+      }
+      const lines = (list) => list.map((change, i) => change.item || ({ key: 'chg:' + change.kind + ':' + change.at + ':' + change.seq_after + ':' + i, kind: 'chan', html: channelMenu.changeHtml(change, c, record.changes) }))
         .filter((item) => item.html).map((item) => ({ ...item, sig: item.html }));
       if (current.loaded && !current.list.length && !pending.length) {
         const invite = c.soleOwner && !c.direct ? inv().actionButton({ label: jt('settings.team.invite.heading', 'Invite someone'), variant: 'primary', size: 'sm', dataset: { 'team-tab-action': 'invite' } }) : '';
@@ -160,6 +178,13 @@
         const key = rows.dayKey(message.created_at);
         if (key && key !== day) { items.push({ key: 'day:' + key, kind: 'day', sig: rows.dayLabel(key), html: escapeHtml(rows.dayLabel(key)) }); day = key; prev = null; }
         if (message === current.list[0] && placed.lead.length) { items.push(...lines(placed.lead)); prev = null; }
+        const pulse = jenny().pulseItem(message, c, rows) || (briefModule() ? briefModule().noteItem(message, c, rows) : null); // a milestone or a daily brief's quiet line: a note, never a message row, never the New line
+        if (pulse) {
+          items.push(pulse);
+          prev = null;
+          if (placed.after.get(message.seq)) items.push(...lines(placed.after.get(message.seq)));
+          continue;
+        }
         if (newAfter !== null && !freshPlaced && message.seq > newAfter && (newOwn || !rows.isOwnMessage(message, c.me))) {
           items.push({ key: 'new', kind: 'new', sig: 'n', html: escapeHtml(jt('team.chat.new', 'New')) });
           freshPlaced = true;
@@ -172,16 +197,17 @@
         const html = message.deleted ? '' : body(message.id, rows.bodyKey(message), names, message.text, message.mentions);
         const part = acts.parts(message, related.get(message.id) || [], c, { seen: message.id === seenId });
         const fresh = threadNew.get(message.id) || 0;
+        const jennyAfter = jenny().afterFor(message, c, { frame: jenny().liveFrame(chat, teamId, channelId, message.id) });
         const block = files.row(message, c); // built again only when its signature changed
-        items.push({ key: 'msg:' + message.id, kind: 'msg', message, first, body: html, files: block.html, pending: '', edit: part.edit, chips: part.chips, facts: part.facts, foot: part.foot, acts: part.acts, fresh,
-          sig: part.sig === 'edit' ? 'edit' : [message.rev, first, author.name, author.former, deletedBy, message.edited_at, message.reply_count, message.last_reply_at, fresh, names, part.sig, block.sig].join('|') });
+        items.push({ key: 'msg:' + message.id, kind: 'msg', message, first, body: html, files: block.html, pending: '', edit: part.edit, chips: part.chips, facts: part.facts, foot: part.foot, acts: part.acts, fresh, after: jennyAfter.html,
+          sig: part.sig === 'edit' ? 'edit' : [message.rev, first, author.name, author.former, deletedBy, message.edited_at, message.reply_count, message.last_reply_at, fresh, names, part.sig, block.sig, jennyAfter.sig].join('|') });
         prev = message;
         const after = placed.after.get(message.seq);
         if (after) { items.push(...lines(after)); prev = null; }
       }
       if (note) items.push({ key: 'note', kind: 'note', sig: note, html: escapeHtml(note) });
       for (const entry of pending) {
-        const message = { id: entry.entry_id, author: { kind: 'member', member_id: c.me }, created_at: entry.created_at, text: entry.text, edited_at: null, deleted: null, reply_count: 0 };
+        const message = { id: entry.entry_id, author: { kind: 'member', member_id: c.me }, created_at: entry.created_at, text: entry.text, edited_at: null, deleted: null, reply_count: 0, ...(Array.isArray(entry.refs) && entry.refs.length ? { refs: entry.refs } : {}) }; // a waiting post shows its links too
         const part = acts.pendingParts(entry, c);
         const mentions = chatWrites.tokenIds(entry.text);
         const names = rows.mentionKey(mentions, c, entry.text);
@@ -194,9 +220,10 @@
     function fill(el, item) {
       el.dataset.sig = item.sig;
       if (item.kind !== 'msg') {
-        const classes = { day: 'team-day', new: 'team-new', pruned: 'team-pruned', empty: 'team-empty', error: 'team-timeline-error', note: 'team-thread-gone', chan: 'team-chan-event' };
+        const classes = { day: 'team-day', new: 'team-new', pruned: 'team-pruned', empty: 'team-empty', error: 'team-timeline-error', note: 'team-thread-gone', chan: 'team-chan-event', pulse: 'team-pulse' };
         el.className = classes[item.kind];
         if (item.kind === 'day' || item.kind === 'new') el.setAttribute('role', 'separator');
+        else if (item.role) el.setAttribute('role', item.role);
         el.innerHTML = item.html;
         return;
       }
@@ -315,6 +342,7 @@
     }
 
     function onClick(event) {
+      if (jenny().pulseClick(event, ctx())) return; // a milestone's chat link
       const target = event.target && event.target.closest ? event.target.closest('[data-team-timeline], [data-team-tab-action="retry-history"]') : null;
       if (!target) return;
       if (target.dataset.teamTabAction === 'retry-history') {

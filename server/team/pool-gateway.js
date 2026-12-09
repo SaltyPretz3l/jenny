@@ -12,6 +12,7 @@ const http = require('node:http');
 
 const { hostFailure } = require('../api-contract');
 const { safeLogger } = require('./safe-logger');
+const { isRecord: isPlainObject } = require('../../services/value-utils');
 
 const POOL_MODEL_ALIAS = 'team-pool';
 // Lower-case, as Node presents request headers. Sidecar slice 4a-3 sends
@@ -58,10 +59,6 @@ function resolveGatewayLimits(overrides = {}) {
 
 function sha256(text) {
   return crypto.createHash('sha256').update(text, 'utf8').digest();
-}
-
-function isPlainObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 // What /props says when no node has reported a context length (the old desktop default).

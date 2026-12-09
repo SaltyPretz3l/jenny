@@ -10,9 +10,13 @@ SESSION_RUNTIME_CONTINUATION_KIND = "before_tool_dispatch"
 SESSION_RUNTIME_DEPENDENCY_KIND = "before_dependency_wait"
 SESSION_RUNTIME_DECISION_KIND = "before_decision_wait"
 MAX_CONTINUATION_BODY_BYTES = 1024 * 1024
+# A saved turn's canonical events (the outcomes carrier). Lockstep with
+# MAX_CONTINUATION_EVENTS_BYTES in services/session-runtime/continuation-events.js.
+MAX_CANONICAL_EVENTS_BYTES = 4 * 1024 * 1024
 MAX_CONTINUATION_TOOL_CALLS = 256  # calls in one batch
-# A turn's budget: the largest tools-per-turn setting (500) plus the browser's 30 steps.
-MAX_CONTINUATION_TOOL_CALL_LIMIT = 530
+# A turn's budget: the largest tools-per-turn setting (1000) plus the browser's 30 and
+# computer's 60 steps.
+MAX_CONTINUATION_TOOL_CALL_LIMIT = 1090
 MAX_CONTINUATION_ITERATIONS = 10_000
 MAX_ACTIVE_BUDGET_MS = 7 * 24 * 60 * 60 * 1000
 MAX_SAFE_INTEGER = (2**53) - 1

@@ -8,16 +8,13 @@ const path = require('path');
 const { FileJsonStore } = require('./file-json-store');
 const { readFileWithRetry, unreadableReadResult } = require('./file-read-retry');
 const { journalFileName, parseJournalFileName, replayJournal } = require('./session-journal');
+const { isRecord: isPlainObject } = require('../value-utils');
 
 const EPOCH_KEY = 'journal_epoch';
 const EPOCH_PREFIX_BYTES = 64;
 // Tolerates the whitespace of a pretty-printed (non-compact) base file.
 const EPOCH_PREFIX_PATTERN = /^\{\s*"journal_epoch"\s*:\s*(\d+)\s*[,}]/;
 const STATUS_RANK = { none: 0, ok: 1, torn_tail: 2, corrupt: 3 };
-
-function isPlainObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function closeQuietly(fd) {
   try {

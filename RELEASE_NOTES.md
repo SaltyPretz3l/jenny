@@ -1,5 +1,105 @@
 # Release Notes
 
+## 1.11.2 - 2026-12-09
+
+Everything landed since 1.9.1, through private `main` on 2026-12-09. Three
+headlines. First, Team becomes a place to work together: a Project Chat is a
+room where members talk to each other and call Jenny in with `@Jenny` or Ask
+Jenny, with side-threads, a shared Next up queue, a project Brief and
+Decisions that Jenny reads, approvals a teammate can review or send back with
+guidance, a Changes tab with safe Revert, one search, and `@Jenny` in
+channels. Joining a team takes a short pairing code or a QR picture, and a
+whole folder can be imported into a team project. Second, the Workspace gets
+real toolchains: a per-project environment, build targets from CMake, Cargo,
+npm and the rest in a status-bar picker, language servers in the editor, a
+debugger, and dev containers, all found on your PC and never downloaded; the
+agent's own code checks now ask the same language servers. Third, Remote
+Control: your own phone can use the Jenny running on your PC, over
+Tailscale, your own private HTTPS address or home Wi-Fi, to read chats,
+send and steer turns and answer what Jenny is waiting on, while chats,
+files and keys stay on the PC. Around them: context compaction rebuilt
+around one trigger and one Context inspector, much higher work budgets with
+a "No limit" choice, daily briefs in team channels, a
+quieter Chat room with the permission card docked above the message box, a
+rebuilt health popover, audio attachments for models that hear, a model on
+release day straight from the Library, cost controls for the Claude API
+route, approvals that wait for you across restarts, and the option to keep
+Jenny's profile and models off the system drive.
+
+### Changelog
+
+**Features**
+
+- Team Project Chats: plain Enter talks to your teammates; `@Jenny`, Ask Jenny or Ctrl+Enter asks Jenny, who sees who said what. Turns wait in one shared Next up queue anyone can see, with typing shown and no driver seat. Mention a teammate, edit or delete a message, react, attach files, and open a side-thread on any message, prompt, turn, plan or approval, then bring it into the chat. A reader stays read-only and can reply in `#project`.
+- `@Jenny` in channels: in `#team`, custom channels, `#project` and project sub-channels a writer can ask Jenny, who answers in a thread and says what she read and whose PC ran the turn. She reads only that thread or a short recent window (plus the project's files, read-only, in project channels), never reads a channel by herself, and is not offered in direct conversations. Continue in Project Chat carries the thread over. A project can have up to 16 sub-channels and an opt-in milestone pulse (off by default). When no shared GPU can answer, `@Jenny` and Catch me up say why. Kill switch `JENNY_ENABLE_TEAM_CHANNEL_JENNY=0`.
+- Remote Control (off until you turn it on in Settings > Remote Control): pair up to five phones with a QR picture or an 8-character code that works once for three minutes, and use the phone page to browse your chats and projects, send a prompt, steer, stop, pause or resume a turn, attach photos, files and voice notes, switch the model and the safe run modes (Ask, Plan, Plan Plus), and answer approvals, questions and plans, including ones parked while you were away. A phone can never set an Always allow rule, raise the run mode to Auto, start computer use, change Settings or see a locked chat. The phone reaches the PC over Tailscale (Jenny only reads its status and refuses Funnel), your own private HTTPS address, or one home Wi-Fi address you choose (unencrypted, and the page says so). With Team on, the phone also reaches your channels, Project Chats, direct conversations and one-off team approvals. An optional tray icon with close-to-tray, and opt-in phone alerts (Web Push or your own webhook) that carry no prompt, reply or file path. While it is off or Force local is on, nothing listens. Kill switch `JENNY_ENABLE_REMOTE_CONTROL=0`.
+- Daily briefs in team channels: the team owner (on `#team` and custom channels) or a project admin (on project channels) can set one daily brief per channel: a time and days, what it covers, a model and the PC it runs on. Jenny posts it with what she read and whose PC wrote it; every source must be readable by everyone in the channel, checked at save and at each run. A missed or failed brief is one quiet line with Run now and is never retried by itself. Kill switch `JENNY_ENABLE_TEAM_CHANNEL_BRIEFS=0`.
+- The channel box gets the Project Chat controls: the model pill (each change is shown in the channel), the Tools chip and Ask Jenny.
+- Shared project brain: each team project has an editable Brief and a curated list of Decisions (up to 30) on its page, which Jenny reads in Project Chats and project channels and nowhere else. Save as decision from a message; Catch me up gives you a private recap of a chat, channel or thread. Kill switch `JENNY_ENABLE_TEAM_PROJECT_BRAIN=0`.
+- Collaborative approvals: Deny with guidance, which Jenny reads in the same turn; Ask a teammate with a note; and a per-project review policy set by an admin: Second Eyes (a second writer must approve; it pauses Always allowed rules and fails closed with fewer than two writers), protected paths, how long a waiting approval is kept, and the project's model. A waiting approval releases the shared GPU, survives a host restart for up to 7 days, re-checks the file before it resumes, and keeps an Allow as "waiting for a team GPU" with Resume now.
+- Team files and changes: every file Jenny or a member changes keeps a pre-edit copy (up to 512 MiB per project). The Changes tab in a Project Chat shows who asked and who allowed each change, its diff, and Revert while the file still holds that change. An approval card warns when someone else changed the same file, and Allow re-checks it. The Files tab can edit a file in place, make a new text file, and take a single upload or a drop.
+- Project hub: a live project Home beside project Settings; chats can be marked with a status, pinned, and folded under Resolved; one search covers channels, Project Chats, decisions and file names; links between chats, files, boards and decisions show as chips that land on the linked message; Pin to board puts a chat on the project board.
+- Team "Always allowed" rules work with project files on: a project admin's rule answers a typed write or edit inside the project without a card, matching project-relative paths only. The "Always allow" choice beside Allow is back.
+- Import a folder into a team project: a preview, then the whole folder goes up behind one progress line, optionally leaving out what `.gitignore` ignores. Your PC remembers the folder, and "Update from my folder" adds and updates files one way, leaves a file changed on the team alone and never deletes. The host owner picks Standard or Large project storage, and a project admin can let a project carry `.github` and `.vscode`.
+- Joining a team on one network: the host shows a short pairing code for under ten minutes, and the invite comes as a QR picture and a link with one Join box. The host page explains the firewall and gives the one command to copy.
+- Team conversations read like the local chat: a waiting approval is answered in a dock above the message box ("1 of N"), Jenny's steps are quiet lines in her turn under a heading that folds, the work panel is a column beside the chat, and a member's answer is a note on its step. The Team list resizes, hides and folds, marks a waiting approval with the pending dot and a count, People opens a message, and search finds names first.
+- Workspace project environment: a project's `.env`, a venv, `vcvarsall.bat` or a setup script is captured once, after you trust it, and applied to the terminal, Run tasks, the test runner and agent commands (including the Docker sandbox). A status-bar item shows it. Kill switch `JENNY_ENABLE_PROJECT_ENV=0`.
+- Build targets: Jenny finds targets from CMake presets and the CMake File API (after your own configure), Cargo, npm workspaces, `pyproject`, justfiles and `.vscode/tasks.json`. Pick one from the status bar or with Ctrl+Shift+B to build, then run; compiler errors land in Problems. The agent gets a read-only `list_build_targets` tool and runs the commands through `run_command`.
+- Language servers in the editor: errors as you type, hover, completion, go to definition, references, formatting, quick fixes, a rename across files with a per-file confirm and Undo, `#` project symbol search, the Outline and breadcrumbs. Servers are found on your PATH or in the project, never downloaded, and run only after you answer "Let language tools run in this project?". Settings > Editor > Language servers lists them. Kill switch `JENNY_ENABLE_IDE_LSP=0`.
+- Debugger: a Debug tab beside Run with step buttons, call stack, variables, watches and a console; breakpoints from the gutter or F9, kept per project; F5, Shift+F5, F10, F11 and Shift+F11. Debug a CMake executable, a Cargo binary or a `launch.json` entry after its build. debugpy, lldb-dap and gdb are found on your PC; Node uses Jenny's own adapter. Kill switch `JENNY_ENABLE_IDE_DEBUG=0`.
+- Dev containers: a project with a `devcontainer.json` opens in its container from the status bar after you confirm the config; the terminal, Run tasks, tests, language servers and the debugger then run inside it, and agent commands too behind their own switch. Uses your installed `devcontainer` CLI and Docker. Kill switch `JENNY_ENABLE_DEVCONTAINER=0`.
+- Settings > Editor lists the tools on this PC with the command to install a missing one, and the status bar says when the open project lacks one. Kill switch `JENNY_ENABLE_IDE_SETUP_CHECK=0`.
+- The agent's code checks use the editor's language servers: the `lsp` tool covers C, C++ and Rust as well as Python, TypeScript and JavaScript, and an `edit_file` or `write_file` result lists the written file's errors. Both are offered only in a project whose language tools you allowed. Kill switch for the edit errors `JENNY_ENABLE_LSP_EDIT_DIAGNOSTICS=0`.
+- Approvals that wait: a card nobody answers waits for you for up to 7 days and across restarts instead of timing out, and a late Allow continues the turn. Kill switch `JENNY_ENABLE_DEFERRED_APPROVALS=0`.
+- Audio attachments: a model that can hear takes an audio file in the composer; the attach menu offers what the loaded model can take, and a model without audio refuses with a reason. Kill switch `JENNY_ENABLE_MEDIA_ATTACHMENTS=0`.
+- A new model on release day: get a model from Hugging Face in the Library (a running model keeps its row), quant-per-folder layouts are found, an unsupported-model failure offers a newer llama.cpp build from a fetched catalog, Tune works before the first load, "Extra arguments" passes your own launch options, and the context ceiling rises to 1,048,576. Get drafter and Get vision can look a file up on Hugging Face.
+- Claude through your API key: a 1-hour prompt cache, compaction at 200,000 tokens, "Summarize at" in Tune, Credit left as a running estimate with a low-credit warning and "Out of API credit" with Open Console, and estimated spend in Usage and the context meter.
+- Storage off the system drive: Jenny's profile can live in another folder (`JENNY_PROFILE_DIR`), and models, engines and runtimes in a folder of their own (shown in storage usage, and an opt-in in the uninstall assistant).
+- Browser use shows what it does: a gliding Jenny cursor, a cue for each step, an amber spotlight while a step waits for approval and a thin frame around the page, drawn where the model never sees them. "Show action cues" in the panel's More menu turns them off.
+- Boards export as a JSON Canvas file (`.canvas`), and Import board reads one.
+- `fetch_url` returns a page's main text as Markdown. Kill switch `JENNY_ENABLE_FETCH_MAIN_CONTENT=0`.
+- Leaner code search: `grep_search` lists matches under one line per file. Kill switch `JENNY_ENABLE_GREP_GROUPED_OUTPUT=0`.
+
+**Reworks**
+
+- Context compaction rebuilt: one saved compaction path and one trigger formula with honest counts, so the context meter, the divider and the summary agree. The filter that dropped tool schemas under pressure is gone (every tool stays offered and compaction is the one answer), a chat reopened after a long pause trims old tool output instead of summarising, OpenAI routes send a per-conversation prompt-cache key, and the Session column has one Context inspector that the ring opens. The History scope setting is retired. Kill switches `JENNY_ENABLE_CONTEXT_COLD_TRIM=0` and `JENNY_ENABLE_PROMPT_CACHE_KEY=0`.
+- Work budgets are much higher on local and cloud engines (for example 300 chat rounds and 500 tool calls per turn), each with a "No limit" choice (a high finite ceiling) and still lowerable; helper rounds are one setting for local and cloud. A long turn keeps more of its saved steps when resumed.
+- Tool-run rows patch in place without flicker, and the side panel's file preview bar matches the panel.
+- Quiet Chat room: a running turn only adds lines at its end, the permission card docks above the message box, Session docks beside a detail pane, Context reads against the whole window, Changes shows old and new line numbers, Background tasks show output in the row, and Memory and Instructions open as dialogs in Chat that read as one window.
+- Chat's right-hand side is a permanent icon rail and one drawer (compact or wide) that opens only when you ask; other panels badge their icon. Session becomes a hub with the project, run mode, a Context bar with Summarize and a Performance grid.
+- The title-bar health popover is rebuilt: the model with a state badge, a hint line, small model actions, a live graphics memory bar and Technical details behind a fold. It updates in place, so a selection or an open fold survives.
+- The thinking row stays calm at high speed: a sentence holds at reading pace, the word "Thinking" carries the pulse, and hovering the live reasoning pauses its scroll.
+- Model loads have one owner: the latest request wins, a replaced load is told so, a server stops before the next starts, and llama-server remembers memory plans. With every layer on the GPU, llama-server reads weights with direct I/O, which makes switching models faster.
+- Startup: the backend starts when the page commits, the first window fades in sooner, and the packaged Windows sidecar is a folder checked on every launch.
+- Local helpers give longer answers, up to 8,000 characters. A cloud helper's answer cut at its budget arrives marked as cut.
+- The IDE change bars are redrawn and work in split view, ignore git-ignored files, and open their peek only on a left click.
+- Small visual fixes: "Records this launch" no longer wraps, and scheduled checks show the Daybook text apart, no Turn off on a finished one-off, and no raw JSON.
+
+**Fixes**
+
+- Long turns no longer run out of tool and model-call admissions.
+- An Ollama tool stream keeps its call ids when a truncated call is dropped.
+- Session performance figures stay steady across tool calls, and the context ring updates in place.
+- A cloud chat no longer leaves the next launch with "Model failed to load"; a Default chat runs on the model loaded on this PC.
+- A first turn keeps its mid-turn summary; a tool-calling step is counted once in the reliability rate.
+- A chat reopened mid-answer keeps its live answer; chat scroll follows through a nudge and side panels keep your place.
+- Jenny refuses a tool call that would end Jenny itself (for example ending every `python.exe`), and the sandbox's memory note says how to start a program outside it.
+- The updater cancels a download that stalls for two minutes so it can be retried, an AppImage in a read-only folder gets the release page instead, and a failed re-check no longer shows old notes.
+- Settings saves ride out a file another program has locked, and say so when they cannot.
+- The Tune drawer refuses a decimal or out-of-range value instead of saving the default; a chat moved between projects keeps its date and leaves the old project's searches; a helper no longer returns a blank report after waiting on a card nobody saw.
+- Hugging Face downloads of small files work again; the Models page no longer shows a Renderer Error toast from the lookup.
+- Linux: Jenny picks the keyring on a desktop Electron does not know, says whether the keyring is missing or locked, and a team host outside Docker names a missing Python.
+- Team: the open items from the 1.9.1 live runs, a turn keeps all it said, an answered question is a note on its step, and a deleted workspace folder is skipped at startup instead of logged as a crash.
+
+### Migration and qualification
+
+- Canonical sessions move from schema 29 to 30: the new `team_message` row and a conversation's team status and pin; older stores are upgraded on first start. The Team channel schema moves from 3 to 5 (project sub-channels, then the channel's Jenny settings and their log), the Team rules file from 1 to 2 (a rule set before this release allows nothing until a project admin confirms it on the project page), and the Team audit log from 5 to 7 (pairing records, then brief records). New Team stores start at version 1 (threads, project brain, pre-edit copies, the runner, parked approvals and channel briefs), the project policy file at 2 (a version-1 file is read as carrying no extra names), and message links at 2. Usage history moves from 2 to 3 and the usage rollup from 1 to 2 for the prompt-cache counters, rewritten on load. The semantic catalog moves from 3 to 4 and re-chunks code files at definition boundaries on its next scan. Shell configuration moves from 60 to 61 (the `remoteControl` block, off by default). Remote Control keeps its paired phones under fresh secure-store keys and speaks its own closed protocol at version 1. The memory store stays at 10. The sidecar `API_VERSION` stays `2026-10-15`; Electron and its sidecar still ship together.
+- New default-on flags with kill switches (each as `JENNY_ENABLE_<KEY>=0`): `DEFERRED_APPROVALS`, `MEDIA_ATTACHMENTS`, `FETCH_MAIN_CONTENT`, `GREP_GROUPED_OUTPUT`, `PROJECT_ENV`, `IDE_LSP`, `IDE_DEBUG`, `DEVCONTAINER`, `IDE_SETUP_CHECK`, `LSP_EDIT_DIAGNOSTICS`, `API_TRAILING_TURN_CONTEXT`, `BOOT_LOAD_TIMER`, `CONTEXT_COLD_TRIM`, `PROMPT_CACHE_KEY`, `REMOTE_CONTROL` (a kill switch only: Remote Control itself stays off until turned on in Settings), and on a team host `TEAM_COLLAB` (turns off the durable approval wait, pre-edit copies and chat statuses; the review policy stays enforced), `TEAM_CHANNEL_JENNY`, `TEAM_PROJECT_BRAIN` and `TEAM_CHANNEL_BRIEFS`. Retired: `COMPACTION_MICRO_FIRST` (compaction has one path now).
+- Translation: a top-up before the cut brought all 18 languages level with English (547 key families); `check_i18n_catalogs.py --strict` passes.
+- Full local CI gate (`run_ci.py`): on a fresh checkout before the cut 8/9 (two Node tests assumed build outputs a long-lived checkout has); the pre-cut audit also found the release workflows never built the Remote Control phone page, now built and pinned by the release policy check. On the cut tree 9/9 green (3,796 Node files) after one more fix to a test that slept a fixed time.
+- Not yet covered by a person: the Team collaboration overhaul on two PCs at three widths in light and dark (one-PC, two-Jenny runs passed), the pairing code and QR join between two machines, a folder import and Update between two PCs, and a carried rule on a host upgraded from 1.9.1; the Workspace environment, targets, language servers and debugger in the real app with a real CMake configure, and a dev container with Docker; approvals that wait across a real restart; browser cues on a real model; the Claude API cost controls with a real key; audio on more than one model; the dialogs, Chat room and thinking row at the review widths; packaged one-dir sidecar launches on macOS and Linux; Remote Control on a real phone over Tailscale and home Wi-Fi, Team on the phone with two PCs, Web Push and the Linux tray; a real compaction on a local 32k model and a cached second turn on each cloud route; channel briefs between two PCs. The 1.9.0 list of owed checks still stands.
+- Windows remains unsigned. Linux packages and the Apple Silicon build remain experimental.
+
 ## 1.9.1 - 2026-11-26
 
 Everything landed since 1.9.0, through private `main` on 2026-11-26: a patch

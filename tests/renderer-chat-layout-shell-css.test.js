@@ -277,17 +277,23 @@ test('surface-effect styles keep splash layering stable and composer-accessible'
   assert.match(
     chatComposerCss,
     /\.chat-view\s+\.hero-stage\s*\{[\s\S]*?grid-row:\s*1;/,
-    'hero-stage should begin in row 1 of the two-row chat grid'
+    'hero-stage should begin in row 1 of the chat grid'
+  );
+  // Row 206 C11: the permission dock is an auto row between the thread and the message box.
+  assert.match(
+    chatComposerCss,
+    /\.chat-view\s*\{[\s\S]*?grid-template-rows:\s*minmax\(0,\s*1fr\)\s+auto\s+auto;/,
+    'chat view should reserve rows only for content, the permission dock and the composer'
   );
   assert.match(
     chatComposerCss,
-    /\.chat-view\s*\{[\s\S]*?grid-template-rows:\s*minmax\(0,\s*1fr\)\s+auto;/,
-    'chat view should reserve rows only for content and composer'
+    /\.chat-view\s+\.approval-dock\s*\{[\s\S]*?grid-row:\s*2;/,
+    'the permission dock should occupy row 2 of the chat grid'
   );
   assert.match(
     chatComposerCss,
-    /\.composer-wrap\s*\{[\s\S]*?grid-column:\s*1;[\s\S]*?grid-row:\s*2;/,
-    'composer should occupy row 2 of the two-row chat grid'
+    /\.composer-wrap\s*\{[\s\S]*?grid-column:\s*1;[\s\S]*?grid-row:\s*3;/,
+    'composer should occupy row 3 of the chat grid'
   );
   assert.match(
     contextPanelCss,

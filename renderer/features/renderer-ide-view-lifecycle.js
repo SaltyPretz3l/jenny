@@ -132,7 +132,7 @@
     async function handleWorkspaceRootCommitted({ context } = {}) { if (disposed) return;
       const epoch = ++lifecycleEpoch;
       // Root-owned UI clears synchronously, before the hydrate await (and even if it throws).
-      p.fileLifecycle?.resetForRoot(context); ideStateUtils.resetIdeRootState?.(getIde()); p.tree?.resetForRoot?.(); p.searchPanel?.resetForRoot?.(); p.diffController?.resetForRoot?.(); p.quickOpen?.invalidate(); p.ideMru?.clear?.(); p.navBookmarks?.resetForRoot?.(); p.tabsController?.resetForRoot?.(); p.editorGroups?.resetForRoot(); p.testRunnerWiring?.resetForRoot?.(); p.activityView?.clearOutput(); p.runScripts?.resetForRoot?.(); p.gitFeature?.resetForRoot?.(); // Git presentation must not survive a root switch.
+      p.fileLifecycle?.resetForRoot(context); ideStateUtils.resetIdeRootState?.(getIde()); p.tree?.resetForRoot?.(); p.searchPanel?.resetForRoot?.(); p.diffController?.resetForRoot?.(); p.quickOpen?.invalidate(); p.ideMru?.clear?.(); p.navBookmarks?.resetForRoot?.(); p.tabsController?.resetForRoot?.(); p.editorGroups?.resetForRoot(); p.testRunnerWiring?.resetForRoot?.(); p.activityView?.clearOutput(); p.runScripts?.resetForRoot?.(); p.gitFeature?.resetForRoot?.(); p.gutterDecorations?.resetForRoot?.(); // Git presentation must not survive a root switch (the gutter's HEAD cache too, even when the old root had no repo to notify from).
       p.welcome?.clearRecent(); p.qol?.handleWorkspaceRootCommitted?.({ context });
       // Decoupled singletons (@-mention, active-file consent) hear root commits only via this event.
       try { windowRef.dispatchEvent?.(new windowRef.CustomEvent('ide:workspace-root-committed', { detail: { context } })); } catch (_error) { /* stub windows without CustomEvent */ }

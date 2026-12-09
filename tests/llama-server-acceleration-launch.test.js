@@ -98,10 +98,10 @@ function assertNoResolutionCalls(calls) {
   });
 }
 
-test('resolveLaunchAcceleration returns flag_off without probing when the feature flag is absent', () => {
+test('resolveLaunchAcceleration returns flag_off without probing when the feature flag is absent', async () => {
   const fakes = createResolutionFakes();
 
-  const result = resolveLaunchAcceleration({
+  const result = await resolveLaunchAcceleration({
     featureFlags: {},
     shellAcceleration: { mode: 'mtp' },
     ...fakes.impls,
@@ -111,10 +111,10 @@ test('resolveLaunchAcceleration returns flag_off without probing when the featur
   assertNoResolutionCalls(fakes.calls);
 });
 
-test('resolveLaunchAcceleration returns disabled without probing when the requested mode is off', () => {
+test('resolveLaunchAcceleration returns disabled without probing when the requested mode is off', async () => {
   const fakes = createResolutionFakes();
 
-  const result = resolveLaunchAcceleration({
+  const result = await resolveLaunchAcceleration({
     featureFlags: { llama_server_acceleration: true },
     profile: { modelTag: 'test-model', extraArgs: ['--parallel', '1'] },
     shellAcceleration: { mode: 'off' },
@@ -125,7 +125,7 @@ test('resolveLaunchAcceleration returns disabled without probing when the reques
   assertNoResolutionCalls(fakes.calls);
 });
 
-test('resolveLaunchAcceleration prefers profile acceleration and normalizes the resolver result', () => {
+test('resolveLaunchAcceleration prefers profile acceleration and normalizes the resolver result', async () => {
   const resolverResult = {
     mode: 'mtp',
     extraArgs: ['--spec-type', 'draft-mtp'],
@@ -137,7 +137,7 @@ test('resolveLaunchAcceleration prefers profile acceleration and normalizes the 
   const fakes = createResolutionFakes({ resolverResult });
   const profileExtraArgs = ['--parallel', '1'];
 
-  const result = resolveLaunchAcceleration({
+  const result = await resolveLaunchAcceleration({
     featureFlags: { llama_server_acceleration: true },
     profile: {
       modelTag: 'test-model',
@@ -164,7 +164,7 @@ test('resolveLaunchAcceleration prefers profile acceleration and normalizes the 
   assert.strictEqual(fakes.calls.resolver[0].profileExtraArgs, profileExtraArgs);
 });
 
-test('resolveLaunchAcceleration falls back to shell acceleration when the profile has none', () => {
+test('resolveLaunchAcceleration falls back to shell acceleration when the profile has none', async () => {
   const fakes = createResolutionFakes({
     resolverResult: {
       mode: 'mtp',
@@ -175,7 +175,7 @@ test('resolveLaunchAcceleration falls back to shell acceleration when the profil
     },
   });
 
-  resolveLaunchAcceleration({
+  await resolveLaunchAcceleration({
     featureFlags: { llama_server_acceleration: true },
     profile: { modelTag: 'test-model', extraArgs: [] },
     shellAcceleration: { mode: 'mtp', draftNMax: 3 },
@@ -187,10 +187,10 @@ test('resolveLaunchAcceleration falls back to shell acceleration when the profil
   assert.equal(fakes.calls.resolver[0].draftNMax, 3);
 });
 
-test('resolveLaunchAcceleration derives modelDir from the override, resolved GGUF, or empty path', () => {
+test('resolveLaunchAcceleration derives modelDir from the override, resolved GGUF, or empty path', async () => {
   const modelOverride = String.raw`G:\models\x\model.gguf`;
   const overrideFakes = createResolutionFakes();
-  resolveLaunchAcceleration({
+  await resolveLaunchAcceleration({
     settings: { modelPathOverride: modelOverride },
     featureFlags: { llama_server_acceleration: true },
     shellAcceleration: { mode: 'mtp' },
@@ -201,7 +201,7 @@ test('resolveLaunchAcceleration derives modelDir from the override, resolved GGU
 
   const resolvedPath = String.raw`G:\models\resolved\model.gguf`;
   const resolvedFakes = createResolutionFakes({ ggufResult: { path: resolvedPath } });
-  resolveLaunchAcceleration({
+  await resolveLaunchAcceleration({
     featureFlags: { llama_server_acceleration: true },
     shellAcceleration: { mode: 'mtp' },
     ...resolvedFakes.impls,
@@ -210,7 +210,7 @@ test('resolveLaunchAcceleration derives modelDir from the override, resolved GGU
   assert.equal(resolvedFakes.calls.gguf.length, 1);
 
   const emptyFakes = createResolutionFakes({ ggufResult: { path: '' } });
-  resolveLaunchAcceleration({
+  await resolveLaunchAcceleration({
     featureFlags: { llama_server_acceleration: true },
     shellAcceleration: { mode: 'mtp' },
     ...emptyFakes.impls,
@@ -218,10 +218,10 @@ test('resolveLaunchAcceleration derives modelDir from the override, resolved GGU
   assert.equal(emptyFakes.calls.resolver[0].modelDir, '');
 });
 
-test('resolveLaunchAcceleration passes the model file name so the resolver picks its own drafter', () => {
+test('resolveLaunchAcceleration passes the model file name so the resolver picks its own drafter', async () => {
   const modelPath = path.join('models', 'resolved', 'Qwen3.8-27B-UD-Q6_K.gguf');
   const resolvedFakes = createResolutionFakes({ ggufResult: { path: modelPath } });
-  resolveLaunchAcceleration({
+  await resolveLaunchAcceleration({
     featureFlags: { llama_server_acceleration: true },
     shellAcceleration: { mode: 'mtp' },
     ...resolvedFakes.impls,
@@ -229,7 +229,7 @@ test('resolveLaunchAcceleration passes the model file name so the resolver picks
   assert.equal(resolvedFakes.calls.resolver[0].modelFile, 'Qwen3.8-27B-UD-Q6_K.gguf');
 
   const overrideFakes = createResolutionFakes();
-  resolveLaunchAcceleration({
+  await resolveLaunchAcceleration({
     settings: { modelPathOverride: modelPath },
     featureFlags: { llama_server_acceleration: true },
     shellAcceleration: { mode: 'mtp' },
@@ -238,7 +238,7 @@ test('resolveLaunchAcceleration passes the model file name so the resolver picks
   assert.equal(overrideFakes.calls.resolver[0].modelFile, 'Qwen3.8-27B-UD-Q6_K.gguf');
 
   const emptyFakes = createResolutionFakes({ ggufResult: { path: '' } });
-  resolveLaunchAcceleration({
+  await resolveLaunchAcceleration({
     featureFlags: { llama_server_acceleration: true },
     shellAcceleration: { mode: 'mtp' },
     ...emptyFakes.impls,
@@ -246,14 +246,14 @@ test('resolveLaunchAcceleration passes the model file name so the resolver picks
   assert.equal(emptyFakes.calls.resolver[0].modelFile, '');
 });
 
-test('resolveLaunchAcceleration degrades a capability-probe exception to resolve_error', () => {
+test('resolveLaunchAcceleration degrades a capability-probe exception to resolve_error', async () => {
   const fakes = createResolutionFakes();
   fakes.impls.probeCapabilitiesImpl = (options) => {
     fakes.calls.probe.push(options);
     throw new Error('probe exploded');
   };
 
-  const result = resolveLaunchAcceleration({
+  const result = await resolveLaunchAcceleration({
     featureFlags: { llama_server_acceleration: true },
     shellAcceleration: { mode: 'mtp' },
     binaryPath: BINARY,
@@ -267,12 +267,12 @@ test('resolveLaunchAcceleration degrades a capability-probe exception to resolve
   assert.equal(fakes.calls.gguf.length, 0);
 });
 
-test('the probe runs on the binary the launch will spawn, never a second resolution', () => {
+test('the probe runs on the binary the launch will spawn, never a second resolution', async () => {
   // The manager resolves the executable once (env > the model's saved build >
   // bundled); a stale env override in settings must not steer the probe.
   const fork = path.join('G:', 'runtimes', 'llama-prism-b10683-cuda13.3', 'llama-server.exe');
   const fakes = createResolutionFakes();
-  resolveLaunchAcceleration({
+  await resolveLaunchAcceleration({
     settings: { binaryOverride: BINARY },
     binaryPath: fork,
     featureFlags: { llama_server_acceleration: true },
@@ -283,7 +283,7 @@ test('the probe runs on the binary the launch will spawn, never a second resolut
 
   // No executable found: the probe gets the empty path and fails closed.
   const missing = createResolutionFakes();
-  resolveLaunchAcceleration({
+  await resolveLaunchAcceleration({
     featureFlags: { llama_server_acceleration: true },
     shellAcceleration: { mode: 'mtp' },
     ...missing.impls,
@@ -520,10 +520,10 @@ test('readEmbeddedMtpLayers reads the architecture-scoped nextn count from the m
   assert.equal(readEmbeddedMtpLayers('', { readHeader: header({}) }), null);
 });
 
-test('resolveLaunchAcceleration hands the resolver the embedded head count from the model header', () => {
+test('resolveLaunchAcceleration hands the resolver the embedded head count from the model header', async () => {
   const fakes = createResolutionFakes();
   const reads = [];
-  resolveLaunchAcceleration({
+  await resolveLaunchAcceleration({
     featureFlags: { llama_server_acceleration: true },
     profile: { modelTag: 'qwen3.8-27b-x', extraArgs: [] },
     shellAcceleration: { mode: 'mtp' },
@@ -533,4 +533,60 @@ test('resolveLaunchAcceleration hands the resolver the embedded head count from 
   });
   assert.deepEqual(reads, [path.join('G:', 'models', 'resolved', 'model.gguf')]);
   assert.equal(fakes.calls.resolver[0].embeddedMtpLayers, 1);
+});
+
+test('the launch probes the build with the async probe, never the synchronous one', async () => {
+  const capabilitiesPath = require.resolve('../services/backend/llama-server-capabilities');
+  const launchPath = require.resolve('../services/main/llama-server-acceleration-launch');
+  const capabilities = require(capabilitiesPath);
+  const original = { ...capabilities };
+  const probed = [];
+  capabilities.probeCapabilities = () => { throw new Error('the synchronous probe must not run on the launch path'); };
+  capabilities.probeCapabilitiesAsync = async (options) => { probed.push(options); return { ok: true, specTypes: [], supportsMtp: false }; };
+  const cachedLaunch = require.cache[launchPath];
+  delete require.cache[launchPath];
+  try {
+    const fresh = require(launchPath);
+    const fakes = createResolutionFakes();
+    delete fakes.impls.probeCapabilitiesImpl;
+    const result = await fresh.resolveLaunchAcceleration({
+      featureFlags: { llama_server_acceleration: true },
+      shellAcceleration: { mode: 'mtp' },
+      binaryPath: BINARY,
+      readEmbeddedMtpLayersImpl: () => 0,
+      ...fakes.impls,
+    });
+    assert.notEqual(result.reason, 'resolve_error');
+    assert.deepEqual(probed, [{ binaryPath: BINARY }]);
+  } finally {
+    Object.assign(capabilities, original);
+    delete require.cache[launchPath];
+    if (cachedLaunch) require.cache[launchPath] = cachedLaunch;
+  }
+});
+
+test('readEmbeddedMtpLayersAsync reads the header off the main thread and keeps it per file by size and mtime', async () => {
+  const { readEmbeddedMtpLayersAsync } = require('../services/main/llama-server-acceleration-launch');
+  const file = { size: 8, mtimeMs: 5 };
+  const reads = [];
+  const fsImpl = {
+    open: async (target) => {
+      if (target === 'missing.gguf') throw new Error('ENOENT');
+      return {
+        stat: async () => ({ ...file }),
+        read: async (buffer, offset, length) => { reads.push(target); buffer.fill(1, offset, offset + length); return { bytesRead: length }; },
+        close: async () => {},
+      };
+    },
+  };
+  const parseHeader = (buffer) => ({ architecture: 'qwen35', kv: { 'qwen35.nextn_predict_layers': buffer.length } });
+  assert.equal(await readEmbeddedMtpLayersAsync('a.gguf', { fsImpl, parseHeader }), 8, 'the layer count of the parsed header');
+  assert.equal(await readEmbeddedMtpLayersAsync('a.gguf', { fsImpl, parseHeader }), 8);
+  assert.equal(reads.length, 1, 'an unchanged file is not read again');
+  file.mtimeMs = 6;
+  await readEmbeddedMtpLayersAsync('a.gguf', { fsImpl, parseHeader });
+  assert.equal(reads.length, 2, 'a changed file is');
+  assert.equal(await readEmbeddedMtpLayersAsync('missing.gguf', { fsImpl, parseHeader }), null);
+  assert.equal(await readEmbeddedMtpLayersAsync('', { fsImpl, parseHeader }), null);
+  assert.equal(await readEmbeddedMtpLayersAsync('b.gguf', { fsImpl, parseHeader: () => { throw new Error('truncated'); } }), null);
 });

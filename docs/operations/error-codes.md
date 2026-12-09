@@ -11,6 +11,7 @@ This is the single source of truth for every `CMP-<DOMAIN>-<NNNN>` error code em
 |---|---|---|
 | Python sidecar | [sidecar/ai/error_codes.py](../../sidecar/ai/error_codes.py) | Canonical Python constants, including numeric `CMP-<DOMAIN>-<NNNN>` codes and deterministic-harness sentinel codes |
 | Node backend | [services/backend/error-codes.js](../../services/backend/error-codes.js) | Canonical Node peer constants for Electron-owned transport, transcript, tool, persistence, artifact, proactive, companion, and recovery-classifier codes |
+| Node Remote Control | [services/remote/remote-errors.js](../../services/remote/remote-errors.js) | Canonical Node constants for Desktop Remote Control (row 229), kept apart because `error-codes.js` is at its line ceiling |
 | Base exception | [sidecar/exceptions.py](../../sidecar/exceptions.py) | `CompanionError(code, message, retryable=...)` |
 
 ## Schema
@@ -86,6 +87,32 @@ its row in the renderer error table, and the page gives every reason it can rece
 | `TEAM_ERROR_CODES.CHAT_CHANGE_REFUSED` | `CMP-TEAM-0009` | The team server refused a reaction or pin (`team_chat_emoji_invalid`, `team_chat_reaction_limit`, `team_chat_pin_limit`); never retryable, whatever the host says | No | denied | The team server refused this change | `services/team/team-errors.js` |
 | `TEAM_ERROR_CODES.ENGINE_UNAVAILABLE` | `CMP-TEAM-0010` | A team model was picked and cannot be loaded now, refused before any engine is switched (`team_feature_off`, `team_not_found`, `team_not_connected`, `team_member_not_active`, `team_engine_not_ready`, `team_model_unavailable`) | No | denied | One sentence per reason (`team.engine.refused.*`), for example "That team is not connected right now" | `services/backend/team-engine-models.js` |
 | `TEAM_ERROR_CODES.MODEL_FAILED` | `CMP-TEAM-0011` | A model offer, send or receive was refused or failed on this PC (sharing off, not connected, a model not listed or not sendable, a file outside its set, a manifest the receiver would refuse, a changed source, no space, a hash mismatch); the reason word is one of `services/team/model-reasons.js`. A call refused under Force local carries `CMP-TEAM-0005` (`team_force_local`), not this code | Conditional | runtime_error | The reason word's own sentence (`renderer/shell/renderer-settings-team-strings.js` has one for every word in `services/team/model-reasons.js`, for example `model_no_space`: "There is not enough free space in that folder. Free some space, then try again."), shown on the model's row, in the drawer or on the Team tab's card; "Jenny could not send or receive that model." only for a word with no sentence | `services/team/team-models.js` |
+
+---
+
+## REMOTE - `CMP-REMOTE-NNNN` (14 Node codes)
+
+Desktop Remote Control (row 229, `services/remote/`): replies to a paired device over the closed
+`/api/remote/v1` surface. Each reply carries the code and a stable `reason` word, and at most one bounded
+`detail` word; no prompt, path, token or device name is ever part of one. The numbers start at `0101`:
+`CMP-REMOTE-0001` to `0012` belonged to the plugin-based Remote Control removed on 2026-10-02 and stay retired.
+
+| Constant | Wire code | Meaning | Retryable | Terminal class | User message | Example site |
+|---|---|---|---|---|---|---|
+| `REMOTE_ERROR_CODES.UNAUTHORIZED` | `CMP-REMOTE-0101` | Missing, expired or revoked device session (`unauthorized`, HTTP 401) | No | Request rejection | The phone shows its pairing screen | `services/remote/remote-errors.js` |
+| `REMOTE_ERROR_CODES.NOT_REACHABLE` | `CMP-REMOTE-0102` | Remote Control is off or stopping, or the backend is unavailable (`not_reachable`, 503) | Conditional | Request rejection | Jenny on your PC cannot be reached right now | `services/remote/remote-errors.js` |
+| `REMOTE_ERROR_CODES.NOT_FOUND` | `CMP-REMOTE-0103` | Unknown or locked-down chat, project or team; never says which (`not_found`, 404) | No | Request rejection | That conversation is not available | `services/remote/remote-errors.js` |
+| `REMOTE_ERROR_CODES.STALE_APPROVAL` | `CMP-REMOTE-0104` | The approval, question, plan or paused work was already answered or its input changed (`stale_approval`, 409) | No | Request rejection | This was already answered | `services/remote/remote-errors.js` |
+| `REMOTE_ERROR_CODES.SESSION_BUSY` | `CMP-REMOTE-0105` | A turn is already running in that chat (`session_busy`, 409) | Yes, after the turn | Request rejection | Jenny is still working. Steer or stop the turn | `services/remote/remote-errors.js` |
+| `REMOTE_ERROR_CODES.RATE_LIMITED` | `CMP-REMOTE-0106` | A device or pairing rate limit was passed (`rate_limited`, 429) | Yes | Request rejection | Too many requests. Wait a moment | `services/remote/remote-errors.js` |
+| `REMOTE_ERROR_CODES.PAYLOAD_TOO_LARGE` | `CMP-REMOTE-0107` | A request body or an upload passed its cap (`payload_too_large`, 413) | No | Request rejection | That is too large to send | `services/remote/remote-errors.js` |
+| `REMOTE_ERROR_CODES.FORCE_LOCAL` | `CMP-REMOTE-0108` | Refused because Force local is on (`force_local`, 503) | Conditional | Request rejection | Remote Control is paused by Force local | `services/remote/remote-errors.js` |
+| `REMOTE_ERROR_CODES.DESKTOP_ONLY` | `CMP-REMOTE-0109` | The action is above the paired-device authority ceiling (`desktop_only`, 403) | No | `denied` | Continue on desktop | `services/remote/remote-errors.js` |
+| `REMOTE_ERROR_CODES.RESYNC_REQUIRED` | `CMP-REMOTE-0110` | The event cursor expired or the boot epoch changed (`resync_required`, 410) | Yes, after a fresh snapshot | Request rejection | internal-only; the phone reloads its snapshot | `services/remote/remote-errors.js` |
+| `REMOTE_ERROR_CODES.INVALID_REQUEST` | `CMP-REMOTE-0111` | A schema failure, or a bad Host, Origin or CSRF token (`invalid_request`, 400) | No | Request rejection | internal-only | `services/remote/remote-errors.js` |
+| `REMOTE_ERROR_CODES.PAIRING_CLOSED` | `CMP-REMOTE-0112` | The pairing window is expired, used up or not open (`pairing_closed`, 403) | No | Request rejection | Pairing is closed. Open Add device on your PC again | `services/remote/remote-errors.js` |
+| `REMOTE_ERROR_CODES.DEVICE_LIMIT` | `CMP-REMOTE-0113` | Five devices are already paired (`device_limit`, 409) | No | Request rejection | Five devices are already paired. Remove one on your PC | `services/remote/remote-errors.js` |
+| `REMOTE_ERROR_CODES.TEAM_UNAVAILABLE` | `CMP-REMOTE-0114` | Team is off or the joined team is offline (`team_unavailable`, 503) | Conditional | Request rejection | That team is not available right now | `services/remote/remote-errors.js` |
 
 ---
 
@@ -378,6 +405,19 @@ Approval cancellation sentinel codes surfaced through the existing `chat.error` 
 |---|---|---|---|---|---|---|
 | `CMP_APPROVAL_REJECTED` | `CMP-APPROVAL-REJECTED` | User rejected a tool approval request | No | `denied` | "Tool execution was denied." | [sidecar/runtime/chat_helpers.py](../../sidecar/runtime/chat_helpers.py) |
 
+## APPROVAL - `CMP-APPROVAL-NNNN` (5 Node codes)
+
+Replies from storing, listing or answering an approval request that waits for the owner (row 186). Each
+reply also carries a stable `reason` word; nothing here reaches the model.
+
+| Constant | Wire code | Meaning | Retryable | Terminal class | User message | Example site |
+|---|---|---|---|---|---|---|
+| `PARKED_APPROVAL_ERROR_CODES.INVALID_REQUEST` | `CMP-APPROVAL-0010` | A missing or malformed `parked_id`, `decision` or `trigger` (`invalid_request`) | No | Request rejection | internal-only; the card and the Needs you row show their own notice | [parked-approval-service.js](../../services/backend/parked-approval-service.js) |
+| `PARKED_APPROVAL_ERROR_CODES.NOT_FOUND` | `CMP-APPROVAL-0011` | No such waiting request: answered, expired or never there (`not_found`) | No | Request rejection | internal-only | [parked-approval-service.js](../../services/backend/parked-approval-service.js) |
+| `PARKED_APPROVAL_ERROR_CODES.STALE` | `CMP-APPROVAL-0012` | The turn it belonged to moved on or is gone; the record was deleted (`stale`) | No | Request rejection | internal-only | [parked-approval-service.js](../../services/backend/parked-approval-service.js) |
+| `PARKED_APPROVAL_ERROR_CODES.CAPACITY` | `CMP-APPROVAL-0013` | 32 requests are already waiting; the card times out as before (`capacity`) | Yes, once one is answered | Request rejection | internal-only | [parked-approval-service.js](../../services/backend/parked-approval-service.js) |
+| `PARKED_APPROVAL_ERROR_CODES.UNAVAILABLE` | `CMP-APPROVAL-0014` | The feature is off, the host is a server, the card cannot wait, or the store cannot be read or written (`unavailable`) | Conditional | Request rejection | internal-only | [parked-approval-service.js](../../services/backend/parked-approval-service.js) |
+
 ## PLUGIN - `CMP-PLUGIN-NNNN` (35 Node codes, reserved, not emitted)
 
 Reserved. The plugin platform was retired (2026-10-05), so no code in this family
@@ -630,12 +670,12 @@ Chat workspace summary and session-rail bridge (`chatWorkspace.*`, row 59 checkp
 
 | Constant | Wire code | Meaning | Retryable | Terminal class | User message | Example site |
 |---|---|---|---|---|---|---|
-| `CHATWS_ERROR_CODES.INVALID_REQUEST` | `CMP-CHATWS-0001` | Request failed the closed schema (unknown key, malformed id, bad patch) | No | `ipc_result` | internal-only (renderer never builds an invalid request) | [services/chat-workspace-contract.js](../../services/chat-workspace-contract.js) |
-| `CHATWS_ERROR_CODES.NOT_FOUND` | `CMP-CHATWS-0002` | Session does not exist | No | `ipc_result` | internal-only (the rail words it locally) | [services/chat-workspace-service.js](../../services/chat-workspace-service.js) |
+| `CHATWS_ERROR_CODES.INVALID_REQUEST` | `CMP-CHATWS-0001` | Request failed the closed schema (unknown key, malformed id, bad patch); for `writeInstructionFile`, text over the 8,192 bytes Jenny reads (`text_too_large`) | No | `ipc_result` | internal-only (renderer never builds an invalid request) | [services/chat-workspace-contract.js](../../services/chat-workspace-contract.js) |
+| `CHATWS_ERROR_CODES.NOT_FOUND` | `CMP-CHATWS-0002` | Session does not exist; for `getLinkedChatDetail`, the named chat is not a direct linked child of the session or does not exist (`not_linked`, one answer for both); for `getInstructionFile`, the folder has no such file (`file_missing`) | No | `ipc_result` | internal-only (the rail words it locally) | [services/chat-workspace-service.js](../../services/chat-workspace-service.js) |
 | `CHATWS_ERROR_CODES.REVISION_CONFLICT` | `CMP-CHATWS-0003` | `setView` expected_revision differs from the persisted coordination revision; `current_revision` carries the live value | Conditional (refetch, then retry) | `ipc_result` | internal-only | [services/chat-workspace-service.js](../../services/chat-workspace-service.js) |
-| `CHATWS_ERROR_CODES.UNAVAILABLE` | `CMP-CHATWS-0004` | Service, workspace or Git source unavailable (feature off, no workspace, newer store schema) | Conditional | `ipc_result` | internal-only | [services/chat-workspace-service.js](../../services/chat-workspace-service.js) |
+| `CHATWS_ERROR_CODES.UNAVAILABLE` | `CMP-CHATWS-0004` | Service, workspace or Git source unavailable (feature off, no workspace, newer store schema); for `getFileRange`, the file moved on since its diff was read (`file_changed`, retryable) or cannot be read (`file_unreadable`); for `writeInstructionFile`, `agentj.md` no longer has the fingerprint its read returned (`file_changed`, retryable after a re-read) | Conditional | `ipc_result` | internal-only | [services/chat-workspace-service.js](../../services/chat-workspace-service.js) |
 | `CHATWS_ERROR_CODES.IO_FAILED` | `CMP-CHATWS-0005` | The view write was not durably flushed; the in-memory record is unchanged | Yes | `ipc_result` | internal-only | [services/chat-workspace-service.js](../../services/chat-workspace-service.js) |
-| `CHATWS_ERROR_CODES.PATH_REFUSED` | `CMP-CHATWS-0006` | `getChangeDiff` path is not in the session workspace's current Git status list, or its real path escapes the workspace root (`path_not_changed`, `path_outside_workspace`) | No | `ipc_result` | internal-only | [services/workspace-git-change-summary.js](../../services/workspace-git-change-summary.js) |
+| `CHATWS_ERROR_CODES.PATH_REFUSED` | `CMP-CHATWS-0006` | `getInstructionFile` or `writeInstructionFile` found a link or junction below the root, a real path outside it, a non-regular file or bytes that are not UTF-8 (`file_refused`); `getChangeDiff` or `getFileRange` path is not in the session workspace's current changed-file list for the scope, or its real path escapes the workspace root (`path_not_changed`, `path_outside_workspace`); for `getFileRange` also a link or non-regular file, a binary file, a file over 16 MiB or a first line over the 256 KiB call cap (`not_a_regular_file`, `file_binary`, `file_too_large`, `range_too_large`) | No | `ipc_result` | internal-only | [services/workspace-git-change-summary.js](../../services/workspace-git-change-summary.js) |
 
 ## PROPOSAL - `CMP-PROPOSAL-NNNN` (12 Node codes, 0 dead)
 
@@ -779,7 +819,7 @@ Tool-search subsystem (deferred-tool resolution).
 | `CMP_TSRCH_INVALID_QUERY` | `CMP-TSRCH-0002` | Tool search query invalid | No | `runtime_error` | "Tool search query invalid." | [sidecar/ai/tools/tool_search_handler.py:43](../../sidecar/ai/tools/tool_search_handler.py#L43) |
 | `CMP_TSRCH_DEFERRED_TOOL` | `CMP-TSRCH-0003` | Tool requires deferred resolution | No | `runtime_error` | "Tool requires search-then-call." | [sidecar/ai/routing/router.py:363](../../sidecar/ai/routing/router.py#L363) |
 
-## CLOUD — `CMP-CLOUD-NNNN` (4 codes, 0 dead)
+## CLOUD — `CMP-CLOUD-NNNN` (5 codes, 0 dead)
 
 Cloud-engine HTTP layer; raised by the shared provider HTTP service.
 
@@ -789,6 +829,7 @@ Cloud-engine HTTP layer; raised by the shared provider HTTP service.
 | `CMP_CLOUD_NETWORK_ERROR` | `CMP-CLOUD-1002` | Cloud network error | Yes | `runtime_error` | internal-only | [sidecar/ai/engines/provider_http.py:235](../../sidecar/ai/engines/provider_http.py#L235) |
 | `CMP_CLOUD_HTTP_ERROR` | `CMP-CLOUD-1003` | Cloud HTTP non-2xx | Conditional | `runtime_error` | internal-only | [sidecar/ai/engines/provider_http.py:334](../../sidecar/ai/engines/provider_http.py#L334) |
 | `CMP_CLOUD_RESPONSE_PARSE` | `CMP-CLOUD-1004` | Cloud response parse failed | No | `runtime_error` | internal-only | [sidecar/ai/engines/provider_http.py:412](../../sidecar/ai/engines/provider_http.py#L412) |
+| `CMP_CLOUD_CREDIT_LOW` / `CLOUD_ERROR_CODES.CREDIT_LOW` (Node classifier peer) | `CMP-CLOUD-1005` | Cloud account is out of credit (Anthropic `billing_error`, HTTP "credit balance is too low") | No | `runtime_error` | internal-only (the card copy is the `credit_balance_low` recovery class) | [sidecar/ai/engines/api_provider_anthropic_stream.py:70](../../sidecar/ai/engines/api_provider_anthropic_stream.py#L70), [sidecar/ai/engines/provider_http.py:543](../../sidecar/ai/engines/provider_http.py#L543) |
 
 ## SIDECAR ? `CMP-SIDECAR-NNNN` (5 codes, 0 dead)
 
@@ -910,6 +951,7 @@ This test catches the drift classes that affect runtime contracts: undocumented 
 - **2026-10-15** - Added the `MESSAGE` domain (`CMP-MESSAGE-0001` to `0012`) for the addressed session messaging bridge (row 59 checkpoint 4).
 - **2026-10-15** - Added the `PROPOSAL` domain (`CMP-PROPOSAL-0001` to `0012`) for the inline Git/command proposal bridge (row 59 checkpoint 3).
 - **2026-10-15** - Added the `CHATWS` domain (`CMP-CHATWS-0001` to `0006`) for the chat workspace summary/rail bridge (row 59 checkpoint 2).
+- **2026-12-09** - Added the `REMOTE` domain again for Desktop Remote Control (row 229): 14 Node codes, `CMP-REMOTE-0101` to `0114`, defined in `services/remote/remote-errors.js`. The retired numbers `0001` to `0012` are not reused.
 - **2026-10-02** - Removed the `REMOTE` domain (12 Node codes) with the Remote Control feature (owner decision; code recoverable from the tag `archive/remote-control`). Its numbers are retired and not reused.
 - **2026-07-10** - Added versioned workspace-file root-generation, strict UTF-8, and bounded atomic-write seam codes (`CMP-WORKSPACEFS-0008`, `0009`, `0013`, and `0021`-`0023`).
 - **2026-07-01** - Wave-1 hygiene re-derivation: corrected the drift inventory (31 claimed dead → 4 actually dead; mermaid, python-runtime, cap, apply-patch, CHAT/SRV/CLOUD/SIDECAR codes were live via aliases), refreshed Example site links, and removed 7 confirmed-dead constants from `sidecar/ai/error_codes.py`.

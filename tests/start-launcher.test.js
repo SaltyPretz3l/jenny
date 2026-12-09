@@ -183,3 +183,12 @@ test('files after -- are forwarded after the agent CDP switch and never parsed a
   assert.deepEqual(forwardedArgs.slice(separator + 1), ['C:\\notes\\--agent.md', '--workspace-root']);
   assert.equal(env.JENNY_TOOLS_WORKSPACE_ROOT, CWD);
 });
+
+test('agent mode drops JENNY_PROFILE_DIR so an agent never opens the moved real profile (row 216)', () => {
+  const agent = resolveLaunch({ argv: ['--agent'], env: { JENNY_PROFILE_DIR: 'G:/Jenny/profile' }, cwd: CWD });
+  assert.equal('JENNY_PROFILE_DIR' in agent.env, false);
+  const viaEnv = resolveLaunch({ argv: [], env: { JENNY_AGENT_DEV: 'on', JENNY_PROFILE_DIR: 'G:/Jenny/profile' }, cwd: CWD });
+  assert.equal('JENNY_PROFILE_DIR' in viaEnv.env, false);
+  const owner = resolveLaunch({ argv: [], env: { JENNY_PROFILE_DIR: 'G:/Jenny/profile' }, cwd: CWD });
+  assert.equal(owner.env.JENNY_PROFILE_DIR, 'G:/Jenny/profile');
+});

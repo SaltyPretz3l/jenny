@@ -120,8 +120,9 @@ test('ide:open-file-map run() dispatches to the openFileMap thunk', () => {
 });
 
 test('openHelpOverlay renders the shortcuts catalog and Esc closes it', () => {
-  const dom = new JSDOM('<!doctype html><body></body>');
+  const dom = new JSDOM('<!doctype html><body><div id="appShell"></div></body>');
   const doc = dom.window.document;
+  const shell = doc.getElementById('appShell');
   const { commands } = buildCommands({
     document: doc,
     helpOverlayFactory: createHelpOverlay,
@@ -129,6 +130,7 @@ test('openHelpOverlay renders the shortcuts catalog and Esc closes it', () => {
   });
 
   commands.openHelpOverlay();
+  assert.ok(shell.inert === true || shell.hasAttribute('inert'), 'the page behind the overlay is inert while it is open');
   const host = doc.getElementById('ideHelpOverlay');
   assert.ok(host && !host.hidden, 'the IDE help overlay opens on its own host');
   assert.equal(commands.isHelpOpen(), true);
@@ -148,6 +150,7 @@ test('openHelpOverlay renders the shortcuts catalog and Esc closes it', () => {
   doc.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   assert.equal(commands.isHelpOpen(), false);
   assert.equal(host.hidden, true);
+  assert.ok(!shell.inert && !shell.hasAttribute('inert'), 'the page is live again after close');
 });
 
 test('openHelpOverlay is a no-op without an overlay factory', () => {

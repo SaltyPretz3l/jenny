@@ -25,8 +25,9 @@ const PROJECT_CHANGED_EVENT = 'team_project_changed';
 const POOL_NODES_EVENT = 'team_pool_nodes';
 // Row 201: the owner renamed the team (team-commands.js), to every active member, ephemeral: `{ name }`.
 const TEAM_RENAMED_EVENT = 'team_renamed';
-// Slice 5-6: the owner deleted the team (server/team/team-deleted-notice.js), to every active member, under the
-// #team channel's chat bucket so the stream predicate admits it as it does #team's messages.
+// Slice 5-6: the owner deleted the team, to every active member, under the #team channel's chat bucket so the
+// stream predicate admits it as it does #team's messages. No host sends it since OD-6 (a desktop delete tells no
+// member); the member's handling (services/team/team-deleted.js) stays.
 const TEAM_DELETED_EVENT = 'team_deleted';
 // Slice 3-12 (team-project-rules.js): a project's rules changed (everyone with a row in it, under its bucket), its
 // open-request count (its admins only, the same bucket), and a request answered (the asker's conversation).
@@ -49,8 +50,9 @@ const MAX_DROP_KEYS = 64;
 
 // Each carries `session_id`; their publishers pass no options (or a capture). `approval_unattended`:
 // slice 3-6b (server/team/team-approvals.js).
+// Row 223 C3 (shared-turn-queue.js): `team_conv_queue_changed`, ids and counts only.
 const SESSION_SCOPED = new Set(['session_changed', 'control_changed', 'decision_changed', 'chat_stream',
-  'approval_unattended', RULE_ANSWERED_EVENT]);
+  'approval_unattended', RULE_ANSWERED_EVENT, 'team_conv_queue_changed', 'team_conv_thread_changed']);
 // Team chat (services/host/team-chat-commands.js), presence (team-presence.js) and the project
 // change (team-project-commands.js) set their own audience. Slice 3-8b: `team_upload_progress`
 // (project-files.js), the uploading member only, live only, under the project's bucket.
@@ -60,7 +62,18 @@ const PUBLISHER_SCOPED = new Set(['team_chat_channel', 'team_chat_message', 'tea
   'team_model_offer', 'team_model_transfer', RULES_CHANGED_EVENT, RULE_REQUESTS_EVENT, BOARD_CHANGED_EVENT,
   BOARD_LIST_EVENT, BOARD_VIEWERS_EVENT, BOARD_CURSOR_EVENT, BOARD_LOCK_EVENT, BOARD_PROPOSALS_EVENT,
   // Row 175 F13 (command-router-redo.js): the asked member's devices only.
-  'teammate_asked']);
+  'teammate_asked',
+  // Row 223 Phase 1 (server/team/conversation-messages.js): who is typing in a conversation, to its audience, live only;
+  // gpu-wait.js: where its turn waits for a shared GPU, live only.
+  'team_conv_typing', 'team_conv_gpu_wait',
+  // Row 223 Phase 3: an @Jenny reply as it is written, to the channel's audience, live only (channel-jenny.js), and a
+  // project's settings changed, to the project's audience (project-settings.js).
+  'team_chat_jenny_stream', 'team_project_settings_changed',
+  // Row 223 Phase 4: a project's brain changed, to the project's audience (project-brain.js), and a Catch me up recap as
+  // it is written, to the asking member's devices only, live only (channel-jenny.js `recap`).
+  'team_project_brain_changed', 'team_catch_up',
+  // Row 223 Phase 6: a project's Changes moved, to the project's audience (project-changes.js).
+  'team_project_changes_changed']);
 
 // sessionScope: authorize.js's { audience(sessionId), redeem(options, sessionId) }.
 // logger: (level, event, fields). Returns scopeEvent(type, payload, options): the

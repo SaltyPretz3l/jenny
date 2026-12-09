@@ -12,11 +12,7 @@ from sidecar.ai.context.builder import ContextBuilder, RuntimeToolStatus
 from sidecar.ai.context.compaction import CompactionResult
 from sidecar.ai.context.prompt_cache import StructuredSystemPrompt
 from sidecar.ai.context.runtime_message_markers import PLAN_MODE_OVERLAY_HEADING
-from sidecar.ai.context.token_budget import (
-    apply_budget_check,
-    estimate_tool_schema_tokens,
-    resolve_tokenizer_backend,
-)
+from sidecar.ai.context.token_budget import apply_budget_check
 from sidecar.ai.context.turn_context import TURN_CONTEXT_HEADER
 from sidecar.ai.engines.factory import EngineSelection
 from sidecar.ai.engines.provider_http import ProviderHttpError
@@ -43,7 +39,7 @@ from sidecar.ai.feature_flags import (
 from sidecar.ai.mcp.models import MCPToolDescriptor, MCPToolResult
 from sidecar.ai.memory.contracts import GENERAL_PROJECT_ID
 from sidecar.ai.memory.store import ApprovedMemory
-from sidecar.ai.routing import generation_runtime
+from sidecar.ai.routing import generation_diagnostics
 from sidecar.ai.routing.loop_events import (
     ContextCompactedEvent,
     ContextCompactionStartedEvent,
@@ -2905,132 +2901,6 @@ def test_router_dispatches_tool_search_and_expands_deferred_payload() -> None:
     }
 
 
-@pytest.mark.parametrize("mode", ["assist", "autonomous"])
-def test_router_budget_warning_filters_tool_schemas_and_status_consistently(
-    mode: str,
-) -> None:
-    engine = _StubEngine(
-        plans=[_ToolPlan(result=GenerationResult(content="filtered", finish_reason="stop"))]
-    )
-    router = _build_router(
-        config=_budget_pressure_config(),
-        engine=engine,
-        mcp_client=_StubMCPClient(_budget_tool_descriptors()),
-    )
-    pressure_text = _budget_pressure_text()
-
-    decision = router.build_chat_decision(
-        request_id=f"req_budget_schema_filter_{mode}",
-        messages=[{"role": "user", "content": pressure_text}],
-        latest_user_content=pressure_text,
-        mode=mode,
-        approvals_pre_granted=True,
-    )
-
-    first_call_tools = engine.calls[0]["tools"]
-    full_schema_names = [
-        schema["name"] for schema in first_call_tools if "parameters" in schema
-    ]
-    deferred_names = [
-        schema["name"] for schema in first_call_tools if schema.get("defer_loading") is True
-    ]
-
-    assert decision.response_text == "filtered"
-    # Row 60: the stub-named recall tool sits outside the budget cap.
-    assert len(full_schema_names) == 13
-    assert "recall_tool_output" in full_schema_names
-    assert "inspect_harness" not in full_schema_names
-    assert "tool_search" in full_schema_names
-    assert "mcp__budget__tool_14" in deferred_names
-    assert "mcp__budget__tool_14" not in full_schema_names
-    assert decision.tool_schema_count == len(first_call_tools)
-
-
-def _sent_schema_tokens(router: Any, tools: list[dict[str, Any]]) -> int:
-    """The full tool schemas a request sent, counted with the request's tokenizer."""
-    return estimate_tool_schema_tokens(tools, resolve_tokenizer_backend(router._config))
-
-
-def test_router_budget_filter_caps_oversized_request_allowlist() -> None:
-    engine = _StubEngine(
-        plans=[_ToolPlan(result=GenerationResult(content="filtered", finish_reason="stop"))]
-    )
-    descriptors = _budget_tool_descriptors()
-    router = _build_router(
-        config=_budget_pressure_config(token_budget_tool_overhead=500),
-        engine=engine,
-        mcp_client=_StubMCPClient(descriptors),
-    )
-    pressure_text = _budget_pressure_text()
-
-    decision = router.build_chat_decision(
-        request_id="req_budget_schema_allowlist",
-        messages=[{"role": "user", "content": pressure_text}],
-        latest_user_content=pressure_text,
-        mode="assist",
-        approvals_pre_granted=True,
-        tool_preferences={"enabled_tools": ("tool_search", *descriptors)},
-    )
-
-    full_schema_names = [
-        schema["name"] for schema in engine.calls[0]["tools"] if "parameters" in schema
-    ]
-
-    assert len(full_schema_names) == 12
-    assert "tool_search" in full_schema_names
-    assert {f"mcp__budget__tool_{index:02d}" for index in range(11)}.issubset(
-        full_schema_names
-    )
-    assert {f"mcp__budget__tool_{index:02d}" for index in range(11, 15)}.isdisjoint(
-        full_schema_names
-    )
-    # Whole-prompt meter units: the 47,700 trigger plus the 12 schemas the request sent,
-    # counted the way context.preview counts them (the 500/tool reserve stays budgeting).
-    schema_tokens = _sent_schema_tokens(router, engine.calls[0]["tools"])
-    assert 0 < schema_tokens != 12 * 500
-    assert decision.compact_threshold_tokens == 47_700 + schema_tokens
-    assert decision.context_tool_overhead_tokens == schema_tokens
-
-
-@pytest.mark.parametrize(
-    ("config_overrides", "expected_full_schema_count"),
-    [
-        ({"token_budget_auto_compact_ratio": 0.1, "context_length": 30_000}, 8),
-        ({"context_length": 2500}, 5),
-    ],
-)
-def test_router_budget_pressure_caps_tighten_with_level(
-    config_overrides: dict[str, Any],
-    expected_full_schema_count: int,
-) -> None:
-    engine = _StubEngine(
-        plans=[_ToolPlan(result=GenerationResult(content="filtered", finish_reason="stop"))]
-    )
-    router = _build_router(
-        config=_budget_pressure_config(**config_overrides),
-        engine=engine,
-        mcp_client=_StubMCPClient(_budget_tool_descriptors()),
-    )
-    pressure_text = _budget_pressure_text()
-
-    router.build_chat_decision(
-        request_id="req_budget_schema_cap",
-        messages=[{"role": "user", "content": pressure_text}],
-        latest_user_content=pressure_text,
-        mode="assist",
-        approvals_pre_granted=True,
-    )
-
-    full_schema_names = [
-        schema["name"] for schema in engine.calls[0]["tools"] if "parameters" in schema
-    ]
-
-    assert len(full_schema_names) == expected_full_schema_count + 1  # + recall (row 60)
-    assert "recall_tool_output" in full_schema_names
-    assert "tool_search" in full_schema_names
-    assert "mcp__budget__tool_14" not in full_schema_names
-
-
 def test_router_budget_filtering_does_not_bypass_chat_mode_tool_block() -> None:
     engine = _StubEngine(
         plans=[_ToolPlan(result=GenerationResult(content="chat", finish_reason="stop"))]
@@ -3085,62 +2955,6 @@ def test_tool_search_internal_rollback_exposes_the_full_tool_contract() -> None:
         assert "parameters" in schemas[name], f"rollback hid {name}"
 
 
-def test_router_tool_search_expands_budget_filtered_tool_schema() -> None:
-    engine = _StubEngine(
-        plans=[
-            _ToolPlan(
-                result=GenerationResult(
-                    content="Finding filtered tool.",
-                    tool_calls=(
-                        ToolCallRequest(
-                            tool_id="tool_search",
-                            arguments={"query": "select:mcp__budget__tool_14"},
-                        ),
-                    ),
-                    finish_reason="tool_calls",
-                )
-            ),
-            _ToolPlan(result=GenerationResult(content="expanded", finish_reason="stop")),
-        ]
-    )
-    router = _build_router(
-        config=_budget_pressure_config(token_budget_tool_overhead=500),
-        engine=engine,
-        mcp_client=_StubMCPClient(_budget_tool_descriptors()),
-    )
-    pressure_text = _budget_pressure_text()
-
-    decision = router.build_chat_decision(
-        request_id="req_budget_tool_search",
-        messages=[{"role": "user", "content": pressure_text}],
-        latest_user_content=pressure_text,
-        mode="assist",
-        approvals_pre_granted=True,
-    )
-
-    assert decision.response_text == "expanded"
-    first_call_tools = engine.calls[0]["tools"]
-    second_call_tools = engine.calls[1]["tools"]
-    assert next(
-        schema for schema in first_call_tools if schema["name"] == "mcp__budget__tool_14"
-    )["defer_loading"] is True
-    expanded_schema = next(
-        schema for schema in second_call_tools if schema["name"] == "mcp__budget__tool_14"
-    )
-    assert expanded_schema["parameters"]["properties"]["value"]["type"] == "string"
-    tool_search_outcome = next(
-        outcome for outcome in decision.tool_results if outcome.tool_name == "tool_search"
-    )
-    assert tool_search_outcome.metadata["discovered_tools"] == ["mcp__budget__tool_14"]
-    # Whole-prompt meter units: the trigger plus the 14 schemas of the expanded request (13
-    # plus the row 60 recall tool, outside the cap); the extra schema lowers the 90% trigger
-    # by 450 through the 500/tool budget reserve.
-    schema_tokens = _sent_schema_tokens(router, second_call_tools)
-    assert schema_tokens > _sent_schema_tokens(router, first_call_tools)
-    assert decision.compact_threshold_tokens == (47_250 - 450) + schema_tokens
-    assert decision.context_tool_overhead_tokens == schema_tokens
-
-
 def test_router_unavailable_tool_search_reports_plain_unavailable_result() -> None:
     engine = _StubEngine(
         plans=[
@@ -3185,46 +2999,6 @@ def test_router_unavailable_tool_search_reports_plain_unavailable_result() -> No
     assert tool_search_outcome.success is False
     assert tool_search_outcome.output == "Tool search is unavailable for this request."
     assert "Call tool_search first" not in tool_search_outcome.output
-
-
-def test_router_blocks_direct_budget_filtered_tool_call_until_tool_search_runs() -> None:
-    engine = _StubEngine(
-        plans=[
-            _ToolPlan(
-                result=GenerationResult(
-                    content="Calling hidden tool directly.",
-                    tool_calls=(
-                        ToolCallRequest(
-                            tool_id="mcp__budget__tool_14",
-                            arguments={"value": "one"},
-                        ),
-                    ),
-                    finish_reason="tool_calls",
-                )
-            ),
-            _ToolPlan(result=GenerationResult(content="search first", finish_reason="stop")),
-        ]
-    )
-    client = _StubMCPClient(_budget_tool_descriptors())
-    router = _build_router(
-        config=_budget_pressure_config(),
-        engine=engine,
-        mcp_client=client,
-    )
-    pressure_text = _budget_pressure_text()
-
-    decision = router.build_chat_decision(
-        request_id="req_budget_direct_filtered",
-        messages=[{"role": "user", "content": pressure_text}],
-        latest_user_content=pressure_text,
-        mode="assist",
-        approvals_pre_granted=True,
-    )
-
-    assert client.executed_calls == []
-    assert decision.tool_results[0].tool_name == "mcp__budget__tool_14"
-    assert decision.tool_results[0].error_code == CMP_TSRCH_DEFERRED_TOOL
-    assert decision.tool_results[0].metadata["tool_search_required"] is True
 
 
 def test_router_budget_filtering_keeps_plan_mode_side_effecting_reason(
@@ -4386,7 +4160,7 @@ def test_router_keeps_structured_prompt_for_fingerprint_only(
         )
 
     monkeypatch.setattr(
-        generation_runtime._generation_diagnostics,
+        generation_diagnostics,
         "record_request_fingerprint_if_available",
         capture_fingerprint,
     )
@@ -4472,15 +4246,11 @@ def test_router_invokes_full_compaction_generate_path() -> None:
     compaction_response = (
         "<analysis>\nHistory is mostly tool chatter.\n</analysis>\n\n"
         "<summary>\n"
-        "## 1. Intent Summary\nKeep moving.\n"
-        "## 2. Key Technical Concepts\nCompaction.\n"
-        "## 3. Relevant Files & Code\nrouter.py\n"
-        "## 4. Errors & Debugging\n(none)\n"
-        "## 5. Problem-Solving Approaches\nSummarize old context.\n"
-        '## 6. User Messages\n"Please continue."\n'
-        "## 7. Pending Tasks\nFinish the response.\n"
-        "## 8. Current Work\nCompacting context.\n"
-        "## 9. Next Step\nContinue the answer.\n"
+        "## 1. Goal & Constraints\nKeep moving.\n"
+        "## 2. Current State & Decisions\nCompaction.\n"
+        "## 3. Files & Code\nrouter.py\n"
+        "## 4. Errors & Attempts\n(none)\n"
+        '## 5. Pending & Next Step\nFinish the response ("Please continue.").\nContinue the answer.\n'
         "</summary>"
     )
     engine = _CompactionStreamEngine(
@@ -4555,15 +4325,11 @@ def test_router_compacts_mid_turn_after_large_tool_result() -> None:
     compaction_response = (
         "<analysis>Large tool output consumed the remaining context.</analysis>\n"
         "<summary>\n"
-        "## 1. Intent Summary\nRead the file and answer.\n"
-        "## 2. Key Technical Concepts\nMid-turn compaction.\n"
-        "## 3. Relevant Files & Code\nREADME.md\n"
-        "## 4. Errors & Debugging\n(none)\n"
-        "## 5. Problem-Solving Approaches\nSummarize the tool result.\n"
-        '## 6. User Messages\n"Read the file."\n'
-        "## 7. Pending Tasks\nReturn the answer.\n"
-        "## 8. Current Work\nTool result was read.\n"
-        "## 9. Next Step\nAnswer.\n"
+        "## 1. Goal & Constraints\nRead the file and answer.\n"
+        "## 2. Current State & Decisions\nMid-turn compaction.\n"
+        "## 3. Files & Code\nREADME.md\n"
+        "## 4. Errors & Attempts\n(none)\n"
+        '## 5. Pending & Next Step\nReturn the answer to "Read the file."\nAnswer.\n'
         "</summary>"
     )
     engine = _CompactionStreamEngine(

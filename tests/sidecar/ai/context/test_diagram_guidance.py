@@ -24,11 +24,11 @@ from sidecar.ai.context.diagram_guidance import (
 )
 from sidecar.ai.context.mockup_guidance import MOCKUP_GUIDANCE
 from sidecar.ai.feature_flags import FEATURE_SKETCH_BLOCKS
-from sidecar.ai.routing import tool_budget_filter as tool_budget_filter_module
+from sidecar.ai.routing import turn_prompt as turn_prompt_module
 from sidecar.runtime.chat_resume import _build_live_approval_system_prompt
-from tests.sidecar.ai.routing.test_tool_budget_filter_probe_parity import (
-    _filter_input,
-    _FilterKernel,
+from tests.sidecar.ai.routing.test_turn_prompt import (
+    _prompt_input,
+    _PromptKernel,
     _RecordingContextBuilder,
 )
 from tests.sidecar.runtime.test_chat import _build_approval_plan_for_chat_tests
@@ -139,17 +139,17 @@ def test_diagram_guidance_kwargs_picks_one_variant(config: SimpleNamespace, expe
 
 
 def test_router_prompt_builder_passes_the_variant() -> None:
-    kernel = _FilterKernel()
+    kernel = _PromptKernel()
     builder = _RecordingContextBuilder()
     kernel._context_builder = builder
     kernel._config.drawing_instructions = "full"
     kernel._config.feature_flags = {FEATURE_SKETCH_BLOCKS: True}
 
-    tool_budget_filter_module.build_system_prompt_for_statuses(_filter_input(kernel), ())
+    turn_prompt_module.build_system_prompt_for_statuses(_prompt_input(kernel), ())
     assert builder.calls[-1]["diagram_guidance"] == "sketch_full"
 
     kernel._config.feature_flags = {FEATURE_SKETCH_BLOCKS: False}
-    tool_budget_filter_module.build_system_prompt_for_statuses(_filter_input(kernel), ())
+    turn_prompt_module.build_system_prompt_for_statuses(_prompt_input(kernel), ())
     assert builder.calls[-1]["diagram_guidance"] == "mermaid"
 
 

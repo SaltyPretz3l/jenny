@@ -84,7 +84,8 @@ import sys
 # split's owned_process_posix and python_runtime/wheelhouse_manifest load on use.
 # 2026-10-22: 400. Four small modules reached from already-eager seams: context_count (row 66
 # count ladder, token_budget and chat_decision), primary_chat_overlay (row 69, prompt_modes),
-# tool_budget_pairs (row 69, tool_budget_filter) and advisory_file_lock (both ledgers).
+# a tool-pairing helper (row 69; retired with the tool filter, row 230 R1) and
+# advisory_file_lock (both ledgers).
 # subagent_transcript (row 67) now loads with the first child run.
 # 2026-11-02: 411. Small modules reached from already-eager seams: background_job_notices and
 # turn_job_notices (row 71), read_only_command_grant and shell_path_scope (row 102),
@@ -108,7 +109,20 @@ import sys
 # operation_admission and tool_resource_admission with it. The scheduler now loads delegate_write
 # with the first delegate task (-4), and the never-enabled agent_executor wrapper and its
 # sidecar.ai.tasks package were deleted (-3).
-_MEASURED_SIDECAR_MODULES = 432
+# 2026-12-05: 440. Row 207 split the six longest chat-turn functions under the split allowance
+# (+8, the new modules): request_dispatch_handlers, request_dispatch_chat_approval,
+# request_dispatch_chat_decision, generation_runtime_stream_state, generation_runtime_stream_phases,
+# tool_loop_finalize_phases, tool_loop_calls_phases, tool_loop_run_steps.
+# 2026-12-05: 443. Row 208 item 5 split four more chat-path functions under the split allowance
+# (+3): chat_decision_render_phases, chat_decision_phases, chat_send_request. The approval resume's
+# chat_resume_setup and chat_resume_run load with the first resume, so they add nothing here.
+# 2026-12-05: 444. Row 208 item 5 batch 2 split six more long functions under the split allowance
+# (+1): generation_runtime_step loads with generation_runtime. ollama_runtime_tool_stream,
+# vllm_engine_generation_stream, tool_execution_approval, chat_router_response and
+# chat_resume_validate load on first use, so they add nothing here.
+# 2026-12-08: 437, re-recorded at the full CI gate on main after the row 223/224 merges (the
+# graph fell below the 439 floor, so the budget is tightened back to what loads now).
+_MEASURED_SIDECAR_MODULES = 437
 _MAX_SIDECAR_MODULES = _MEASURED_SIDECAR_MODULES
 # Floored as well as capped: without a lower bound, a later graph reduction to
 # (say) 320 would leave this recorded 345 stale and silently widen the slack to

@@ -526,7 +526,7 @@ test('C12 EPERM from the rename fails the save, leaves the file and state alone,
 
   assert.throws(
     () => service.updateAssistantIdentity({ agentName: 'Blocked' }),
-    (error) => error && error.code === 'EPERM'
+    (error) => error && error.code === 'CMP-CONFIG-0002' && error.cause?.code === 'EPERM' && !/EPERM/.test(error.message)
   );
   assert.equal(injected, 4, 'the first try and three retries all hit the lock');
   locked = false;

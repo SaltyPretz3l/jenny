@@ -63,10 +63,9 @@ from tests.sidecar.ai.routing.test_router import (
 
 _USER_TURN = [{"role": "user", "content": "check the board, then read notes.md"}]
 _COMPACTION_SUMMARY = (
-    "<summary>\n## 1. Intent Summary\nKeep going.\n## 2. Key Technical Concepts\nx\n"
-    "## 3. Relevant Files & Code\nx\n## 4. Errors & Debugging\n(none)\n"
-    "## 5. Problem-Solving Approaches\nx\n## 6. User Messages\n\"go\"\n"
-    "## 7. Pending Tasks\nx\n## 8. Current Work\nx\n## 9. Next Step\nx\n</summary>"
+    "<summary>\n## 1. Goal & Constraints\nKeep going.\n## 2. Current State & Decisions\nx\n"
+    "## 3. Files & Code\nx\n## 4. Errors & Attempts\n(none)\n"
+    "## 5. Pending & Next Step\nx\n</summary>"
 )
 # Enough history to cross the auto-compact threshold of the budget below.
 _LONG_HISTORY = [

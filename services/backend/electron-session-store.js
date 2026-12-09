@@ -38,7 +38,7 @@ const {
   normalizeCompactionSnapshot,
   retainCompactionSnapshotForMessages,
 } = require('./session-compaction-snapshot');
-const { normalizeSessionContextUsage } = require('./session-context-usage');
+const { clearedToolTrimMark, normalizeSessionContextUsage } = require('./session-context-usage');
 const { buildSessionSummary } = require('./session-summary-projection');
 const {
   TURN_EVENT_LOG_VERSION, settleStalePlanDocumentsOnRead,
@@ -540,9 +540,9 @@ class ElectronSessionStore {
   // JCA-003 manual-compaction snapshot: pass null to clear. History-rewrite
   // mutations below invalidate it eagerly via retainCompactionSnapshotForMessages.
   setCompactionSnapshot(sessionId, snapshot) {
-    return this._updateSessionRecord(sessionId, {
-      compaction_snapshot: normalizeCompactionSnapshot(snapshot),
-    }, {
+    const compactionSnapshot = normalizeCompactionSnapshot(snapshot);
+    const usage = compactionSnapshot && clearedToolTrimMark(this.peekSessionSummary(sessionId)?.context_usage);
+    return this._updateSessionRecord(sessionId, { compaction_snapshot: compactionSnapshot, ...(usage ? { context_usage: usage } : {}) }, {
       bumpUpdatedAt: false,
     });
   }
@@ -777,12 +777,14 @@ class ElectronSessionStore {
     }
     // JCA-003: an in-place edit INSIDE the snapshot's summarized prefix stales
     // the summary even though the (count, boundary-id) check still passes —
-    // ids and length are unchanged. Reaction-marker-only patches don't alter
-    // what was summarized, so they keep the snapshot.
+    // ids and length are unchanged. Reaction-only patches (the chat's markers, a
+    // team message's `reactions`, row 223) don't alter what was summarized, so
+    // they keep the snapshot; a team message's edit or delete stales it, so a
+    // deleted message's words do not outlive it in the summary.
     const compactionStaled = session.compaction_snapshot
       && session.messages.findIndex((message) => String(message.id || '') === targetId)
         < session.compaction_snapshot.boundary_message_count
-      && Object.keys(patch).some((key) => key !== 'message_reactions');
+      && Object.keys(patch).some((key) => key !== 'message_reactions' && key !== 'reactions');
     return this.updateSession(sessionId, {
       messages,
       message_count: messages.length,
@@ -913,14 +915,14 @@ class ElectronSessionStore {
     return appendTurnEventsToSession(this, sessionId, events, options);
   }
 
-  updateSession(sessionId, patch = {}) {
+  updateSession(sessionId, patch = {}, { bumpUpdatedAt = true } = {}) {
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return null;
     const safePatch = { ...patch };
-    // Only their own seams write these: the role (row 69), the team host's allowed nodes and row 172 fields (setSessionPreferences).
-    for (const key of ['runtime_continuations', 'suggested_changes', 'session_role', 'allowed_nodes', 'team_tool_switches', 'preference_log']) delete safePatch[key];
+    // Only their own seams write these: the role (row 69), the team host's allowed nodes and row 172 fields (setSessionPreferences), row 223's status and pin.
+    for (const key of ['runtime_continuations', 'suggested_changes', 'session_role', 'allowed_nodes', 'team_tool_switches', 'preference_log', 'team_status', 'team_pinned', 'team_queue']) delete safePatch[key];
     stripCoordinationFields(safePatch);
     return this._updateSessionRecord(sessionId, safePatch, {
-      bumpUpdatedAt: true,
+      bumpUpdatedAt,
     });
   }
 

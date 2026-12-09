@@ -13,7 +13,9 @@
   // per-line staircase. A reader lagging past the cap gets the default profile.
   const LIVE_FOLLOW_REASONING_RESPONSE_MS = 320;
   const LIVE_FOLLOW_REASONING_MAX_LAG_PX = 96;
-  const LIVE_FOLLOW_USER_OVERRIDE_PX = 24;
+  // Release only past the 48 px near-bottom band; 24 px dropped follow on a nudge (2026-12-06).
+  const LIVE_FOLLOW_USER_OVERRIDE_PX = 48;
+  const LIVE_FOLLOW_RELATCH_REACH_PX = 160;
   const LIVE_FOLLOW_USER_INTENT_WINDOW_MS = 300;
   // A pending gesture older than this is spent: it never counts as a fresh
   // scroll-away (review 2026-11-12). Long enough for two 230 ms long tasks.
@@ -33,6 +35,15 @@
     return Boolean(lastRow.querySelector(
       '.reasoning-row-panel.expanded:not([hidden]):not(.reasoning-row-panel--settled)'
     ));
+  }
+
+  // A streaming bottom moves between notches: a reader's own move down within reach re-latches (2026-12-06).
+  function isWithinRelatchReach(snapshot, metrics, streaming) {
+    if (streaming !== true || snapshot?.userInitiated !== true || snapshot.direction !== 'down'
+      || snapshot.programmaticReason) return false;
+    const bottomDistance = (Number(metrics?.scrollHeight) || 0) - (Number(metrics?.clientHeight) || 0)
+      - (Number(metrics?.scrollTop) || 0);
+    return bottomDistance <= LIVE_FOLLOW_RELATCH_REACH_PX;
   }
 
   function createViewportLiveFollowUtils(deps) {
@@ -87,8 +98,8 @@
       baselineRetained: false,
       baselineSessionId: '',
       // Session whose reader scrolled away. Held until the reader scrolls back
-      // to the bottom or explicitly jumps there, so a render-driven sync inside
-      // the 48 px follow boundary cannot re-latch (and drag) a 24-48 px reader.
+      // to the bottom or explicitly jumps there, so a render-driven sync cannot
+      // re-latch (and drag) a reader who left on their own.
       releasedSessionId: '',
     };
 
@@ -402,6 +413,7 @@
   return {
     LIVE_FOLLOW_USER_OVERRIDE_PX,
     createViewportLiveFollowUtils,
+    isWithinRelatchReach,
     isLiveReasoningTailIn,
   };
 });

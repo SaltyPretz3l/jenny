@@ -43,7 +43,11 @@ function makeTranscriptThinkingRenderer() {
   return createTranscriptThinkingRenderer({ escapeHtml });
 }
 
-test('not-applicable compaction renders neutral trim copy', () => {
+const resultOf = (html) => [...new JSDOM(html).window.document.querySelectorAll('.context-compacted-notice-row')]
+  .find((row) => row.querySelector('.context-compacted-notice-key')?.textContent === 'Result')
+  ?.querySelector('.context-compacted-notice-value')?.textContent;
+
+test('not-applicable compaction says the summary failed and nothing was saved', () => {
   const html = makeTranscriptThinkingRenderer().renderContextCompactedNotice({
     context_compacted: {
       strategy: 'micro',
@@ -53,7 +57,7 @@ test('not-applicable compaction renders neutral trim copy', () => {
     },
   });
 
-  assert.match(html, /Older context was trimmed to fit this request/);
+  assert.match(resultOf(html), /^The summary failed, so old tool output was trimmed for this turn only\. Nothing was saved/);
   assert.doesNotMatch(html, /Automatic summarization failed/);
 });
 
@@ -68,10 +72,10 @@ test('compaction notice suppresses unchanged token metadata', () => {
   });
 
   assert.doesNotMatch(html, /context-compacted-notice-meta/);
-  assert.doesNotMatch(html, /4,525/);
+  assert.doesNotMatch(html, /4,525|4\.5k/);
 });
 
-test('mid-turn compaction notice reads as working-memory summarization', () => {
+test('mid-turn compaction notice names the phase and does not claim a saved summary it was not given', () => {
   const html = makeTranscriptThinkingRenderer().renderContextCompactedNotice({
     context_compacted: {
       strategy: 'summary',
@@ -81,10 +85,11 @@ test('mid-turn compaction notice reads as working-memory summarization', () => {
     },
   });
 
-  assert.match(html, /Working memory was summarized mid-task to keep going/);
+  assert.equal(resultOf(html), 'Summarized for this request');
+  assert.match(html, /context-compacted-notice-key">When<\/span><span class="context-compacted-notice-value">Mid-task</);
 });
 
-test('mid-turn compaction label ignores the persisted flag while details report it', () => {
+test('a persisted mid-turn summary reads as saved in the Result row, not in the label', () => {
   const html = makeTranscriptThinkingRenderer().renderContextCompactedNotice({
     context_compacted: {
       strategy: 'summary',
@@ -94,96 +99,64 @@ test('mid-turn compaction label ignores the persisted flag while details report 
     },
   });
 
-  assert.match(html, /Working memory was summarized mid-task to keep going/);
+  assert.equal(resultOf(html), 'Summarized and saved for future turns');
   const label = html.match(/context-compacted-notice-label">([^<]+)</)?.[1] || '';
   assert.doesNotMatch(label, /future turns/);
-  assert.match(html, /Summary saved for future turns/);
 });
 
-test('preflight created compaction notice copy is unchanged', () => {
-  const renderer = makeTranscriptThinkingRenderer();
-  const currentRequestHtml = renderer.renderContextCompactedNotice({
-    context_compacted: {
-      strategy: 'summary',
-      summaryStatus: 'created',
-      phase: 'preflight',
-      summaryPersisted: false,
-    },
-  });
-  const futureTurnsHtml = renderer.renderContextCompactedNotice({
-    context_compacted: {
-      strategy: 'summary',
-      summaryStatus: 'created',
-      phase: 'preflight',
-      summaryPersisted: true,
-    },
-  });
-
-  assert.match(currentRequestHtml, /Older turns were summarized for this request/);
-  assert.doesNotMatch(currentRequestHtml, /future turns/);
-  assert.match(futureTurnsHtml, /Older turns were summarized for this request and future turns/);
-});
-
-test('compaction chip keeps a stable label while each variant sentence moves into the How row', () => {
+test('compaction chip keeps a stable label while the Result row carries the outcome', () => {
   const renderer = makeTranscriptThinkingRenderer();
   const variants = [
-    {
-      context_compacted: { summaryStatus: 'created', phase: 'preflight' },
-      sentence: 'Older turns were summarized for this request',
-    },
-    {
-      context_compacted: { summaryStatus: 'not_applicable' },
-      sentence: 'Older context was trimmed to fit this request',
-    },
-    {
-      context_compacted: { summaryStatus: 'failed' },
-      sentence: 'Automatic summarization failed; a bounded fallback was used',
-    },
-    {
-      context_compacted: { strategy: 'narrowed', historyScopeFallback: 'recent' },
-      sentence: 'Request history was narrowed to the last 6 turns',
-    },
+    { context_compacted: { summaryStatus: 'created', phase: 'preflight' }, sentence: 'Summarized for this request' },
+    { context_compacted: { summaryStatus: 'created', phase: 'preflight', summaryPersisted: true }, sentence: 'Summarized and saved for future turns' },
+    { context_compacted: { summaryStatus: 'not_applicable' }, sentence: /^The summary failed, so old tool output was trimmed/ },
+    { context_compacted: { summaryStatus: 'failed' }, sentence: /^The summary failed, so old tool output was trimmed/ },
+    { context_compacted: { strategy: 'narrowed', historyScopeFallback: 'recent' }, sentence: 'Request history was narrowed to the last 6 turns' },
   ];
 
   for (const variant of variants) {
     const html = renderer.renderContextCompactedNotice(variant);
     assert.match(html, /context-compacted-notice-label">Context compacted<\/span>/);
-    assert.match(
-      html,
-      new RegExp(`context-compacted-notice-key">How<\\/span><span class="context-compacted-notice-value">${variant.sentence}`)
-    );
+    if (variant.sentence instanceof RegExp) {
+      assert.match(resultOf(html), variant.sentence);
+    } else {
+      assert.equal(resultOf(html), variant.sentence);
+    }
   }
 });
 
-test('a summary source that dropped messages shows the omitted-input line once (CMC-008)', () => {
+test('a summary source that dropped messages says so once, and only for a positive count (CMC-008)', () => {
   const renderer = makeTranscriptThinkingRenderer();
-  const omitted = /Some older messages were omitted from the summarizer input/g;
+  const leftOut = /Some older messages were left out of the summary\./g;
   const render = (entry) => renderer.renderContextCompactedNotice({ context_compacted: entry });
 
   const droppedOnly = render({ summaryStatus: 'created', inputComplete: true, summarySourceDroppedMessages: 12 });
   const both = render({ summaryStatus: 'created', inputComplete: false, summarySourceDroppedMessages: 12 });
   const clean = render({ summaryStatus: 'created', inputComplete: true, summarySourceDroppedMessages: 0 });
+  const incompleteOnly = render({ summaryStatus: 'created', inputComplete: false });
 
-  assert.equal((droppedOnly.match(omitted) || []).length, 1);
-  assert.equal((both.match(omitted) || []).length, 1);
-  assert.doesNotMatch(clean, omitted);
+  assert.equal((droppedOnly.match(leftOut) || []).length, 1);
+  assert.equal((both.match(leftOut) || []).length, 1);
+  assert.doesNotMatch(clean, leftOut);
+  assert.doesNotMatch(incompleteOnly, leftOut);
+  assert.doesNotMatch(droppedOnly, /omitted from the summarizer input/);
 });
 
-test('a failed summarizer How row says no summary was made (HB-028)', () => {
+test('a failed summarizer says nothing was saved and shows no summary (HB-028)', () => {
   const html = makeTranscriptThinkingRenderer().renderContextCompactedNotice({
     context_compacted: {
       summaryStatus: 'failed', strategy: 'micro', phase: 'preflight',
       reasonCode: 'summary_generation_failed', tokensBefore: 180016, tokensAfter: 41730,
+      summaryExcerpt: 'A summary that never existed',
     },
   });
-  const how = html.match(/context-compacted-notice-key">How<\/span><span class="context-compacted-notice-value">([^<]*)</)?.[1] || '';
 
-  assert.match(how, /Trimmed without summarizing/);
-  assert.doesNotMatch(how, /Summarizer failed; used a bounded fallback/, 'the fallback sentence is not repeated as the tier');
+  assert.match(resultOf(html), /Nothing was saved; Jenny tries again on the next turn\.$/);
   assert.doesNotMatch(html, /context-compacted-notice-key">Summary</);
+  assert.doesNotMatch(html, /never existed/);
 });
 
-test('compaction notice renders the separator hairline and an optional escaped Summary row', () => {
+test('compaction notice renders the separator hairline and an optional escaped Summary tray', () => {
   const renderer = makeTranscriptThinkingRenderer();
   const withSummary = renderer.renderContextCompactedNotice({
     context_compacted: {
@@ -199,18 +172,18 @@ test('compaction notice renders the separator hairline and an optional escaped S
   assert.equal((withSummary.match(/class="context-compacted-notice-line"/g) || []).length, 2);
   assert.match(
     withSummary,
-    /context-compacted-notice-key">Summary<\/span><span class="context-compacted-notice-summary">Kept &lt;the plan&gt; &amp; latest result\.<\/span>/
+    /context-compacted-notice-key">Summary<\/span><span class="context-compacted-notice-value"><div class="context-compacted-notice-summary-block" tabindex="0" role="region" aria-label="Summary">Kept &lt;the plan&gt; &amp; latest result\.<\/div><\/span>/
   );
-  assert.doesNotMatch(withoutSummary, /context-compacted-notice-summary/);
+  assert.doesNotMatch(withoutSummary, /context-compacted-notice-summary-block/);
   assert.doesNotMatch(withoutSummary, /context-compacted-notice-key">Summary<\/span>/);
 });
 
-test('multi-compaction body retains every entry and one Summary row for the latest entry', () => {
+test('multi-compaction body retains every entry and one Summary tray for the latest summarized entry', () => {
   const html = makeTranscriptThinkingRenderer().renderContextCompactedNotice({
     context_compactions: [
       { summaryStatus: 'created', tokensBefore: 9000, tokensAfter: 6000, summaryExcerpt: 'Stale summary' },
       { summaryStatus: 'not_applicable', tokensBefore: 6000, tokensAfter: 4500 },
-      { summaryStatus: 'failed', tokensBefore: 4500, tokensAfter: 3000, summaryExcerpt: 'Latest summary' },
+      { summaryStatus: 'failed', tokensBefore: 4500, tokensAfter: 3000, summaryExcerpt: 'Never shown' },
     ],
   });
 
@@ -218,12 +191,12 @@ test('multi-compaction body retains every entry and one Summary row for the late
   assert.match(html, /Compaction 1/);
   assert.match(html, /Compaction 2/);
   assert.match(html, /Compaction 3 \(latest\)/);
-  assert.match(html, /Compaction 1[\s\S]*Older turns were summarized for this request/);
-  assert.match(html, /Compaction 2[\s\S]*Older context was trimmed to fit this request/);
-  assert.match(html, /Compaction 3 \(latest\)[\s\S]*Automatic summarization failed; a bounded fallback was used/);
-  assert.equal((html.match(/class="context-compacted-notice-summary"/g) || []).length, 1);
-  assert.match(html, /context-compacted-notice-summary">Latest summary<\/span>/);
-  assert.doesNotMatch(html, /Stale summary/);
+  assert.match(html, /Compaction 1[\s\S]*Summarized for this request/);
+  assert.match(html, /Compaction 2[\s\S]*The summary failed, so old tool output was trimmed/);
+  assert.match(html, /Compaction 3 \(latest\)[\s\S]*The summary failed, so old tool output was trimmed/);
+  assert.equal((html.match(/class="context-compacted-notice-summary-block"/g) || []).length, 1);
+  assert.match(html, /summary-block"[^>]*>Stale summary<\/div>/, 'the latest entry that has a summary');
+  assert.doesNotMatch(html, /Never shown/);
 });
 
 function buildMessage({
@@ -789,7 +762,8 @@ test('renderPhase derives the header from the prettified reasoning body', (t) =>
   const message = buildMessage({
     entries: [{ text: 'Okay the user wants the cache fixed.Let me check the loader.So we start there.', thinkingId: 'tid_1' }],
   });
-  const dom = new JSDOM(makeV2Renderer().renderThinkingWidget(message, 'msg_1'));
+  // Everything keeps the whole label (the Thinking view shows its first sentence, tested below).
+  const dom = new JSDOM(makeV2Renderer().renderThinkingWidget(message, 'msg_1', { transcriptView: 'everything' }));
   t.after(() => dom.window.close());
   assert.equal(dom.window.document.querySelector('.reasoning-row-main').textContent, 'Okay the user wants the cache fixed. Let me check the loader. So we start there.');
 });
@@ -906,4 +880,12 @@ test('renderPhase strips inline markdown from a non-generic sidecar summary labe
   });
   const html = r.renderThinkingWidget(message, 'msg_1');
   assert.match(html, /reasoning-row-main[^>]*>Choosing the animation library</);
+});
+
+test('a finished thought in the Thinking view reads as its first sentence; Everything keeps the whole label', () => {
+  // 2026-12-05: a whole paragraph cut at the row's edge put the chevron at the far end of a long line.
+  const message = buildMessage({ entries: [{ text: 'I am changing Builder::new to take the rng. I am also checking the packed test in save.rs.', thinkingId: 'tid_1' }] });
+  const label = (view) => /class="reasoning-row-main[^"]*">([^<]*)</.exec(makeV2Renderer().renderThinkingWidget(message, 'msg_other', { transcriptView: view }))[1];
+  assert.equal(label('thinking'), 'I am changing Builder::new to take the rng.');
+  assert.equal(label('everything'), 'I am changing Builder::new to take the rng. I am also checking the packed test in save.rs.');
 });

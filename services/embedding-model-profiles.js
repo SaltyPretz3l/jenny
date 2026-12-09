@@ -11,6 +11,7 @@ const path = require('node:path');
 
 const { GgufHeaderError, readGgufHeader } = require('./gguf-header');
 const { isLocalAbsolutePath } = require('./shell-config-engines');
+const { isRecord: isPlainObject } = require('./value-utils');
 
 const DEFAULT_PROFILES_PATH = path.join(__dirname, '..', 'config', 'embedding-prompt-profiles.json');
 const PROFILE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -48,10 +49,6 @@ const BUILTIN_NONE_PROFILE = Object.freeze({
 });
 
 const profileCache = new Map();
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 // A template must place the input, may place a title, and carries no other
 // brace: an unknown placeholder would reach the model verbatim.

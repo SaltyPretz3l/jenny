@@ -29,3 +29,41 @@ def test_failed_ollama_load_does_not_report_named_model_as_loaded() -> None:
         "ready": False,
         "model_loaded": False,
     }
+
+
+def _capabilities_payload(*, capabilities: dict[str, bool], sources: dict[str, str]) -> dict:
+    return build_local_runtime_payload(
+        runtime_config=SimpleNamespace(
+            engine_type="vllm",
+            model="m",
+            context_length=None,
+            resolved_app_profile_family=None,
+        ),
+        engine=SimpleNamespace(
+            model_name="m",
+            _ready=True,
+            capabilities=capabilities,
+            _local_runtime_capability_sources=sources,
+            supports_tool_calling=False,
+        ),
+    )["capabilities"]
+
+
+def test_snapshot_carries_audio_and_video_from_server_props() -> None:
+    entries = _capabilities_payload(
+        capabilities={"text": True, "vision": True, "audio": True, "video": True},
+        sources={"vision": "server_props", "audio": "server_props", "video": "server_props"},
+    )
+
+    for key in ("vision", "audio", "video"):
+        assert entries[key] == {"available": True, "source": "server_props"}
+
+
+def test_snapshot_reports_audio_and_video_unsupported_without_props_keys() -> None:
+    entries = _capabilities_payload(
+        capabilities={"text": True, "vision": False, "audio": False, "video": False},
+        sources={"audio": "unsupported", "video": "unsupported"},
+    )
+
+    for key in ("audio", "video"):
+        assert entries[key] == {"available": False, "source": "unsupported"}

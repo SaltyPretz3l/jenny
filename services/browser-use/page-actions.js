@@ -12,12 +12,7 @@ const { setTimeout: sleep } = require('node:timers/promises');
  * stack traces. Typed text is never echoed, only its length.
  */
 
-const {
-  MAX_TYPE_TEXT_LENGTH,
-  PRESS_KEY_CODES,
-  normalizePressKey,
-  pressKeyTypesChar,
-} = require('../browser-interaction-utils');
+const { PRESS_KEY_CODES, pressKeyTypesChar } = require('../browser-interaction-utils');
 const {
   holdFrameProduction,
   isAbort,
@@ -27,12 +22,13 @@ const {
   waitForFreshFrame,
 } = require('../browser-session-input');
 const { encodePreviewImage } = require('../preview-vision-image');
+const { offCues } = require('./action-cues');
 const { fail } = require('./result-format');
-const { MAX_URL_LENGTH, withDefaultScheme } = require('./url-guard');
+const { hostnameOf } = require('./service-support');
+const {
+  InvalidArguments, WAIT_DEFAULT_SECONDS, oneOf, optionalRef, requireKey, requireQuery, requireRef, requireText, requireUrl, waitSeconds,
+} = require('./page-action-args');
 
-// One reference, as the outline prints it ([r12]) or bare (r12); spaces around it are ignored.
-const REF_PATTERN = /^(?:\[(r[0-9]{1,12})\]|(r[0-9]{1,12}))$/;
-const MAX_QUERY_LENGTH = 200;
 const HISTORY_WORDS = new Set(['back', 'forward', 'reload']);
 const SECRET_SAFE_KEYS = new Set(['Tab', 'Escape']);
 const READER_TIMEOUT_MS = 5000;
@@ -40,12 +36,8 @@ const PAGE_SCRIPT_TIMEOUT_MS = 1000;
 const MAX_LISTED_OPTIONS = 20;
 const CLICK_TRIES = 2;
 const SHOT_PAINT_CAP_MS = 500;
-const WAIT_MIN_SECONDS = 0.5;
-const WAIT_MAX_SECONDS = 10;
-const WAIT_DEFAULT_SECONDS = 2;
 const SCREEN_ASLEEP_HINT = 'This can happen while the screen is asleep. Try again, or ask the user to wake the screen.';
 
-class InvalidArguments extends Error {}
 class PageUnavailable extends Error {}
 
 function brief(value, max = 80) {
@@ -73,65 +65,6 @@ function createReaderBridge({
       );
     },
   };
-}
-
-// ---- argument validation ---------------------------------------------------
-
-function requireRef(value) {
-  const match = typeof value === 'string' ? REF_PATTERN.exec(value.trim()) : null;
-  if (!match) {
-    throw new InvalidArguments('ref must be exactly one reference from the latest page outline, such as r12 (brackets as printed, [r12], are fine).');
-  }
-  return match[1] || match[2];
-}
-
-function requireUrl(value) {
-  const url = typeof value === 'string' ? value.trim() : '';
-  if (!url || url.length > MAX_URL_LENGTH) {
-    throw new InvalidArguments(`url must be a full http:// or https:// address of 1 to ${MAX_URL_LENGTH} characters, or one of back, forward, reload.`);
-  }
-  return withDefaultScheme(url);
-}
-
-function requireQuery(value) {
-  const query = typeof value === 'string' ? value.trim() : '';
-  if (!query || query.length > MAX_QUERY_LENGTH) {
-    throw new InvalidArguments(`query must be 1 to ${MAX_QUERY_LENGTH} characters.`);
-  }
-  return query;
-}
-
-function requireText(value, field) {
-  if (typeof value !== 'string' || value.length > MAX_TYPE_TEXT_LENGTH) {
-    throw new InvalidArguments(`${field} must be text of at most ${MAX_TYPE_TEXT_LENGTH} characters.`);
-  }
-  return value;
-}
-
-function oneOf(value, allowed, fallback, field) {
-  if (value === undefined) return fallback;
-  if (!allowed.includes(value)) throw new InvalidArguments(`${field} must be ${allowed.join(' or ')}.`);
-  return value;
-}
-
-function waitSeconds(value) {
-  if (value === undefined) return WAIT_DEFAULT_SECONDS;
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < WAIT_MIN_SECONDS || value > WAIT_MAX_SECONDS) {
-    throw new InvalidArguments(`seconds must be a number from ${WAIT_MIN_SECONDS} to ${WAIT_MAX_SECONDS}.`);
-  }
-  return value;
-}
-
-function optionalRef(value) {
-  return value === undefined ? undefined : requireRef(value);
-}
-
-function requireKey(value) {
-  try {
-    return normalizePressKey(value);
-  } catch (error) {
-    throw new InvalidArguments(error.message);
-  }
 }
 
 // ---- results ---------------------------------------------------------------
@@ -172,7 +105,7 @@ function describeFailureCode(error) {
   return code || 'unknown error';
 }
 
-function createPageActions({ webContents, reader, gate, settler, logger, onTarget, armView, getSound }) {
+function createPageActions({ webContents, reader, gate, settler, logger, onTarget, armView, getSound, cues = offCues() }) {
   const session = { webContents };
   const withSound = (args) => {
     const sound = getSound?.();
@@ -293,6 +226,7 @@ function createPageActions({ webContents, reader, gate, settler, logger, onTarge
     const probe = await callReader('probe', { ref }, signal);
     if (probe?.status !== 'ready') return { failure: notReady(probe, ref) };
     onTarget?.(probe);
+    cues.noteTarget(probe);
     return { probe };
   }
 
@@ -308,8 +242,9 @@ function createPageActions({ webContents, reader, gate, settler, logger, onTarge
 
   // Confirms the target right before the press, since the ask may have taken minutes. Null once sent.
   async function sendClick(ref, fingerprint, signal) {
-    const verified = await callReader('verify', { ref, fingerprint, watchPress: true }, signal);
+    const verified = await callReader('verify', { ref, fingerprint, watchPress: true, ...cues.tag('clicking') }, signal);
     if (verified?.status !== 'ready') return notReady(verified, ref);
+    cues.verified(verified.rect);
     const x = Math.round(Number(verified.rect?.centerX));
     const y = Math.round(Number(verified.rect?.centerY));
     if (!Number.isFinite(x) || !Number.isFinite(y)) return notReady({ status: 'not_visible' }, ref);
@@ -343,6 +278,7 @@ function createPageActions({ webContents, reader, gate, settler, logger, onTarge
     return execute(signal, async () => {
       const scope = oneOf(args?.scope, ['viewport', 'full'], 'viewport', 'scope');
       const ref = optionalRef(args?.ref);
+      cues.fire('scan', { labelKey: 'reading' });
       const page = await callReader('read', withSound(ref ? { scope, ref } : { scope }), signal);
       if (page?.status === 'stale') return fail('stale_ref', staleMessage(ref));
       return { ok: true, status: 'ok', message: 'Page read.', page };
@@ -355,6 +291,7 @@ function createPageActions({ webContents, reader, gate, settler, logger, onTarge
       const found = await callReader('find', { query }, signal);
       const matches = Array.isArray(found?.matches) ? found.matches : [];
       const total = Number.isFinite(found?.total) ? found.total : matches.length;
+      cues.fire('findMatches', { labelKey: 'searching', refs: cues.findRefs(matches) });
       return { ok: true, status: 'ok', message: `Found ${total} match${total === 1 ? '' : 'es'}.${noMatchHint(total, found?.fields)}`, matches, total };
     });
   }
@@ -381,6 +318,7 @@ function createPageActions({ webContents, reader, gate, settler, logger, onTarge
       // loading would otherwise hold the call for the whole consent window.
       let loadError = null;
       const urlBefore = String(webContents.getURL() || '');
+      cues.fire('opening', { labelKey: 'opening', host: hostnameOf(url) });
       const loading = Promise.resolve(webContents.loadURL(url)).catch((error) => { loadError = error; });
       await settle('navigation', signal);
       // A failure that arrived with the last poll may still be queued.
@@ -401,6 +339,7 @@ function createPageActions({ webContents, reader, gate, settler, logger, onTarge
       if (probe.isFileInput) return refusal('File pickers cannot be opened by the model. Ask the user to choose the file.');
       const stop = await askGate(ctx, signal, 'beforeClick', probe);
       if (stop) return stop;
+      await cues.glide(ref, 'clicking', signal);
       const unsent = await clickUntilLanded(ref, probe.fingerprint, signal);
       if (unsent) return unsent;
       return reportPage(signal, 'clicked', `Clicked ${ref}.`);
@@ -424,7 +363,8 @@ function createPageActions({ webContents, reader, gate, settler, logger, onTarge
       if (stop) return stop;
       const blocked = submit ? await inputBlocked(signal) : null;
       if (blocked) return blocked;
-      const focused = await callReader('focusForTyping', { ref, fingerprint: probe.fingerprint, clear: true }, signal);
+      await cues.glide(ref, 'typing', signal);
+      const focused = await callReader('focusForTyping', { ref, fingerprint: probe.fingerprint, clear: true, ...cues.tag('typing') }, signal);
       if (focused?.status !== 'ready') return notReady(focused, ref);
       throwIfAborted(signal);
       await waitForAbortable(withTimeout(webContents.insertText(text), READER_TIMEOUT_MS, 'Typing timed out.'), signal);
@@ -437,6 +377,7 @@ function createPageActions({ webContents, reader, gate, settler, logger, onTarge
         if (await sendKeyPress(frameService, session, signal, PRESS_KEY_CODES.Enter, { withChar: true }) === false) {
           return fail('input_not_delivered', `Typed ${text.length} character${text.length === 1 ? '' : 's'} into ${ref}, but Enter did not reach the page. ${SCREEN_ASLEEP_HINT}`);
         }
+        cues.fire('keycap', { key: 'Enter' });
       }
       return finishAction(signal, 'typed', `Typed ${text.length} character${text.length === 1 ? '' : 's'} into ${ref}${submit ? ' and pressed Enter' : ''}.`, 'action');
     });
@@ -451,7 +392,8 @@ function createPageActions({ webContents, reader, gate, settler, logger, onTarge
       if (probe.isFileInput || probe.isSecret) return refusal(`${ref} cannot be changed by the model.`);
       const stop = await askGate(ctx, signal, 'beforeSelect', probe);
       if (stop) return stop;
-      const chosen = await callReader('select', { ref, fingerprint: probe.fingerprint, value }, signal);
+      await cues.glide(ref, 'choosing', signal);
+      const chosen = await callReader('select', { ref, fingerprint: probe.fingerprint, value, ...cues.tag('selected') }, signal);
       if (chosen?.status === 'no_such_option') {
         const options = (Array.isArray(chosen.options) ? chosen.options : [])
           .slice(0, MAX_LISTED_OPTIONS).map(option => brief(option)).join(', ');
@@ -467,7 +409,7 @@ function createPageActions({ webContents, reader, gate, settler, logger, onTarge
     return execute(signal, async () => {
       const direction = oneOf(args?.direction, ['up', 'down'], 'down', 'direction');
       const ref = optionalRef(args?.ref);
-      const scrolled = await callReader('scroll', ref ? { direction, ref } : { direction }, signal);
+      const scrolled = await callReader('scroll', { ...(ref ? { direction, ref } : { direction }), ...cues.scrollArgs(direction) }, signal);
       if (scrolled?.status !== 'scrolled') return notReady(scrolled, ref);
       const edge = direction === 'down' ? 'the bottom' : 'the top';
       const note = scrolled.atEnd ? ` You have reached ${edge}.` : scrolled.moved === 0 ? ' Nothing moved.' : '';
@@ -500,6 +442,7 @@ function createPageActions({ webContents, reader, gate, settler, logger, onTarge
       if (await sendKeyPress(frameService, session, signal, PRESS_KEY_CODES[key], { withChar: pressKeyTypesChar(key) }) === false) {
         return fail('input_not_delivered', `${key} did not reach the page. ${SCREEN_ASLEEP_HINT}`);
       }
+      cues.fire('keycap', { key });
       return finishAction(signal, 'pressed', `Pressed ${key}.`, 'action');
     });
   }
@@ -507,6 +450,7 @@ function createPageActions({ webContents, reader, gate, settler, logger, onTarge
   async function screenshot(_args, { signal } = {}) {
     return execute(signal, async () => {
       let release = () => {};
+      let captured = false;
       try {
         const masked = await callReader('secretMask', { on: true }, signal);
         if (masked?.status !== 'ok') return fail('screenshot_failed', 'The screenshot could not be taken.');
@@ -516,13 +460,16 @@ function createPageActions({ webContents, reader, gate, settler, logger, onTarge
         release = holdFrameProduction(session);
         await waitForFreshFrame(frameService, session, signal);
         // A frame that cannot be confirmed may predate the mask, and no picture beats a leaked password.
-        if (masked.count > 0 && !(await waitForAbortable(paints(SHOT_PAINT_CAP_MS), signal))) {
-          return fail('screenshot_failed', `The screen is not updating, so a picture could show a password or card field. ${SCREEN_ASLEEP_HINT}`);
+        // Jenny's own cues on the page (row 227) must not reach the model either.
+        if ((masked.count > 0 || masked.cues === true) && !(await waitForAbortable(paints(SHOT_PAINT_CAP_MS), signal))) {
+          const what = masked.count > 0 ? 'a password or card field' : 'Jenny\'s own pointer';
+          return fail('screenshot_failed', `The screen is not updating, so a picture could show ${what}. ${SCREEN_ASLEEP_HINT}`);
         }
         const capturing = webContents.capturePage(undefined, { stayHidden: true });
         const image = await waitForAbortable(withTimeout(capturing, READER_TIMEOUT_MS, 'The screenshot timed out.'), signal);
         const encoded = encodePreviewImage(image);
         if (!encoded) return fail('screenshot_failed', 'The screenshot could not be encoded.');
+        captured = true;
         return {
           ok: true,
           status: 'screenshot',
@@ -540,6 +487,8 @@ function createPageActions({ webContents, reader, gate, settler, logger, onTarge
         } catch (_error) {
           logger?.warn?.('browser-use could not remove the secret mask');
         }
+        // After the overlay is back, so the viewfinder is never in the picture.
+        if (captured) cues.fire('shutter', { labelKey: 'looking' });
       }
     });
   }
@@ -553,10 +502,14 @@ function createPageActions({ webContents, reader, gate, settler, logger, onTarge
       seconds = waitSeconds(args?.seconds);
       await waitForAbortable(Promise.resolve(armView?.({ paints })), signal);
       const release = holdFrameProduction(session);
+      cues.fire('waitStart', { labelKey: 'watching', durationMs: Math.round(seconds * 1000) });
       try {
-        // The signal also clears the timer, so a cancelled wait leaves nothing behind.
+        // The signal also clears the timer, so a cancelled wait leaves nothing behind. Checked first, so an
+        // abort never leaves a rejected sleep with nobody listening (an unhandled rejection stops the app).
+        throwIfAborted(signal);
         await waitForAbortable(sleep(seconds * 1000, undefined, { signal }), signal);
       } finally {
+        cues.fire('waitEnd');
         release();
       }
       return null;

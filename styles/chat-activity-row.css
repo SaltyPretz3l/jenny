@@ -264,3 +264,133 @@
 .turn-activity-elapsed + .turn-activity-watch { margin-inline-start: 0; }
 .turn-activity-watch:hover,
 .turn-activity-watch:focus-visible { color: var(--text-primary); }
+
+/* Row 206 C3: the steady line, the last row of a running turn in the Thinking view
+   (renderer-steady-line.js). The activity row's grammar on one line of a fixed height;
+   clicking it opens the thinking window under it. */
+.chat-timeline[data-transcript-view="thinking"] .chat-row[data-row-kind="now_line"] {
+  display: block;
+  margin-block-start: var(--tl-row-gap);
+}
+.chat-timeline[data-transcript-view="thinking"] .turn-activity-row.now-line {
+  cursor: pointer;
+  border-radius: var(--tl-radius-control);
+  /* One line, always: the row's height never depends on its words. */
+  height: var(--tl-row-h);
+  box-sizing: border-box;
+  /* One left edge with the heading, notes and run lines (row 206 rule 4): the
+     padding stays for the hover wash, the margin pulls the start back to it. */
+  margin-inline-start: calc(-1 * var(--space-3));
+  width: calc(100% + var(--space-3));
+}
+/* Where the rail dot shows the activity, the line's own dot takes no room, so its
+   words start on that edge. (Other views keep the hidden dot's room so the row
+   lines up with tool rows that still draw their dots.) */
+.chat-sprite-layer.visible ~ .chat-timeline[data-transcript-view="thinking"] .turn-activity-row.now-line > .status-dot { display: none; }
+/* Follow Jenny's file tail starts under the line's words. */
+.chat-timeline[data-transcript-view="thinking"] .chat-row[data-row-kind="now_line"] .turn-activity-tail {
+  margin-inline-start: calc(-1 * var(--space-3));
+}
+.chat-sprite-layer.visible ~ .chat-timeline[data-transcript-view="thinking"] .chat-row[data-row-kind="now_line"] .turn-activity-tail {
+  padding-inline-start: var(--space-3);
+}
+.chat-timeline[data-transcript-view="thinking"] .turn-activity-row.now-line:hover,
+.chat-timeline[data-transcript-view="thinking"] .turn-activity-row.now-line:focus-visible { background: var(--tl-row-hover); }
+/* The clock and chevron follow the words, as on every other row (owner pick D1 A, 2026-12-05). */
+.chat-timeline[data-transcript-view="thinking"] .turn-activity-row.now-line .tool-call-status-cluster {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  margin-inline-start: 0;
+}
+.chat-timeline[data-transcript-view="thinking"] .turn-activity-row.now-line .turn-activity-elapsed { margin-inline-start: 0; }
+/* Waiting on the owner is a calm state: no sheen on the words, the pending tone on the dot and the time. */
+.chat-timeline[data-transcript-view="thinking"] .turn-activity-row.now-line[data-now-tone="pending"] > .status-dot {
+  background: var(--tl-status-pending);
+  box-shadow: none;
+  animation: none;
+}
+.chat-timeline[data-transcript-view="thinking"] .turn-activity-row.now-line[data-now-tone="pending"] .turn-activity-label { animation: none; }
+.chat-timeline[data-transcript-view="thinking"] .turn-activity-row.now-line[data-now-tone="pending"] .turn-activity-elapsed { color: var(--tl-status-pending); }
+/* A live thought: the word "Thinking" carries the pulse and the sentence is steady ink, so the words
+   being read never flicker while they change (owner pick D3 A, 2026-12-08). */
+.chat-timeline[data-transcript-view="thinking"] .turn-activity-row.now-line[data-now-kind="thinking"][data-now-tone="active"] .turn-activity-name {
+  animation: shimmer-text var(--motion-duration-sheen) var(--motion-ease-standard) infinite;
+}
+.chat-timeline[data-transcript-view="thinking"] .turn-activity-row.now-line[data-now-kind="thinking"][data-now-tone="active"] .turn-activity-label {
+  animation: none;
+  color: var(--text-secondary);
+}
+/* The app's caret, turned the way every other open row turns it. */
+.chat-timeline[data-transcript-view="thinking"] .turn-activity-row.now-line[aria-expanded="true"] .tool-call-disclosure { transform: rotate(-135deg); }
+
+/* Row 206 C4: the window under the steady line, closed until asked for. One fixed height,
+   so opening it is the only time it changes the page; the newest thinking scrolls inside it,
+   and it keeps the last thought, dimmed, while a step runs. Seven lines (four left a mid-sentence
+   fragment and one paragraph, 2026-12-05), with the thought's paragraphs a half line apart
+   rather than a blank line, and the top fading once the thought's start has scrolled away. */
+.chat-timeline[data-transcript-view="thinking"] .now-window {
+  box-sizing: content-box;
+  height: calc(1.62em * 7);
+  margin-block: var(--space-1) var(--space-2);
+  margin-inline: var(--space-5) 0;
+  padding-block: 0;
+  padding-inline: var(--space-4);
+  overflow-y: auto;
+  scrollbar-width: none;
+  font-size: var(--tl-font-detail);
+  line-height: 1.62;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-inline-start: 1px solid var(--tl-panel-border);
+}
+.chat-timeline[data-transcript-view="thinking"] .now-window-para { margin: 0; }
+.chat-timeline[data-transcript-view="thinking"] .now-window-para + .now-window-para { margin-block-start: 0.5em; }
+.chat-timeline[data-transcript-view="thinking"] .now-window[data-scrolled] {
+  -webkit-mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.25) 0, #000 1.62em);
+  mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.25) 0, #000 1.62em);
+}
+/* While the thought streams, the line still being written fades at the bottom edge too (D4 A). */
+.chat-timeline[data-transcript-view="thinking"] .now-window:not([data-settled]) {
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 1.62em), rgb(0 0 0 / 0.35) 100%);
+  mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 1.62em), rgb(0 0 0 / 0.35) 100%);
+}
+.chat-timeline[data-transcript-view="thinking"] .now-window[data-scrolled]:not([data-settled]) {
+  -webkit-mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.25) 0, #000 1.62em, #000 calc(100% - 1.62em), rgb(0 0 0 / 0.35) 100%);
+  mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.25) 0, #000 1.62em, #000 calc(100% - 1.62em), rgb(0 0 0 / 0.35) 100%);
+}
+/* Hovering the live window pauses its follow (renderer-reasoning-live-box-follow.js); a quiet note says so.
+   It floats over the window's faded bottom corner, so the page never moves. */
+.chat-timeline[data-transcript-view="thinking"] .chat-row[data-row-kind="now_line"] { position: relative; }
+.chat-timeline[data-transcript-view="thinking"] .chat-row[data-row-kind="now_line"]:has(> .now-window:hover:not([data-settled]):not([hidden]))::after {
+  content: attr(data-paused-note);
+  position: absolute;
+  inset-block-end: var(--space-3);
+  inset-inline-end: var(--space-2);
+  padding: 1px var(--space-3);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  font-size: var(--tl-font-meta);
+  line-height: 1.5;
+  white-space: nowrap;
+  pointer-events: none;
+}
+/* While the window shows the thought, the line does not say its last sentence a second time. */
+.chat-timeline[data-transcript-view="thinking"] .turn-activity-row.now-line[aria-expanded="true"][data-now-kind="thinking"] .turn-activity-label { display: none; }
+.chat-timeline[data-transcript-view="thinking"] .now-window[hidden] { display: none; }
+.chat-timeline[data-transcript-view="thinking"] .now-window[data-settled] { color: var(--text-muted); }
+/* Follow Jenny's file tail sits under the line; while the window is open it gives the window its place. */
+.chat-timeline[data-transcript-view="thinking"] .now-line[aria-expanded="true"] ~ .turn-activity-tail { display: none; }
+/* A streaming thought is not a row of a turn that has a steady line: its words are on the line. */
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list[data-turn-live="true"]:has(> .chat-row[data-row-kind="now_line"]) > .chat-row[data-row-kind="reasoning"]:has(.reasoning-row-block[data-reasoning-live-tail="true"]) {
+  display: none;
+}
+/* A wait for another chat or for the engine keeps its own row, which has controls: the line gives it its place. */
+.chat-timeline[data-transcript-view="thinking"] .chat-row[data-row-kind="now_line"][data-now-yields="true"] { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .chat-timeline[data-transcript-view="thinking"] .turn-activity-row.now-line > .status-dot,
+  .chat-timeline[data-transcript-view="thinking"] .turn-activity-row.now-line[data-now-kind="thinking"][data-now-tone="active"] .turn-activity-name { animation: none; }
+}

@@ -373,6 +373,24 @@ test('runtime budgets and elapsed time above ten minutes survive normalization a
   assert.equal(capped.budget.elapsed_ms, 86400000, 'still bounded by the longest supported parent turn');
 });
 
+test('a child runtime of exactly 24 hours is kept and one millisecond more is clamped to it', () => {
+  const day = 86400000;
+  const atLimit = normalizeSubagentReport(report({ budget: { elapsed_ms: day, max_runtime_ms: day } }));
+  assert.equal(atLimit.budget.elapsed_ms, day);
+  assert.equal(atLimit.budget.max_runtime_ms, day);
+  const past = normalizeSubagentReport(report({ budget: { elapsed_ms: day + 1, max_runtime_ms: day + 1 } }));
+  assert.equal(past.budget.elapsed_ms, day, 'one past the longest supported turn is clamped, not kept');
+  assert.equal(past.budget.max_runtime_ms, day);
+});
+
+test('helper step counts survive up to the 200-round helper ceiling', () => {
+  const kept = normalizeSubagentReport(report({ budget: { max_steps: 200, iterations_used: 60 } }));
+  assert.equal(kept.budget.max_steps, 200);
+  assert.equal(kept.budget.iterations_used, 60);
+  const capped = normalizeSubagentReport(report({ budget: { max_steps: 201 } }));
+  assert.equal(capped.budget.max_steps, 200);
+});
+
 test('prompt and answer_truncated are kept bounded, redacted, and omitted when absent', () => {
   const plain = normalizeSubagentReport(report());
   assert.equal(Object.hasOwn(plain, 'prompt'), false);

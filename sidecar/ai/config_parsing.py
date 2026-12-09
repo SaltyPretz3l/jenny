@@ -9,6 +9,7 @@ import logging
 import math
 import os
 import re
+from collections.abc import Callable
 from itertools import islice
 from typing import Any
 
@@ -158,11 +159,10 @@ def _as_string_mapping(value: Any) -> dict[str, str] | None:
 
 
 def _as_bounded_float(value: Any, *, default: float, min_value: float, max_value: float) -> float:
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        candidate = float(value)
-        if math.isfinite(candidate) and min_value <= candidate <= max_value:
-            return candidate
-    return default
+    # Compared before float(), which raises on an integer too large for a float; NaN fails the
+    # comparison and infinity is out of range.
+    numeric = isinstance(value, (int, float)) and not isinstance(value, bool)
+    return float(value) if numeric and min_value <= value <= max_value else default
 
 
 def _as_optional_bounded_float(
@@ -173,11 +173,8 @@ def _as_optional_bounded_float(
 ) -> float | None:
     if value is None:
         return None
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        candidate = float(value)
-        if math.isfinite(candidate) and min_value <= candidate <= max_value:
-            return candidate
-    return None
+    numeric = isinstance(value, (int, float)) and not isinstance(value, bool)
+    return float(value) if numeric and min_value <= value <= max_value else None
 
 
 def _as_optional_bounded_float_map(
@@ -264,6 +261,12 @@ def _as_bounded_int(value: Any, *, default: int, min_value: int, max_value: int)
     if min_value <= candidate <= max_value:
         return candidate
     return default
+
+
+def parse_field_table(
+    raw_config: dict[str, Any], table: dict[str, Callable[[Any], Any]]
+) -> dict[str, Any]:
+    return {key: coerce(raw_config.get(key)) for key, coerce in table.items()}
 
 
 def _normalize_reasoning_effort(value: Any, *, default: str = "") -> str:

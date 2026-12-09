@@ -8,6 +8,8 @@
 const schema = require('./team-chat-schema');
 const channels = require('./team-chat-channel');
 const { refuse } = require('./team-chat-files');
+const { PROFILE_KINDS } = require('./team-chat-kinds');
+const { jennyLogOf, jennyOf } = require('./team-chat-jenny-prefs');
 
 const readMethods = {
   // Segments and attachment blobs (slice 2c host), as retention counts the tree.
@@ -27,11 +29,16 @@ const readMethods = {
       floor_seq: doc.floor_seq, archived: doc.archived !== null, broken: state.broken !== null, pin_count: doc.pins.length,
       // A direct conversation's stored participants (2d); no other channel has the key.
       ...(doc.participants ? { participants: doc.participants } : {}),
-      // The team channel's and a custom channel's profile (row 173); a project or direct channel has none.
-      ...(doc.kind === 'team' || doc.kind === 'channel' ? {
+      // The team channel's, a custom channel's and a project sub-channel's profile (row 173, row 223); a project or
+      // direct channel has none.
+      ...(PROFILE_KINDS.has(doc.kind) ? {
         name: doc.name, topic: doc.topic, created_by: doc.created_by, archived_by: doc.archived ? doc.archived.by : null,
         changes: doc.changes.map((change) => ({ ...change })),
-      } : {}) };
+      } : {}),
+      // A sub-channel's own project (row 223); no other kind has the key.
+      ...(doc.kind === 'project_sub' ? { project_id: doc.project_id } : {}),
+      // The channel's own Jenny settings and their log, each a copy (row 226); a direct conversation has neither.
+      ...(doc.kind === 'dm' ? {} : { jenny: jennyOf(doc), jenny_log: jennyLogOf(doc) }) };
   },
 
   // The channel document's view without loading a segment (typing's existence check).

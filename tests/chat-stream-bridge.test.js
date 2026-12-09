@@ -89,6 +89,7 @@ test('chat stream bridge forwards streaming hot-path events immediately and emit
       terminalType: 'complete',
       outcome: 'complete',
       outcomeDetail: '',
+      errorCode: '',
       durationMs: 120,
     },
   }]);
@@ -293,12 +294,13 @@ test('chat stream bridge records zero-token canonical terminal rows without a us
   });
   bridge.handleEvent({
     type: 'error', sessionId: 'session-zero', streamId: 'stream-zero', model: 'qwen',
-    terminal_status: 'failed', error_code: 'CMP-CHAT-0099', message: 'private provider message',
+    terminal_status: 'failed', error_code: 'CMP-CHAT-0099', provider_code: 'CMP-CLOUD-1005', message: 'private provider message',
   });
   assert.equal(recorded.length, 1);
   assert.deepEqual(recorded[0].usagePayload, {});
   assert.equal(recorded[0].metadata.outcome, 'error');
   assert.equal(recorded[0].metadata.outcomeDetail, 'CMP-CHAT-0099');
+  assert.equal(recorded[0].metadata.errorCode, 'CMP-CLOUD-1005'); // the provider's code wins over the generic one
   assert.equal(JSON.stringify(recorded).includes('private provider message'), false);
 });
 
@@ -378,6 +380,7 @@ test('chat stream bridge treats terminal collaborator failures as non-fatal and 
       terminalType: 'complete',
       outcome: 'complete',
       outcomeDetail: '',
+      errorCode: '',
       durationMs: 30,
     },
   }]);

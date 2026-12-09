@@ -3,6 +3,8 @@ const {
 } = require('./companion-mode');
 const { normalizeRunMode } = require('./backend/session-preferences-patch');
 const { normalizeFeatureOverrides } = require('./feature-flags');
+const { normalizeStorage } = require('./shell-config-storage');
+const { normalizeRemoteControl } = require('./shell-config-remote-control');
 const {
   AUTO_APPROVE_STREAK_CAP_DEFAULT,
   AUTO_APPROVE_STREAK_CAP_MAX,
@@ -196,6 +198,8 @@ function normalizeState(value = {}, options = {}) {
       source.offlineIntelligence || source.offline_intelligence
     ),
     localEngines: normalizeLocalEngines(source.localEngines || source.local_engines),
+    storage: normalizeStorage(source.storage), // row 216: additive, no version bump
+    remoteControl: normalizeRemoteControl(source.remoteControl), // row 229: additive, all off, no version bump
     preferredEngineType: normalizePreferredEngineType(
       source.preferredEngineType ?? source.preferred_engine_type,
     ),
@@ -204,6 +208,7 @@ function normalizeState(value = {}, options = {}) {
     chatgptModelsEnabled: normalizeChatgptModelsEnabled(source.chatgptModelsEnabled),
     defaultRunMode: normalizeRunMode(source.defaultRunMode),
     browserOnInNewChats: source.browserOnInNewChats === true,
+    browserUseActionCues: source.browserUseActionCues !== false, // row 227: additive, default on, no version bump
     uiLanguage: normalizeUiLanguage(source.uiLanguage),
     use24HourTime: source.use24HourTime === true,
     drawingInstructions: normalizeDrawingInstructions(source.drawingInstructions),
@@ -271,11 +276,14 @@ function cloneState(state) {
       ...state.offlineIntelligence,
     },
     localEngines: normalizeLocalEngines(state.localEngines),
+    storage: normalizeStorage(state.storage),
+    remoteControl: normalizeRemoteControl(state.remoteControl),
     preferredEngineType: normalizePreferredEngineType(state.preferredEngineType),
     lastChatgptModel: normalizeLastChatgptModel(state.lastChatgptModel),
     chatgptModelsEnabled: normalizeChatgptModelsEnabled(state.chatgptModelsEnabled),
     defaultRunMode: normalizeRunMode(state.defaultRunMode),
     browserOnInNewChats: state.browserOnInNewChats === true,
+    browserUseActionCues: state.browserUseActionCues !== false,
     uiLanguage: normalizeUiLanguage(state.uiLanguage),
     use24HourTime: state.use24HourTime === true,
     drawingInstructions: normalizeDrawingInstructions(state.drawingInstructions),
@@ -343,11 +351,14 @@ function serializeState(state) {
       ...state.offlineIntelligence,
     },
     localEngines: normalizeLocalEngines(state.localEngines),
+    storage: normalizeStorage(state.storage),
+    remoteControl: normalizeRemoteControl(state.remoteControl),
     preferredEngineType: normalizePreferredEngineType(state.preferredEngineType),
     lastChatgptModel: normalizeLastChatgptModel(state.lastChatgptModel),
     chatgptModelsEnabled: normalizeChatgptModelsEnabled(state.chatgptModelsEnabled),
     defaultRunMode: normalizeRunMode(state.defaultRunMode),
     browserOnInNewChats: state.browserOnInNewChats === true,
+    browserUseActionCues: state.browserUseActionCues !== false,
     uiLanguage: normalizeUiLanguage(state.uiLanguage),
     use24HourTime: state.use24HourTime === true,
     drawingInstructions: normalizeDrawingInstructions(state.drawingInstructions),

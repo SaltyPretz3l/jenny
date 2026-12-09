@@ -29,7 +29,8 @@ function createPerformanceWiring({
   now = Date.now, platform = process.platform, getProcessStartTime = defaultGetProcessStartTime,
   createCollector = () => createGpuCollector({ platform, now }),
 } = {}) {
-  const intake = createInferenceIntake({ now });
+  const loadPersistedSummaries = (sessionId) => backendService?.usageHistory?.getLatestSessionInferencePerformance?.(sessionId) || null;
+  const intake = createInferenceIntake({ now, loadPersistedSummaries });
   const tracker = createGpuWarningTracker({ now });
   let service = null;
   // The sampler runs the tracker on every sample; the service hears about changes through this wrapper.
@@ -100,9 +101,24 @@ function createPerformanceWiring({
     else if (details?.reason === 'state_replaced') { service.refreshDemand(); service.notifySettingsChanged(); }
   });
 
+  const onUsageUpdated = (detail) => {
+    if (detail?.cleared === true) {
+      intake.clearAll();
+      service.notifySettingsChanged();
+    } else if (detail?.sessionId && Number(detail.clearedTurnCount) > 0) {
+      intake.forgetSession(detail.sessionId);
+      sendBridgeEvent('performance.onChanged', { session_id: detail.sessionId, terminal: true, scope: 'inference' });
+    }
+  };
+  backendService?.usageHistory?.on?.('updated', onUsageUpdated);
+
   const dispose = service.dispose;
   service.refreshRuntime = refreshRuntime;
-  service.dispose = () => { clearTimeout(recheck); dispose(); };
+  service.dispose = () => {
+    clearTimeout(recheck);
+    backendService?.usageHistory?.off?.('updated', onUsageUpdated);
+    dispose();
+  };
   if (backendService) {
     backendService.inferenceIntake = intake;
     backendService.performance = service;

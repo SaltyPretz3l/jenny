@@ -318,6 +318,11 @@ test('only a busy lock reads as team_profile_locked: other lock refusals are tea
     assert.deepEqual(refused.result, { ok: false, reason: 'team_unavailable' }, error.message);
     assert.equal(refused.output.text(), '');
   }
+  // Row 217 F4: a missing lock Python has its own word.
+  const noPython = Object.assign(new Error('Profile lock Python is missing.'), { code: 'CMP-HOST-0005', reason: 'team_python_missing' });
+  const refused = await mint(fx, 'recovery', { acquireProfileImpl: throwing(noPython) });
+  assert.deepEqual(refused.result, { ok: false, reason: 'team_python_missing' });
+  assert.equal(refused.output.text(), '');
   assert.deepEqual(snapshotFiles(fx.profile), before);
 });
 

@@ -1,0 +1,20 @@
+{
+  "description": "Encyclopedia layout: left portal sidebar with a long language list, a contents box and an infobox table inside the content, footnote references and a references list that are content.",
+  "expect": "main",
+  "article": true,
+  "keep": [
+    "Marrowby and Ulford Navigation Company (1786 to 1858)",
+    "Proposals for a canal between the coast and Ulford were first made in 1771 by the mill owner Josiah Pellew",
+    "The decision lengthened the route but kept the number of locks to twenty-three.",
+    "Calloway insisted that every lock be built to the same dimensions, so that a boat could pass the whole length of the canal without being unloaded.",
+    "Minute book of the Marrowby and Ulford Navigation Company, volume 1, entries for April 1787 to March 1788."
+  ],
+  "drop": [
+    "Lanternpedia uses cookies to remember your preferences and to keep the site running.",
+    "Random article",
+    "Download as PDF",
+    "Get shortened URL",
+    "This page was last edited on 3 October 2026, at 14:12 (UTC).",
+    "Support our free reference this month: readers like you keep Lanternpedia independent."
+  ]
+}

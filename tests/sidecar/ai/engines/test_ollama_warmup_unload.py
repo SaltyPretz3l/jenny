@@ -10,6 +10,8 @@ import pytest
 
 from sidecar.ai.engines import ollama as ollama_module
 from sidecar.ai.engines.ollama import OllamaEngine
+from sidecar.ai.engines.ollama_abortable_post import AbortableRequest
+from sidecar.ai.engines.ollama_warmup import warm_in_background
 from sidecar.ai.exceptions import GenerationError
 
 
@@ -22,7 +24,7 @@ def test_failed_warmup_notifies_once_and_success_clears_failure(monkeypatch: pyt
         raise HTTPError(engine.host, 500, "model requires more system memory", None, None)
 
     monkeypatch.setattr(engine, "_post", fail)
-    thread = engine._warmup_model_async("qwen3:8b")
+    thread = warm_in_background(engine, "qwen3:8b")
     thread.join(timeout=2)
     assert not thread.is_alive()
     assert len(failures) == 1
@@ -30,7 +32,7 @@ def test_failed_warmup_notifies_once_and_success_clears_failure(monkeypatch: pyt
     assert failures[0]["context"] == 8192
     assert engine.last_load_failure == failures[0]
     monkeypatch.setattr(engine, "_post", lambda *_args, **_kwargs: {"done": True})
-    thread = engine._warmup_model_async("qwen3:8b")
+    thread = warm_in_background(engine, "qwen3:8b")
     thread.join(timeout=2)
     assert not thread.is_alive()
     assert engine.last_load_failure is None
@@ -47,7 +49,7 @@ def test_swap_aborted_warmup_does_not_notify(monkeypatch: pytest.MonkeyPatch) ->
         raise ConnectionAbortedError("swap aborted")
 
     monkeypatch.setattr(engine, "_post", abort)
-    thread = engine._warmup_model_async("qwen3:8b")
+    thread = warm_in_background(engine, "qwen3:8b")
     thread.join(timeout=2)
     assert not thread.is_alive()
     assert failures == []
@@ -80,7 +82,7 @@ def test_unload_is_final_request_when_warmup_is_blocked(
 
     monkeypatch.setattr(engine, "_post", fake_post)
 
-    warmup_thread = engine._warmup_model_async("test-model")
+    warmup_thread = warm_in_background(engine, "test-model")
     assert warmup_entered.wait(timeout=2)
 
     def unload() -> None:
@@ -133,7 +135,7 @@ def test_engine_swap_cancels_a_warmup_that_has_not_posted_yet(
     parked: list[threading.Thread] = []
     with monkeypatch.context() as scoped:
         scoped.setattr(threading, "Thread", _ParkedThread)
-        warmup_thread = engine._warmup_model_async("test-model")
+        warmup_thread = warm_in_background(engine, "test-model")
     assert parked == [warmup_thread]
 
     if retire == "close":
@@ -203,7 +205,7 @@ def blocked_warmup_engine(monkeypatch: pytest.MonkeyPatch) -> Any:
         return real_post(engine, endpoint, data, timeout)
 
     monkeypatch.setattr(engine, "_post", post)
-    warmup_thread = engine._warmup_model_async("test-model")
+    warmup_thread = warm_in_background(engine, "test-model")
     try:
         assert _BlockingConnection.entered.wait(timeout=2)
         yield engine, warmup_thread
@@ -313,7 +315,7 @@ def test_unload_gives_up_when_the_warmup_never_releases_the_lock(
     monkeypatch.setattr(ollama_module, "_UNLOAD_TIMEOUT", 0.2)
     monkeypatch.setattr(engine, "_reset_loaded_state", lambda: resets.append(True))
 
-    warmup_thread = engine._warmup_model_async("test-model")
+    warmup_thread = warm_in_background(engine, "test-model")
     try:
         assert warmup_entered.wait(timeout=2)
         started = time.monotonic()
@@ -354,7 +356,7 @@ def test_the_lock_wait_and_the_eviction_request_share_one_unload_budget(
     monkeypatch.setattr(engine, "_post", fake_post)
     monkeypatch.setattr(ollama_module, "_UNLOAD_TIMEOUT", 10.0)
 
-    warmup_thread = engine._warmup_model_async("test-model")
+    warmup_thread = warm_in_background(engine, "test-model")
     assert warmup_entered.wait(timeout=2)
     engine.unload_model()
     warmup_thread.join(timeout=2)
@@ -369,7 +371,7 @@ def test_an_abort_before_the_socket_exists_stops_the_request_from_being_sent() -
     import urllib.request
 
     sent: list[str] = []
-    abortable = ollama_module._AbortableRequest()
+    abortable = AbortableRequest()
 
     class _AbortedWhileConnecting:
         def __init__(self, _host: str, _port: int | None = None, **_kwargs: Any) -> None:

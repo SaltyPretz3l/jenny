@@ -21,7 +21,12 @@
  * lesson. quoteArg() is SHELL-AWARE: an embedded quote is PowerShell-doubled
  * ('') on win32 and POSIX-escaped ('\'') elsewhere, matching the shell
  * workspace-run-task-runner.js's shellFor() actually spawns per platform -
- * '' would silently DROP the quote under sh (`'a''b'` parses to `ab`). */
+ * '' would silently DROP the quote under sh (`'a''b'` parses to `ab`).
+ *
+ * Row 224 B5: two slots (renderer-ide-run-slots.js). Scripts and "Run this file" use the
+ * run slot exactly as before; a target from the picker comes in through runTarget({ id }),
+ * runs in the slot its kind names (build/configure: build; run/test: run) and shares the
+ * scrollback, the footer and the problem matchers. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory();
@@ -41,21 +46,8 @@
   const RUN_MARKUP_SENTINEL = '__jenny-ide-run__';
   const MAX_OUTPUT_CHARS = 256 * 1024;
   const MAX_PICKER_ROWS = 50;
-  // Safety net for a hung bridge: if api.start() never resolves/rejects the run
-  // would stay phantom-"running" forever (mirrors the debug inspector's
-  // DEFAULT_TIMEOUT_MS). A LATE resolution after this fires is not ignored: if
-  // main did spawn a real task, its taskId is killed immediately (dispatch()).
-  const DEFAULT_START_TIMEOUT_MS = 10000;
-  // UIUX-014 pre-ready buffer: main wires the child's output forwarding
-  // synchronously inside start(), before its IPC reply is sent, so onData/
-  // onExit can cross the bridge BEFORE the renderer learns its own taskId.
-  // Events heard while a dispatch is in flight are held in the shared bounded
-  // buffer (terminal-stream-utils' default caps: 64 events / 64 KiB, oldest
-  // evicted, dropped counter) and replayed through the SAME exact-match apply
-  // paths once the taskId is known.
-  // UIUX-035 follow-up: ANSI/OSC stripping goes through the shared incremental
-  // stateful parser (renderer/shared/ansi-stream-utils.js) - a stateless regex
-  // has no BEL/ST terminator awareness and would swallow real output after it.
+  // The start timeout (a hung bridge), the pre-ready event buffer (events that race the
+  // start() reply) and the kill answers live per slot in renderer-ide-run-slots.js.
 
   // language id -> interpreter prefix (checked before the extension fallback so a
   // Monaco language override wins). Multi-token prefixes (npx tsx / go run) are
@@ -150,19 +142,20 @@
       || (typeof process !== 'undefined' && process.platform) || ''));
     const appendClientLog = typeof options.appendClientLog === 'function' ? options.appendClientLog : noop;
     const showToastMessage = typeof options.showToastMessage === 'function' ? options.showToastMessage : noop;
-    const startTimeoutMs = Number.isFinite(options.runStartTimeoutMs)
-      ? options.runStartTimeoutMs
-      : DEFAULT_START_TIMEOUT_MS;
     const actionButton = resolveModule('inventoryActionButton', '../inventory/action-button');
     const ansiStreamUtils = resolveModule('rendererAnsiStreamUtils', '../shared/ansi-stream-utils');
-    const ansiStripper = typeof ansiStreamUtils?.createAnsiStreamStripper === 'function'
-      ? ansiStreamUtils.createAnsiStreamStripper()
-      : { push: (text) => String(text || ''), reset: noop };
     const terminalStreamUtils = resolveModule('rendererTerminalStreamUtils', '../shared/terminal-stream-utils');
-    // R1: file:line references in process output paint as link buttons (rootPath = the task cwd).
+    // R1: file:line references in process output paint as link buttons (rootPath = the project folder).
     const outputLinks = resolveModule('rendererIdeOutputLinks', './renderer-ide-output-links');
     // R2: tsc / eslint / pytest / traceback / node-stack lines become Problems (owner `task`).
     const taskProblems = resolveModule('rendererIdeTaskProblems', './renderer-ide-task-problems').createIdeTaskProblems?.({ editorHost, appendClientLog }) || null;
+    // Row 224 B5: the build and run slots (renderer-ide-run-slots.js) and the target bridge.
+    const runSlotsUtils = resolveModule('rendererIdeRunSlots', './renderer-ide-run-slots');
+    const getWorkspaceTargetsApi = typeof options.getWorkspaceTargetsApi === 'function'
+      ? options.getWorkspaceTargetsApi
+      : () => (globalRef.window || globalRef).jennyShell?.workspaceTargets || null;
+    // The project folder, so a target started in a subfolder still resolves paths from the root.
+    const getRootPath = typeof options.getRootPath === 'function' ? options.getRootPath : () => '';
     const windowRef = options.windowRef || globalRef.window || globalRef;
     let outputRoot = '';
     let unbindLinks = null;
@@ -175,32 +168,17 @@
       return (typeof options.getMountEl === 'function' ? options.getMountEl() : null) || null;
     }
 
-    let running = false;
-    // The main-assigned identity of the in-flight run (UIUX-014). Every onData /
-    // onExit event is stamped with a taskId; only an EXACT match may paint into
-    // the current run's UI - a late or stale event for a superseded/killed task
-    // is inert, never scanned for content.
-    let activeTaskId = '';
-    // Set when main could not confirm the process tree died. It is NOT cleared
-    // by the Clear button -- clearing the console must not dismiss a warning
-    // about a child that may still be alive -- only by starting a new run.
-    let killUnconfirmed = false;
-    // A LOCAL (never transmitted) generation counter so a start() that resolves
-    // after the local timeout/dispose already gave up on it can still be told
-    // apart from the current in-flight dispatch.
-    let dispatchGeneration = 0;
-    // The dispatch generation whose run the row currently shows (0: none). A
-    // late kill answer may only mark the row it still owns.
-    let rowOwner = 0;
-    // UIUX-035 follow-up: output is stored CLEANED (ANSI stripped
-    // incrementally per chunk via the shared stateful parser) as a bounded
-    // chunk list — never a raw buffer regex-re-scanned in full every render.
-    // The "> <label>" header echo and "[run] …" notes are ordinary chunks in
-    // this stream (they only land at the start / after the end of a run, so
-    // append order is always correct). Painting is rAF-coalesced incremental
-    // text-node appends via the shared bounded painter (terminal-stream-utils,
-    // the legacy terminal panel's wide-055 pattern), never a synchronous full
-    // pre.textContent rewrite per chunk.
+    // UIUX-035 follow-up: ANSI/OSC stripping goes through the shared incremental stateful
+    // parser, one per slot: a build and a run interleave their chunks, and one stream's
+    // open escape sequence must never swallow the other's text.
+    const makeStripper = () => (typeof ansiStreamUtils?.createAnsiStreamStripper === 'function'
+      ? ansiStreamUtils.createAnsiStreamStripper()
+      : { push: (text) => String(text || ''), reset: noop });
+    const strippers = { build: makeStripper(), run: makeStripper() };
+    // Output is stored CLEANED as a bounded chunk list in one shared scrollback (both
+    // slots append in arrival order); the "> <command>" header echo and "[run] …" notes are
+    // ordinary chunks. Painting is rAF-coalesced incremental text-node appends via the
+    // shared bounded painter (terminal-stream-utils), never a full rewrite per chunk.
     const painter = terminalStreamUtils.createBoundedScrollbackPainter({
       requestFrame,
       cancelFrame,
@@ -214,38 +192,69 @@
     let unsubData = null;
     let unsubExit = null;
     let boundMount = null;
-    let startTimer = null; // armed while api.start() is in flight (hung-bridge net)
     let disposed = false;
-    // Pre-ready buffering (see the UIUX-014 note above). `dispatching`
-    // is true from just before api.start() is invoked until that dispatch
-    // settles (success, failure, timeout, dispose, or supersession).
-    let dispatching = false;
-    const preReadyEvents = terminalStreamUtils.createPreReadyEventBuffer({
-      sizeOf: (kind, payload) => (kind === 'data' ? String(payload?.chunk || '').length : 0),
-      onDrop: (stats) => appendClientLog('WARN', 'ide.run.preready_buffer_dropped', stats),
-    });
 
-    // F5 exit footer: owns the last finished run's record; Ask Jenny/Run again route out.
+    // F5 exit footer: owns each slot's latest record; Ask Jenny/Run again route out.
     const taskFooter = resolveModule('rendererIdeRunTaskFooter', './renderer-ide-run-task-footer').createRunTaskFooter?.({
-      actionButton, escapeHtml, isRunning: () => running, now: options.now,
+      actionButton, escapeHtml, isRunning: (slot) => isRunning(slot), now: options.now,
       getOutput: () => { painter.sync(); return getScrollbackEl()?.textContent || ''; },
-      onRunAgain: (run) => (run.path && editorHost?.isDirty?.(run.path) === true ? saveThenRun(run.path, run.command, run.script) : dispatch(run.command, run.script, run.path)),
+      onRunAgain: (run) => runAgain(run),
       onAskJenny: typeof options.onAskJenny === 'function' ? options.onAskJenny : noop,
-    }) || { begin: noop, finish: noop, resetForRoot: noop, render: noop, handleClick: () => false, getLastRun: () => null, getRunLabel: () => 'Run' };
+    }) || { begin: noop, finish: noop, setNotice: noop, resetForRoot: noop, render: noop, handleClick: () => false, getLastRun: () => null, getRunLabel: () => 'Run' };
 
-    function clearStartTimer() {
-      if (startTimer) {
-        clearTimeout(startTimer);
-        startTimer = null;
-      }
-    }
+    const otherSlot = (slot) => (slot === 'build' ? 'run' : 'build');
+
+    // UIUX-014: each slot's task identity, pre-ready buffer, start timeout and kill answer
+    // live in the slots module; what a step shows lives here.
+    const slots = runSlotsUtils.createRunSlots({
+      getApi: () => getWorkspaceRunTaskApi(),
+      startTimeoutMs: Number.isFinite(options.runStartTimeoutMs) ? options.runStartTimeoutMs : undefined,
+      appendClientLog, toast, actionButton, terminalStreamUtils,
+      hooks: {
+        onBegin: (slot, request) => {
+          // A task starting alone replaces the previous output; beside a live one it is appended.
+          if (!slots.isRunning(otherSlot(slot))) {
+            resetRunOutput();
+            outputRoot = '';
+          }
+          taskFooter.begin({ slot, ...request.record });
+          appendCleanText('> ' + request.header + '\n');
+        },
+        onStarted: (slot, result, request) => {
+          const cwd = String(result.cwd || '');
+          outputRoot = String(getRootPath() || '') || cwd;
+          // The same script's previous problems clear once its new run has started.
+          taskProblems?.beginRun(request.problemKey, {
+            rootPath: outputRoot, cwdPath: cwd, lane: slot, problemMatcher: result.problemMatcher || request.problemMatcher,
+          });
+        },
+        onOutput: (slot, chunk) => appendProcessOutput(slot, chunk),
+        onFinished: (slot, outcome, payload) => {
+          taskFooter.finish(outcome, slot);
+          taskProblems?.endRun(slot);
+          // The dead process can never finish an escape sequence it left open.
+          strippers[slot].reset();
+          appendCleanText(friendlyExitNote(payload));
+        },
+        onKilled: (slot) => {
+          taskFooter.finish({ stopped: true }, slot);
+          strippers[slot].reset();
+          appendCleanText('\n[run] stopped');
+        },
+        onStartFailed: (slot, request) => markStartFailed(request.problemKey, slot),
+        onRefused: (_slot, message) => taskFooter.setNotice(message),
+        onNote: (text) => appendCleanText(text),
+        onStateChange: () => emitRunStateChange(),
+      },
+    });
 
     function toast(message) {
       showToastMessage(message, { dedupeKey: TOAST_KEY });
     }
 
-    function isRunning() {
-      return running === true;
+    // Any slot when `slot` is left out (the status bar's "Running…").
+    function isRunning(slot) {
+      return slots.isRunning(slot) === true;
     }
 
     /* ---- output rendering (bottom panel "run" slot) ---------------------- */
@@ -258,26 +267,7 @@
       // CSS (consistent console chrome); a distinct data-attr namespace keeps the
       // click handlers separate from the terminal panel sharing this host.
       return '<div class="ide-terminal-panel ide-run-panel">'
-        + '<div class="ide-terminal-toolbar">'
-        + '<span class="ide-terminal-status" data-ide-run-status></span>'
-        + '<span class="ide-terminal-toolbar-actions">'
-        + actionButton({
-          plain: true,
-          className: 'ide-terminal-button',
-          title: jt('ide.runScripts.stopRunningTask', 'Stop the running task (kills the process tree)'),
-          trustedHtml: 'Stop',
-          disabled: !running,
-          dataset: { 'ide-run-action': 'kill' },
-        })
-        + actionButton({
-          plain: true,
-          className: 'ide-terminal-button',
-          title: jt('ide.runScripts.clearOutput', 'Clear run output'),
-          trustedHtml: 'Clear',
-          dataset: { 'ide-run-action': 'clear' },
-        })
-        + '</span>'
-        + '</div>'
+        + slots.toolbarMarkup()
         + '<pre class="ide-terminal-scrollback ide-run-scrollback" data-ide-run-scrollback tabindex="0"></pre>'
         + '<div data-ide-run-footer></div>'
         + '</div>';
@@ -307,40 +297,24 @@
       painter.schedule();
     }
 
-    function appendProcessOutput(chunk) {
-      const text = ansiStripper.push(chunk).replace(/\r(?!\n)/g, '');
-      taskProblems?.push(text);
+    function appendProcessOutput(slot, chunk) {
+      const text = strippers[slot].push(chunk).replace(/\r(?!\n)/g, '');
+      taskProblems?.push(text, slot);
       appendCleanText(text);
     }
 
-    // Full reset: a new dispatch REPLACES the previous run's output, and the
+    // Full reset: a task starting alone REPLACES the previous output, and the
     // toolbar Clear empties the panel. The parser reset matters as much as the
     // text reset — a fresh run must never inherit a mid-escape-sequence state
     // from whatever the old process left dangling.
     function resetRunOutput() {
-      ansiStripper.reset();
+      strippers.build.reset();
+      strippers.run.reset();
       painter.reset();
     }
 
-    function syncStatus() {
-      const panel = getPanelEl();
-      const status = panel?.querySelector?.('[data-ide-run-status]') || null;
-      if (status) {
-        // Three states, not two. An unconfirmed kill is not 'idle': main told us
-        // it could not confirm the process tree died, and collapsing that into
-        // the same word as a clean exit is exactly the dishonesty this surface
-        // exists to remove.
-        const unconfirmed = !running && killUnconfirmed;
-        status.textContent = running ? jt('ide.runScripts.statusRunning', 'running') : (unconfirmed ? jt('ide.runScripts.statusStopUnconfirmed', 'stop unconfirmed') : jt('ide.runScripts.statusIdle', 'idle'));
-        status.classList.toggle('ide-terminal-status--running', running);
-        status.classList.toggle('ide-terminal-status--warn', unconfirmed);
-      }
-      const stopButton = panel?.querySelector?.('[data-ide-run-action="kill"]') || null;
-      if (stopButton) stopButton.disabled = !running;
-    }
-
     // Called by the bottom panel's render pass (run branch) AND after each
-    // state change so the toolbar/status track the run.
+    // state change so the toolbar/status track both slots.
     function renderRunPanel() {
       const mount = getPanelEl();
       if (!mount) {
@@ -351,7 +325,7 @@
         mount.__jennyIdeRailMarkup = RUN_MARKUP_SENTINEL;
       }
       painter.syncIfPending(); // collapse any pending frame so the DOM is current
-      syncStatus();
+      slots.syncToolbar(mount);
       taskFooter.render(mount.querySelector('[data-ide-run-footer]'));
     }
 
@@ -375,246 +349,111 @@
       return code && code !== '0' ? jt('ide.runScripts.exitedWithCode', '\n[run] exited with code {code}', { code }) : '\n[run] finished';
     }
 
-    function finishRun(payload) {
-      taskFooter.finish({ exitCode: payload && !payload.errorCode ? payload.code : null, stopped: payload?.status === 'killed', startFailed: Boolean(payload?.errorCode) });
-      running = false;
-      activeTaskId = '';
-      taskProblems?.endRun();
-      // The dead process can never finish an escape sequence it left open.
-      ansiStripper.reset();
-      appendCleanText(friendlyExitNote(payload));
-      emitRunStateChange();
-    }
-
-    function applyDataEvent(payload) {
-      if (!payload || !activeTaskId || String(payload.taskId || '') !== activeTaskId) {
-        // Not the current task's event: idle terminal chatter, or a late/stale
-        // event for a superseded/killed task. Never scanned, never painted.
-        return;
-      }
-      appendProcessOutput(String(payload.chunk || ''));
-    }
-
-    function applyExitEvent(payload) {
-      if (!payload || !activeTaskId || String(payload.taskId || '') !== activeTaskId) {
-        return;
-      }
-      finishRun(payload);
-    }
-
-    /* ---- pre-ready buffer (events racing the start() reply) -------------- */
-
-    function isBuffering() {
-      return dispatching === true && !activeTaskId;
-    }
-
-    function discardPreReadyBuffer() {
-      preReadyEvents.discard();
-    }
-
-    // Replay in arrival order the moment activeTaskId is known. Reusing the
-    // apply paths means exact-match filtering still governs: a buffered event
-    // for a DIFFERENT taskId drops, and a buffered exit for the assigned
-    // taskId settles the run mid-replay (clearing activeTaskId, so any data
-    // buffered after it is correctly dropped - the task already ended).
-    function replayPreReadyBuffer() {
-      preReadyEvents.replay({ data: applyDataEvent, exit: applyExitEvent });
-    }
-
-    function handleData(payload) {
-      if (isBuffering()) {
-        preReadyEvents.push('data', payload);
-        return;
-      }
-      applyDataEvent(payload);
-    }
-
-    function handleExit(payload) {
-      if (isBuffering()) {
-        preReadyEvents.push('exit', payload);
-        return;
-      }
-      applyExitEvent(payload);
-    }
-
+    // Main wires a child's output synchronously inside start(), before its reply,
+    // so events can arrive before the taskId: the slots buffer them until it is known.
     function ensureSubscribed() {
       const api = getWorkspaceRunTaskApi();
       if (!api) {
         return;
       }
       if (!unsubData && typeof api.onData === 'function') {
-        unsubData = api.onData(handleData) || null;
+        unsubData = api.onData(slots.handleData) || null;
       }
       if (!unsubExit && typeof api.onExit === 'function') {
-        unsubExit = api.onExit(handleExit) || null;
+        unsubExit = api.onExit(slots.handleExit) || null;
       }
     }
 
     // A failed start: the footer says so, and the script's previous problems go with it
     // (they belong to a run that is no longer the latest one).
-    function markStartFailed(label) {
-      taskFooter.finish({ startFailed: true });
-      taskProblems?.beginRun(label);
-      taskProblems?.endRun();
+    function markStartFailed(label, slot = 'run') {
+      taskFooter.finish({ startFailed: true }, slot);
+      taskProblems?.beginRun(label, { lane: slot });
+      taskProblems?.endRun(slot);
     }
 
     async function dispatch(commandString, label, filePath = '', target = '') {
       if (disposed) {
-        return;
+        return undefined;
       }
-      if (running) {
+      if (isRunning('run')) {
         toast(jt('ide.runScripts.taskAlreadyRunning', 'A task is already running. Stop it first.'));
-        return;
+        return undefined;
       }
       const api = getWorkspaceRunTaskApi();
       if (!api || typeof api.start !== 'function' || typeof api.kill !== 'function') {
         toast(jt('ide.runScripts.terminalUnavailable', 'The workspace terminal is unavailable in this shell mode.'));
-        return;
+        return undefined;
       }
       ensureSubscribed();
       openRunPanel(target);
-      dispatchGeneration += 1;
-      const generation = dispatchGeneration;
-      rowOwner = generation;
-      resetRunOutput();
-      outputRoot = '';
-      taskFooter.begin({ script: label, command: commandString, path: filePath });
-      appendCleanText('> ' + label + '\n');
-      running = true;
-      killUnconfirmed = false; // a new run owns the row from here
-      activeTaskId = '';
-      discardPreReadyBuffer();
-      dispatching = true; // events heard from here until settlement buffer, not drop
-      emitRunStateChange();
-      let timedOut = false;
-      clearStartTimer();
-      startTimer = setTimeout(() => {
-        startTimer = null;
-        if (generation !== dispatchGeneration) {
-          return;
-        }
-        timedOut = true;
-        markStartFailed(label);
-        running = false;
-        dispatching = false;
-        discardPreReadyBuffer(); // a dead dispatch's events must never replay later
-        appendCleanText(jt('ide.runScripts.startTimeoutOutput', '\n[run] timed out waiting for the task to start'));
-        emitRunStateChange();
-        toast(jt('ide.runScripts.startTimeout', 'The task did not start in time. Try again.'));
-        appendClientLog('WARN', 'ide.run.start_timeout', {});
-      }, startTimeoutMs);
-      let result;
-      try {
-        result = await api.start({ command: commandString, label });
-      } catch (error) {
-        clearStartTimer();
-        if (generation === dispatchGeneration) {
-          dispatching = false;
-          discardPreReadyBuffer();
-        }
-        if (disposed || timedOut || generation !== dispatchGeneration) {
-          return;
-        }
-        markStartFailed(label);
-        running = false;
-        appendCleanText('\n[run] ' + messageOf(error));
-        emitRunStateChange();
-        toast(jt('ide.runScripts.startFailedWithMessage', 'Could not start the task. {message}', { message: messageOf(error) }));
-        appendClientLog('WARN', 'ide.run.dispatch_failed', { message: messageOf(error) });
-        return;
-      }
-      clearStartTimer();
-      if (generation === dispatchGeneration) {
-        // This dispatch is still the live one: stop buffering. On the success
-        // path below the buffer replays after the taskId is assigned; on every
-        // other path it is discarded.
-        dispatching = false;
-      }
-      if (disposed || timedOut || generation !== dispatchGeneration) {
-        // If main spawned a task after timeout, disposal, or supersession, kill it
-        // by its returned taskId so it cannot continue invisibly; an unconfirmed
-        // kill marks the row only while no newer run owns it.
-        if (result && result.ok && result.taskId) {
-          settleKill(api.kill({ taskId: result.taskId }), generation);
-        }
-        return;
-      }
-      if (!result || result.ok === false) {
-        markStartFailed(label);
-        running = false;
-        discardPreReadyBuffer();
-      const message = (result && result.message) || jt('ide.runScripts.startFailed', 'Could not start the task.');
-        appendCleanText('\n[run] ' + message);
-        emitRunStateChange();
-        toast(message);
-        appendClientLog('WARN', 'ide.run.dispatch_failed', { code: (result && result.code) || '' });
-        return;
-      }
-      activeTaskId = String(result.taskId || '');
-      outputRoot = String(result.cwd || '');
-      // The same script's previous problems clear once its new run has started.
-      if (activeTaskId) taskProblems?.beginRun(label, { rootPath: outputRoot });
-      if (!activeTaskId) {
-        markStartFailed(label);
-        running = false;
-        discardPreReadyBuffer();
-        appendCleanText(jt('ide.runScripts.missingTaskIdOutput', '\n[run] could not start the task (no task id)'));
-        emitRunStateChange();
-        toast(jt('ide.runScripts.missingTaskId', 'Could not start the task (no task id).'));
-        appendClientLog('WARN', 'ide.run.no_session', {});
-        return;
-      }
-      // Replay anything that raced the reply through the exact-match apply
-      // paths. A buffered exit for THIS taskId settles the run right here
-      // (never stuck "running" for a task main already settled).
-      replayPreReadyBuffer();
-      appendClientLog('INFO', 'ide.run.dispatched', {});
+      return slots.dispatch('run', {
+        label,
+        header: label,
+        problemKey: label,
+        record: { script: label, command: commandString, path: filePath },
+        start: () => api.start({ command: commandString, label }),
+      });
     }
 
-    // main reports whether the process TREE was confirmed dead
-    // (workspace-run-task-runner.js: terminationConfirmed). Throwing that answer
-    // away made a failed kill look identical to a clean stop; a rejected request
-    // is unconfirmed too, while { killed:false } alone means the task was
-    // already gone (Stop racing a natural exit). Only the row's own run may be
-    // marked: a newer run owning the row fences the late answer out.
-    function settleKill(request, owner) {
-      Promise.resolve(request)
-        .then(terminalStreamUtils.killOutcomeConfirmed, () => false)
-        .then((confirmed) => {
-          if (confirmed || disposed || rowOwner !== owner) {
-            return;
-          }
-          killUnconfirmed = true;
-          appendCleanText(jt('ide.runScripts.stopUnconfirmedOutput', '\n[run] stop unconfirmed \u2014 the process tree may still be running'));
-          emitRunStateChange();
-          appendClientLog('WARN', 'ide.run.kill_unconfirmed', {});
-        });
+    // A refused start's message (or "nothing to build") as the footer line; nothing else changes.
+    function showNotice(message) {
+      taskFooter.setNotice(message);
+      openRunPanel(getRunTarget());
+      renderRunPanel();
     }
 
-    // One-click kill: main owns the taskId, so this always targets the actual
-    // running child process tree regardless of what the renderer's `running`
-    // flag shows - there is no text-derived state for a malicious script to
-    // desync it from (see the header comment).
-    function kill() {
-      if (disposed) {
-        return;
+    // Row 224 B5: a target from the picker. The renderer sends its id only; main finds it,
+    // picks its folder and environment, and answers the task id. A refusal is a footer line.
+    // Resolves { started, outcome } (outcome: { ok, code, stopped, startFailed } at its end).
+    async function runTarget(target) {
+      const item = target || {};
+      const id = String(item.id || '');
+      const refused = { started: false, outcome: Promise.resolve({ ok: false, code: null, stopped: false, startFailed: true }) };
+      if (disposed || !id) {
+        return refused;
       }
-      clearStartTimer();
-      dispatchGeneration += 1; // a pending start() in flight is now stale too
-      dispatching = false;
-      discardPreReadyBuffer(); // a killed dispatch's buffered events never replay
+      const slot = runSlotsUtils.slotForKind(item.kind);
+      if (isRunning(slot)) {
+        showNotice(slot === 'build'
+          ? jt('ide.runSlots.buildBusy', 'A build is already running. Stop it, or wait for it to finish.')
+          : jt('ide.runSlots.runBusy', 'A task is already running. Stop it, or wait for it to finish.'));
+        return refused;
+      }
+      const targetsApi = getWorkspaceTargetsApi();
       const api = getWorkspaceRunTaskApi();
-      if (activeTaskId && api && typeof api.kill === 'function') {
-        settleKill(api.kill({ taskId: activeTaskId }), rowOwner);
+      if (!targetsApi || typeof targetsApi.start !== 'function' || !api || typeof api.kill !== 'function') {
+        showNotice(jt('ide.runSlots.targetsUnavailable', 'Project targets are unavailable in this shell mode.'));
+        return refused;
       }
-      if (running || activeTaskId) {
-        taskFooter.finish({ stopped: true });
-        running = false;
-        activeTaskId = '';
-        ansiStripper.reset();
-        appendCleanText('\n[run] stopped');
-        emitRunStateChange();
+      ensureSubscribed();
+      openRunPanel(getRunTarget());
+      const label = String(item.label || id);
+      const display = String(item.display || label);
+      return slots.dispatch(slot, {
+        deferBegin: true,
+        label,
+        header: display,
+        problemKey: `target:${id}`,
+        problemMatcher: item.problemMatcher,
+        record: { slot, script: label, command: display, name: runSlotsUtils.slotName(slot, label), targetId: id, kind: String(item.kind || ''), display },
+        start: () => targetsApi.start({ id }),
+      });
+    }
+
+    // Run again: a target by id, a file run (saved first) or a script, as it was started.
+    function runAgain(run) {
+      if (run.targetId) {
+        return runTarget({ id: run.targetId, kind: run.kind, label: run.script, display: run.display });
       }
+      return run.path && editorHost?.isDirty?.(run.path) === true
+        ? saveThenRun(run.path, run.command, run.script)
+        : dispatch(run.command, run.script, run.path);
+    }
+
+    // One-click Stop for one slot (the run slot by default).
+    function kill(slot = 'run') {
+      slots.kill(slot);
     }
 
     /* ---- run entry points ----------------------------------------------- */
@@ -830,7 +669,7 @@
       }
       const kind = action.dataset.ideRunAction;
       if (kind === 'kill') {
-        kill();
+        kill(action.dataset.ideRunSlot || 'run');
       } else if (kind === 'clear') {
         resetRunOutput();
       }
@@ -855,14 +694,7 @@
     // the output, running flag and unconfirmed warning reset with the footer.
     function resetForRoot() {
       if (disposed) return;
-      dispatchGeneration += 1;
-      rowOwner = 0;
-      clearStartTimer();
-      running = false;
-      activeTaskId = '';
-      dispatching = false;
-      killUnconfirmed = false;
-      discardPreReadyBuffer();
+      slots.resetForRoot();
       resetRunOutput();
       taskProblems?.clearAll();
       taskFooter.resetForRoot();
@@ -871,13 +703,8 @@
 
     function dispose() {
       disposed = true;
-      dispatchGeneration += 1;
-      clearStartTimer();
+      slots.dispose();
       painter.cancel();
-      running = false;
-      activeTaskId = '';
-      dispatching = false;
-      discardPreReadyBuffer();
       if (boundMount) {
         boundMount.removeEventListener('click', handleRunClick);
         boundMount = null;
@@ -906,6 +733,7 @@
       dispose,
       getLastRun: () => taskFooter.getLastRun(),
       getRunLabel: () => taskFooter.getRunLabel(),
+      getSlot: (slot) => slots.get(slot),
       getTaskProblems: () => taskProblems,
       isRunning,
       kill,
@@ -917,6 +745,8 @@
       runActiveFile,
       runBuildTask,
       runScript,
+      runTarget,
+      showNotice,
     };
   }
 

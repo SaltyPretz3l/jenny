@@ -7,6 +7,7 @@ import time
 import pytest
 
 from sidecar.ai.engines import catalog
+from sidecar.ai.engines.ollama_catalog_cache import forget_daemon_version
 from sidecar.ai.engines.provider_http import ProviderHttpError
 
 QWEN35_CATALOG_ENTRY = {
@@ -18,6 +19,14 @@ QWEN35_CATALOG_ENTRY = {
         "default_reasoning_effort": "default",
     },
 }
+
+
+@pytest.fixture(autouse=True)
+def _fresh_daemon_version_cache():
+    # The daemon version is remembered for the daemon session: each test starts without one.
+    forget_daemon_version()
+    yield
+    forget_daemon_version()
 
 
 def _catalog_cache_path(state_root) -> object:
@@ -900,6 +909,46 @@ def test_openai_compatible_props_vision_false_stamps_evidence_over_name_heuristi
     # An authoritative False is evidence the renderer must block on; an absent
     # flag would only earn the soft "may not support images" notice.
     assert result.models == [{"id": model, "capabilities": {"vision": False}}]
+
+
+def _discover_with_props(monkeypatch, props, models=("plain-one",)):
+    monkeypatch.setattr(
+        catalog,
+        "_get_provider_json",
+        lambda **_kwargs: {"data": [{"id": model} for model in models]},
+    )
+    monkeypatch.setattr(catalog, "probe_server_modalities", lambda **_kwargs: props)
+    return catalog.discover_openai_compatible_models().models
+
+
+def test_openai_compatible_props_stamp_audio_and_video_true_and_false(monkeypatch) -> None:
+    models = _discover_with_props(
+        monkeypatch,
+        {"modalities": {"vision": True, "audio": True, "video": False}},
+        models=("plain-one", "plain-two"),
+    )
+
+    expected = {"vision": True, "audio": True, "video": False}
+    assert models == [
+        {"id": "plain-one", "capabilities": expected},
+        {"id": "plain-two", "capabilities": expected},
+    ]
+
+
+def test_openai_compatible_props_without_audio_video_leave_them_absent(monkeypatch) -> None:
+    models = _discover_with_props(monkeypatch, {"modalities": {"vision": False}})
+
+    assert models == [{"id": "plain-one", "capabilities": {"vision": False}}]
+
+
+def test_openai_compatible_props_stamp_audio_without_vision_answer(monkeypatch) -> None:
+    models = _discover_with_props(monkeypatch, {"modalities": {"audio": True, "video": "yes"}})
+
+    assert len(models) == 1
+    assert models[0]["id"] == "plain-one"
+    assert models[0]["capabilities"].get("audio") is True
+    assert "video" not in models[0]["capabilities"]
+    assert "vision" not in models[0]["capabilities"]
 
 
 def test_openai_compatible_missing_props_keeps_name_heuristic(monkeypatch) -> None:

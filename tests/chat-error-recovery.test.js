@@ -5,6 +5,7 @@ const {
   buildAssistantErrorRecoveryMetadata,
   classifyAssistantError,
 } = require('../services/backend/chat-error-recovery');
+const { CLOUD_ERROR_CODES } = require('../services/backend/error-codes');
 
 test('assistant error recovery metadata includes friendly provider next action copy', () => {
   const metadata = buildAssistantErrorRecoveryMetadata({
@@ -248,4 +249,77 @@ test('a model_busy failure keeps the provider buttons but says the model was swi
   assert.equal(metadata.recovery_class, 'provider');
   assert.equal(metadata.next_action, 'retry_turn');
   assert.equal(metadata.recovery_title, 'Model was still switching');
+});
+
+// Row 186 audit F5: a resumed turn stops because its paused call no longer matches what was asked. Nothing
+// ran and nothing failed, so it is not the red "Tool failed" card with a hint to retry a tool. Payload as
+// the real sidecar sends it.
+test('a paused step that changed while it waited classifies as input_changed with one retry action', () => {
+  const payload = {
+    code: 'CMP-TOOL-0008',
+    category: 'rpc',
+    message: 'Continuation resume requires attention: decision_frozen_input_changed',
+    retryable: false,
+  };
+  const metadata = buildAssistantErrorRecoveryMetadata(payload);
+
+  assert.equal(classifyAssistantError(payload), 'input_changed');
+  assert.equal(metadata.recovery_class, 'input_changed');
+  assert.equal(metadata.next_action, 'retry_turn');
+  assert.deepEqual(metadata.recovery_actions.map((action) => action.id), ['retry_turn']);
+  assert.equal(metadata.recovery_title, 'Changed while it waited');
+  assert.match(metadata.recovery_hint, /did not run/);
+  // Another reason on the same code is still a tool failure.
+  assert.equal(classifyAssistantError({
+    ...payload, message: 'Continuation resume requires attention: decision_approval_changed',
+  }), 'tool');
+});
+
+// Row 166 P2 (C5): Anthropic's billing_error is its own class, not "Provider issue" with Retry first.
+test('CMP-CLOUD-1005 classifies as credit_balance_low with Open Console first and View in logs last', () => {
+  assert.equal(CLOUD_ERROR_CODES.CREDIT_LOW, 'CMP-CLOUD-1005');
+  const payload = {
+    code: CLOUD_ERROR_CODES.CREDIT_LOW,
+    category: 'provider',
+    message: 'provider request failed: billing_error',
+    retryable: false,
+  };
+  const metadata = buildAssistantErrorRecoveryMetadata(payload);
+
+  assert.equal(classifyAssistantError(payload), 'credit_balance_low');
+  assert.equal(metadata.recovery_class, 'credit_balance_low');
+  assert.equal(metadata.recovery_title, 'Out of API credit');
+  assert.equal(metadata.recovery_hint, "Add credit on the Console's billing page, then retry.");
+  assert.equal(metadata.next_action, 'open_console');
+  assert.equal(metadata.next_action_label, 'Open Console');
+  assert.deepEqual(metadata.recovery_actions.map((action) => action.id), ['open_console', 'retry_turn']);
+});
+
+test('the out-of-credit title is fixed copy: no payload field names the provider', () => {
+  const metadata = buildAssistantErrorRecoveryMetadata({ code: CLOUD_ERROR_CODES.CREDIT_LOW, retryable: false });
+  assert.equal(metadata.recovery_title, 'Out of API credit');
+});
+
+test('a generation failure that carries CMP-CLOUD-1005 as its provider_code is also out of credit', () => {
+  const payload = {
+    code: 'CMP-LOOP-0003',
+    category: 'provider',
+    provider_code: CLOUD_ERROR_CODES.CREDIT_LOW,
+    classification: 'credit_balance_low',
+    retryable: false,
+  };
+  assert.equal(classifyAssistantError(payload), 'credit_balance_low');
+  assert.equal(classifyAssistantError({ ...payload, provider_code: '', classification: '' }), 'provider');
+});
+
+test('other CMP-CLOUD codes keep the generic provider recovery, with no Open Console action', () => {
+  const metadata = buildAssistantErrorRecoveryMetadata({
+    code: CLOUD_ERROR_CODES.HTTP_ERROR,
+    category: 'provider',
+    message: 'provider request failed with status 500',
+    retryable: true,
+  });
+  assert.equal(metadata.recovery_class, 'provider');
+  assert.equal(metadata.recovery_title, 'Provider issue');
+  assert.deepEqual(metadata.recovery_actions.map((action) => action.id), ['retry_turn', 'open_settings', 'open_diagnostics']);
 });

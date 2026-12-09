@@ -25,5 +25,11 @@ class ExecutionBroker extends SharedBroker {
     super({ request: requestWorker, readReceiptImpl: readReceipt, writeReceiptImpl: writeJson, ...options,
       workspace: 'disposable_copy' });
   }
+
+  // A hosted or Team host never gives a command a host environment (row 224 slice 0.2b).
+  execute(input, options = {}) {
+    if (options.env != null) return Promise.reject(workerError('sandbox_env_invalid', HOST_ERROR_CODES.INVALID));
+    return super.execute(input, options);
+  }
 }
 module.exports = { ExecutionBroker, validateCommand, readReceipt };

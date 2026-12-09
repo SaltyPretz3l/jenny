@@ -84,18 +84,18 @@ test('the tool details card reads the same state, and its header drops "Action n
   assert.equal(block.querySelector('.tool-approve-btn, .tool-deny-btn'), null);
 });
 
-function bindTimeline(t, html, { state, approve, renderAll }) {
+function bindTimeline(t, html, { state, approve, renderAll, tools, notices }) {
   const dom = new JSDOM(`<!doctype html><body><div id="chatTimeline">${html}</div></body>`);
   const { window } = dom;
   const previous = { window: global.window, document: global.document };
   global.window = window;
   global.document = window.document;
-  window.jennyShell = { tools: { approve, deny: approve } };
+  window.jennyShell = { tools: tools || { approve, deny: approve } };
   t.after(() => { global.window = previous.window; global.document = previous.document; });
   const chatTimeline = window.document.getElementById('chatTimeline');
   const bindings = createTranscriptEventBindings({
     chatTimeline, state, renderAll,
-    appendClientLog: () => {}, showComposerActionError: () => {}, thinkingController: {},
+    appendClientLog: () => {}, showComposerActionError: (error, title) => { if (notices) notices.push({ message: error.message, title }); }, thinkingController: {},
     resolveToolCallId: (target) => target?.closest?.('[data-call-id]')?.dataset.callId || '',
     toggleToolDetails: () => {}, syncThinkingBlockNode: () => {},
   });
@@ -158,4 +158,83 @@ test('a paused reply found on reading the conversation repaints it; an unchanged
   t.mock.timers.tick(11_000);
   await controller.refreshSessionRows('session-1');
   assert.equal(h.calls.renderComposerState, settled, 'an unchanged snapshot does not repaint');
+});
+
+// Row 186: Allow once / Deny on a card that waited for the owner answer by the waiting request's own id.
+function parkedHarness(t, answerParked, { withBridge = true } = {}) {
+  const view = { parked_id: 'parked_1', session_id: 'sess_1', call_id: 'call_1', tool_name: 'todo_write' };
+  const refreshes = [];
+  const answered = [];
+  // The inbox controller owns what happens to an answered request (tests/renderer-attention-inbox-parked.test.js).
+  const state = { currentSessionId: 'sess_1', parkedToolApprovals: new Map([['parked_1', view]]),
+    attentionInboxController: { refreshParkedApprovals: () => refreshes.push('list'), dropParked: (row, decision) => answered.push([row, decision]) } };
+  const renders = [];
+  const notices = [];
+  const live = [];
+  const tools = { approve: (...a) => live.push(['approve', ...a]), deny: (...a) => live.push(['deny', ...a]),
+    ...(withBridge ? { answerParked } : {}) };
+  const html = renderApprovalBlock({ toolCallId: 'call_1', toolName: 'todo_write', mode: 'inline',
+    cardState: 'parked', parkedId: 'parked_1', parkedAskedAt: 1, parkedExpiresAt: 2, parkedOrigin: {} });
+  const harness = bindTimeline(t, html, { state, approve: () => {}, renderAll: () => renders.push('render'), tools, notices });
+  return { ...harness, state, renders, notices, live, refreshes, answered };
+}
+
+test('Allow once on a waiting card answers by its parked id once, busy while in flight, and never calls approve', async (t) => {
+  let finish;
+  const calls = [];
+  const h = parkedHarness(t, (request) => { calls.push(request); return new Promise((resolve) => { finish = resolve; }); });
+  const [allow, deny] = [h.chatTimeline.querySelector('.tool-approve-btn'), h.chatTimeline.querySelector('.tool-deny-btn')];
+  h.click('[data-action="approve-parked"]');
+  assert.equal(allow.disabled, true);
+  assert.equal(deny.disabled, true);
+  h.click('[data-action="approve-parked"]');
+  h.click('[data-action="deny-parked"]');
+  assert.deepEqual(calls, [{ parked_id: 'parked_1', decision: 'approve' }]);
+  finish({ ok: true, status: 'approved', work_id: 'work_1' });
+  await flush();
+  assert.deepEqual(h.live, []);
+  assert.deepEqual(h.answered, [[{ parkedId: 'parked_1', callId: 'call_1' }, 'approve']], 'the inbox controller is told once');
+  assert.deepEqual(h.renders, [], 'the controller repaints; the card path does not render a second time');
+});
+
+test('Deny on a waiting card answers deny and hands the request to the inbox controller', async (t) => {
+  const calls = [];
+  const h = parkedHarness(t, async (request) => { calls.push(request); return { ok: true, status: 'closing', work_id: 'work_1' }; });
+  h.click('[data-action="deny-parked"]');
+  await flush();
+  assert.deepEqual(calls, [{ parked_id: 'parked_1', decision: 'deny' }]);
+  assert.deepEqual(h.live, []);
+  assert.deepEqual(h.answered, [[{ parkedId: 'parked_1', callId: 'call_1' }, 'deny']]);
+});
+
+test('a refused or failed answer frees the buttons, shows the notice and asks for the list again', async (t) => {
+  for (const [name, answer, title] of [
+    ['refused', async () => ({ ok: false, code: 'CMP-X', reason: 'stale' }), 'Approval Failed'],
+    ['rejected', async () => { throw new Error('bridge down'); }, 'Approval Failed'],
+  ]) {
+    const h = parkedHarness(t, answer);
+    h.click('[data-action="approve-parked"]');
+    await flush();
+    const buttons = [...h.chatTimeline.querySelectorAll('.tool-approve-btn, .tool-deny-btn')];
+    assert.equal(buttons.some((button) => button.disabled), false, `${name}: buttons are usable again`);
+    assert.equal(h.notices.length, 1, name);
+    assert.equal(h.notices[0].title, title, name);
+    if (name === 'refused') assert.match(h.notices[0].message, /already resolved or is no longer active/);
+    assert.deepEqual(h.refreshes, ['list'], name);
+    assert.equal(h.state.parkedToolApprovals.size, 1, `${name}: the request stays until the list says otherwise`);
+    assert.equal(h.state.inactiveApprovalCallIds, undefined, name);
+    assert.deepEqual(h.renders, [], name);
+  }
+  const denied = parkedHarness(t, async () => ({ ok: false, reason: 'unavailable' }));
+  denied.click('[data-action="deny-parked"]');
+  await flush();
+  assert.equal(denied.notices[0].title, 'Deny Failed');
+});
+
+test('a missing answerParked bridge leaves the waiting card untouched', async (t) => {
+  const h = parkedHarness(t, null, { withBridge: false });
+  h.click('[data-action="approve-parked"]');
+  await flush();
+  assert.equal(h.chatTimeline.querySelector('.tool-approve-btn').disabled, false);
+  assert.deepEqual([h.live, h.renders, h.notices], [[], [], []]);
 });

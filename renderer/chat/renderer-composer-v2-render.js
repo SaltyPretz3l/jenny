@@ -416,48 +416,19 @@
     for (const pane of panes) syncComposerLoadingLine(pane, ...resolve(Number(pane.dataset.paneId)));
   }
 
-  /* Row 192 C11: the status line under the box while a reply runs. The running
-     step is read from the live turn's rendered rows (the steps are flat
-     `tool_call` rows in `.turn-row-list[data-turn-live]`); null when no step is
-     in flight. */
+  /* Row 192 C11 / 206 C7: the status line under the box while a reply runs. It never names the step:
+     the steady line in the chat does. */
   const QUEUE_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5h7M2.5 8h5M2.5 11.5h4"/><path d="M12 13V7.5M9.6 9.7 12 7.3l2.4 2.4"/></svg>';
-  const LIVE_TURN_SELECTOR = '.turn-row-list[data-turn-live="true"]';
-  const LIVE_STEP_STATUSES = new Set(['requested', 'pending', 'queued', 'approved', 'running', 'executing']);
-  function findLiveTurnList(timeline, cached) {
-    if (cached?.isConnected && cached.getAttribute('data-turn-live') === 'true' && timeline?.contains?.(cached)) return cached;
-    const lists = timeline?.querySelectorAll?.(LIVE_TURN_SELECTOR) || [];
-    return lists[lists.length - 1] || null;
-  }
-  function readLiveStep(list) {
-    let step = 0;
-    let heading = 0; // the steps heading's own number, so the two never disagree
-    let live = null;
-    for (const row of list?.children || []) {
-      const kind = row.getAttribute('data-row-kind');
-      if (kind === 'work_ledger') heading = Number(row.getAttribute('data-ledger-step')) || 0;
-      if (kind !== 'tool_call' && kind !== 'tool_step') continue;
-      step += 1;
-      const status = String(row.querySelector('[data-tool-status]')?.getAttribute('data-tool-status') || '').toLowerCase();
-      if (LIVE_STEP_STATUSES.has(status)) live = { step, row };
-    }
-    if (!live) return null;
-    const text = (selector) => String(live.row.querySelector(selector)?.textContent || '').replace(/\s+/g, ' ').trim();
-    const name = text('.tool-call-name');
-    const summary = text('.tool-call-summary'); // may lead with the name ("Bash ping")
-    return { step: heading || live.step, doing: [`${summary} `.startsWith(`${name} `) ? '' : name, summary, text('.tool-path-chip')].filter(Boolean).join(' ') };
-  }
 
-  // { text, tone } for the line, or null when no reply runs.
-  function describeComposerStatus({ running = false, waiting = false, liveStep = null, queueHint = false, runModeLabel = '' } = {}) {
+  // { text, tone } for the line, or null when it has nothing to add. A running reply alone says
+  // nothing here (2026-12-05: "Jenny is working" repeated the steady line, the Stop button and the
+  // jump button); the line speaks only when it tells you something: a draft will queue, or a card
+  // above waits for your answer.
+  function describeComposerStatus({ running = false, waiting = false, queueHint = false, runModeLabel = '' } = {}) {
     if (!running) return null;
     if (waiting) return { text: jt('composer.status.waiting', 'Waiting for your answer above.'), tone: 'pending' };
-    const status = liveStep && liveStep.doing
-      ? jt('composer.status.step', 'Step {step} · {doing}', { step: liveStep.step, doing: liveStep.doing })
-      : jt('composer.status.working', 'Jenny is working');
-    return {
-      text: queueHint ? jt('composer.status.enterQueues', '{status} · Enter queues your message (runs in {runMode})', { status, runMode: runModeLabel }) : status,
-      tone: 'active',
-    };
+    if (!queueHint) return null;
+    return { text: jt('composer.status.enterQueuesAlone', 'Enter queues your message (runs in {runMode})', { runMode: runModeLabel }), tone: 'active' };
   }
 
   // Built like the loading line, in the same row before the timer; the loading line wins the row.
@@ -860,8 +831,6 @@
     buildModelFailureActions,
     syncComposerLoadingLine,
     syncComposerLoadingLines,
-    findLiveTurnList,
-    readLiveStep,
     describeComposerStatus,
     syncComposerStatusLine,
     QUEUE_ICON,

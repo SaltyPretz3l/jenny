@@ -413,7 +413,7 @@
           reasoning_effort: context.runtimePreferences.reasoningEffort, run_mode: context.runModeProjection.runMode,
           plan_mode: context.runModeProjection.planMode, context_preferences: context.runtimePreferences.contextPreferences };
         const promise = Promise.resolve(shell.sessions.create({ title: helpers.clipSessionTitle(context.visiblePrompt), preferences,
-          draftImageAttachments: context.acceptedAttachments.filter(image => image.kind === 'image'),
+          draftImageAttachments: context.acceptedAttachments.filter(entry => entry.kind === 'image' || entry.kind === 'audio'),
           ...(context.requestedSession?.project_id ? { projectId: context.requestedSession.project_id } : {}) })).then(result => {
           const session = result?.data;
           if (!session?.id) throw new Error('session_create_failed');

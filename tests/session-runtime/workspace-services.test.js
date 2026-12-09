@@ -44,6 +44,37 @@ test('captured workspace bundle ignores shell selection and invalidates on root 
  assert.equal(lease.release(), false);
 });
 
+test('C8a: the language-server errors service reads the captured root and goes stale on rebind; none on a hosted host', async t => {
+ const { service, authority, roots, resolve } = fixture(t);
+ const asked = [];
+ service.workspaceToolchain = { lspAgent: { fileErrors: async (root, relative, options) => { asked.push([root, relative, options]); return { status: 'ready' }; } } };
+ const lsp = resolve(authority).workspaceLspService;
+ const signal = new AbortController().signal;
+ assert.deepEqual(await lsp.fileErrors('src/a.c', { signal }), { status: 'ready' });
+ assert.deepEqual(asked, [[roots[0], 'src/a.c', { signal }]]);
+ service.workspaceToolchain = null;
+ assert.deepEqual(await lsp.fileErrors('src/a.c'), { status: 'unavailable', reason: 'helper_unavailable' });
+ assert.equal(service.projectService.bindRoot(authority.project_id, roots[1]).ok, true);
+ await assert.rejects(() => lsp.fileErrors('src/a.c'), /stale/i);
+ const hosted = fixture(t);
+ hosted.service.hostMode = 'server';
+ assert.equal(hosted.resolve(hosted.authority).workspaceLspService, null);
+});
+
+test('C8c: the language-server query service asks for the captured root only and goes stale on rebind', async t => {
+ const { service, authority, roots, resolve } = fixture(t);
+ const asked = [];
+ service.workspaceToolchain = { lspAgent: { query: async (root, args) => { asked.push([root, args]); return { status: 'ready' }; } } };
+ const lsp = resolve(authority).workspaceLspService;
+ const args = { path: 'src/a.c', action: 'symbols' };
+ assert.deepEqual(await lsp.query(args), { status: 'ready' });
+ assert.deepEqual(asked, [[roots[0], args]]);
+ service.workspaceToolchain = null;
+ assert.deepEqual(await lsp.query(args), { status: 'unavailable', reason: 'helper_unavailable' });
+ assert.equal(service.projectService.bindRoot(authority.project_id, roots[1]).ok, true);
+ await assert.rejects(() => lsp.query(args), /stale/i);
+});
+
 test('hosted and sandbox restrictions remain live on an already captured Git service', t => {
  const { service, authority, resolve } = fixture(t);
  const flags = resolve(authority).workspaceGitService.featureFlagProvider;

@@ -191,7 +191,6 @@ class ProjectApplicationService {
     projectDeleteJournal = null,
     onSessionProjectChanged = null,
     onProjectDeleted = null,
-    now = () => new Date().toISOString(),
   } = {}) {
     if (!projectService || typeof projectService.list !== 'function') {
       throw new TypeError('ProjectApplicationService requires projectService.');
@@ -229,7 +228,6 @@ class ProjectApplicationService {
     this._onPermissionChanged = typeof onPermissionChanged === 'function'
       ? onPermissionChanged
       : () => {};
-    this._now = typeof now === 'function' ? now : () => new Date().toISOString();
     this._onSessionProjectChanged = typeof onSessionProjectChanged === 'function' ? onSessionProjectChanged : null;
     this._onProjectDeleted = typeof onProjectDeleted === 'function' ? onProjectDeleted : null;
     this._folderStatus = folderStatus || new ProjectFolderStatus();
@@ -247,7 +245,6 @@ class ProjectApplicationService {
       journal: projectDeleteJournal,
       folderStatus: this._folderStatus,
       isCurrentProject: (project) => this._isCurrentProject(project),
-      now: this._now,
       fail: projectFailure,
       onSessionProjectChanged: this._onSessionProjectChanged,
       onProjectDeleted: this._onProjectDeleted,
@@ -537,7 +534,6 @@ class ProjectApplicationService {
       shadowStore: this._shadow,
       sessionId,
       projectId,
-      updatedAt: this._now(),
     });
     if (!updated.ok) return projectFailure(updated.reason, { repair: updated.repair });
     this._notifySessionProjectChanged(sessionId, projectId);

@@ -311,6 +311,123 @@ test('switching files and committing a new root reset the view', (t) => {
   assert.deepEqual(h.status(), ['No file is open. Open one to see its outline.']);
 });
 
+/* ---------------------------------------------------------------- language-server symbols (row 224 C13) */
+
+const SERVER_TREE = [
+  { name: 'Widget', kind: 5, range: { start: { line: 0, character: 0 }, end: { line: 5, character: 0 } }, selectionRange: { start: { line: 0, character: 6 }, end: { line: 0, character: 12 } },
+    children: [{ name: 'render', kind: 6, range: { start: { line: 2, character: 4 }, end: { line: 3, character: 0 } }, selectionRange: { start: { line: 2, character: 8 }, end: { line: 2, character: 14 } } }] },
+  { name: 'make', kind: 12, range: { start: { line: 6, character: 0 }, end: { line: 7, character: 0 } }, selectionRange: { start: { line: 6, character: 4 }, end: { line: 6, character: 8 } } },
+];
+
+// A fake globalThis.rendererIdeLsp: `ready` is mutable, `answer` decides each documentSymbol reply.
+function withBridge(t, opts = {}) {
+  const prior = globalThis.rendererIdeLsp;
+  const listeners = new Set();
+  const bridge = {
+    ready: opts.ready || ['python'],
+    requests: [],
+    answer: opts.answer || (() => ({ ok: true, result: SERVER_TREE })),
+    languageOfId: (id) => ({ python: 'python', rust: 'rust', typescript: 'typescript', javascript: 'typescript', cpp: 'cpp' })[id] || null,
+    isReady(language) { return bridge.ready.includes(language); },
+    readyLanguages: () => bridge.ready.slice(),
+    request: async (method, args) => { bridge.requests.push({ method, ...args }); return bridge.answer(args); },
+    cancel: () => {},
+    onStatus: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
+    emitStatus: (event) => listeners.forEach((listener) => listener(event)),
+    listenerCount: () => listeners.size,
+  };
+  globalThis.rendererIdeLsp = bridge;
+  t.after(() => { if (prior === undefined) delete globalThis.rendererIdeLsp; else globalThis.rendererIdeLsp = prior; });
+  return bridge;
+}
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+test('a ready Python server supplies the outline (Monaco positions from the 0-based ranges) instead of the scanner', async (t) => {
+  const bridge = withBridge(t);
+  const h = setup(t, { path: 'tool.py', text: 'class A:\n    pass\n', languageId: 'python', cursor: 3 });
+  h.view.render();
+  assert.deepEqual(h.status(), ['Loading symbols…']);
+  await tick();
+  assert.deepEqual(bridge.requests.map((r) => [r.method, r.path, r.languageId]), [['textDocument/documentSymbol', 'tool.py', 'python']]);
+  assert.deepEqual(h.names(), ['Widget', '  render', 'make']);
+  assert.equal(h.row('render').title, 'render (method, line 3)');
+  assert.equal(h.row('render').classList.contains('ide-tree-row--active'), true, 'the caret on line 3 is inside render');
+  h.row('render').click();
+  assert.deepEqual(h.state.reveals.at(-1), ['tool.py', 3, 9], 'the selection start, 1-based');
+  h.view.noteCursor();
+  h.flush();
+  assert.equal(bridge.requests.length, 1, 'an unchanged model version asks the server once');
+});
+
+test('a ready Rust server gives an outline where the file type had none', async (t) => {
+  withBridge(t, { ready: ['rust'] });
+  const h = setup(t, { path: 'src/main.rs', text: 'fn main() {}', languageId: 'rust' });
+  h.view.render();
+  await tick();
+  assert.deepEqual(h.names(), ['Widget', '  render', 'make']);
+});
+
+test('a failed server request falls back: the scanner for Python, the empty text for Rust', async (t) => {
+  withBridge(t, { ready: ['python', 'rust'], answer: () => ({ ok: false, code: 'timeout' }) });
+  const py = setup(t, { path: 'tool.py', text: 'class A:\n    def run(self):\n        pass\n', languageId: 'python' });
+  py.view.render();
+  await tick();
+  assert.deepEqual(py.names(), ['A', '  run']);
+  py.view.noteCursor();
+  py.flush();
+  await tick();
+  const rust = setup(t, { path: 'src/main.rs', text: 'fn main() {}', languageId: 'rust' });
+  rust.view.render();
+  await tick();
+  assert.deepEqual(rust.status(), ['No symbols found in this file.']);
+});
+
+test('TS uses the navigation tree until its server is ready, then the server', async (t) => {
+  const bridge = withBridge(t, { ready: [] });
+  const calls = [];
+  const symbolNav = { getNavigationTree: async (path) => { calls.push(path); return null; } };
+  const h = setup(t, { path: 'src/a.ts', text: 'const a = 1;', languageId: 'typescript', symbolNav });
+  h.view.render();
+  await tick();
+  assert.deepEqual(calls, ['src/a.ts']);
+  assert.equal(bridge.requests.length, 0, 'a server that is not ready is never asked');
+
+  bridge.ready.push('typescript');
+  bridge.emitStatus({ language: 'typescript', state: 'ready', reason: '' });
+  h.flush();
+  await tick();
+  assert.equal(bridge.requests.length, 1, 'the status event re-reads the file from the server');
+  assert.deepEqual(h.names(), ['Widget', '  render', 'make']);
+  assert.deepEqual(calls, ['src/a.ts'], 'the worker is not asked again');
+});
+
+test('a failed TS server request falls back to the navigation tree', async (t) => {
+  withBridge(t, { ready: ['typescript'], answer: () => ({ ok: false, code: 'busy' }) });
+  const calls = [];
+  const tree = { text: '"a"', kind: 'module', spans: [{ start: 0, length: 12 }], childItems: [] };
+  const symbolNav = { getNavigationTree: async (path) => { calls.push(path); return tree; } };
+  const h = setup(t, { path: 'src/a.ts', text: 'const a = 1;', languageId: 'typescript', symbolNav });
+  h.view.render();
+  await tick();
+  await tick();
+  assert.deepEqual(calls, ['src/a.ts']);
+  h.view.noteCursor();
+  h.flush();
+  await tick();
+  assert.deepEqual(calls, ['src/a.ts'], 'the failed version is not re-asked on a caret move');
+});
+
+test('the bridge is unsubscribed on dispose', async (t) => {
+  const bridge = withBridge(t);
+  const h = setup(t, { path: 'tool.py', text: 'x = 1\n', languageId: 'python' });
+  h.view.render();
+  await tick();
+  assert.equal(bridge.listenerCount(), 1);
+  h.view.dispose();
+  assert.equal(bridge.listenerCount(), 0);
+});
+
 /* ---------------------------------------------------------------- layout, config, palette seams */
 
 function withOutline(layout) {
@@ -322,7 +439,8 @@ test('outline is an optional view: the default tree and fromLegacy/toLegacy are 
   assert.equal(model.listViews(fresh).includes('outline'), false, 'not in the default tree');
   assert.equal(model.listViews(model.normalizeLayout(fresh)).includes('outline'), false, 'never re-homed');
   assert.equal(model.listViews(legacy.fromLegacy({})).includes('outline'), false);
-  assert.deepEqual(model.OPTIONAL_VIEW_IDS, ['outline']);
+  // Row 224 C6 added the Debug tab as the second optional view.
+  assert.deepEqual(model.OPTIONAL_VIEW_IDS, ['outline', 'debug']);
   assert.equal(model.isCatalogView('outline'), true);
 
   const added = withOutline(fresh);

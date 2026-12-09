@@ -22,9 +22,8 @@ const { loadHostConfig } = require('../config');
 const { TEAM_HOST_SECRET_FILES } = require('../file-secret-store');
 const { PUBLIC_KEY_BYTES, deriveTeamId, keyPairFromSeed } = require('./ids');
 const { unfinishedReason } = require('./maintenance-markers');
+const { REASON_WORD } = require('./reason-word');
 const { safeLogger } = require('./safe-logger');
-
-const REASON = /^[a-z][a-z0-9_]{0,79}$/u;
 
 function refusal(reason) {
   return { ok: false, reason };
@@ -38,7 +37,7 @@ function loadSecretFileTeamConfig(configPath) {
   try {
     config = loadHostConfig(configPath);
   } catch (error) {
-    const reason = typeof error?.reason === 'string' && error.reason.startsWith('team_') && REASON.test(error.reason)
+    const reason = typeof error?.reason === 'string' && error.reason.startsWith('team_') && REASON_WORD.test(error.reason)
       ? error.reason : 'team_config_required';
     return refusal(reason);
   }

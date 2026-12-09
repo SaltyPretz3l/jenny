@@ -269,15 +269,43 @@
   margin-inline-start: var(--space-2);
 }
 
-/* ── Titlebar palette trigger: a search glyph in the right cluster (the
-   label and the Ctrl K keycap live in its tooltip; base look in
-   shell-chrome.css .titlebar-icon-button) ── */
+/* ── Titlebar palette trigger: a bordered keycap pill, a prompt glyph and the keys
+   (Ctrl K, or the command symbol and K on macOS). It never uses a magnifying glass, so it does not
+   read as Find in chat. Base look in shell-chrome.css .titlebar-icon-button. ── */
+.titlebar-icon-button.titlebar-palette-pill:not(.hidden) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  inline-size: auto;
+  block-size: calc(var(--titlebar-icon-button-size) - var(--space-4));
+  padding-inline: var(--space-4);
+  border: 1px solid var(--border-strong);
+  font-size: var(--font-size-caption);
+  line-height: 1;
+}
+.titlebar-palette-pill .titlebar-icon {
+  inline-size: 1.25em;
+  block-size: 1.25em;
+}
+.titlebar-palette-keys {
+  font-family: var(--font-family-mono);
+  white-space: nowrap;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
 
 /* Pinned notes yield on narrow windows so the right cluster never crowds the
    window controls (pins stay reachable from Home). The live turn pill shares
    the gutter and stays. */
 @media (max-width: 720px) {
   .titlebar-center > .pin-tabs { display: none; }
+  /* Narrow: only the glyph shows, in a square pill. */
+  .titlebar-palette-keys { display: none; }
+  .titlebar-icon-button.titlebar-palette-pill:not(.hidden) {
+    inline-size: calc(var(--titlebar-icon-button-size) - var(--space-4));
+    justify-content: center;
+    padding-inline: 0;
+  }
 }
 
 /* At phone-width app shells the wordmark and native controls consume the row.

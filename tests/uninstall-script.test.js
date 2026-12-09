@@ -13,7 +13,7 @@ const {
   removeGeneratedDependencies,
   removeVerifiedCloneShortcut,
   resolveProfilePath,
-  runCli,
+  runCli: runCliWithEnv,
   runTerminalFlow,
 } = require('../scripts/uninstall');
 const { UNINSTALL_EXIT_CODES } = require('../services/data-lifecycle/uninstall-contract');
@@ -29,6 +29,10 @@ function makeTempRoot() {
 // test cannot reach the real checkout.
 const SCRATCH_CLONE_ROOT = makeTempRoot();
 after(() => fs.rmSync(SCRATCH_CLONE_ROOT, { recursive: true, force: true }));
+// The profile path resolves through the moved-profile marker, so every run names a scratch
+// APPDATA instead of reading the owner's real one.
+const SCRATCH_ENV = { APPDATA: SCRATCH_CLONE_ROOT, XDG_CONFIG_HOME: SCRATCH_CLONE_ROOT };
+const runCli = (options) => runCliWithEnv({ env: SCRATCH_ENV, ...options });
 
 describe('clone uninstall helpers', () => {
   it('resolves only platform-specific Jenny profile roots', () => {
@@ -38,6 +42,51 @@ describe('clone uninstall helpers', () => {
     // answer differently depending on the host's separator.
     assert.equal(resolveProfilePath('darwin', {}, '/Users/a'), '/Users/a/Library/Application Support/jenny');
     assert.equal(resolveProfilePath('linux', { XDG_CONFIG_HOME: '/tmp/config' }, '/home/a'), '/tmp/config/jenny');
+  });
+
+  it('resolves a moved profile through the tombstone, JENNY_PROFILE_DIR and JENNY_USER_DATA_DIR, in that order', () => {
+    const root = makeTempRoot();
+    try {
+      const appData = path.join(root, 'Roaming');
+      const moved = path.join(root, 'moved');
+      const viaVariable = path.join(root, 'via-variable');
+      const override = path.join(root, 'override');
+      fs.mkdirSync(path.join(appData, 'jenny'), { recursive: true });
+      fs.writeFileSync(path.join(appData, 'jenny', 'profile-moved.json'), JSON.stringify({ movedTo: moved }));
+      assert.equal(resolveProfilePath('win32', { APPDATA: appData }, root), moved);
+      assert.equal(resolveProfilePath('win32', { APPDATA: appData, JENNY_PROFILE_DIR: viaVariable }, root), viaVariable);
+      assert.equal(resolveProfilePath('win32', { APPDATA: appData, JENNY_PROFILE_DIR: viaVariable, JENNY_USER_DATA_DIR: override }, root), override);
+      fs.writeFileSync(path.join(appData, 'jenny', 'profile-moved.json'), '{not json');
+      assert.equal(resolveProfilePath('win32', { APPDATA: appData }, root), path.join(appData, 'jenny'));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('says the legacy folder remains when the profile moved, and cleans only the moved profile', { skip: process.platform !== 'win32' }, async () => {
+    const root = makeTempRoot();
+    try {
+      const appData = path.join(root, 'Roaming');
+      const moved = path.join(root, 'moved');
+      const cleaned = [];
+      const output = [];
+      const result = await runCli({
+        rootPath: SCRATCH_CLONE_ROOT,
+        env: { APPDATA: appData, JENNY_PROFILE_DIR: moved },
+        launchAssistant: () => UNINSTALL_EXIT_CODES.PERMANENT,
+        detectRunning: () => ({ inUse: false, evidence: '' }),
+        cleanupData: async ({ userDataPath }) => { cleaned.push(userDataPath); return { ok: true }; },
+        prompter: { ask: async () => 'no', close() {} },
+        output: { write: (value) => output.push(value) },
+      });
+      assert.equal(result, UNINSTALL_EXIT_CODES.PERMANENT);
+      assert.deepEqual(cleaned, [moved]);
+      assert.equal(output.length, 1);
+      assert.ok(output[0].includes(path.join(appData, 'jenny')), output[0]);
+      assert.match(output[0], /left in place/i);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('removes only known generated clone children and retains symlinks', () => {
@@ -240,7 +289,7 @@ describe('clone uninstall helpers', () => {
     assert.equal(promptCount, 0);
     assert.equal(closed, true);
     assert.deepEqual(output, ['Jenny is still running. Close Jenny, then run the uninstall again.\n']);
-    assert.deepEqual(probed, [resolveProfilePath()]);
+    assert.deepEqual(probed, [resolveProfilePath(process.platform, SCRATCH_ENV)]);
   });
 
   it('refuses profile cleanup when Jenny starts after the flow chose removal', async () => {

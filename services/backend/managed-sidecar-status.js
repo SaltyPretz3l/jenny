@@ -298,11 +298,15 @@ function deriveActiveModelCapabilitiesFromLocalRuntime(localRuntime) {
   const vision = getLocalRuntimeCapability(localRuntime, 'vision');
   const text = getLocalRuntimeCapability(localRuntime, 'text');
   const toolCalling = getLocalRuntimeCapability(localRuntime, 'tool_calling');
+  const audio = getLocalRuntimeCapability(localRuntime, 'audio');
+  const video = getLocalRuntimeCapability(localRuntime, 'video');
   const capabilities = {};
   if (text.available === true) capabilities.text = true;
   if (thinking.available === true) capabilities.thinking = true;
   if (vision.available === true) capabilities.vision = true;
   if (toolCalling.available === true) capabilities.tool_calling = true;
+  if (audio.available === true) capabilities.audio = true;
+  if (video.available === true) capabilities.video = true;
   return capabilities;
 }
 
@@ -335,6 +339,13 @@ function normalizeLocalRuntime(rawLocalRuntime, fallback = {}) {
       fallbackCapabilities.thinking === true
     ),
   };
+  // Audio and video are passed through only when the sidecar reported them:
+  // the composer gate reads an absent entry as unknown, never as "no".
+  for (const name of ['audio', 'video']) {
+    if (rawCapabilities[name] && typeof rawCapabilities[name] === 'object' && !Array.isArray(rawCapabilities[name])) {
+      capabilities[name] = normalizeLocalRuntimeCapabilityEntry(rawCapabilities[name]);
+    }
+  }
   const rawReasoning =
     source.reasoning && typeof source.reasoning === 'object' && !Array.isArray(source.reasoning)
       ? source.reasoning

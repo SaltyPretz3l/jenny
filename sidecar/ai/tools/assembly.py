@@ -523,7 +523,7 @@ def assemble_tool_contract(
             and (
                 # Hosted mode offers no tool_search (above), so a tool deferred only
                 # to save its schema could never be loaded: it is offered in full
-                # there. The budget filter still hides tools under context pressure.
+                # there.
                 (
                     descriptor.availability.defer_eligible
                     and not host_policy_is_enforced(context.config)

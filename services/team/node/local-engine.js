@@ -122,6 +122,8 @@ async function readModelCapabilities(backend, list = (service, engineType) => re
   if (!backend || typeof backend !== 'object') return null;
   const engineType = String(forEngine || backend.currentEngineType || '').trim().toLowerCase();
   if (!engineType) return null;
+  // Ollama is lazy at boot, and a node that shares it reads the daemon next.
+  if (engineType === 'ollama') await require('../../backend/ollama-lazy-start').ensureOllamaStarted(backend, { reason: 'team_node', optional: true, soft: true });
   let answer;
   try { answer = await list(backend, engineType); } catch (_error) { return null; }
   if (!answer || !Array.isArray(answer.data)) return null;

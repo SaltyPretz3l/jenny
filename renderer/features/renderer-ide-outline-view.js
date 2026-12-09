@@ -5,8 +5,10 @@
  * `.ide-tree-header` / `.ide-tree-row` classes; no stylesheet of its own). It follows the
  * cursor (the innermost symbol holding the caret is the active row and its ancestors
  * open), reveals a symbol on click or Enter, offers Collapse All and sort by position or
- * name. Symbols come from renderer-ide-outline-providers.js: TS/JS through the navigation
- * tree renderer-ide-symbol-nav.js already caches, other languages from bounded scanners.
+ * name. Symbols come from the file's language server (textDocument/documentSymbol) when
+ * that server is ready (row 224 C13; renderer-ide-lsp-symbols.js converts the answer), else
+ * from renderer-ide-outline-providers.js: TS/JS through the navigation tree
+ * renderer-ide-symbol-nav.js already caches, other languages from bounded scanners.
  *
  * Self-contained: it renders into the workbench's `outline` view host only while that
  * view is visible, does no work while hidden beyond marking itself stale, and
@@ -69,12 +71,16 @@
     const clearTimeoutFn = typeof d.clearTimeoutFn === 'function' ? d.clearTimeoutFn : (typeof clearTimeout === 'function' ? clearTimeout : null);
     const providers = d.providers || resolveModule('rendererIdeOutlineProviders', './renderer-ide-outline-providers');
     const symbolNavUtils = resolveModule('rendererIdeSymbolNav', './renderer-ide-symbol-nav');
+    // Read lazily: the bridge and its converter may not exist yet when this view is built.
+    const lspSymbols = () => resolveModule('rendererIdeLspSymbols', './renderer-ide-lsp-symbols');
+    const outlineServer = resolveModule('rendererIdeOutlineServer', './renderer-ide-outline-server');
     const actionButton = resolveModule('inventoryActionButton', '../inventory/action-button');
     const escapeHtml = typeof d.escapeHtml === 'function'
       ? d.escapeHtml
       : (globalRef.stringUtils || resolveModule('stringUtils', '../shared/string-utils')).escapeHtml;
 
-    // doc = { path, version, status, symbols, truncated }; status: none | unsupported | loading | too-large | ready.
+    // doc = { path, version, status, symbols, truncated, server? }; status: none | unsupported | loading | too-large | ready.
+    // server: true when the symbols came from the file's language server (so a server turning ready or failing re-reads them).
     let doc = { path: '', version: null, status: 'none', symbols: [], truncated: '' };
     let sortMode = 'position';
     let sorted = null; // { symbols, mode, list } cache for the paint
@@ -84,13 +90,10 @@
     let revealActive = false;
     let stale = true;
     let timer = null;
-    let generation = 0;
-    let inflight = ''; // `${path}@${version}` of the navigation-tree request in flight
     let lastMarkup = '';
     let boundHost = null;
     let disposed = false;
     let byKey = new Map();
-    let modelWatch = null; // { model, subscription }: content changes of the followed model (O3)
 
     function logError(site, error) {
       try { appendClientLog('WARN', 'ide.outline_failed', { site, message: String(error?.message || error || '') }); } catch (_error) { /* logging must not throw */ }
@@ -118,54 +121,31 @@
 
     /* ---------------------------------------------------------------- symbols */
 
-    // The text a provider reads: at most MAX_TEXT_CHARS, cut in the model (no full copy).
-    function boundedText(model) {
-      const cap = providers.MAX_TEXT_CHARS || 1024 * 1024;
-      const length = typeof model.getValueLength === 'function' ? model.getValueLength() : -1;
-      if (length > cap && typeof model.getPositionAt === 'function' && typeof model.getValueInRange === 'function') {
-        const end = model.getPositionAt(cap);
-        return { text: model.getValueInRange({ startLineNumber: 1, startColumn: 1, endLineNumber: end.lineNumber, endColumn: 1 }), cut: true };
-      }
-      return { text: String(model.getValue?.() || ''), cut: false };
-    }
-
     function setDoc(next) {
       doc = next;
       sorted = null;
     }
 
-    // Typing that moves no caret (a paste below it, another group's edit) still re-scans.
-    function watchModel(model) {
-      if (modelWatch?.model === model) return;
-      try { modelWatch?.subscription?.dispose?.(); } catch (_error) { /* already gone */ }
-      modelWatch = null;
-      if (!model || typeof model.onDidChangeContent !== 'function') return;
-      const subscription = model.onDidChangeContent(() => {
-        if (disposed) return;
-        if (isVisible()) schedule(TYPING_DEBOUNCE_MS);
-        else stale = true;
-      });
-      modelWatch = { model, subscription };
-    }
+    // Where the symbols come from (language server, else the built-in source) and when they are re-read.
+    const loader = outlineServer.createOutlineSymbolLoader({
+      editorHost,
+      providers,
+      lspSymbols,
+      getSymbolNav,
+      activePath,
+      logError,
+      getDoc: () => doc,
+      setDoc,
+      isDisposed: () => disposed,
+      onSettled: () => { updateActive(); paint(); },
+      onModelChange: () => noteChange(TYPING_DEBOUNCE_MS),
+      onServerStatus: () => noteChange(CURSOR_DEBOUNCE_MS),
+    });
 
-    async function loadNavigationTree(path, model, version) {
-      const token = generation;
-      const want = `${path}@${version}`;
-      inflight = want;
-      const nav = getSymbolNav();
-      let tree = null;
-      try {
-        tree = nav && typeof nav.getNavigationTree === 'function' ? await nav.getNavigationTree(path) : null;
-      } catch (error) {
-        logError('navigation_tree', error);
-      }
-      if (inflight === want) inflight = '';
-      if (disposed || token !== generation || activePath() !== path || model.getVersionId?.() !== version) return;
-      const out = providers.outlineFromNavigationTree(tree, (offset) => model.getPositionAt(offset), {});
-      // No tree yet (the worker is still starting): show empty and fetch again on the next activity.
-      setDoc({ path, version: tree ? version : null, status: 'ready', symbols: out.symbols, truncated: out.truncated });
-      updateActive();
-      paint();
+    function noteChange(delay) {
+      if (disposed) return;
+      if (isVisible()) schedule(delay);
+      else stale = true;
     }
 
     function refresh() {
@@ -185,41 +165,15 @@
       // Text documents only: diff, preview, PDF and image tabs have no outline.
       const kind = path && typeof editorHost?.getDocumentKind === 'function' ? editorHost.getDocumentKind(path) : 'file';
       const model = path && kind === 'file' ? editorHost?.getModel?.(path) || null : null;
-      watchModel(model);
+      loader.watchModel(model);
       if (!model) {
-        generation += 1;
-        inflight = '';
+        loader.invalidate(true);
         setDoc({ path: '', version: null, status: 'none', symbols: [], truncated: '' });
         activeKey = '';
         paint();
         return;
       }
-      const version = typeof model.getVersionId === 'function' ? model.getVersionId() : null;
-      // Current symbols, or the worker already asked for this version: only the caret moved.
-      if ((doc.path === path && doc.version !== null && doc.version === version) || inflight === `${path}@${version}`) {
-        updateActive();
-        paint();
-        return;
-      }
-      const languageId = String(editorHost?.getFocusedLanguageId?.() || editorHost?.getActiveLanguageId?.() || model.getLanguageId?.() || '');
-      const provider = providers.providerFor(languageId, path);
-      generation += 1;
-      inflight = '';
-      if (!provider) {
-        setDoc({ path, version, status: 'unsupported', symbols: [], truncated: '' });
-      } else if (provider === 'navtree') {
-        if (editorHost?.isLargeFile?.(path) === true) {
-          setDoc({ path, version, status: 'too-large', symbols: [], truncated: '' });
-        } else {
-          // Keep the previous symbols of the same file while the worker answers (no flicker).
-          setDoc(doc.path === path ? { ...doc, version: null } : { path, version: null, status: 'loading', symbols: [], truncated: '' });
-          void loadNavigationTree(path, model, version);
-        }
-      } else {
-        const { text, cut } = boundedText(model);
-        const out = providers.outlineFromText(languageId, text, { path });
-        setDoc({ path, version, status: 'ready', symbols: out.symbols, truncated: out.truncated || (cut ? 'size' : '') });
-      }
+      loader.load(path, model);
       updateActive();
       paint();
     }
@@ -554,13 +508,13 @@
     }
 
     function handleWorkspaceRootCommitted() {
-      generation += 1;
+      loader.invalidate();
       collapsedByPath.clear();
       setDoc({ path: '', version: null, status: 'none', symbols: [], truncated: '' });
       activeKey = '';
       focusedKey = '';
       stale = true;
-      watchModel(null);
+      loader.watchModel(null);
     }
 
     windowRef?.addEventListener?.('ide:active-file-changed', handleActiveFileChanged);
@@ -568,13 +522,12 @@
 
     function dispose() {
       disposed = true;
-      generation += 1;
       if (timer && clearTimeoutFn) clearTimeoutFn(timer);
       timer = null;
       windowRef?.removeEventListener?.('ide:active-file-changed', handleActiveFileChanged);
       windowRef?.removeEventListener?.('ide:workspace-root-committed', handleWorkspaceRootCommitted);
       unbindHost();
-      watchModel(null);
+      loader.dispose();
       collapsedByPath.clear();
     }
 

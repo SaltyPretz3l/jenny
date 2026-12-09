@@ -1,6 +1,7 @@
 const {
   DEFAULT_MANAGED_OLLAMA_FALLBACK_MODEL,
   DEFAULT_MANAGED_SHELL_MODEL,
+  startupIdleLabel,
 } = require('./backend-config');
 const { inferEngineTypeFromModel } = require('./backend-service-utils');
 const { AI_ERROR_CODES } = require('./error-codes');
@@ -9,15 +10,28 @@ const { assertTeamModelUsable, isReservedTeamModelId, liveTeamSelection, otherCh
 
 const CLOUD_ENGINE_TYPES = new Set(['chatgpt', 'codex-cli', 'api-provider']);
 
-// A chat on "Default" (empty preferred_model) runs on the Settings default on
-// this PC (Model Library), whichever engine another chat is using: a chat
-// reaches the cloud only when a cloud model was picked for it (row 194, owner
-// 2026-11-23). Only a model the catalog lists or a managed server can serve
-// counts (the catalog lists one engine family at a time); otherwise '' keeps
-// the loaded-model fallback. Hosted servers pin their own model. Mirrored by
-// the renderer's picker label.
+// The model loaded on this PC, or '' when none is: a cloud engine, the mock
+// fallback and a team model (a teammate's GPU) are not on this PC.
+function loadedLocalModel(service) {
+  const loaded = String(service.currentModel || '').trim();
+  if (!loaded) return '';
+  const notLocal = (engine) => engine === 'mock' || CLOUD_ENGINE_TYPES.has(engine);
+  if (notLocal(String(service.currentEngineType || '').trim().toLowerCase()) || notLocal(inferEngineTypeFromModel(loaded))) return '';
+  return isReservedTeamModelId(service, loaded) ? '' : loaded;
+}
+
+// A chat on "Default" (empty preferred_model) runs on the model loaded on this
+// PC (owner 2026-12-04). With none loaded, or a cloud engine active, it runs
+// on the Settings default on this PC (Model Library): a chat reaches the cloud
+// only when a cloud model was picked for it (row 194, owner 2026-11-23). Only
+// a model the catalog lists or a managed server can serve counts (the catalog
+// lists one engine family at a time); otherwise '' keeps the loaded-model
+// fallback. Hosted servers pin their own model. Mirrored by the renderer's
+// picker label.
 function resolveDefaultChatModel(service) {
   if (!service || service.hostMode === 'server') return '';
+  const loaded = loadedLocalModel(service);
+  if (loaded) return loaded;
   const saved = String(service.offlineIntelligenceService?.getPreferredLocalModel?.() || '').trim();
   // Row 201 C1: a saved team id (a teammate's GPU) is no default on this PC; it reads as unset.
   const model = saved && !isReservedTeamModelId(service, saved) ? saved : '';
@@ -76,7 +90,11 @@ async function loadManagedDefaultModel(service, model, reason, options = {}) {
     await flight.promise.catch(() => null);
     await load();
   }
-  service.currentModel = model;
+  // service.currentModel is what the load settled (a canonical id the request's spelling must not
+  // overwrite); only a load that settled none (a stub, an engine that reports none) takes the request's.
+  if (!String(service.currentModel || '').trim()) service.currentModel = model;
+  // The spelling this load was asked by, so the next turn that uses it finds the model loaded.
+  service._settledModelRequest = { requested: model, settled: service.currentModel };
   service._emitServiceLog('INFO', 'backend.model_lazy_load_completed', {
     requestedModel: model,
     reason,
@@ -173,13 +191,15 @@ async function resolveModel(service, preferredModel = '', preferredEngineType = 
     // (TEAM_NODE_PROTOCOL_SPEC "4b member wiring as built", items 1 and 4).
     const team = isReservedTeamModelId(service, requestedModel);
     if (team) assertTeamModelUsable(service, requestedModel);
-    if (service.currentModel !== requestedModel || (team && liveTeamSelection(service)?.id !== requestedModel)) {
+    const settled = service._settledModelRequest;
+    const loaded = service.currentModel === requestedModel
+      || (Boolean(service.currentModel) && settled?.requested === requestedModel && settled.settled === service.currentModel);
+    if (!loaded || (team && liveTeamSelection(service)?.id !== requestedModel)) {
       await assertModelInstalled(service, requestedModel, preferredEngineType);
       await loadManagedDefaultModel(service, requestedModel, 'preferred_model', {
         engineType: preferredEngineType, ownStreamId,
       });
     }
-    service.currentModel = requestedModel;
     return requestedModel;
   }
   if (isReservedTeamModelId(service, service.currentModel)) {
@@ -191,12 +211,15 @@ async function resolveModel(service, preferredModel = '', preferredEngineType = 
   const idleByChoice = service._startupIdleByChoice === true;
   if (idleByChoice || service._modelLifecycle?.state === 'unavailable') {
     // A previous load latched 'unavailable' (engine down, model missing), or
-    // the boot started no server by choice ("Load model at startup" off) and
-    // the sidecar holds only its fallback engine. Load the configured default
-    // on this turn instead of demanding a manual load or listing the fallback's
-    // models; a failed load latches and surfaces on the turn as a terminal error.
+    // the boot started no server on purpose ("Load model at startup" off, or no
+    // managed boot target) and the sidecar holds only its fallback engine. Load
+    // the configured default on this turn instead of demanding a manual load or
+    // listing the fallback's models; a failed load latches and surfaces on the
+    // turn as a terminal error.
     const retried = await loadInstalledDefaultModel(
-      service, idleByChoice ? 'startup_model_load_off' : 'model_unavailable_retry', { ownStreamId }
+      service,
+      idleByChoice ? startupIdleLabel(service.configService?.getLocalEngines?.()) : 'model_unavailable_retry',
+      { ownStreamId }
     );
     if (retried) return retried;
     throw Object.assign(

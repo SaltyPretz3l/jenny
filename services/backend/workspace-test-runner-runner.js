@@ -27,13 +27,20 @@ function appendTail(current, chunk, limit) {
   return next.length > limit ? next.slice(next.length - limit) : next;
 }
 
-function buildChildEnv(baseEnv, userEnv) {
+// On Windows a userEnv key replaces the base variable of any spelling (`PATH` over `Path`):
+// two spellings in one environment block leave which one wins to sort order.
+function buildChildEnv(baseEnv, userEnv, platform = process.platform) {
   const merged = { ...sanitizeSpawnEnv(baseEnv || {}, { extraDeny: JENNY_ENV_DENY }) };
   if (userEnv && typeof userEnv === 'object' && !Array.isArray(userEnv)) {
     for (const key of Object.keys(userEnv)) {
-      if (typeof userEnv[key] === 'string') {
-        merged[key] = userEnv[key];
+      if (typeof userEnv[key] !== 'string') continue;
+      if (platform === 'win32') {
+        const upper = key.toUpperCase();
+        for (const existing of Object.keys(merged)) {
+          if (existing !== key && existing.toUpperCase() === upper) delete merged[existing];
+        }
       }
+      merged[key] = userEnv[key];
     }
   }
   return merged;
@@ -49,6 +56,7 @@ function runTestCommand({
   cwd,
   env = process.env,
   userEnv = {},
+  argv = null,
   spawn = defaultSpawn,
   abortSignal = null,
   now = () => new Date(),
@@ -227,10 +235,12 @@ function runTestCommand({
     }
 
     try {
-      child = spawn(command, [], {
+      // `argv`: an exact program and arguments instead of a shell line (a run in a dev container).
+      const exact = Array.isArray(argv) && argv.length > 0;
+      child = spawn(exact ? argv[0] : command, exact ? argv.slice(1) : [], {
         cwd,
-        env: buildChildEnv(env, userEnv),
-        shell: true,
+        env: buildChildEnv(env, userEnv, platform),
+        shell: !exact,
         windowsHide: true,
         detached: platform !== 'win32',
         stdio: ['ignore', 'pipe', 'pipe'],

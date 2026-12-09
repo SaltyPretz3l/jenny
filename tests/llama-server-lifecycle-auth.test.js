@@ -32,6 +32,19 @@ test.afterEach(async () => {
   await cleanupTrackedResources();
 });
 
+// A tree kill ends its child: emit the exit event the real process would, so a
+// launch that force-kills waits only for that event.
+function exitOnTreeKill() {
+  const children = [];
+  return {
+    track: (child) => { children.push(child); return child; },
+    spawnSyncImpl: () => {
+      for (const child of children) setImmediate(() => child.emit('exit', 1, null));
+      return { status: 0 };
+    },
+  };
+}
+
 test('buildLaunchArgs preserves legacy argv and inserts managed auth flags before profile args', () => {
   const options = {
     modelPath: 'C:/models/model.gguf',
@@ -189,6 +202,7 @@ test('readiness timeout removes the key file created immediately before spawn', 
   const userDataPath = makeUserDataDir('jenny-llama-key-timeout-');
   const port = await getClosedPort();
   let keyFileAtSpawn = '';
+  const killer = exitOnTreeKill();
 
   await assert.rejects(
     startLlamaServer({
@@ -202,9 +216,9 @@ test('readiness timeout removes the key file created immediately before spawn', 
       platform: 'win32',
       spawnImpl: (_command, args) => {
         keyFileAtSpawn = fs.readFileSync(args[args.indexOf('--api-key-file') + 1], 'utf8');
-        return new FakeChildProcess(42002);
+        return killer.track(new FakeChildProcess(42002));
       },
-      spawnSyncImpl: () => ({ status: 0 }),
+      spawnSyncImpl: killer.spawnSyncImpl,
       isProcessAliveImpl: () => false,
     }),
     /llama_server_readiness_timeout/
@@ -237,6 +251,7 @@ test('startLlamaServer fails closed instead of launching unauthenticated without
 test('a keyed server already on the port is not reused and is called out in the log', async () => {
   const userDataPath = makeUserDataDir('jenny-llama-keyed-orphan-');
   const logs = [];
+  const killer = exitOnTreeKill();
   const server = http.createServer((_request, response) => {
     response.statusCode = 401;
     response.end('{"error":"unauthorized"}');
@@ -254,8 +269,8 @@ test('a keyed server already on the port is not reused and is called out in the 
         readinessPollIntervalMs: 1,
         platform: 'win32',
         logger: (level, event, payload) => logs.push({ level, event, payload }),
-        spawnImpl: () => new FakeChildProcess(42004),
-        spawnSyncImpl: () => ({ status: 0 }),
+        spawnImpl: () => killer.track(new FakeChildProcess(42004)),
+        spawnSyncImpl: killer.spawnSyncImpl,
         isProcessAliveImpl: () => false,
       }),
       /llama_server_readiness_timeout/
@@ -276,6 +291,7 @@ test('a launch sweeps key files a dead main process left behind', async () => {
   fs.writeFileSync(stale, 'stale-secret\n');
   fs.writeFileSync(path.join(userDataPath, 'unrelated.key'), 'keep\n');
   const port = await getClosedPort();
+  const killer = exitOnTreeKill();
   await assert.rejects(
     startLlamaServer({
       modelTag: 'qwen3:0.5b',
@@ -286,8 +302,8 @@ test('a launch sweeps key files a dead main process left behind', async () => {
       readinessTimeoutMs: 1,
       readinessPollIntervalMs: 1,
       platform: 'win32',
-      spawnImpl: () => new FakeChildProcess(42005),
-      spawnSyncImpl: () => ({ status: 0 }),
+      spawnImpl: () => killer.track(new FakeChildProcess(42005)),
+      spawnSyncImpl: killer.spawnSyncImpl,
       isProcessAliveImpl: () => false,
     }),
     /llama_server_readiness_timeout/
@@ -305,6 +321,7 @@ test('a prefixed launch writes its own key file and pid record and never sweeps 
   fs.writeFileSync(staleEmbeddingKey, 'stale-secret\n');
   const port = await getClosedPort();
   let keyName = '';
+  const killer = exitOnTreeKill();
   let pidAtSpawn = 0;
   await assert.rejects(
     startLlamaServer({
@@ -321,13 +338,13 @@ test('a prefixed launch writes its own key file and pid record and never sweeps 
       platform: 'win32',
       spawnImpl: (_command, args) => {
         keyName = path.basename(args[args.indexOf('--api-key-file') + 1]);
-        const child = new FakeChildProcess(42006);
+        const child = killer.track(new FakeChildProcess(42006));
         setImmediate(() => {
           pidAtSpawn = readPidFile(path.join(userDataPath, 'embedding-server.pid')).pid;
         });
         return child;
       },
-      spawnSyncImpl: () => ({ status: 0 }),
+      spawnSyncImpl: killer.spawnSyncImpl,
       isProcessAliveImpl: () => false,
     }),
     /llama_server_readiness_timeout/
@@ -415,8 +432,51 @@ test('an unauthenticated launch passes no key args, writes and sweeps no key fil
     assert.ok(authorization.length >= 1);
     assert.ok(authorization.every((value) => value === undefined), 'readiness sends no key');
     assert.equal(readPidFile(path.join(userDataPath, 'embedding-server.pid')).pid, 42007);
+    child.kill = () => setImmediate(() => child.emit('exit', 0, null));
     assert.deepEqual(await handle.stop(), { confirmed: true });
   } finally {
     if (server.listening) await closeServer(server);
+  }
+});
+
+// P2: the default spawn runs in a worker (spawnOffMainThread) and resolves later with the child; the launch must
+// attach its exit handling to that child, so stop() still resolves only on the child's real exit.
+test('a spawn that resolves later (the off-main-thread default) keeps the exit signal: stop() waits for the real exit', async () => {
+  const userDataPath = makeUserDataDir('jenny-llama-async-spawn-');
+  const child = new FakeChildProcess(42050);
+  const exits = [];
+  let requestCount = 0; // the first probe finds nothing to reuse; later ones are the spawned server's readiness
+  const server = http.createServer((request, response) => {
+    requestCount += 1;
+    response.setHeader('content-type', 'application/json');
+    response.end(JSON.stringify(requestCount === 1 ? { ok: true } : { object: 'list', data: [{ id: 'qwen3:0.5b' }] }));
+  });
+  const baseUrl = await listen(server);
+  try {
+    const handle = await startLlamaServer({
+      modelTag: 'qwen3:0.5b',
+      binaryPath: path.join(userDataPath, 'llama-server.exe'),
+      modelPath: path.join(userDataPath, 'model.gguf'),
+      userDataPath,
+      port: Number(new URL(baseUrl).port),
+      readinessTimeoutMs: 1000,
+      readinessPollIntervalMs: 1,
+      platform: 'win32',
+      onExit: (info) => exits.push(info),
+      spawnImpl: async () => {
+        await new Promise((resolve) => setImmediate(resolve));
+        return child;
+      },
+      spawnSyncImpl: () => ({ status: 0 }),
+      isProcessAliveImpl: () => false,
+    });
+    assert.equal(handle.pid, 42050);
+    child.kill = () => { setTimeout(() => child.emit('exit', 0, null), 80); };
+    const startedAt = Date.now();
+    assert.deepEqual(await handle.stop(), { confirmed: true });
+    assert.ok(Date.now() - startedAt >= 60, 'stop() resolved only after the child exit event');
+    assert.deepEqual(exits, [{ pid: 42050, code: 0, signal: '' }]);
+  } finally {
+    await closeServer(server);
   }
 });

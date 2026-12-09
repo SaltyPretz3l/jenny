@@ -189,3 +189,10 @@ test('cloneSubagentReportMetadata keeps exactly the memory chip fields after a c
   assert.deepEqual(cloneSubagentReportMetadata({ result_kind: 'memory', action: 'recall', status: 'ok', memory_id: 1.5 }),
     { result_kind: 'memory', action: 'recall', status: 'ok' });
 });
+
+test('cloneSubagentReportMetadata keeps a scheduled check header facts after a cold reopen (row 215)', () => {
+  assert.deepEqual(cloneSubagentReportMetadata({ result_kind: 'schedule_change', status: 'ok', label: 'Overnight', reminder_id: 'r1' }),
+    { result_kind: 'schedule_change', status: 'ok', label: 'Overnight' });
+  assert.deepEqual(cloneSubagentReportMetadata({ result_kind: 'schedule_list', status: 'ok', check_count: 3 }),
+    { result_kind: 'schedule_list', status: 'ok', check_count: 3 });
+});

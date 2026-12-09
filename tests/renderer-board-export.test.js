@@ -181,7 +181,7 @@ test('svgToPngBase64 refuses a picture over 16,384 px a side or 64 megapixels, a
 const BRIDGE_CALLS = ['list', 'create', 'get', 'apply', 'undo', 'redo', 'rename', 'duplicate', 'delete', 'restore', 'fetchLinkTitle', 'setSelection',
   'addAsset', 'readAsset', 'resolveFile', 'openFile', 'fileStatus'];
 
-function pageHarness(t, { transfer = true, importText = null } = {}) {
+function pageHarness(t, { transfer = true, importText = null, importExtra = null } = {}) {
   const dom = new JSDOM('<!doctype html><body><section id="boardView"></section></body>', { url: 'https://jenny.invalid/', pretendToBeVisual: true });
   const { window } = dom;
   let tick = Date.parse(NOW);
@@ -193,7 +193,7 @@ function pageHarness(t, { transfer = true, importText = null } = {}) {
   const answers = { exportFile: null };
   if (transfer) {
     bridge.exportFile = (request) => { calls.push(['exportFile', request]); return answers.exportFile || source.exportFile(request); };
-    bridge.importFile = (request) => { calls.push(['importFile', request]); return importText ? source.importFile({ ...request, text: importText }) : { ok: false, reason: 'cancelled' }; };
+    bridge.importFile = (request) => { calls.push(['importFile', request]); return importText ? Promise.resolve(source.importFile({ ...request, text: importText })).then((answer) => ({ ...answer, ...importExtra })) : { ok: false, reason: 'cancelled' }; };
   }
   const saved = [];
   window.jennyShell = { boards: bridge, dialog: { saveFile: async (payload) => { saved.push(payload); return { canceled: false, path: `C:\\Users\\me\\Desktop\\${payload.defaultName}`, bytesWritten: 1 }; } } };
@@ -218,7 +218,7 @@ function pageHarness(t, { transfer = true, importText = null } = {}) {
   };
 }
 
-test('each board row has an Export icon button whose menu offers the five formats; the .jennyboard file goes through the source', async (t) => {
+test('each board row has an Export icon button whose menu offers the six formats; the .jennyboard file goes through the source', async (t) => {
   const h = pageHarness(t);
   await h.source.create({ projectId: PROJECT, name: 'Plan' });
   await h.start();
@@ -229,8 +229,8 @@ test('each board row has an Export icon button whose menu offers the five format
   assert.equal(button.disabled, false);
   button.click();
   await flush();
-  assert.deepEqual(h.menuItems().map((item) => item.textContent), ['Picture (PNG)', 'Drawing (SVG)', 'Excalidraw file', 'Outline (Markdown)', 'Jenny board file (.jennyboard)']);
-  h.menuItems()[4].click();
+  assert.deepEqual(h.menuItems().map((item) => item.textContent), ['Picture (PNG)', 'Drawing (SVG)', 'Excalidraw file', 'Outline (Markdown)', 'JSON Canvas file (.canvas)', 'Jenny board file (.jennyboard)']);
+  h.menuItems()[5].click();
   await flush();
   assert.deepEqual(h.calls.filter(([name]) => name === 'exportFile').map(([, request]) => Object.keys(request)), [['boardId']]);
   assert.equal(h.toasts.at(-1).message, 'Saved as Plan.jennyboard.');
@@ -238,24 +238,24 @@ test('each board row has an Export icon button whose menu offers the five format
   const before = h.toasts.length;
   button.click();
   await flush();
-  h.menuItems()[4].click();
+  h.menuItems()[5].click();
   await flush();
   assert.equal(h.toasts.length, before, 'a closed dialog says nothing');
   h.answers.exportFile = { ok: true, name: 'x.jennyboard', missingPictures: 2 };
   button.click();
   await flush();
-  h.menuItems()[4].click();
+  h.menuItems()[5].click();
   await flush();
   assert.deepEqual(h.toasts.slice(-1).map((toast) => toast.message), ['Saved as x.jennyboard. 2 pictures could not be included.']);
 });
 
-test('the Markdown, SVG and Excalidraw exports are built in the page and saved through dialog.saveFile', async (t) => {
+test('the Markdown, SVG, Excalidraw and JSON Canvas exports are built in the page and saved through dialog.saveFile', async (t) => {
   const h = pageHarness(t);
   const board = (await h.source.create({ projectId: PROJECT, name: 'Plan' })).board;
   await h.source.apply({ boardId: board.id, batch: { batch_id: 'b1', board_id: board.id, ops: [{ op: 'card.add', card: { id: uid(5), kind: 'note', data: { text: 'Hello' } } }] } });
   await h.start();
   const button = h.row('Plan').querySelector('[data-board-action="export"]');
-  for (const [index, ext, format] of [[3, 'md', 'markdown'], [1, 'svg', 'plain'], [2, 'excalidraw', 'plain']]) {
+  for (const [index, ext, format] of [[3, 'md', 'markdown'], [1, 'svg', 'plain'], [2, 'excalidraw', 'plain'], [4, 'canvas', 'plain']]) {
     button.click();
     await flush();
     h.menuItems()[index].click();
@@ -269,6 +269,7 @@ test('the Markdown, SVG and Excalidraw exports are built in the page and saved t
   }
   assert.ok(h.saved[0].content.startsWith('# Plan'));
   assert.ok(h.saved[1].content.startsWith('<svg'));
+  assert.deepEqual([JSON.parse(h.saved[3].content).nodes[0].type, h.saved[3].filters[0].extensions], ['text', ['canvas']]);
 });
 
 test('Import board sits beside New board, opens the imported board, and says so; a refusal is one sentence', async (t) => {
@@ -295,9 +296,17 @@ test('Import board sits beside New board, opens the imported board, and says so;
   await flush();
   assert.equal(refused.toasts.length, 0, 'a closed dialog says nothing');
   for (const [reason, sentence] of [['too_large', 'That file is larger than 64 MB.'], ['not_json', 'That file is not a Jenny board.'],
-    ['format', 'That file is not a Jenny board.'], ['limit', 'This project already has 20 boards.']]) {
+    ['format', 'That file is not a Jenny board.'], ['canvas_format', 'That file is not a JSON Canvas file.'], ['limit', 'This project already has 20 boards.']]) {
     assert.equal(exporter.outcomeText({ ok: false, reason, limit: reason === 'limit' ? 'boards_per_project' : undefined }, 'import'), sentence);
   }
+  assert.equal(exporter.outcomeText({ ok: false, reason: 'too_large', limit: 'canvas_bytes' }, 'import'), 'That canvas file is larger than 8 MB.');
+
+  // A JSON Canvas file: the notice also says what reading it changed.
+  const canvas = pageHarness(t, { importText: text, importExtra: { changes: { cut: 1, converted: 2, dropped: 0 } } });
+  await canvas.start();
+  canvas.importButton().click();
+  await flush();
+  assert.equal(canvas.toasts.at(-1).message, 'Board imported. 1 note was too long and was cut. 2 items became notes.');
 });
 
 test('an older bridge without the two calls: Export and Import are disabled with the reason as the tooltip, not hidden', async (t) => {
@@ -309,7 +318,7 @@ test('an older bridge without the two calls: Export and Import are disabled with
   assert.equal(importButton.disabled, true);
   assert.match(importButton.title, /not available/);
   const exportButton = h.row('Plan').querySelector('[data-board-action="export"]');
-  assert.equal(exportButton.disabled, false, 'the four page-built exports still work');
+  assert.equal(exportButton.disabled, false, 'the five page-built exports still work');
   exportButton.click();
   await flush();
   assert.equal(h.menuItems().at(-1).disabled, true, 'the .jennyboard file needs the newer bridge');

@@ -464,3 +464,17 @@ test('solveLayout: a junk centreMinWidth falls back to the constant', () => {
     assert.deepEqual(solveLayout(layout, { width: 1000, height: 700, centreMinWidth: v }), base, String(v));
   });
 });
+
+// Quiet Chat room (row 206): at 1180px with Session and a wide detail pane docked, the split is left 392px.
+test('solveLayout: the Chat room\'s 392px split folds the Chats list to its strip and leaves the chat 360px', () => {
+  const ops = require('../renderer/shared/workbench-layout-ops');
+  const room = ops.pruneUnavailable(createDefaultLayout('chat'), (id) => id === 'chats'); // Chats | chat, as the room lays it out
+  const chats = stackOf(room, 'chats');
+  const centre = collectNodes(room.root).find((n) => n.kind === 'editor');
+  const solved = solveLayout(room, { width: 392, height: 800 });
+  assert.deepEqual(solved.folded, [chats.id], 'the list gives way before the chat');
+  assert.equal(solved.sizes[chats.id], STRIP_SIZE);
+  assert.equal(solved.sizes[centre.id], EDITOR_MIN_WIDTH, '392 less the 32px strip');
+  const roomier = solveLayout(room, { width: 393 + 240, height: 800 });
+  assert.ok(roomier.sizes[centre.id] >= EDITOR_MIN_WIDTH, 'the chat never goes under its floor');
+});

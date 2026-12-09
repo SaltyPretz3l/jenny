@@ -144,4 +144,4 @@ function searchAnswer(answer, isListed, limit) {
   return { ok: true, matches, next_cursor: answer.next_cursor };
 }
 
-module.exports = { editsAnswer, fieldsAnswer, historyAnswer, isCursor, pinsAnswer, searchAnswer, threadAnswer };
+module.exports = { editsAnswer, fieldsAnswer, historyAnswer, isCursor, isExcerpt, pinsAnswer, searchAnswer, threadAnswer };

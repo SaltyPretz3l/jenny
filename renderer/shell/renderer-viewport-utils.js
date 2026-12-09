@@ -354,9 +354,9 @@
       }
       const nearBottom = Boolean(deriveFollowLatestFromScroll(metrics));
       const direction = snapshot && typeof snapshot.direction === 'string' ? snapshot.direction : 'none';
-      if (isReaderReleaseHeld()) {
-        // Only the reader's own move back to the bottom re-latches follow.
-        if (!userInitiated || !nearBottom || direction === 'up') {
+      const withinReach = nearBottom || viewportLiveFollowUtils.isWithinRelatchReach?.(snapshot, metrics, scrollCoordinator?.isStreaming?.()) === true;
+      if (isReaderReleaseHeld()) { // Only the reader's own move back to the bottom re-latches follow.
+        if (!userInitiated || !withinReach || direction === 'up') {
           return Boolean(thinkingController.handleScroll(metrics));
         }
         clearReaderRelease();
@@ -372,9 +372,10 @@
       }
       const wasFollowing = followState.get() !== false;
       const thinkingNearBottom = Boolean(thinkingController.handleScroll(metrics));
-      writeFollowLatest(nearBottom);
-      if (nearBottom && !wasFollowing && userInitiated) relatchFollowAtBottom?.(Number(metrics.scrollTop) || 0);
-      return thinkingNearBottom;
+      writeFollowLatest(withinReach);
+      if (withinReach && !wasFollowing && userInitiated) relatchFollowAtBottom?.(Number(metrics.scrollTop) || 0);
+      if (withinReach && !nearBottom) thinkingController.resumeAutoScroll(READER_AWAY_PAUSE_REASON);
+      return thinkingNearBottom || withinReach;
     }
 
     function disposeViewportController() {

@@ -1,8 +1,8 @@
 /* styles/chat-changes-detail.css: the Changes side panel's read-only Working tree page
    (row 59 checkpoint 2; PO rows "Changes detail" and "Changes panel alignment").
    Reuses the chat file-diff list (styles/chat-tool-diff.css) and the inventory primitives; no new
-   tokens. Alignment contract: one start edge on the panel's 12px inline padding (owner line, scope
-   row, summary, chevrons, footer) and one end edge (tools, switch, counts, open buttons); every
+   tokens. Alignment contract: one start edge on the panel's 12px inline padding (owner line, header
+   row, chevrons, footer) and one end edge (header tools, open buttons); every
    row reserves the same scrollbar gutter as the scrolling body so the end edge never jumps when
    the list starts to scroll. Logical properties only; no motion beyond the existing chevron turn. */
 
@@ -34,34 +34,72 @@
   scrollbar-gutter: stable;
 }
 
-/* ── Scope row: branch, Working tree / This chat / Whole branch, then the summary line with the list tools ── */
+/* ── The one header row (row 206): branch → scope menu, counts, then Filter, Expand all and More. The side panel's
+   own header steps aside while the page shows it in the Chat room's detail pane, the one host whose Maximize and
+   Close sit over the row (a host without them keeps the panel's header). The row leaves them
+   --chat-drawer-controls-inline-size.
+   At a narrow width the branch name gives way first, then the "N files" words; the controls never do. ── */
+.chat-right-drawer[data-own-header="true"] #artifactReviewPanel[data-artifact-review-mode="code_review"]:has(.changes-wt-scope) > .artifact-panel-header { display: none; }
 .changes-wt-scope { flex: 0 0 auto; }
 .changes-scope {
+  box-sizing: border-box;
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2);
+  block-size: var(--drawer-header-height);
+  margin-block-end: var(--space-4);
   padding-inline: var(--space-6);
-  padding-block-end: var(--space-4);
+  border-block-end: 1px solid var(--border-default);
   overflow: hidden;
   scrollbar-gutter: stable;
   color: var(--text-secondary);
   font-size: var(--font-size-caption);
+  white-space: nowrap;
+}
+.chat-right-drawer[data-own-header="true"] #artifactReviewPanel:not(:has(> .side-panel-owner-line)) .changes-scope {
+  padding-inline-end: calc(var(--chat-drawer-controls-inline-size, 0px) + var(--space-2));
+}
+/* Two panes: "From <chat>" is the first row there, so it is the one that leaves the pane's controls their room. */
+.chat-right-drawer[data-own-header="true"] #artifactReviewPanel[data-artifact-review-mode="code_review"]:has(.changes-wt-scope) > .side-panel-owner-line {
+  box-sizing: border-box;
+  align-items: center;
+  block-size: var(--drawer-header-height);
+  padding-block: 0;
+  padding-inline-end: calc(var(--chat-drawer-controls-inline-size, 0px) + var(--space-2));
 }
 .changes-scope-branch {
   display: flex;
+  flex: 0 1000 auto;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2);
   min-inline-size: 0;
+  overflow: hidden;
+  color: var(--text-muted);
 }
-.changes-scope-branch svg { flex: none; color: var(--text-muted); }
 .changes-scope-branch-text {
   min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
-.changes-scope-spacer { flex: 1 1 auto; }
-.changes-scope-switch { flex: none; }
+.changes-scope-menu {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  block-size: 28px;
+  padding-block: 0;
+  padding-inline: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+.changes-scope-menu:hover,
+.changes-scope-menu[aria-expanded="true"] { background: var(--rail-hover-bg); }
+.changes-scope-caret { flex: none; color: var(--text-muted); }
+.changes-scope-spacer { flex: 1 1 0; min-inline-size: 0; }
 .changes-scope-tool {
   display: inline-flex;
   flex: none;
@@ -77,7 +115,10 @@
   cursor: pointer;
 }
 .changes-scope-tool:hover { background: var(--rail-hover-bg); color: var(--text-primary); }
-.changes-scope-tool[aria-pressed="true"] { background: var(--rail-hover-bg); color: var(--text-primary); }
+.changes-scope-tool[aria-pressed="true"],
+.changes-scope-tool[aria-expanded="true"] { background: var(--rail-hover-bg); color: var(--text-primary); }
+.changes-scope-tool:disabled,
+.changes-scope-tool:disabled:hover { background: transparent; color: var(--text-decorative); cursor: default; }
 
 /* ── Body: filter, summary, rows, footer ── */
 .changes-wt-scroll {
@@ -93,36 +134,29 @@
 .changes-wt-filter-slot .inv-text-field { display: block; }
 .changes-wt-filter-slot .inv-text-field-control { inline-size: 100%; }
 
-.changes-wt-summary-row {
+.changes-wt-tools { display: inline-flex; flex: none; }
+/* One baseline for "N files", +adds and −dels. No tabular-nums here: the figures are one inline row, not a column,
+   and the tabular forms give the + and − signs a digit-wide cell, which pushed "−451" away from its number. */
+.changes-wt-summary-counts {
   display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
-  padding-inline: var(--space-6);
-  margin-block-end: var(--space-4);
-  overflow: hidden;
-  scrollbar-gutter: stable;
-}
-.changes-wt-tools {
-  display: inline-flex;
-  flex: none;
-  margin-block-start: calc(-1 * var(--space-2));
-}
-.changes-wt-summary {
-  display: flex;
-  flex: 1 1 auto;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0 var(--space-4);
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--space-2);
   min-inline-size: 0;
-  margin: 0;
   color: var(--text-muted);
-  font-size: var(--font-size-caption);
-  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
 }
-.changes-wt-summary-text { min-inline-size: 0; }
-.changes-wt-summary-counts { flex: none; margin-inline-start: auto; white-space: nowrap; }
-.changes-wt-add { color: var(--widget-tool-success-color); }
-.changes-wt-del { color: var(--widget-tool-error-color); }
+.changes-wt-files {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.changes-wt-add, .changes-wt-del { line-height: inherit; }
+.changes-wt-add { flex: none; color: var(--widget-tool-success-color); }
+.changes-wt-del { flex: none; color: var(--widget-tool-error-color); }
+
+/* Wrap long lines (More, row 206) is the side panel's own diff wrap: `.artifact-panel-nowrap` on the panel, styled
+   in artifact-panel-text.css. This page adds no wrap rule of its own. */
 .changes-wt-limit {
   margin: var(--space-4) 0 0;
   color: var(--text-muted);
@@ -219,7 +253,7 @@
 .changes-wt-link:hover { color: var(--text-primary); }
 
 /* Every control carries the 2px focus ring. */
-.changes-wt :is(button, input, .inv-segmented-option):focus-visible {
+.changes-wt :is(button, input):focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
 }

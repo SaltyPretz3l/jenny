@@ -102,15 +102,17 @@ test('the section offers "Hide for 10 minutes" and no remediation', () => {
   assert.match(muted, /data-gpu-tone="muted"/);
 });
 
-test('the popover markup places the section after Recent errors and is byte-identical without one', () => {
+test('the popover markup places the section in its own region and is byte-identical without one', () => {
   const state = { error: '', toneLabel: { tone: 'success', label: 'Ready' } };
   const snapshot = { runtime: { lifecycle: { available: true, state: 'ready', phase: 'ready' }, provider_capability_profiles: [], recent_tool_observations: [] } };
   const plain = buildPopoverMarkup(state, snapshot, {});
   assert.equal(buildPopoverMarkup(state, snapshot, { gpuSection: '' }), plain);
   const section = gpuModule.buildGpuSection(gpuModule.describeGpu(lowGpu(), fx.settings(), NOW));
   const withGpu = buildPopoverMarkup(state, snapshot, { gpuSection: section, recentErrors: [{ code: 'E', title: 'boom', severity: 'danger', at: 1, seen: false, key: 'k' }] });
-  assert.ok(withGpu.indexOf('workbench-health-popover-gpu') > withGpu.indexOf('workbench-health-popover-errors'));
-  assert.ok(withGpu.indexOf('workbench-health-popover-gpu') < withGpu.indexOf('workbench-health-popover-actions'));
+  const at = (needle) => withGpu.indexOf(needle);
+  assert.ok(at('data-health-region="warning"') < at('workbench-health-popover-gpu"'), 'the section sits in the warning region');
+  assert.ok(at('workbench-health-popover-gpu"') < at('workbench-health-popover-errors"'), 'ahead of Recent errors');
+  assert.ok(at('workbench-health-popover-errors"') < at('workbench-health-popover-nav'), 'and the links');
 });
 
 function feedWith(initial, extra = {}) {
@@ -329,128 +331,32 @@ test('the real pill without the bridge is exactly as before', async (t) => {
   assert.equal(controller.getState().tone, 'success');
 });
 
-// ── Row 194: the engine and graphics memory block of the popover ─────────────
+// ── Row 194: the engine popover (state tests: tests/renderer-health-pill-popover-states.test.js) and its controller wiring ──
 const { combineHealthSignal } = require('../renderer/shell/renderer-health-pill-utils.js');
 
-const READING = { gpuMemory: { available: true, usedMb: 6451, totalMb: 24576 } };
-const FACTS = { defaultModel: 'qwen3:14b', card: 'RTX 4090', fits: [{ modelId: 'gemma3:27b', vramRequiredMb: 21709 }] };
-const CLOUD = { engine: 'chatgpt', model: 'gpt-x', model_loaded: false, local_runtime: { model: { residency: 'remote', configured: true, loaded: null } } };
-
-function enginePopover(runtime = {}, { reading = READING, facts = FACTS } = {}) {
-  const snapshot = { runtime: { engine: 'ollama', model: 'qwen3:14b', model_loaded: true, ...runtime, lifecycle: { available: true, state: 'ready', model_state: 'ready', ...runtime.lifecycle } } };
-  const signal = gpuModule.nameSignal(combineHealthSignal(snapshot, { now: 12_000 }), snapshot);
-  const engine = gpuModule.describeEngine({ signal, snapshot, reading, facts });
-  const host = new JSDOM('<!doctype html><body></body>').window.document.createElement('div');
-  host.innerHTML = buildPopoverMarkup({ error: '', toneLabel: signal }, snapshot, { engine });
-  return host.firstElementChild;
-}
-const heading = (pop) => pop.querySelector('.workbench-health-popover-status span:last-child').textContent;
-const summaryOf = (pop) => pop.querySelector('.workbench-health-popover-summary').textContent;
-const actionsOf = (pop) => [...pop.querySelectorAll('.workbench-health-popover-actions [data-health-pill-action]')].map((node) => node.textContent);
 const legendOf = (pop) => [...pop.querySelectorAll('.mm-legend > span')].map((node) => node.textContent);
-const TAIL = ['Models', 'Diagnostics', 'Logs', 'Show load in title bar'];
 
-test('popover, a local model loaded: heading, summary, the shared bar and legend, the fold', () => {
-  const pop = enginePopover();
-  assert.equal(pop.getAttribute('aria-label'), 'Engine and graphics memory');
-  assert.ok(pop.classList.contains('workbench-health-popover--engine'));
-  assert.equal(pop.dataset.healthTone, 'success');
-  assert.equal(heading(pop), 'qwen3:14b is loaded');
-  assert.equal(summaryOf(pop), 'On this PC, on ollama. This is your default for new chats.');
-  assert.equal(pop.querySelector('.workbench-health-popover-gpu-title').textContent, 'Graphics memory · RTX 4090, 24 GB');
-  assert.equal(pop.querySelector('.mm-bar').getAttribute('aria-label'), 'GPU memory: 6.3 GB in use of 24 GB');
-  assert.equal(pop.querySelector('.mm-fill').style.width, '26.2%');
-  assert.deepEqual(legendOf(pop), ['6.3 GB in use · measured', '17.7 GB free']);
-  const caveat = pop.querySelector('.workbench-health-popover-gpu-caveat');
-  assert.match(caveat.textContent, /^Read when you opened this\./);
-  assert.equal(caveat.querySelector('[data-health-pill-action]').textContent, 'Recheck');
-  assert.equal(caveat.querySelector('[data-health-pill-action]').dataset.healthPillAction, 'recheck-gpu');
-  assert.deepEqual(actionsOf(pop), ['Unload', ...TAIL]);
-  const fold = pop.querySelector('details.workbench-health-popover-tech');
-  assert.equal(fold.hasAttribute('open'), false, 'closed');
-  assert.equal(fold.querySelector('summary').textContent, 'Technical details');
-  assert.match(fold.querySelector('.workbench-health-popover-facts').textContent, /ollama · qwen3:14b · loaded/, 'today’s fact lines move into the fold');
-});
-
-test('popover, a local model that is not the default offers to load the default', () => {
-  const pop = enginePopover({}, { facts: { ...FACTS, defaultModel: 'gemma3:27b' } });
-  assert.equal(summaryOf(pop), 'On this PC, on ollama. New chats still use gemma3:27b.');
-  assert.deepEqual(actionsOf(pop), ['Unload', 'Load gemma3:27b', ...TAIL]);
-  assert.equal(pop.querySelector('[data-health-pill-action="load-default"]').textContent, 'Load gemma3:27b');
-});
-
-test('popover, a cloud model active', () => {
-  const pop = enginePopover(CLOUD);
-  assert.equal(heading(pop), 'gpt-x is loaded');
-  assert.equal(summaryOf(pop), 'A cloud model on ChatGPT. Messages in chats that picked it leave this PC. New chats use qwen3:14b.');
-  assert.deepEqual(actionsOf(pop), ['Load qwen3:14b', ...TAIL]);
-  assert.deepEqual(legendOf(pop), ['6.3 GB in use · measured', '17.7 GB free']);
-});
-
-test('popover, a model loading: the reservation, and the last time when one is known', () => {
-  const loading = (last) => ({ model_loaded: false, lifecycle: { model_state: 'model_loading', model_acquisition: { requested_model: 'gemma3:27b', stage: 'model_loading', last_load_ms: last } } });
-  const pop = enginePopover(loading(41_000));
-  assert.equal(pop.dataset.healthTone, 'pending');
-  assert.equal(heading(pop), 'Loading gemma3:27b · 0:00');
-  assert.equal(summaryOf(pop), 'On this PC, on ollama. Last time it took 0:41.');
-  assert.equal(pop.querySelector('.mm-bar').getAttribute('aria-label'), 'GPU memory: reserving about 21.2 GB of 24 GB');
-  assert.deepEqual(legendOf(pop), ['Reserving about 21.2 GB', '2.8 GB will stay free']);
-  assert.deepEqual(actionsOf(pop), TAIL, 'no own actions while loading');
-  assert.equal(summaryOf(enginePopover(loading(null))), 'On this PC, on ollama.', 'no earlier time: the second sentence is left out');
-});
-
-test('popover, nothing loaded', () => {
-  const pop = enginePopover({ model: '', model_loaded: false });
-  assert.equal(pop.dataset.healthTone, 'muted');
-  assert.equal(heading(pop), 'Nothing is loaded');
-  assert.equal(summaryOf(pop), 'Jenny loads qwen3:14b, your default, with your next message.');
-  assert.deepEqual(actionsOf(pop), ['Load qwen3:14b', ...TAIL]);
-  assert.deepEqual(legendOf(pop), ['6.3 GB in use · measured', '17.7 GB free']);
-});
-
-test('popover, a load that failed: for memory, and for any other reason', () => {
-  const failed = (status) => ({ model_loaded: false, lifecycle: { model_state: 'model_unavailable', model_acquisition: { requested_model: 'gemma3:27b', stage: 'unavailable', status } } });
-  const pop = enginePopover(failed('out of memory'));
-  assert.equal(pop.dataset.healthTone, 'danger');
-  assert.equal(heading(pop), 'gemma3:27b did not load');
-  assert.equal(summaryOf(pop), 'It needs about 21.2 GB of graphics memory and 17.7 GB is free. Nothing is loaded now.');
-  assert.equal(pop.querySelector('.mm-ghost--over') !== null, true, 'the failed model is drawn past the end');
-  assert.deepEqual(legendOf(pop), ['gemma3:27b would use about 21.2 GB · 3.5 GB more than is free', '17.7 GB free']);
-  assert.deepEqual(actionsOf(pop), ['Retry', 'Load qwen3:14b instead', ...TAIL]);
-  assert.equal(pop.querySelector('[data-health-pill-action="retry-model"]').textContent, 'Retry');
-  const other = enginePopover(failed('Could not start the server.'), { facts: { ...FACTS, fits: [] } });
-  assert.equal(summaryOf(other), 'Could not start the server. Nothing is loaded now.');
-});
-
-test('popover, a card that cannot be read: the existing wording replaces the bar, the summary stays', () => {
-  const pop = enginePopover({}, { reading: { gpuMemory: { available: false } } });
-  assert.equal(pop.querySelector('.mm-bar'), null);
-  assert.equal(pop.querySelector('.mm-legend'), null);
-  assert.match(pop.querySelector('.workbench-health-popover-gpu').textContent, /GPU memory can’t be confirmed right now/);
-  assert.equal(summaryOf(pop), 'On this PC, on ollama. This is your default for new chats.');
-  assert.equal(enginePopover({}, { reading: null }).querySelector('.mm-bar'), null, 'no reading yet: no bar');
-});
-
-function engineHarness(t, { diagnostics, loaded = true } = {}) {
+function engineHarness(t, { diagnostics, loaded = true, lifecycle = 'ready' } = {}) {
   const dom = new JSDOM('<!doctype html><body><div id="slot"></div></body>', { pretendToBeVisual: true });
   const { window } = dom;
-  const calls = { diagnostics: 0, refresh: 0, load: [], unload: 0, watches: [] };
+  const calls = { diagnostics: 0, refresh: 0, getStats: 0, load: [], unload: 0, watches: [], toasts: [] };
+  const box = { diagnostics, lifecycle, loaded, t: 1_000_000, unload: null };
   const listeners = new Set();
   window.jennyShell = {
-    diagnostics: { getJennyStatus: async () => ({ runtime: { engine: 'ollama', model: 'qwen3:14b', model_loaded: loaded, lifecycle: { available: true, state: 'ready', model_state: 'ready' } } }) },
-    offline: { getDiagnostics: async () => { calls.diagnostics += 1; return diagnostics || { preferredLocalModel: 'gemma3:27b', hardwareProfile: { gpu: { name: 'RTX 4090' } }, modelFitEstimates: [] }; } },
+    diagnostics: { getJennyStatus: async () => ({ runtime: { engine: 'ollama', model: 'qwen3:14b', model_loaded: box.loaded, lifecycle: { available: true, state: box.lifecycle, model_state: 'ready' } } }) },
+    offline: { getDiagnostics: async () => { calls.diagnostics += 1; return box.diagnostics || { preferredLocalModel: 'gemma3:27b', hardwareProfile: { gpu: { name: 'RTX 4090' } }, modelFitEstimates: [] }; } },
     system: {
-      getStats: async () => ({ cpuPercent: 1, ramPercent: 2, gpuMemory: { available: true, usedMb: 6451, totalMb: 24576 } }),
+      getStats: async () => { calls.getStats += 1; return { cpuPercent: 1, ramPercent: 2, gpuMemory: { available: true, usedMb: 6451, totalMb: 24576 } }; },
       refreshStats: async () => { calls.refresh += 1; return { cpuPercent: 1, ramPercent: 2, gpuMemory: { available: true, usedMb: 7475, totalMb: 24576 } }; },
       onStats: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
       setStatsWatch: async (payload) => { calls.watches.push(payload); return { watched: payload.watched }; },
     },
-    models: { load: async (id) => { calls.load.push(id); return {}; }, unload: async () => { calls.unload += 1; return {}; } },
+    models: { load: async (id) => { calls.load.push(id); return {}; }, unload: () => { calls.unload += 1; return box.unload ? box.unload() : Promise.resolve({}); } },
   };
   globalThis.rendererHealthPillGpu = gpuModule;
-  const controller = createHealthPillController({ window, document: window.document, slot: window.document.getElementById('slot') });
+  const controller = createHealthPillController({ window, document: window.document, slot: window.document.getElementById('slot'), now: () => box.t, showToastMessage: (message) => calls.toasts.push(message) });
   t.after(() => { controller.dispose(); window.close(); delete globalThis.rendererHealthPillGpu; });
-  return { window, controller, calls };
+  return { window, controller, calls, box, push: (reading) => listeners.forEach((listener) => listener(reading)) };
 }
 
 test('the real pill: opening reads the default and the card name once, shows the block, and registers as a watcher', async (t) => {
@@ -463,46 +369,168 @@ test('the real pill: opening reads the default and the card name once, shows the
   assert.equal(h.calls.diagnostics, 1);
   assert.deepEqual(h.calls.watches, [{ source: 'popover', watched: true }]);
   assert.equal(pop.getAttribute('aria-label'), 'Engine and graphics memory');
-  assert.equal(pop.querySelector('.workbench-health-popover-gpu-title').textContent, 'Graphics memory · RTX 4090, 24 GB');
-  assert.equal(summaryOf(pop), 'On this PC, on ollama. New chats still use gemma3:27b.');
+  assert.equal(pop.querySelector('.workbench-health-popover-memory-card').textContent, 'RTX 4090 · 24 GB');
+  assert.equal(pop.querySelector('.workbench-health-popover-meta').textContent, 'Ollama · default is gemma3:27b');
+  assert.equal(pop.querySelector('.workbench-health-popover-hint').textContent, 'New chats use it while it stays loaded.');
   assert.equal(h.calls.refresh, 1, 'opening reads the card once: nothing read it while idle, so a pushed reading could be old');
+  assert.equal(h.calls.getStats, 0, 'one forced read, no second one');
   assert.deepEqual(legendOf(pop), ['7.3 GB in use · measured', '16.7 GB free']);
+  const gpuReading = (gpuMemory) => ({ cpuPercent: 1, ramPercent: 2, gpuMemory: { available: true, usedMb: 7475, totalMb: 24576, ...gpuMemory } });
+  const bar = pop.querySelector('.mm-bar');
+  h.push(gpuReading({ usedMb: 12_288 }));
+  assert.deepEqual(legendOf(pop), ['12 GB in use · measured', '12 GB free'], 'the 2 s push moves the open popover');
+  assert.equal(h.window.document.getElementById('workbenchHealthPopover'), pop, 'patched in place, never rebuilt');
+  assert.equal(pop.querySelector('.mm-bar'), bar, 'the bar moves in place');
+  h.push(gpuReading({ adapterMemory: { used_bytes: 3 * 1024 ** 3, total_bytes: 8 * 1024 ** 3 } }));
+  const shared = h.window.document.getElementById('workbenchHealthPopover');
+  assert.deepEqual(legendOf(shared), ['3 GB in use · measured', '5 GB free'], 'the shared adapter reading wins over usedMb / totalMb');
+  assert.equal(shared.querySelector('.mm-bar').getAttribute('aria-label'), 'GPU memory: 3 GB in use of 8 GB');
+  assert.equal(shared.querySelector('.workbench-health-popover-memory-card').textContent, 'RTX 4090 · 8 GB');
 });
 
-test('the real pill: Recheck reads the card again, Unload and Load the default call the model controls', async (t) => {
+test('Unload keeps the popover open, its button busy and focused, until the runtime moves (D4 A)', async (t) => {
   const h = engineHarness(t);
   await h.controller.refresh({ silent: true });
-  h.window.document.querySelector('#workbenchHealthPillButton').click();
+  const doc = h.window.document;
+  doc.querySelector('#workbenchHealthPillButton').click();
   await flush();
-  h.window.document.querySelector('[data-health-pill-action="recheck-gpu"]').click();
-  await flush();
-  assert.equal(h.calls.refresh, 2, 'one read on open, one for Recheck');
-  assert.equal(h.controller.isPopoverOpen(), true, 'Recheck keeps the popover open');
-  assert.deepEqual(legendOf(h.window.document.getElementById('workbenchHealthPopover')), ['7.3 GB in use · measured', '16.7 GB free']);
-  h.window.document.querySelector('[data-health-pill-action="unload-model"]').click();
+  assert.equal(doc.querySelector('[data-health-pill-action="recheck-gpu"]'), null, 'no Recheck: the reading is live');
+  assert.doesNotMatch(doc.getElementById('workbenchHealthPopover').textContent, /Read when you opened this/);
+  assert.equal(h.calls.refresh, 1, 'nothing reads the card again');
+  let finish;
+  h.box.unload = () => new Promise((resolve) => { finish = resolve; });
+  const unload = doc.querySelector('[data-health-pill-action="unload-model"]');
+  unload.focus();
+  unload.click();
   await flush();
   assert.equal(h.calls.unload, 1);
-  assert.equal(h.controller.isPopoverOpen(), false);
-  h.window.document.querySelector('#workbenchHealthPillButton').click();
+  assert.equal(h.controller.isPopoverOpen(), true, 'an engine action keeps the popover open');
+  assert.equal(doc.querySelector('[data-health-pill-action="unload-model"]'), unload, 'the same button, patched in place');
+  assert.equal(doc.activeElement, unload, 'and it keeps focus');
+  assert.equal(unload.getAttribute('aria-busy'), 'true');
+  assert.equal(unload.textContent, 'Unloading…');
+  assert.equal(doc.querySelector('[data-health-pill-action="load-default"]').disabled, true, 'the other buttons wait');
+  assert.equal(doc.querySelector('.workbench-health-popover-badge').textContent, 'Unloading');
+  unload.click();
   await flush();
-  h.window.document.querySelector('[data-health-pill-action="load-default"]').click();
+  assert.equal(h.calls.unload, 1, 'one engine action at a time');
+  h.box.loaded = false;
+  await h.controller.refresh({ silent: true });
+  await flush();
+  assert.equal(doc.querySelector('.workbench-health-popover-badge').textContent, 'Idle', 'the runtime moved: the busy state ends');
+  assert.equal(doc.querySelector('[aria-busy]'), null);
+  assert.equal(doc.activeElement, doc.querySelector('[data-health-pill-action="load-default"]'), 'focus lands on the button in its place');
+  finish({});
+  await flush();
+  assert.equal(h.calls.toasts.length, 0);
+});
+
+test('a failed engine action gives the buttons back with a toast; one that changed nothing ends at the next read; links close', async (t) => {
+  const h = engineHarness(t);
+  await h.controller.refresh({ silent: true });
+  const doc = h.window.document;
+  doc.querySelector('#workbenchHealthPillButton').click();
+  await flush();
+  h.box.unload = () => Promise.reject(new Error('busy'));
+  doc.querySelector('[data-health-pill-action="unload-model"]').click();
+  await flush();
+  assert.deepEqual(h.calls.toasts, ['Could not unload the model.']);
+  assert.equal(doc.querySelector('[aria-busy]'), null, 'the failure ends the busy state');
+  assert.equal(doc.querySelector('[data-health-pill-action="load-default"]').disabled, false);
+  h.box.unload = null;
+  doc.querySelector('[data-health-pill-action="unload-model"]').click();
+  await flush(16);
+  assert.equal(h.calls.unload, 2);
+  assert.equal(doc.querySelector('[aria-busy]'), null, 'settled with the runtime unchanged: the read after it ends the busy state');
+  doc.querySelector('[data-health-pill-action="load-default"]').click();
   await flush();
   assert.deepEqual(h.calls.load, ['gemma3:27b']);
+  assert.equal(h.controller.isPopoverOpen(), true);
+  doc.querySelector('[data-health-pill-action="open-models"]').click();
+  assert.equal(h.controller.isPopoverOpen(), false, 'a link navigates and closes the popover');
+});
+
+test('a processor-only push skips a closed Technical details; opening it shows the current load', async (t) => {
+  const h = engineHarness(t);
+  await h.controller.refresh({ silent: true });
+  const doc = h.window.document;
+  doc.querySelector('#workbenchHealthPillButton').click();
+  await flush();
+  const markupUtils = require('../renderer/shell/renderer-health-pill-markup-utils.js');
+  const original = markupUtils.buildPopoverRegions;
+  let builds = 0;
+  markupUtils.buildPopoverRegions = (...args) => { builds += 1; return original(...args); };
+  t.after(() => { markupUtils.buildPopoverRegions = original; });
+  const reading = (cpuPercent) => ({ cpuPercent, ramPercent: 2, gpuMemory: { available: true, usedMb: 7475, totalMb: 24576 } });
+  h.push(reading(55));
+  assert.equal(builds, 0, 'nothing on screen changed: no rebuild');
+  const fold = doc.querySelector('.workbench-health-popover-tech');
+  fold.open = true;
+  await new Promise((resolve) => setTimeout(resolve, 5)); // the toggle event is a queued task
+  assert.equal(builds, 1);
+  assert.match(fold.textContent, /CPU 55%/);
+  h.push(reading(9));
+  assert.match(doc.querySelector('.workbench-health-popover-tech').textContent, /CPU 9%/, 'an open fold stays live');
+  assert.equal(doc.querySelector('.workbench-health-popover-tech'), fold, 'and stays open in place');
+});
+
+test('the card name fills in when the sidecar becomes ready, and facts survive close for five minutes', async (t) => {
+  const noCard = { preferredLocalModel: 'gemma3:27b', hardwareProfile: null, modelFitEstimates: [] };
+  const h = engineHarness(t, { diagnostics: noCard, lifecycle: 'starting' });
+  await h.controller.refresh({ silent: true });
+  const pill = () => h.window.document.querySelector('#workbenchHealthPillButton');
+  const card = () => h.window.document.querySelector('.workbench-health-popover-memory-card');
+  pill().click();
+  await flush();
+  assert.equal(h.calls.diagnostics, 1);
+  assert.equal(card().textContent, '24 GB', 'no card name yet: the size alone');
+  h.box.lifecycle = 'ready';
+  h.box.diagnostics = null; // the default fixture: RTX 4090
+  await h.controller.refresh({ silent: true });
+  await flush();
+  assert.equal(h.calls.diagnostics, 2, 'becoming ready re-reads once');
+  assert.equal(card().textContent, 'RTX 4090 · 24 GB');
+  await h.controller.refresh({ silent: true });
+  await flush();
+  assert.equal(h.calls.diagnostics, 2, 'staying ready reads nothing');
+  pill().click();
+  pill().click();
+  await flush();
+  assert.equal(h.calls.diagnostics, 2, 'reopened inside five minutes with a card known: nothing read');
+  pill().click();
+  h.box.t += 5 * 60 * 1000 + 1;
+  pill().click();
+  await flush();
+  assert.equal(h.calls.diagnostics, 3, 'older facts are read again');
+});
+
+test('busy ends on a status read begun after the call settled, never an older one; a call that never answers ends at 60 s', async () => {
+  let seq = 0;
+  let clock = 0;
+  let hang = false;
+  const window = { jennyShell: { models: { unload: () => (hang ? new Promise(() => {}) : Promise.resolve({})) } } };
+  const facts = gpuModule.createEngineFacts({ window, now: () => clock, fetchSeq: () => seq, onChange() {}, toast() {}, refresh() {} });
+  const snap = { runtime: { engine: 'ollama', model: 'qwen3:14b', model_loaded: true, lifecycle: { state: 'ready', model_state: 'ready' } } };
+  facts.noteSnapshot(snap, ++seq);
+  const begunBefore = ++seq; // the click-time read, still in flight when the call settles
+  assert.equal(facts.run('unload-model'), true);
+  assert.equal(facts.run('open-models'), false, 'not an engine action');
+  await flush();
+  facts.noteSnapshot(snap, begunBefore);
+  assert.equal(facts.pending(), 'unload-model', 'a read begun before the call settled keeps the buttons busy');
+  facts.noteSnapshot(snap, ++seq);
+  assert.equal(facts.pending(), null, 'the next read ends it, runtime unchanged');
+  hang = true;
+  facts.run('unload-model');
+  facts.noteSnapshot(snap, ++seq);
+  assert.equal(facts.pending(), 'unload-model');
+  clock += 60_001;
+  facts.noteSnapshot(snap, ++seq);
+  assert.equal(facts.pending(), null, 'a hung bridge call gives the buttons back');
 });
 
 // Row 201 C1 / OD-1: a team model is on a teammate's GPU: its formatted name, the team, and no Unload.
 const TEAM_RUNTIME = { engine: 'openai-compatible', model: 'team/team_alpha1/qwen3:8b', model_loaded: true };
-
-test('popover, a team model: formatted name, the team named, the notice, and no Unload', () => {
-  const pop = enginePopover(TEAM_RUNTIME, { facts: { ...FACTS, teams: { team_alpha1: 'Alpha crew' } } });
-  assert.equal(heading(pop), 'qwen3:8b is loaded');
-  assert.match(summaryOf(pop), /^On Alpha crew \(shared GPU\)\. /);
-  assert.doesNotMatch(summaryOf(pop), /On this PC|OpenAI-compatible|openai-compatible/);
-  pop.querySelector('details.workbench-health-popover-tech').remove(); // the fold is the one place the raw id stays
-  assert.doesNotMatch(pop.textContent, /team\/team_alpha1/);
-  assert.equal(actionsOf(pop).includes('Unload'), false);
-  assert.equal(pop.querySelector('[data-health-pill-action="unload-model"]'), null);
-});
 
 test('the title-bar words for a team model are its formatted name', () => {
   const snapshot = { runtime: { ...TEAM_RUNTIME, lifecycle: { available: true, state: 'ready', model_state: 'ready' } } };

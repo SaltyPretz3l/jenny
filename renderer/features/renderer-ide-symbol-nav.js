@@ -1,6 +1,7 @@
-/* renderer/features/renderer-ide-symbol-nav.js - TS/JS symbol navigation for the
- * Workspace IDE. Two deterministic surfaces (no model calls), both backed by
- * Monaco's built-in TypeScript language worker:
+/* renderer/features/renderer-ide-symbol-nav.js - symbol navigation for the Workspace
+ * IDE. Two deterministic surfaces (no model calls), backed by the file's language
+ * server (textDocument/documentSymbol, row 224 C13) when that server is ready, else by
+ * Monaco's built-in TypeScript language worker (TS/JS files only):
  *
  *   1. Symbol breadcrumb - the active file's symbol path at the caret
  *      (e.g. "Greeter > greet"), appended after the file-path crumbs the
@@ -38,7 +39,7 @@
   // Breadcrumbs show names only; picker rows include the kind so ambiguous names
   // remain distinguishable. Unmapped kinds pass through verbatim.
   const KIND_LABEL = {
-    class: jt('ide.symbolNav.class', 'class'), interface: jt('ide.symbolNav.interface', 'interface'), enum: jt('ide.symbolNav.enum', 'enum'), 'enum member': jt('ide.symbolNav.enumMember', 'enum member'),
+    class: jt('ide.symbolNav.class', 'class'), enumMember: jt('ide.symbolNav.enumMember', 'enum member'), interface: jt('ide.symbolNav.interface', 'interface'), enum: jt('ide.symbolNav.enum', 'enum'), 'enum member': jt('ide.symbolNav.enumMember', 'enum member'),
     function: jt('ide.symbolNav.function', 'function'), method: jt('ide.symbolNav.method', 'method'), 'local function': jt('ide.symbolNav.function', 'function'), constructor: jt('ide.symbolNav.constructor', 'constructor'),
     property: jt('ide.symbolNav.property', 'property'), getter: jt('ide.symbolNav.property', 'property'), setter: jt('ide.symbolNav.property', 'property'), accessor: jt('ide.symbolNav.property', 'property'),
     var: 'variable', let: 'variable', const: 'const', alias: 'alias', module: 'module',
@@ -218,6 +219,8 @@
     const asyncFence = resolveModule(globalRef, 'rendererAsyncFence', '../shared/async-fence');
     const monacoUtils = resolveModule(globalRef, 'rendererMonacoEditorUtils', './renderer-monaco-editor-utils');
     const indexGate = asyncFence.createGenerationGate();
+    // Read lazily: the language-server bridge and its converter may be absent (or load later).
+    const lspSymbols = () => resolveModule(globalRef, 'rendererIdeLspSymbols', './renderer-ide-lsp-symbols');
 
     let monacoApi = null;
     let disposed = false;
@@ -243,6 +246,10 @@
     const navTreeInFlight = new Map();
     let navTreeCacheHits = 0;
     let navTreeCacheMisses = 0;
+    // uri -> { versionId, promise }: the server's documentSymbol answer per model version, so the
+    // breadcrumbs (a caret move) and the picker index ask once per edit. A failed request (null) is
+    // kept too: it is not retried until the next edit.
+    const lspSymbolCache = new Map();
 
     function handleMonacoReady(api) {
       monacoApi = api || null;
@@ -351,6 +358,25 @@
       return lang === 'typescript' || lang === 'javascript';
     }
 
+    // The ready server's documentSymbol answer for a model (array), or null when there is no
+    // ready server for its language or the request failed - the caller keeps its own source.
+    function serverDocumentSymbols(model, path, lang) {
+      if (!path || !lspSymbols().readyLanguageFor?.(lang)) return Promise.resolve(null);
+      const uri = model.uri.toString();
+      const versionId = model.getVersionId ? model.getVersionId() : null;
+      const cached = versionId !== null ? lspSymbolCache.get(uri) : null;
+      if (cached && cached.versionId === versionId) return cached.promise;
+      const promise = lspSymbols().requestDocumentSymbols(path, lang);
+      if (versionId !== null) {
+        lspSymbolCache.delete(uri);
+        lspSymbolCache.set(uri, { versionId, promise });
+        while (lspSymbolCache.size > MAX_NAV_TREE_CACHE_ENTRIES) {
+          lspSymbolCache.delete(lspSymbolCache.keys().next().value);
+        }
+      }
+      return promise;
+    }
+
     // The Outline view (row 82 O1) reads the same cached tree: null until Monaco is live.
     async function getNavigationTree(path) {
       return isMonacoLive() ? navTreeForModel(modelForPath(path)) : null;
@@ -414,6 +440,19 @@
       }
     }
 
+    // The server's symbols holding the caret as breadcrumb segments (offset = the name's offset in the model).
+    function serverCrumbSegments(model, answer, path, cursor) {
+      const segments = [];
+      for (const seg of lspSymbols().breadcrumbFromDocumentSymbols(answer, cursor.lineNumber, cursor.column, path)) {
+        try {
+          segments.push({ label: seg.label, kind: seg.kind, offset: model.getOffsetAt({ lineNumber: seg.line, column: seg.column }) });
+        } catch (_error) {
+          /* a position outside the model: leave this segment out */
+        }
+      }
+      return segments;
+    }
+
     async function renderNow() {
       const dom = getDom();
       const host = dom && dom.ideBreadcrumbs;
@@ -428,7 +467,8 @@
       }
       const path = (editorHost.getActivePath && editorHost.getActivePath()) || '';
       const lang = (editorHost.getActiveLanguageId && editorHost.getActiveLanguageId()) || '';
-      if (!path || !isTsJsLanguage(lang)) {
+      const served = Boolean(path) && Boolean(lspSymbols().readyLanguageFor?.(lang));
+      if (!path || (!isTsJsLanguage(lang) && !served)) {
         clearCrumb();
         return;
       }
@@ -445,6 +485,21 @@
       if (!cursor || !model) {
         clearCrumb();
         return;
+      }
+      if (served) {
+        const answer = await serverDocumentSymbols(model, path, lang);
+        if (disposed || token !== renderToken
+          || ((editorHost.getActivePath && editorHost.getActivePath()) || '') !== path) {
+          return;
+        }
+        if (answer) {
+          applyCrumb(host, serverCrumbSegments(model, answer, path, cursor));
+          return;
+        }
+        if (!isTsJsLanguage(lang)) {
+          clearCrumb();
+          return;
+        }
       }
       let offset;
       try {
@@ -528,6 +583,16 @@
     // (worker hiccup, disposed mid-flight) degrade to an empty list so one bad
     // model can't fail the whole index.
     async function symbolsForModel(model) {
+      const lang = model.getLanguageId ? model.getLanguageId() : '';
+      const path = pathFromModel(model);
+      // No ready server: go straight to the built-in worker (no extra await before it).
+      const answer = lspSymbols().readyLanguageFor?.(lang) ? await serverDocumentSymbols(model, path, lang) : null;
+      if (answer) {
+        return lspSymbols().flattenDocumentSymbols(answer, path).map((sym) => ({
+          name: sym.name, kind: sym.kind, container: sym.container, path, lineNumber: sym.line, column: sym.column,
+        }));
+      }
+      if (!isTsJsLanguage(lang)) return [];
       let tree;
       try {
         tree = await navTreeForModel(model);
@@ -537,7 +602,6 @@
       if (!tree) {
         return [];
       }
-      const path = pathFromModel(model);
       const out = [];
       const flat = flattenNavigationTree(tree, true, '', []);
       for (let s = 0; s < flat.length; s += 1) {
@@ -582,7 +646,8 @@
           && !(model.isDisposed && model.isDisposed())
           && model.uri
           && model.uri.scheme === 'jenny-workspace' // the Workspace index; outside files (row 137) keep their own outline only
-          && isTsJsLanguage(model.getLanguageId ? model.getLanguageId() : ''));
+          && (isTsJsLanguage(model.getLanguageId ? model.getLanguageId() : '')
+            || Boolean(lspSymbols().readyLanguageFor?.(model.getLanguageId ? model.getLanguageId() : ''))));
         const perModel = await Promise.all(eligible.map((model) => symbolsForModel(model)));
         if (disposed || !indexGate.isCurrent(token)) {
           return;
@@ -688,6 +753,7 @@
       symbols = null;
       navTreeCache.clear();
       navTreeInFlight.clear();
+      lspSymbolCache.clear();
       indexing = false;
       renderToken += 1;
       clearCrumb();
@@ -727,6 +793,7 @@
       symbols = null;
       navTreeCache.clear();
       navTreeInFlight.clear();
+      lspSymbolCache.clear();
       navTreeCacheHits = 0;
       navTreeCacheMisses = 0;
     }

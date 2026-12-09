@@ -1,0 +1,16 @@
+{
+  "kind": "codemodel",
+  "version": { "major": 2, "minor": 6 },
+  "paths": { "build": "/work/demo/build", "source": "/work/demo" },
+  "configurations": [
+    {
+      "name": "Debug",
+      "targets": [
+        { "name": "app", "directoryIndex": 0, "id": "app::@6890427a1f51a3e7e1df", "jsonFile": "target-app-Debug-aaaa.json", "projectIndex": 0 },
+        { "name": "core", "directoryIndex": 0, "id": "core::@6890427a1f51a3e7e1df", "jsonFile": "target-core-Debug-bbbb.json", "projectIndex": 0 },
+        { "name": "headers", "directoryIndex": 0, "id": "headers::@6890427a1f51a3e7e1df", "jsonFile": "target-headers-Debug-cccc.json", "projectIndex": 0 },
+        { "name": "docs", "directoryIndex": 0, "id": "docs::@6890427a1f51a3e7e1df", "jsonFile": "target-docs-Debug-dddd.json", "projectIndex": 0 }
+      ]
+    }
+  ]
+}

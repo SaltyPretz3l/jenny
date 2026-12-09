@@ -149,9 +149,10 @@ test('Runs: a helper row opens that helper through the monitor; an unreachable o
 test('Runs: openRun(id) opens the tab on that run, and open() with focusTaskId lands on its row whatever the filter was', async () => {
   const h = harness(FEED);
   assert.equal(await h.panel.openRun('job:bbbbbbbbbbbb', { sessionId: 's1' }), true);
-  assert.ok(h.$('[data-bgt-detail="job:bbbbbbbbbbbb"]'), 'a command opens its page');
-  assert.match(h.panel.titleHtml(), /<span>Runs<\/span>/, 'its one header row holds the back control, relabelled Runs');
-  assert.match(h.panel.titleHtml(), /aria-label="Back to Runs"/);
+  assert.equal(h.$('[data-bgt-open="job:bbbbbbbbbbbb"]').getAttribute('aria-expanded'), 'true', 'a command opens in its row');
+  assert.ok(h.$('[data-bgt-task="job:bbbbbbbbbbbb"] [data-bgt-output]'));
+  assert.equal(h.$('[data-bgt-detail]'), null, 'no separate page');
+  assert.match(h.panel.titleHtml(), /Background tasks/, 'the header stays the panes own header');
   await h.panel.open({ sessionId: 's1' });
   h.$('[data-value="servers"]').click();
   await h.panel.open({ sessionId: 's1', focusTaskId: 'helper:call-1:task-1' });
@@ -164,7 +165,8 @@ test('Runs: a finished helper sits in the fold with its status, is not cleared b
   const h = harness({ jobs: [job('dddddddddddd', 'completed', { exitCode: 0, endedAtMs: NOW - 60_000 })],
     messages: withHelpers(helperStep({ status: 'completed', childTerminal: true }), helperStep({ childTaskId: 'task-2', childLabel: 'Check links', status: 'failed', childTerminal: true })) });
   await h.panel.open({ sessionId: 's1' });
-  assert.equal(h.$('.session-rail-divider-text').textContent, '3 finished');
+  assert.equal(h.$('.session-rail-divider-text').textContent, 'Finished');
+  assert.equal(h.$('.background-tasks-group-count').textContent, '3');
   assert.equal(h.$('[data-bgt-open="helper:call-1:task-1"] .session-rail-meta').textContent, 'Completed');
   assert.match(h.$('[data-bgt-open="helper:call-1:task-2"] .status-dot').className, /status-dot--error/);
   assert.equal(h.$('[data-bgt-open="helper:call-1:task-1"] .status-dot'), null);
@@ -270,5 +272,20 @@ test('Runs: runningRows() lists the live run while it runs and not once it is cl
   assert.deepEqual(h.panel.runningRows(), []);
   assert.equal(h.panel.runningCount(), 0);
   assert.equal(h.$('[data-bgt-open="live:p1"] .session-rail-meta').textContent, 'Closed', 'it rests in the finished fold');
+  h.close();
+});
+
+test('Runs: a finished run leaving the list is announced, though the running rows did not change (Session shows the count)', async () => {
+  const signals = [];
+  const done = job('dddddddddddd', 'completed', { exitCode: 0, endedAtMs: NOW - 60_000 });
+  const h = harness({ jobs: [job('aaaaaaaaaaaa', 'running'), done], signals });
+  await h.panel.open({ sessionId: 's1' });
+  assert.equal(h.panel.finishedCount(), 1);
+  signals.length = 0;
+  h.push([job('aaaaaaaaaaaa', 'running')]);
+  assert.equal(h.panel.finishedCount(), 0);
+  assert.equal(signals.length, 1);
+  h.push([job('aaaaaaaaaaaa', 'running')]);
+  assert.equal(signals.length, 1, 'no change, no signal');
   h.close();
 });

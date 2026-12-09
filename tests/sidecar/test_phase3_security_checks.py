@@ -30,6 +30,7 @@ def test_phase3_security_invariants_accept_repository() -> None:
 def test_source_attribution_requires_executable_calls(tmp_path) -> None:
     module = _load_script_module("scripts/checks/check_phase3_security_invariants.py")
     tool_execution = tmp_path / "sidecar" / "ai" / "routing" / "tool_execution.py"
+    approval = tmp_path / "sidecar" / "ai" / "routing" / "tool_execution_approval.py"
     transport = tmp_path / "sidecar" / "ai" / "mcp" / "transport_stdio.py"
     tool_execution.parent.mkdir(parents=True)
     transport.parent.mkdir(parents=True)
@@ -37,11 +38,14 @@ def test_source_attribution_requires_executable_calls(tmp_path) -> None:
         "def _build_output_chunk_emitter():\n"
         "    # tool_name=tool_name\n"
         "    pass\n\n"
-        "def approval_if_needed():\n"
-        "    # scan_tool_arguments\n"
-        "    pass\n\n"
         "def execute_tool():\n"
         "    # tool_name=result_tool_name\n"
+        "    pass\n",
+        encoding="utf-8",
+    )
+    approval.write_text(
+        "def _admitted_descriptor():\n"
+        "    # _te_hub.scan_tool_arguments(tool_name=call.tool_id)\n"
         "    pass\n",
         encoding="utf-8",
     )
@@ -55,6 +59,10 @@ def test_source_attribution_requires_executable_calls(tmp_path) -> None:
     violations = module._validate_source_attribution(tmp_path)
 
     assert "sidecar/ai/routing/tool_execution.py missing executable sanitizer attribution" in violations
+    assert (
+        "sidecar/ai/routing/tool_execution_approval.py missing executable sanitizer attribution"
+        in violations
+    )
     assert "sidecar/ai/mcp/transport_stdio.py missing executable sanitizer attribution" in violations
 
 

@@ -3,16 +3,20 @@
     module.exports = factory(
       require('./renderer-subagent-monitor-model'),
       require('./tool-call-utils'),
-      require('./renderer-tool-detail-body')
+      require('./renderer-tool-detail-body'),
+      require('../inventory/action-button'),
+      require('../inventory/text-field')
     );
     return;
   }
   root.rendererSubagentMonitorActivity = factory(
     root.rendererSubagentMonitorModel || {},
     root.toolCallUtils || {},
-    root.rendererToolDetailBody || {}
+    root.rendererToolDetailBody || {},
+    root.inventoryActionButton,
+    root.inventoryTextField
   );
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (modelUtils, toolCallUtils, toolDetailBody) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (modelUtils, toolCallUtils, toolDetailBody, actionButton, textField) {
   'use strict';
 
   // What one child did, for its drill-in: the Overview's Steps list and the
@@ -314,5 +318,90 @@
       + h.section(jt('chat.subagentMonitor.sectionEvidence', 'Evidence'), h.renderEvidence(child));
   }
 
-  return { renderSteps, renderTranscript, stepCountLabel, taskBody };
+  // ---- The page's own chrome (row 206 C32) ---------------------------------
+
+  const ICON_BACK = '<svg class="subagent-monitor-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 4L6 8l4 4"/></svg>';
+
+  // Inside the Runs tab the monitor has no header of its own: one back control, "Runs", that carries the run it
+  // came from so the list can put focus on that helper's row. The id format is the one helperRuns() lists.
+  const helperRunId = (key, childKey) => `helper:${key}:${childKey}`;
+  function runsHeader(viewModel) {
+    const html = ICON_BACK + `<span>${escapeHtml(jt('runs.back', 'Runs'))}</span>`;
+    return '<div class="subagent-monitor-header">' + actionButton({
+      id: 'subagent-runs-back', plain: true, className: 'subagent-monitor-back', trustedHtml: html,
+      ariaLabel: jt('runs.backAria', 'Back to Runs'), title: jt('runs.backAria', 'Back to Runs'),
+      dataset: { 'subagent-runs-back': helperRunId(viewModel?.key, viewModel?.selectedKey) },
+    }) + '</div>';
+  }
+
+  // Opened from a chat row or the Session column: Back returns to the view the panel showed before (the rail closes the page).
+  function backHeader() {
+    const label = jt('chat.subagentMonitor.back', 'Back');
+    return '<div class="subagent-monitor-header">' + actionButton({
+      id: 'subagent-panel-back', plain: true, className: 'subagent-monitor-back', trustedHtml: ICON_BACK + `<span>${escapeHtml(label)}</span>`,
+      ariaLabel: label, title: label, dataset: { 'subagent-panel-back': 'true' },
+    }) + '</div>';
+  }
+
+  // The helpers a chat's messages hold, as plain rows for the Runs list: one per child of every delegation
+  // (the same keys and model the transcript cards and the monitor open with). Running ones carry no end time.
+  function helperRuns(messages) {
+    const list = (Array.isArray(messages) ? messages : []).filter((message) => modelUtils.hasDelegationData?.(message) || message?.tool_result?.metadata?._externalized === true);
+    const keys = new Set();
+    for (const message of list) {
+      for (const step of [].concat(message.agent_status_steps || [], message.agent_progress_snapshot || [])) {
+        const key = String(step?.toolCallId || step?.tool_call_id || step?.childTaskId || step?.taskId || '').trim().slice(0, 200);
+        if (key) keys.add(key);
+      }
+      const callId = String(message.tool_result?.call_id || '').trim().slice(0, 200);
+      if (callId) keys.add(callId);
+    }
+    const rows = [];
+    for (const key of keys) {
+      for (const child of modelUtils.buildMonitorFromMessages?.(list, key, '')?.children || []) {
+        rows.push({
+          id: helperRunId(key, child.key), delegationKey: key, childKey: child.key, label: child.label, live: !child.terminal,
+          failed: child.status === 'failed', statusLabel: child.statusLabel, startedAtMs: child.startedAt || 0,
+          endedAtMs: child.terminal ? child.updatedAt || 0 : 0,
+        });
+      }
+    }
+    return rows;
+  }
+
+  // Stopping one helper has no seam: the button stays focusable (so the reason is reachable) and does nothing.
+  function stopButton() {
+    const reason = jt('chat.subagentMonitor.stopUnavailable', 'Stopping one helper is not available yet. Stop the turn to stop them all.');
+    return actionButton({
+      id: 'subagent-stop', label: jt('chat.subagentMonitor.stop', 'Stop'), className: 'subagent-detail-stop',
+      title: reason, ariaDescription: reason, dataset: { 'subagent-stop': 'true' },
+    }).replace(' type="button"', ' type="button" aria-disabled="true"');
+  }
+
+  // The label with its greyed Stop while the helper runs (a finished one has nothing to stop), the status line (state, clock, then model and effort only when the frame has
+  // them) and the access line (left out when the delegate call and the worktree both say nothing).
+  function detailHead(child, idSuffix, h) {
+    const effort = child.reasoningEffort ? jt('chat.subagentMonitor.effortValue', '{effort} effort', { effort: child.reasoningEffort }) : '';
+    const status = h.statusParts(child, [child.model, effort].filter(Boolean).join(' · '));
+    const access = child.access === 'write'
+      ? jt('chat.subagentMonitor.accessWrite', 'Helper with write access')
+      : (child.access === 'read' ? jt('chat.subagentMonitor.accessRead', 'Read-only helper') : '');
+    return '<div class="subagent-detail-titlerow">'
+      + `<h2 class="subagent-detail-title" id="subagentInspectorTitle${escapeHtml(idSuffix)}">${escapeHtml(child.label)}</h2>`
+      + (child.terminal ? '' : stopButton()) + '</div>'
+      + `<div class="subagent-detail-status">${h.stateDot(child.tone)}<span>${status.join(' · ')}</span></div>`
+      + (access ? `<div class="subagent-detail-access">${escapeHtml(access)}</div>` : '');
+  }
+
+  // A helper takes no messages while it works: a disabled field with the reason in plain sight under it.
+  function messageBox(idSuffix) {
+    return '<div class="subagent-monitor-message">' + textField({
+      id: `subagent-message${idSuffix}`, multiline: true, rows: 1, disabled: true, className: 'subagent-message-field',
+      ariaLabel: jt('chat.subagentMonitor.messageLabel', 'Message to this helper'),
+      hint: jt('chat.subagentMonitor.messagesUnavailable', 'A helper cannot take messages while it works. It reports back to Jenny when it finishes.'),
+      dataset: { 'subagent-message': 'true' },
+    }) + '</div>';
+  }
+
+  return { ICON_BACK, backHeader, detailHead, helperRuns, messageBox, renderSteps, renderTranscript, runsHeader, stepCountLabel, taskBody };
 });

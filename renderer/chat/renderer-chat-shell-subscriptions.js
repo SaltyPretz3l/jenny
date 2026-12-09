@@ -137,7 +137,6 @@
         runMode: state.defaultRunMode || 'ask',
         planMode: false,
         contextPreferences: {
-          historyScope: 'session',
           includePersonality: true,
           includeMemory: true, memoryOptOut: false,
         },
@@ -182,6 +181,7 @@
     // document-level block, in this order, before its own button listeners.
     function bind(addCleanup) {
       let logRenderRafId = 0;
+      let readyLoadFlight = null; // the sessions + snapshots load of the current ready transition, while it runs
       let logRenderPendingWhileHidden = false;
       const requestRenderFrame = (cb) => (typeof window.requestAnimationFrame === 'function'
         ? window.requestAnimationFrame(cb)
@@ -233,24 +233,38 @@
         syncBackendActivityFromStatus(payload);
         handleLifecycleBackendStatus(payload);
         recoverInflightSendsForUnusableBackend(payload);
-        if (!payload || payload.phase !== 'ready') { state.backendReadyLoadHandled = false; } // #9: re-arm dedupe guard
+        if (!payload || payload.phase !== 'ready') { state.backendReadyLoadHandled = false; readyLoadFlight = null; } // #9: re-arm dedupe guard
         if (payload && payload.phase === 'ready') {
           appendClientLog('INFO', 'renderer.backend_ready', { elapsedMs: getRendererElapsedMs(), startupStage: payload.startupStage || '', startupMs: Number(payload.startupMs || 0) });
           Promise.resolve(refreshComposerToolToggles()).catch(() => {}); // Tools row: built from the sidecar's tools_status, which exists only once ready (the boot read runs first) and changes on each re-init (root switch)
+          // P3/D7: only a boot or a reconnect re-reads the session list and memories; a model change, config refresh or unload leaves both as they were (a main process without the field reads as a boot).
+          const reloadsLists = payload.transition_kind === 'boot' || payload.transition_kind === 'reconnect'
+            || state.backendListsLoaded !== true; // also the first ready of an older main, or a boot ready superseded mid-load
           const authSnapshot = await window.jennyShell.auth.getState();
           if (!isCurrentTransition(transitionToken)) return;
           state.auth = authSnapshot;
           if (state.auth.authenticated) {
             // #9: only one of (this push listener, the bootstrap pull) loads per ready transition.
+            // A second ready status supersedes this handler's token while the load is still
+            // running and then skips on the guard, so the load is fenced on its own flight
+            // (ended by leaving ready, sign-out or dispose) and every overlapping ready joins it.
             if (!state.backendReadyLoadHandled) {
               state.backendReadyLoadHandled = true;
-              await loadSessions();
-              if (shouldStopAuthenticatedTransition(transitionToken)) return;
-              await refreshSnapshots();
+              const flight = (async () => {
+                await (reloadsLists ? loadSessions() : null); // awaits either way: `flight` is assigned before the check below
+                if (reloadsLists) state.backendListsLoaded = true;
+                if (readyLoadFlight !== flight || transitionFence.isDisposed() || state.auth?.authenticated !== true) return;
+                await refreshSnapshots();
+              })();
+              readyLoadFlight = flight;
+            }
+            const joinedFlight = readyLoadFlight;
+            if (joinedFlight) {
+              try { await joinedFlight; } finally { if (readyLoadFlight === joinedFlight) readyLoadFlight = null; }
               if (shouldStopAuthenticatedTransition(transitionToken)) return;
             }
             try {
-              await refreshApprovedMemories({ force: true });
+              if (reloadsLists) await refreshApprovedMemories({ force: true });
             } catch (err) {
               if (shouldStopAuthenticatedTransition(transitionToken)) return;
               appendClientLog('WARN', 'chat.refresh_memories_failed', { message: String(err?.message || err) });

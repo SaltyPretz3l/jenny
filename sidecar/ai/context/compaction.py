@@ -20,29 +20,39 @@ from typing import Any, Callable
 from sidecar.ai.context.compaction_breaker import (
     COMPACTION_BREAKER_RESET_SECONDS as COMPACTION_BREAKER_RESET_SECONDS,
 )
-from sidecar.ai.context.compaction_breaker import CompactionCircuitBreaker
+from sidecar.ai.context.compaction_breaker import (
+    CompactionCircuitBreaker,
+    is_not_summary_failure,
+)
 from sidecar.ai.context.compaction_breaker import (
     CompactionCircuitBreakerRegistry as CompactionCircuitBreakerRegistry,
 )
 from sidecar.ai.context.compaction_micro import _MICRO_PRESERVE_TAIL as _MICRO_PRESERVE_TAIL
-from sidecar.ai.context.compaction_micro import MICRO_FIRST_CODE as MICRO_FIRST_CODE
 from sidecar.ai.context.compaction_micro import (
     MICRO_TARGET,
     collect_touched_files,
-    micro_first_accepts,
     microcompact,
     touched_files_block,
 )
 from sidecar.ai.context.compaction_micro import CompactionPolicy as CompactionPolicy
 from sidecar.ai.context.compaction_micro import MicrocompactionResult as MicrocompactionResult
+from sidecar.ai.context.compaction_micro import (
+    browser_outline_budget_chars as browser_outline_budget_chars,
+)
 from sidecar.ai.context.compaction_micro import compaction_policy as compaction_policy
 from sidecar.ai.context.compaction_micro import trim_browser_outlines as trim_browser_outlines
-from sidecar.ai.context.compaction_passes import summarize_source_in_passes
+from sidecar.ai.context.compaction_passes import (
+    fits_one_unaltered_pass,
+    summarize_source_in_passes,
+)
 from sidecar.ai.context.compaction_prompts import (
     COMPACTION_SUMMARY_RETRY_REMINDER,
-    TRUNCATED_SUMMARY_ERRORS,
+    LOGGABLE_SUMMARY_ERRORS,
+    RETRYABLE_SUMMARY_ERRORS,
     build_full_compaction_messages,
+    build_shared_prefix_compaction_messages,
     count_summary_sections,
+    recent_user_messages_block,
     recover_untagged_summary,
     strip_analysis_blocks,
     strip_instruction_echo,
@@ -50,13 +60,17 @@ from sidecar.ai.context.compaction_prompts import (
     summary_retry_details,
     validate_compaction_reply,
 )
+from sidecar.ai.context.compaction_prompts import (
+    summary_failure_code as classify_summary_failure,
+)
 from sidecar.ai.context.compaction_window import _TOOL_PLACEHOLDER as _TOOL_PLACEHOLDER
 from sidecar.ai.context.compaction_window import (
     MID_TURN_TASK_PIN_MAX_TOKENS,
     MID_TURN_TASK_STUB,
     mid_turn_nudge_row,
     mid_turn_task_pin,
-    split_mid_turn_window,
+    split_for_compaction,
+    target_met,
 )
 from sidecar.ai.context.token_budget import (
     CharEstimationBackend,
@@ -115,6 +129,9 @@ class CompactionResult:
     summary_input_truncated: bool = False
     summary_input_dropped_messages: int = 0
     covered_through_tool_call_id: str | None = None
+    # Row 230: the compacted request landed at or under 60% of the trigger. False
+    # when the window is too small for the fixed overhead plus a summary.
+    target_met: bool = True
 
     @property
     def compacted(self) -> bool:
@@ -122,8 +139,8 @@ class CompactionResult:
 
     @property
     def micro_fallback(self) -> bool:
-        """Micro because the summary was unavailable or failed, not by micro-first choice."""
-        return self.strategy == "micro" and self.summary_failure_code != MICRO_FIRST_CODE
+        """Micro is only ever the fallback after an unavailable or failed summary."""
+        return self.strategy == "micro"
 
 
 # ---------------------------------------------------------------------------
@@ -191,57 +208,16 @@ def _split_leading_system_run(
     return list(messages[:boundary]), list(messages[boundary:])
 
 
-def _split_latest_user_round(
-    messages: list[dict[str, Any]],
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Return (older prefix, latest round); the round keeps its turn-context row."""
-    for index in range(len(messages) - 1, -1, -1):
-        if str(messages[index].get("role", "")).strip().lower() == "user":
-            start = index - int(index > 0 and is_turn_context_row(messages[index - 1]))
-            return list(messages[:start]), list(messages[start:])
-    return list(messages), []
-
-
-# The parser's and size guards' own messages. Only these reach the failure
-# log: a generator can raise ValueError with provider or prompt text.
-_LOGGABLE_SUMMARY_ERRORS = frozenset(
-    {
-        "Empty compaction response",
-        "Missing <summary> block in compaction response",
-        "Empty <summary> block in compaction response",
-        "Compaction response exceeded size limit",
-        "Compaction summary exceeded size limit",
-    }
-) | TRUNCATED_SUMMARY_ERRORS
-
-
-def _summary_failure_code(error: Exception) -> str:
-    if isinstance(error, TimeoutError):
-        return "summary_timeout"
-    if isinstance(error, ValueError):
-        message = str(error).lower()
-        if "size limit" in message:
-            return "summary_oversized"
-        return "summary_malformed"
-    return "summary_generation_failed"
-
-
-# A non-empty reply the parser rejects as sectionless earns one re-ask. An
-# empty reply does not: it usually means hidden reasoning spent the budget.
-_RETRYABLE_SUMMARY_ERRORS = frozenset(
-    {
-        "Missing <summary> block in compaction response",
-        "Empty <summary> block in compaction response",
-    }
-) | TRUNCATED_SUMMARY_ERRORS
-
-
 @dataclass
 class _SummaryAttempt:
     """One full-compaction attempt: at most two generate calls per pass, one breaker verdict."""
 
     raw_response: str | None = None
     retried: bool = False
+    # Shared-prefix requests end on the instruction row: a reminder appended after it would
+    # be a mid-conversation system row or a second user row, which strict templates refuse
+    # (row 230 audit G2-1), so it joins that row instead.
+    fold_reminder: bool = False
 
     def generate(self, generate_fn: Callable[..., str], messages: list[Any]) -> str:
         self.raw_response = None
@@ -257,7 +233,7 @@ class _SummaryAttempt:
         try:
             return self.generate(generate_fn, messages)
         except ValueError as error:
-            if self.raw_response is None or str(error) not in _RETRYABLE_SUMMARY_ERRORS:
+            if self.raw_response is None or str(error) not in RETRYABLE_SUMMARY_ERRORS:
                 raise
             reminder, retry_data = summary_retry_details(str(error), self.raw_response)
             log_event(
@@ -270,6 +246,10 @@ class _SummaryAttempt:
                 data=retry_data,
             )
         self.retried = True
+        if self.fold_reminder and messages and messages[-1].get("role") == "user":
+            last = messages[-1]
+            joined = {**last, "content": f"{last.get('content', '')}\n\n{reminder['content']}"}
+            return self.generate(generate_fn, [*messages[:-1], joined])
         return self.generate(generate_fn, [*messages, reminder])
 
     def failure_data(self) -> dict[str, Any]:
@@ -291,6 +271,74 @@ def _summary_row(summary_text: str) -> dict[str, Any]:
     }
 
 
+def _words_the_user_wrote(
+    rows: list[dict[str, Any]], task_row: dict[str, Any] | None
+) -> list[dict[str, Any]]:
+    """The rows the verbatim block may quote: never the pinned task row, and after it (mid-turn)
+    no user row the loop wrote itself (nudges, job notices, retry correctives); only a steer
+    (``steer: True``) is the person speaking mid-turn."""
+    after_task = False
+    kept: list[dict[str, Any]] = []
+    for row in rows:
+        if row is task_row:
+            after_task = True
+            continue
+        if after_task and row.get("role") == "user" and row.get("steer") is not True:
+            continue
+        kept.append(row)
+    return kept
+
+
+def _shared_prefix_summary(
+    summary_source: list[dict[str, Any]],
+    budget: TokenBudget,
+    backend: TokenizerBackend,
+    *,
+    leading_system: list[dict[str, Any]],
+    generate_fn: Callable[[list[dict[str, Any]]], str],
+    base_prompt: str | None,
+    pin_first: bool,
+) -> Any:
+    """The shared-prefix summary's pass outcome, or ``None`` when it failed (logged) or the
+    source does not fit one unaltered request (the transcript form takes it)."""
+    build_request = partial(
+        build_shared_prefix_compaction_messages,
+        leading_system=leading_system,
+        base_prompt=base_prompt,
+    )
+    if not fits_one_unaltered_pass(summary_source, budget, backend, build_request=build_request):
+        logger.info(
+            "Shared-prefix compaction skipped: the source needs more than one unaltered pass.",
+            extra={"data": {"rows": len(summary_source)}},
+        )
+        return None
+    attempt = _SummaryAttempt(fold_reminder=True)
+    try:
+        return summarize_source_in_passes(
+            summary_source,
+            budget,
+            backend,
+            build_request=build_request,
+            summarize=partial(attempt.summarize, generate_fn),
+            summary_row=_summary_row,
+            pin_first=pin_first,
+        )
+    except Exception as exc:  # noqa: BLE001 - the transcript form is the fallback.
+        if is_not_summary_failure(exc):
+            raise
+        logger.warning(
+            "Shared-prefix compaction summary failed; using the transcript form.",
+            extra={
+                "data": {
+                    "reason_code": classify_summary_failure(exc),
+                    "error_type": type(exc).__name__,
+                    **attempt.failure_data(),
+                },
+            },
+        )
+        return None
+
+
 def compact_context(  # noqa: C901, PLR0912, PLR0915  # orchestrator
     messages: list[dict[str, Any]],
     budget: TokenBudget,
@@ -306,24 +354,34 @@ def compact_context(  # noqa: C901, PLR0912, PLR0915  # orchestrator
     task_content: str | None = None,
     plan_approved_in_turn: bool = False,
     policy: CompactionPolicy | None = None,
-    micro_passes_used: int = 0,
     threshold_scale: float = 1.0,
+    shared_generate_fn: Callable[[list[dict[str, Any]]], str] | None = None,
+    reserved_tokens: int = 0,
 ) -> CompactionResult:
-    """Compact context using the best available strategy.
+    """Compact context: one path, a full summary at the trigger (row 230).
 
     1. If token usage is below the auto-compact threshold → no-op.
-    2. With ``policy.micro_first`` (row 60) and passes left → microcompact,
-       kept when it alone reaches the micro target.
-    3. If circuit breaker is open or no ``generate_fn`` → microcompact.
-    4. Otherwise → full compaction via ``generate_fn``, falling back to
-       microcompact on failure.
+    2. If the circuit breaker is open or there is no ``generate_fn`` → microcompact.
+    3. Otherwise → full compaction via ``generate_fn``, falling back to
+       microcompact (tool-output stubbing, never saved) on failure.
 
-    ``policy=None`` is the summary-first ladder, byte for byte.
+    ``mode`` picks the cut (compaction_split): ``turn_boundary`` (preflight),
+    ``mid_turn`` (tool loop) or ``manual``. ``policy`` carries only the recall
+    hint and the touched-files list.
 
     ``threshold_scale`` (0-1] moves the trigger and the micro target in the estimate's
     units, for a pass the provider's count forced: the estimate can sit far under its
     own threshold while the real prompt is over the line, and a pass aimed at the
     estimate's target then frees too little and repeats.
+
+    ``shared_generate_fn`` (row 230 O2; else ``generate_fn.shared_prefix`` when the
+    engine opted in) runs the shared-prefix summary first: the live rows plus one
+    instruction, so the request reads the prompt cache the chat already paid for. Any
+    failure falls back to the transcript form through ``generate_fn``.
+
+    ``reserved_tokens`` is what the next request adds beyond ``messages`` (manual compaction's
+    system prompt and tools): the kept tail and the target leave room for it; the summariser's
+    own request, which carries none of it, does not.
     """
     scale = min(max(float(threshold_scale), 0.25), 1.0)
     micro_target = MICRO_TARGET * scale
@@ -335,23 +393,18 @@ def compact_context(  # noqa: C901, PLR0912, PLR0915  # orchestrator
     threshold = int(budget.auto_compact_threshold(num_tools) * scale)
 
     leading_system, conversation = _split_leading_system_run(messages)
-    mid_turn_window = None
-    if mode == "mid_turn":
-        window = split_mid_turn_window(
-            conversation,
-            budget,
-            backend,
-            num_tools=num_tools,
-            task_content=task_content,
-        )
-        if window.applicable:
-            mid_turn_window = window
-            summary_source = window.summary_source
-            recent_round = window.tail
-        else:
-            summary_source, recent_round = _split_latest_user_round(conversation)
-    else:
-        summary_source, recent_round = _split_latest_user_round(conversation)
+    split = split_for_compaction(
+        conversation,
+        budget,
+        backend,
+        mode=mode,
+        num_tools=num_tools,
+        threshold=threshold,
+        fixed_tokens=estimate_messages_tokens(leading_system, backend) + max(0, reserved_tokens),
+        task_content=task_content,
+    )
+    mid_turn_window = split.mid_turn
+    summary_source, recent_round = split.summary_source, split.tail
 
     if tokens_before <= threshold:
         if not force or not (summary_source and recent_round):
@@ -361,24 +414,6 @@ def compact_context(  # noqa: C901, PLR0912, PLR0915  # orchestrator
                 tokens_before=tokens_before,
                 tokens_after=tokens_before,
             )
-
-    micro = None
-    if policy is not None:
-        micro = microcompact(
-            messages, budget, backend, num_tools=num_tools, target_fraction=micro_target,
-            recall_hint=policy.recall_hint, keep_argument_keys=policy.keep_argument_keys,
-        )
-        if policy.micro_first and micro_passes_used < policy.max_micro_passes:
-            micro_tokens = estimate_messages_tokens(micro.messages, backend)
-            if micro_first_accepts(tokens_before, micro_tokens, threshold):
-                return CompactionResult(
-                    messages=micro.messages,
-                    strategy="micro",
-                    tokens_before=tokens_before,
-                    tokens_after=micro_tokens,
-                    summary_status="not_applicable",
-                    summary_failure_code=MICRO_FIRST_CODE,
-                )
 
     # -- Try full compaction first -------------------------------------------
     circuit_open = breaker.is_open()
@@ -397,10 +432,20 @@ def compact_context(  # noqa: C901, PLR0912, PLR0915  # orchestrator
         # lands in `conversation` and is re-folded into the fresh summary.
         if summary_source and recent_round:
             attempt = _SummaryAttempt()
+            pin_first = is_compaction_summary_content(summary_source[0].get("content"))
+            shared_fn = shared_generate_fn or getattr(generate_fn, "shared_prefix", None)
             try:
+                shared = (
+                    _shared_prefix_summary(
+                        summary_source, budget, backend, leading_system=leading_system,
+                        generate_fn=shared_fn, base_prompt=base_prompt, pin_first=pin_first,
+                    )
+                    if callable(shared_fn)
+                    else None
+                )
                 # An over-limit source is folded in passes, so no row is dropped
                 # short of the pass and time caps (compaction_passes).
-                admission = summarize_source_in_passes(
+                admission = shared or summarize_source_in_passes(
                     summary_source,
                     budget,
                     backend,
@@ -411,7 +456,7 @@ def compact_context(  # noqa: C901, PLR0912, PLR0915  # orchestrator
                     ),
                     summarize=partial(attempt.summarize, generate_fn),
                     summary_row=_summary_row,
-                    pin_first=is_compaction_summary_content(summary_source[0].get("content")),
+                    pin_first=pin_first,
                 )
                 summary_text = admission.summary_text
                 summary_section_count = count_summary_sections(summary_text)
@@ -419,6 +464,12 @@ def compact_context(  # noqa: C901, PLR0912, PLR0915  # orchestrator
                 if summary_bytes > MAX_COMPACTION_SUMMARY_BYTES:
                     raise ValueError("Compaction summary exceeded size limit")
                 system_content = _summary_row(summary_text)["content"]
+                # Appended mechanically and verbatim: the model never rewrites the
+                # user's own last words. A mid-turn task row is pinned on its own.
+                task_row = mid_turn_window.task_message if mid_turn_window else None
+                system_content += recent_user_messages_block(
+                    _words_the_user_wrote(summary_source, task_row)
+                )
                 if policy is not None and policy.touched_files:
                     system_content += touched_files_block(collect_touched_files(messages))
                 if mid_turn_window is not None:
@@ -467,7 +518,11 @@ def compact_context(  # noqa: C901, PLR0912, PLR0915  # orchestrator
                             if mid_turn_window is not None
                             else None
                         ),
+                        target_met=target_met(tokens_after + max(0, reserved_tokens), threshold),
                     )
+                # A summary that frees nothing is a failed summary: without counting it, a chat
+                # whose fixed overhead fills the window pays for one on every turn.
+                breaker.record_failure()
                 summary_status_out = "failed"
                 summary_failure_code = "no_reduction"
                 logger.warning(
@@ -482,8 +537,10 @@ def compact_context(  # noqa: C901, PLR0912, PLR0915  # orchestrator
                     },
                 )
             except Exception as exc:  # noqa: BLE001
+                if is_not_summary_failure(exc):
+                    raise
                 breaker.record_failure()
-                summary_failure_code = _summary_failure_code(exc)
+                summary_failure_code = classify_summary_failure(exc)
                 summary_status_out = "failed"
                 logger.warning(
                     "Full compaction failed; falling back to microcompaction.",
@@ -495,7 +552,7 @@ def compact_context(  # noqa: C901, PLR0912, PLR0915  # orchestrator
                             **attempt.failure_data(),
                             **(
                                 {"error_message": str(exc)}
-                                if str(exc) in _LOGGABLE_SUMMARY_ERRORS
+                                if str(exc) in LOGGABLE_SUMMARY_ERRORS
                                 else {}
                             ),
                         },
@@ -505,10 +562,15 @@ def compact_context(  # noqa: C901, PLR0912, PLR0915  # orchestrator
             summary_failure_code = "summary_prefix_unavailable"
 
     # -- Fall back to microcompaction ----------------------------------------
-    if micro is None:
-        micro = microcompact(
-            messages, budget, backend, num_tools=num_tools, target_fraction=micro_target
-        )
+    micro = microcompact(
+        messages,
+        budget,
+        backend,
+        num_tools=num_tools,
+        target_fraction=micro_target,
+        recall_hint=bool(policy and policy.recall_hint),
+        keep_argument_keys=policy.keep_argument_keys if policy is not None else frozenset(),
+    )
     tokens_after = estimate_messages_tokens(micro.messages, backend)
 
     if tokens_after > budget.error_threshold(num_tools):

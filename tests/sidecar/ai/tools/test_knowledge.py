@@ -20,6 +20,7 @@ from sidecar.ai.error_codes import (
     CMP_TOOL_OUTSIDE_WORKSPACE,
 )
 from sidecar.ai.tools.builtins import file_state as file_state_module
+from sidecar.ai.tools.builtins.grep_search_settings import _SEARCH_SETTINGS
 from sidecar.ai.tools.builtins.knowledge import (
     configure_knowledge_tools,
     knowledge_exec_tool,
@@ -239,8 +240,30 @@ def test_search_result_has_no_workspace_relative_header(corpus: dict[str, Path])
     text = str(_payload(result)["result"])
     assert "workspace-relative" not in text
     assert text.startswith("Found 1 matches in 1 files for pattern 'needle':\n")
-    assert "handbook/guide.md:1:needle three" in text
+    assert text.endswith("handbook/guide.md\n1:needle three")
     assert result.metadata["searched_root"] == "handbook"
+
+
+def test_search_result_groups_matches_under_one_line_per_file(
+    corpus: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (corpus["root_a"] / "context.txt").write_text(
+        "leading context\nthe needle line\ntrailing context\nmore needle\n", encoding="utf-8"
+    )
+    arguments = {"pattern": "needle", "root": "project-x", "include_glob": "context.txt"}
+
+    grouped = knowledge_search_tool({**arguments, "context_lines": 1}, _WORKSPACE)
+    monkeypatch.setitem(_SEARCH_SETTINGS, "grouped_output", False)
+    legacy = knowledge_search_tool(arguments, _WORKSPACE)
+
+    assert str(_payload(grouped)["result"]).endswith(
+        "project-x/context.txt\n1-leading context\n2:the needle line\n"
+        "3-trailing context\n--\n4:more needle"
+    )
+    assert _payload(grouped)["sources"][0]["snippet"] == "the needle line"
+    assert str(_payload(legacy)["result"]).endswith(
+        "project-x/context.txt:2:the needle line\nproject-x/context.txt:4:more needle"
+    )
 
 
 @posix_only("':' is reserved for NTFS streams on Windows")

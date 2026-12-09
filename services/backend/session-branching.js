@@ -18,6 +18,7 @@ const {
   normalizeGeneratedArtifactMetadataList,
 } = require('../artifact-metadata-utils');
 const { isPrimaryRole } = require('./primary-session');
+const { settleCopiedPendingApprovals } = require('./chat-terminal-tool-repair-planner');
 
 // The record fields an internal caller may set on a new branch (row 94 P2: a primary-chat proposal's fork
 // carries the reserved incarnation, its spawned_from proof, reporting and the accepted preferences).
@@ -267,10 +268,11 @@ function forkSession(sessionStore, sourceSessionId, atMessageId, options = {}) {
   }
 
   const branchCreatedAt = new Date().toISOString();
-  const branchedMessages = sourceMessages
+  // The branch has no turn of its own: a request still pending in the copy is recorded as cancelled.
+  const branchedMessages = settleCopiedPendingApprovals(sourceMessages
     .slice(0, forkIndex + 1)
     .filter((message) => message.kind !== 'memory_note')
-    .map((message) => branchMessage(message, options.artifactRewrite));
+    .map((message) => branchMessage(message, options.artifactRewrite)));
 
   if (branchedMessages.length === 0) {
     return null;

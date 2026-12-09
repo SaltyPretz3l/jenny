@@ -127,6 +127,75 @@ def test_multiple_calls_announce_in_order_with_stable_ids(
     ]
 
 
+def test_truncated_earlier_call_keeps_later_ids_matching_announcements(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A `length` stop drops the call whose arguments were cut short. The
+    # survivor must keep its raw stream position, so its synthesized id still
+    # equals the announced one, and the dropped call is never announced.
+    _patch_stream(
+        monkeypatch,
+        [
+            _tool_call_chunk(
+                {"function": {"name": "read_file", "arguments": '{"path": "a.t'}}
+            ),
+            _tool_call_chunk(
+                {"function": {"name": "write_file", "arguments": {"path": "b.txt"}}}
+            ),
+            {"message": {}, "done": True, "done_reason": "length"},
+        ],
+    )
+
+    events, result = _drain(
+        stream_with_tools(
+            FakeEngine(),
+            prompt="hi",
+            tools=[{"function": {"name": "read_file"}}, {"function": {"name": "write_file"}}],
+        )
+    )
+
+    announcements = [
+        event for event in events
+        if isinstance(event, EngineEvent) and event.kind == ENGINE_EVENT_TOOL_CALL_COMPLETED
+    ]
+    assert [event.tool_name for event in announcements] == ["write_file"]
+    assert [event.sequence for event in announcements] == [1]
+    assert [call.tool_id for call in result.tool_calls] == ["write_file"]
+    assert [event.tool_call_id for event in announcements] == [
+        call.call_id for call in result.tool_calls
+    ]
+
+
+def test_unparseable_call_on_clean_stop_still_dispatches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Not announced early (it could have been dropped), but a clean stop
+    # keeps it executable: it reaches the final result at its raw position.
+    _patch_stream(
+        monkeypatch,
+        [
+            _tool_call_chunk(
+                {"function": {"name": "read_file", "arguments": '{"path": "a.t'}},
+                done=True,
+            ),
+        ],
+    )
+
+    events, result = _drain(
+        stream_with_tools(
+            FakeEngine(),
+            prompt="hi",
+            tools=[{"function": {"name": "read_file"}}],
+        )
+    )
+
+    assert not [
+        event for event in events
+        if isinstance(event, EngineEvent) and event.kind == ENGINE_EVENT_TOOL_CALL_COMPLETED
+    ]
+    assert [call.tool_id for call in result.tool_calls] == ["read_file"]
+
+
 def test_kill_switch_suppresses_announcement(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("JENNY_ENABLE_TOOL_CALL_EARLY_ANNOUNCE", "0")
     _patch_stream(

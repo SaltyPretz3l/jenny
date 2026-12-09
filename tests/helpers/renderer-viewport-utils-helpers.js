@@ -254,6 +254,7 @@ function createViewportControllerHarness(options = {}) {
       thinkingController,
       reducedMotionQuery: { get matches() { return reducedMotion; } },
       timelineVirtualizer: options.timelineVirtualizer || null,
+      scrollCoordinator: options.scrollCoordinator || null,
     },
     callbacks: {
       mergeReasoningEntries() { return []; },

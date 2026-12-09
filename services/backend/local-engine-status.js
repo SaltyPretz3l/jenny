@@ -17,53 +17,28 @@ function stampManagedServer(service, failure) {
 const { resolveManagedConfiguredModel, resolveOpenAICompatibleApiUrl } = require('./managed-sidecar-config');
 const { sameLocalOrigin } = require('../local-origin');
 const { CLOUD_ENGINE_TYPES } = require('../model-size-class');
+const { managedBootTargetMissing, startupIdleLabel } = require('./backend-config');
 const { clearManagedInitializeStall, markManagedInitializeStalled } = require('./managed-sidecar-chat-reconnect');
 const {
   MANAGED_ENGINE_TYPE,
   claimManagedEngineLoad,
+  isModelTransitionActive,
   isPendingManagedLoad,
   managedLoadPatch,
 } = require('./managed-engine-load');
-
-// Inactivity watchdog budget for managed model acquisition. During Ollama's
-// "verifying sha256 digest" phase the sidecar emits the status once and then
-// goes silent for tens of seconds (no runtime.progress) while a multi-GB model
-// is hashed. A 15s budget aborted first-run acquisition mid-verify even after
-// the sidecar's own socket timeout was widened. Sized to the runtime's
-// model_load_grace_seconds default (300s) so a single silent verify gap cannot
-// trip the watchdog; the absolute ceiling below still bounds the whole flight.
-// Callers may override via options.inactivityTimeoutMs (see normalizePositiveTimeout).
-const DEFAULT_INACTIVITY_TIMEOUT_MS = 300_000;
-// Absolute ceiling for the whole acquisition flight. Deliberately 15s ABOVE the
-// sidecar's own _PULL_TIMEOUT (600s, sidecar/ai/engines/ollama_shared.py) so the
-// sidecar always gives up first and surfaces a clean typed failure; this watchdog
-// is the backstop for a sidecar that never answers at all. Keep the two in step --
-// if this drops to or below 600s, Electron aborts still-running pulls.
-const DEFAULT_ABSOLUTE_TIMEOUT_MS = 615_000;
-const MAX_SAFE_BYTES = Number.MAX_SAFE_INTEGER;
-const PROGRESS_STAGE = Object.freeze({
-  model_acquiring: 1,
-  model_loading: 2,
-  model_ready: 3,
-});
-
-function createManagedInitializeTimeoutError(timeoutMs, kind = 'inactivity') {
-  const error = new Error(
-    `Managed sidecar initialization ${kind} timed out after ${timeoutMs}ms.`
-  );
-  error.error_code = SIDECAR_ERROR_CODES.TIMEOUT;
-  error.category = 'timeout';
-  error.retryable = true;
-  return error;
-}
-
-function createManagedInitializeCancellationError(reason = 'Managed sidecar initialization cancelled.') {
-  const error = reason instanceof Error ? reason : new Error(String(reason || 'Initialization cancelled.'));
-  error.error_code = error.error_code || SIDECAR_ERROR_CODES.ABORTED;
-  error.category = error.category || 'cancelled';
-  error.retryable = false;
-  return error;
-}
+const {
+  DEFAULT_ABSOLUTE_TIMEOUT_MS,
+  DEFAULT_INACTIVITY_TIMEOUT_MS,
+  MAX_SAFE_BYTES,
+  PROGRESS_STAGE,
+  createInitializeBusyError,
+  createManagedInitializeCancellationError,
+  createManagedInitializeTimeoutError,
+  normalizePositiveTimeout,
+  normalizeProgress,
+  spendTransitionKind,
+  transitionKindForReason,
+} = require('./local-engine-status-progress');
 
 function createModelUnavailableError(model, fallback, engineType = '') {
   const reason = String(
@@ -78,61 +53,24 @@ function createModelUnavailableError(model, fallback, engineType = '') {
   return error;
 }
 
-// A boot with "Load model at startup" off starts no local server, so a no-model
-// probe of the engine's port failing to connect is that setting at work, not a
-// fault: the runtime reads ready with no model. A later no-model init (a
-// settings refresh) keeps that idle until something loads; a timeout, a model
-// load or a later init after a load is still a failure.
-function isStartupLoadOffIdle(service, { reason, requestedModel, error } = {}) {
-  return (reason === 'startup' || service?._startupIdleByChoice === true)
-    && !String(requestedModel || '').trim()
-    && error?.error_code === AI_ERROR_CODES.ENGINE_CONNECTION
-    && service?.configService?.getLocalEngines?.()?.startupModelLoad === false;
+// A boot with "Load model at startup" off, or with managed llama-server and no
+// boot target (managedBootTargetMissing), starts no local server, so a no-model
+// probe of the engine's port failing to connect is expected, not a fault: the
+// runtime reads ready with no model. A later no-model init (a settings refresh)
+// keeps that idle until something loads; a timeout, a model load or a later init
+// after a load is still a failure. Returns the reason, or '' for a failure.
+function startupIdleReason(service, { reason, requestedModel, requestedEngineType, error } = {}) {
+  if (reason !== 'startup' && service?._startupIdleByChoice !== true) return '';
+  if (String(requestedModel || '').trim() || error?.error_code !== AI_ERROR_CODES.ENGINE_CONNECTION) return '';
+  const engines = service?.configService?.getLocalEngines?.();
+  if (engines?.startupModelLoad === false) return startupIdleLabel(engines);
+  return requestedEngineType === 'openai-compatible' && managedBootTargetMissing(engines)
+    ? startupIdleLabel(engines) : '';
 }
 
-function createInitializeBusyError(activeModel, requestedModel) {
-  const error = new Error(
-    `Model initialization is already in progress for "${activeModel || 'the active runtime'}"; `
-    + `retry "${requestedModel}" after it completes.`
-  );
-  error.error_code = AI_ERROR_CODES.ENGINE_CONNECTION;
-  error.category = 'model_busy';
-  error.retryable = true;
-  return error;
-}
-
-function normalizePositiveTimeout(value, fallback) {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed > 0 ? Math.max(Math.trunc(parsed), 1) : fallback;
-}
-
-function normalizeProgress(message) {
-  if (!message || message.method !== 'runtime.progress') {
-    return null;
-  }
-  const params = message.params;
-  if (!params || typeof params !== 'object' || Array.isArray(params)) {
-    return null;
-  }
-  const state = String(params.state || '').trim().toLowerCase();
-  if (!PROGRESS_STAGE[state]) {
-    return null;
-  }
-  const boundedNumber = (value, maximum) => {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) && parsed >= 0
-      ? Math.min(parsed, maximum)
-      : 0;
-  };
-  return {
-    state,
-    engine: String(params.engine || '').trim().toLowerCase().slice(0, 40),
-    model: String(params.model || '').trim().slice(0, 240),
-    status: String(params.status || '').trim().slice(0, 160),
-    percent: boundedNumber(params.percent, 100),
-    completed_bytes: Math.trunc(boundedNumber(params.completed_bytes, MAX_SAFE_BYTES)),
-    total_bytes: Math.trunc(boundedNumber(params.total_bytes, MAX_SAFE_BYTES)),
-  };
+function emitBackendStatus(service) {
+  service.emit('backend-status', buildObservedBackendStatus(service));
+  spendTransitionKind(service);
 }
 
 function setModelLifecycle(service, patch = {}, { emit = true } = {}) {
@@ -171,9 +109,7 @@ function setModelLifecycle(service, patch = {}, { emit = true } = {}) {
   // Any load (or its failure) ends the boot's deliberate no-model idle.
   if (state !== 'unloaded') service._startupIdleByChoice = false;
   recordModelLoadDuration(service, previous, next);
-  if (emit && typeof service.emit === 'function') {
-    service.emit('backend-status', buildObservedBackendStatus(service));
-  }
+  if (emit && typeof service.emit === 'function') emitBackendStatus(service);
   return next;
 }
 
@@ -235,11 +171,12 @@ function readLastLoadMs(service, lifecycle) {
   return entry && Number(entry.lastMs) > 0 ? Number(entry.lastMs) : null;
 }
 
-// A managed llama-server state change drives the model lifecycle
-// (managed-engine-load.js builds the patch; this module owns the write).
-function observeManagedLlamaServerState(service, managerStatus) {
-  const patch = managedLoadPatch(service, managerStatus);
-  if (patch) setModelLifecycle(service, patch);
+// A managed engine (llama-server, ninfer, strata) state change drives the model lifecycle.
+function observeManagedEngineState(service, kind, managerStatus) {
+  const patch = managedLoadPatch(service, managerStatus, kind);
+  if (!patch) return;
+  if (!service._managedInitializeFlight) service._transitionKind = 'model_change'; // a flight stamps its own kind
+  setModelLifecycle(service, patch);
 }
 
 // When no initialize flight is live, reconcile unloaded/acquiring/loading state
@@ -328,6 +265,7 @@ function buildObservedBackendStatus(service, rawStatus = null) {
     detail,
     sidecar_state: sidecarSpawned ? 'sidecar_spawned' : String(status.phase || 'stopped'),
     model_state: lifecycle.state || 'unloaded',
+    ...(service._transitionKind ? { transition_kind: service._transitionKind } : {}),
     model_lifecycle: { ...lifecycle },
     model_acquisition: {
       requested_model: lifecycle.requested_model || '',
@@ -392,6 +330,7 @@ async function initializeManagedSidecarWithTimeout(service, options = {}) {
   service._managedInitializeGeneration = generation;
   service.currentEngineType = requestedEngineType;
   service._managedPendingModel = requestedModel;
+  service._transitionKind = transitionKindForReason(options.reason);
   // A managed-server load of this model is still this load: keep its clock.
   const managedLoad = claimManagedEngineLoad(service, requestedModel, requestedEngineType);
   const lifecycleModel = managedLoad ? managedLoad.model : requestedModel;
@@ -420,6 +359,7 @@ async function initializeManagedSidecarWithTimeout(service, options = {}) {
   let lastPercent = 0;
   let lastCompletedBytes = 0;
   let lastStatus = '';
+  let emittedTerminalStatus = false;
   const isCurrentProcess = () => (
     service._managedInitializeGeneration === generation
     && service.sidecarManager.process === processGeneration
@@ -446,6 +386,7 @@ async function initializeManagedSidecarWithTimeout(service, options = {}) {
       || progress.completed_bytes > lastCompletedBytes
       || (stage === lastStage && Boolean(progress.status) && progress.status !== lastStatus);
     if (!forward) {
+      armIdleTimer(); // a repeated stage is the load's heartbeat: alive, nothing new to show
       return;
     }
     lastStage = Math.max(lastStage, stage);
@@ -453,6 +394,7 @@ async function initializeManagedSidecarWithTimeout(service, options = {}) {
     lastCompletedBytes = Math.max(lastCompletedBytes, progress.completed_bytes);
     lastStatus = progress.status || lastStatus;
     armIdleTimer();
+    if (progress.state === 'model_ready') return; // the terminal write announces ready once
     setModelLifecycle(service, {
       state: progress.state.replace(/^model_/, ''),
       requested_model: progress.model || requestedModel,
@@ -558,17 +500,20 @@ async function initializeManagedSidecarWithTimeout(service, options = {}) {
       // The running sidecar now holds the credential generation captured above.
       service._chatgptRuntimeCredentialEpoch = authEpochAtSend;
       // A no-model openai-compatible init still probes its endpoint: a
-      // fallback there is a dead port, not a ready runtime — unless "Load
-      // model at startup" is off, when no server was started on purpose: the
-      // runtime is up with no model, and the first send loads the default.
+      // fallback there is a dead port, not a ready runtime — unless the boot
+      // started no server on purpose (startupIdleReason): the runtime is up
+      // with no model, and the first send loads the default.
       let idleByChoice = false;
       if (probesEngine && service._lastEngineFallback) {
         const unavailable = createModelUnavailableError(requestedModel, service._lastEngineFallback, requestedEngineType);
-        idleByChoice = isStartupLoadOffIdle(service, { reason: options.reason, requestedModel, error: unavailable });
-        if (!idleByChoice) throw unavailable;
+        const idleReason = startupIdleReason(service, {
+          reason: options.reason, requestedModel, requestedEngineType, error: unavailable,
+        });
+        if (!idleReason) throw unavailable;
+        idleByChoice = true;
         service._emitServiceLog('INFO', 'backend.startup_idle_by_choice', {
           engine: requestedEngineType,
-          reason: 'startup_model_load_off',
+          reason: idleReason,
         });
       }
       service._startupIdleByChoice = idleByChoice;
@@ -584,16 +529,19 @@ async function initializeManagedSidecarWithTimeout(service, options = {}) {
         featureSettingsRevision
       );
       const warmupFailure = initializeLoadFailure(service, payload, requestedModel);
+      emittedTerminalStatus = true; // both branches write the terminal lifecycle
       if (warmupFailure) {
-        // The sidecar accepted the model but its warmup already failed: the
-        // runtime is up with nothing loaded, and the UI says why.
+        // Warmup failed after the sidecar accepted the model: nothing is loaded.
         service.currentModel = '';
+        service.currentStatus = buildManagedStatusSnapshot(service, { model: '', model_loaded: false });
         setModelLifecycle(service, {
           state: 'unavailable', requested_model: lifecycleModel, engine: service.currentEngineType,
           status: 'Model failed to load', error_code: AI_ERROR_CODES.ENGINE_CONNECTION, failure: warmupFailure,
         });
-        service.currentStatus = buildManagedStatusSnapshot(service, { model: '', model_loaded: false });
-        return payload;
+        if (options.reason !== 'model_load') return payload;
+        throw Object.assign(createModelUnavailableError(requestedModel, {
+          reason: warmupFailure.message || 'The model failed to load.',
+        }, service.currentEngineType), { lifecycleSettled: true, failure: warmupFailure });
       }
       setModelLifecycle(service, {
         state: requestedModel ? 'ready' : 'unloaded',
@@ -613,7 +561,8 @@ async function initializeManagedSidecarWithTimeout(service, options = {}) {
         && !service._stopping
         && finalError?.error_code !== SIDECAR_ERROR_CODES.ABORTED
       );
-      if (mayApplyFailure && probesEngine) {
+      if (mayApplyFailure && probesEngine && finalError?.lifecycleSettled !== true) {
+        emittedTerminalStatus = true;
         service.currentModel = '';
         service.currentEngineType = requestedEngineType;
         service._managedPendingModel = '';
@@ -650,39 +599,25 @@ async function initializeManagedSidecarWithTimeout(service, options = {}) {
       removeRaceAbort?.();
       if (service._managedInitializeFlight?.generation === generation) {
         service._managedInitializeFlight = null;
-        // Aborted/superseded flights skip the terminal lifecycle write above.
-        // Push one corrective status so pushed-event consumers (the top-deck
-        // lifecycle pill) settle instead of latching a mid-load phase forever;
-        // presentModelLifecycle heals the stale state at read time. Suppressed
-        // during shutdown so a healed "ready" cannot overwrite stopping state.
-        if (!service._disposed && !service._stopping && typeof service.emit === 'function') {
+        // Only an aborted or superseded flight (no terminal write above) pushes a
+        // corrective status, so the lifecycle pill settles instead of latching a
+        // mid-load phase; presentModelLifecycle heals the state at read time.
+        // Suppressed during shutdown so a healed "ready" cannot overwrite stopping.
+        if (!emittedTerminalStatus && !service._disposed && !service._stopping && typeof service.emit === 'function') {
           service.emit('backend-status', buildObservedBackendStatus(service));
         }
+        spendTransitionKind(service);
       }
     }
   });
   service._managedInitializeFlight = flight;
-  service.emit('backend-status', buildObservedBackendStatus(service));
+  // A switch's first push is model_loading; this one would read 'Preparing model' as sidecar_spawned.
+  if (managedLoad || !isModelTransitionActive(service)) emitBackendStatus(service);
   return flight.promise;
 }
 
 function buildLocalEngineStatusSnapshot(service, overrides = {}) {
   return buildManagedStatusSnapshot(service, overrides);
-}
-
-// The sidecar initialize talks only to the configured engine. With llama-server
-// as that engine, startup still waited ~8.8 s on Ollama's GPU discovery
-// (2026-09-22 diagnostics). An openai-compatible endpoint may be Ollama's own
-// /v1, so only an endpoint that is known and not Ollama skips the wait. A cloud
-// engine never reaches Ollama during initialize either.
-function initializeNeedsOllama(service) {
-  const engineType = String(service.currentEngineType || '').trim().toLowerCase();
-  if (CLOUD_ENGINE_TYPES.has(engineType)) return false;
-  if (engineType !== 'openai-compatible') return true;
-  const ollama = service.ollamaManager || {};
-  const ollamaUrl = `http://${ollama._host || '127.0.0.1'}:${Number(ollama._port) || 11434}`;
-  const apiUrl = resolveOpenAICompatibleApiUrl(service);
-  return !apiUrl || sameLocalOrigin(apiUrl, ollamaUrl);
 }
 
 module.exports = {
@@ -694,8 +629,7 @@ module.exports = {
   initializeLoadFailure,
   buildObservedBackendStatus,
   initializeManagedSidecarWithTimeout,
-  initializeNeedsOllama,
   normalizeProgress,
-  observeManagedLlamaServerState,
+  observeManagedEngineState,
   setModelLifecycle,
 };

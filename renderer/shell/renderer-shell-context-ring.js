@@ -2,7 +2,7 @@
  *
  * Split out of renderer-shell-runtime-utils.js (which creates one per controller and still exports
  * deriveCanonicalSessionDisplayState): the next-send context estimate inputs, the ring repaint with its
- * byte-identical memo and open-popover freeze, the severity announcer and the next-turn preview feed.
+ * byte-identical memo and open-glance freeze, the severity announcer and the next-turn preview feed.
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
@@ -178,12 +178,10 @@
          current window, so it is only inherited while the windows agree. */
       const continuityWindowMatches = Number(continuity?.contextLimit || 0) > 0
         && Number(continuity.contextLimit) === contextLimit;
-      const historyScope = contextPreferences.historyScope || 'session';
       return {
         activeModel,
         autoCompactEnabled:
           featureFlags.token_budget === true && featureFlags.context_compaction === true,
-        historyScope,
         contextLimit,
         overheadTokens: Number(state.ui?.contextOverheadTokens || 0) || 0,
         compactionContext: session?.compaction_context || null,
@@ -191,10 +189,7 @@
         compactThresholdTokens: continuityModelMatches && continuityWindowMatches
           ? Number(continuity.compactThresholdTokens || 0) || 0
           : 0,
-        /* The floor asserts "the full conversation is at least this big", so
-           it only applies to the full-session scope — recent/fresh estimates
-           deliberately measure less than the last authoritative reading. */
-        priorUsedTokens: continuity && historyScope === 'session'
+        priorUsedTokens: continuity
           ? Number(continuity.usedTokens || 0) || 0
           : 0,
       };
@@ -216,7 +211,6 @@
           model: activeModel,
           attachments: options.attachments,
           overheadTokens: options.overheadTokens,
-          historyScope: options.historyScope,
           compactionContext: options.compactionContext,
           autoCompactEnabled: options.autoCompactEnabled,
           compactThresholdTokens: options.compactThresholdTokens,
@@ -330,6 +324,60 @@
        chat's inputs change outside a reply. */
     let _contextFeed = null;
 
+    /* Row 166 P2: the once-a-day low-credit line asks here (the ring repaints when a chat opens and when a turn ends, and when
+       the provider's credit moves). This chat's spend and the credit left are the Session column's to draw (row 230): the
+       ring reads neither. */
+    const API_MODEL_PREFIX = 'api-provider/';
+    let costEpoch = 0;
+    let costSubscribed = false;
+    let lastCreditCheck = '';
+    let creditNote = null;
+
+    /* The last terminal reading's time: a mid-turn reading replaces it in the usage store, and must not
+       count as a new turn (that would fetch while the reply is still streaming). */
+    const terminalStampBySession = new Map();
+    function usageStamp(sessionId) {
+      const record = typeof contextUsageModule?.getUsage === 'function' ? contextUsageModule.getUsage(sessionId) : null;
+      if (record && record.phase === 'terminal') {
+        terminalStampBySession.delete(sessionId);
+        terminalStampBySession.set(sessionId, String(record.updatedAt || ''));
+        while (terminalStampBySession.size > 64) terminalStampBySession.delete(terminalStampBySession.keys().next().value);
+      }
+      return terminalStampBySession.get(sessionId) || '';
+    }
+
+    function ensureCreditNote() {
+      const factory = windowRef.rendererApiProviderNotice;
+      if (creditNote || typeof factory?.createApiCreditNote !== 'function') return creditNote;
+      const notices = windowRef.rendererComposerV2Status;
+      creditNote = factory.createApiCreditNote({
+        getCredit: (modelId) => windowRef.rendererApiProviderNotice?.creditForModel?.(modelId) || null,
+        setNotice: (message, options) => notices?.setActiveComposerStatusNotice?.(message, options),
+        openConsole: () => windowRef.rendererShellRecoveryActions?.openConsoleBilling?.(windowRef),
+        storage: (() => { try { return windowRef.localStorage || null; } catch (_error) { return null; } })(),
+      });
+      notices?.registerComposerNoticeAction?.(factory.CREDIT_ACTION_ID, () => creditNote.runAction(factory.CREDIT_ACTION_ID));
+      return creditNote;
+    }
+
+    function ensureCostSubscription() {
+      const reader = windowRef.rendererApiProviderNotice;
+      if (costSubscribed || typeof reader?.subscribe !== 'function') return;
+      costSubscribed = true;
+      reader.subscribe(() => {
+        costEpoch += 1;
+        lastCreditCheck = '';
+        renderContextRing();
+      });
+    }
+
+    function checkLowCredit(sessionId, activeModel) {
+      const key = [sessionId, activeModel, usageStamp(sessionId), costEpoch].join('\u001f');
+      if (key === lastCreditCheck) return;
+      lastCreditCheck = key;
+      ensureCreditNote()?.maybeShow(sessionId, activeModel);
+    }
+
     function isContextTurnActive(sessionId) {
       const streams = windowRef.rendererMultiStreamController;
       if (streams && typeof streams.isSessionStreaming === 'function') return streams.isSessionStreaming(sessionId);
@@ -340,7 +388,9 @@
       const sessionId = String(state.currentSessionId || '').trim();
       const session = getCurrentSessionSummary(sessionId);
       return [sessionId, getContextMeterMessages(sessionId).length, session?.updated_at || '',
-        getActiveComposerModel(sessionId), session?.run_mode || '', JSON.stringify(session?.context_preferences || null)].join('\u001f');
+        getActiveComposerModel(sessionId), session?.run_mode || '', JSON.stringify(session?.context_preferences || null),
+        // A saved compaction or a moved trim mark changes the next send (row 230 audit L4).
+        session?.compaction_context?.created_at || '', session?.context_usage?.tool_trim_mark || ''].join('\u001f');
     }
 
     function getComposerDraftText() {
@@ -360,7 +410,7 @@
         getSessionId: () => state.currentSessionId,
         getInputsKey: contextInputsKey,
         isTurnActive: () => isContextTurnActive(String(state.currentSessionId || '').trim()),
-        request: (sessionId) => windowRef.jennyShell?.chat?.getNextTurnContextSummary?.(sessionId, {}),
+        request: (sessionId) => windowRef.jennyShell?.chat?.getNextTurnContextSummary?.(sessionId),
         paint: renderContextRing,
       });
       return _contextFeed;
@@ -368,90 +418,92 @@
 
     function renderContextRing() {
       const sessionId = String(state.currentSessionId || '').trim();
-      if (composerContextUsageSlot) {
-        const contextPopoverWasOpen = Boolean(
-          composerContextUsageSlot.querySelector('.inv-popover:not([hidden])')
-        );
-        const previousPreview = composerContextUsageSlot
-          .querySelector('[data-next-turn-context-summary]');
-        const previousPreviewText = previousPreview?.textContent || '';
-        const previousPreviewWasPending = previousPreview?.dataset?.contextPreviewPending === 'true';
-        const focused = composerContextUsageSlot.ownerDocument?.activeElement;
-        const focusSelector = focused && composerContextUsageSlot.contains(focused)
-          ? (focused.matches('[data-inv-chip]') ? '[data-inv-chip="composer-context-ring"]'
-            : focused.dataset?.action ? `[data-action="${focused.dataset.action}"]` : null)
+      if (!composerContextUsageSlot) return;
+
+      let usageSummary = null;
+      let usageOptions = null;
+      if (
+        contextUsageModule
+        && typeof contextUsageModule.renderContextUsage === 'function'
+        && sessionId
+      ) {
+        const activeModel = getActiveComposerModel(sessionId);
+        const contextMeterOptions = getContextMeterOptions(sessionId, activeModel);
+        const compactionActivity = state.compactionCoordinator?.getActivity?.(sessionId) || null;
+        const sessionDisplay = deriveCanonicalSessionDisplayState(state, sessionId);
+        usageOptions = {
+          fallbackEstimate: buildComposerContextUsageFallback(sessionId, activeModel),
+          activeModel,
+          turnActive: isContextTurnActive(sessionId),
+          draftText: getComposerDraftText(),
+          draftAttachments: getQueuedAttachments(),
+          autoCompactEnabled: contextMeterOptions.autoCompactEnabled,
+          manualCompactionEnabled: sessionDisplay.messageCount > 0 || compactionActivity?.pending === true,
+          compactionActivity,
+        };
+        if (activeModel.startsWith(API_MODEL_PREFIX)) {
+          ensureCostSubscription();
+          checkLowCredit(sessionId, activeModel);
+        }
+        usageSummary = typeof contextUsageModule.describeContextUsage === 'function'
+          ? contextUsageModule.describeContextUsage(sessionId, usageOptions)
           : null;
-
-        let nextRingHtml = '';
-        let usageSummary = null;
-        if (
-          contextUsageModule
-          && typeof contextUsageModule.renderContextUsage === 'function'
-          && sessionId
-        ) {
-          const activeModel = getActiveComposerModel(sessionId);
-          const contextMeterOptions = getContextMeterOptions(sessionId, activeModel);
-          const compactionActivity = state.compactionCoordinator?.getActivity?.(sessionId) || null;
-          const sessionDisplay = deriveCanonicalSessionDisplayState(state, sessionId);
-          const usageOptions = {
-            fallbackEstimate: buildComposerContextUsageFallback(sessionId, activeModel),
-            activeModel,
-            turnActive: isContextTurnActive(sessionId),
-            draftText: getComposerDraftText(),
-            draftAttachments: getQueuedAttachments(),
-            autoCompactEnabled: contextMeterOptions.autoCompactEnabled,
-            manualCompactionEnabled: sessionDisplay.messageCount > 0 || compactionActivity?.pending === true,
-            compactionActivity,
-          };
-          usageSummary = typeof contextUsageModule.describeContextUsage === 'function'
-            ? contextUsageModule.describeContextUsage(sessionId, usageOptions)
-            : null;
-          nextRingHtml = contextUsageModule.renderContextUsage(sessionId, usageOptions) || '';
-        }
-
-        /* Skip the innerHTML rewrite when the ring is byte-identical to what's
-         * mounted. Composer repaints fire on every tool-lifecycle event, and
-         * mid-turn context.usage snapshots now move the numbers several times
-         * per agentic turn, so this collapses a per-event rebuild to once per
-         * actual change. */
-        const ringUnchanged = _composerRingMemo.sessionId === sessionId
-          && _composerRingMemo.html === nextRingHtml
-          && composerContextUsageSlot.dataset.ringRendered === '1';
-        /* While the user has the details popover open, a MID-TURN snapshot
-         * does not tear the slot down: rebuilding per iteration would churn
-         * the popover under the pointer and re-fire its synchronous preview
-         * load. The memo is left stale on purpose, so the pending change
-         * materializes at the first render after the snapshot stream moves on
-         * (terminal usage and estimate changes still rebuild-and-restore). */
-        const freezeForOpenPopover = contextPopoverWasOpen
-          && typeof contextUsageModule.getUsage === 'function'
-          && (() => {
-            const record = contextUsageModule.getUsage(sessionId);
-            return Boolean(record && record.phase && record.phase !== 'terminal');
-          })();
-        if (!ringUnchanged && !freezeForOpenPopover) {
-          composerContextUsageSlot.innerHTML = nextRingHtml;
-          composerContextUsageSlot.dataset.ringRendered = '1';
-          _composerRingMemo = { sessionId, html: nextRingHtml };
-          if (contextPopoverWasOpen) {
-            const nextPopover = composerContextUsageSlot.querySelector('.inv-popover');
-            const nextChip = composerContextUsageSlot.querySelector('[data-inv-chip="composer-context-ring"]');
-            const nextPreview = composerContextUsageSlot.querySelector('[data-next-turn-context-summary]');
-            if (nextPreview && previousPreviewText) {
-              nextPreview.textContent = previousPreviewText;
-              nextPreview.hidden = previousPreview.hidden;
-            }
-            windowRef.inventory?.popover?.open?.(nextPopover, { trigger: nextChip, focus: false });
-            windowRef.rendererContextMeterDetails?.positionPopover?.(nextPopover, nextChip);
-            if (previousPreviewWasPending) {
-              void windowRef.rendererContextMeterDetails?.loadPreview?.(nextPopover, state);
-            }
-          }
-          if (focusSelector) composerContextUsageSlot.querySelector(focusSelector)?.focus();
-        }
-
-        announceContextUsageSeverity(sessionId, usageSummary);
       }
+
+      const glanceWasOpen = Boolean(
+        composerContextUsageSlot.querySelector('.inv-popover:not([hidden])')
+      );
+      /* While the user has the glance open, a MID-TURN snapshot does not
+       * rewrite the open glance under the pointer. */
+      const freezeForOpenGlance = glanceWasOpen
+        && typeof contextUsageModule?.getUsage === 'function'
+        && (() => {
+          const record = contextUsageModule.getUsage(sessionId);
+          return Boolean(record && record.phase && record.phase !== 'terminal');
+        })();
+
+      if (typeof contextUsageModule?.patchContextUsageDom === 'function') {
+        contextUsageModule.patchContextUsageDom(
+          composerContextUsageSlot,
+          sessionId,
+          usageSummary,
+          {
+            ...(usageOptions || {}),
+            freezeOpenGlance: freezeForOpenGlance,
+            onOpenGlanceUpdated: (popoverEl, chipEl) => {
+              windowRef.rendererContextMeterDetails?.positionPopover?.(popoverEl, chipEl);
+            },
+          }
+        );
+        announceContextUsageSeverity(sessionId, usageSummary);
+        return;
+      }
+
+      // Compatibility fallback for isolated test doubles without patchContextUsageDom.
+      const focused = composerContextUsageSlot.ownerDocument?.activeElement;
+      const focusSelector = focused && composerContextUsageSlot.contains(focused)
+        ? (focused.matches('[data-inv-chip]') ? '[data-inv-chip="composer-context-ring"]'
+          : focused.dataset?.action ? `[data-action="${focused.dataset.action}"]` : null)
+        : null;
+      const nextRingHtml = usageOptions
+        ? (contextUsageModule.renderContextUsage(sessionId, usageOptions) || '')
+        : '';
+      const ringUnchanged = _composerRingMemo.sessionId === sessionId
+        && _composerRingMemo.html === nextRingHtml
+        && composerContextUsageSlot.dataset.ringRendered === '1';
+      if (!ringUnchanged && !freezeForOpenGlance) {
+        composerContextUsageSlot.innerHTML = nextRingHtml;
+        composerContextUsageSlot.dataset.ringRendered = '1';
+        _composerRingMemo = { sessionId, html: nextRingHtml };
+        if (glanceWasOpen) {
+          const nextPopover = composerContextUsageSlot.querySelector('.inv-popover');
+          const nextChip = composerContextUsageSlot.querySelector('[data-inv-chip="composer-context-ring"]');
+          windowRef.inventory?.popover?.open?.(nextPopover, { trigger: nextChip, focus: false });
+          windowRef.rendererContextMeterDetails?.positionPopover?.(nextPopover, nextChip);
+        }
+        if (focusSelector) composerContextUsageSlot.querySelector(focusSelector)?.focus();
+      }
+      announceContextUsageSeverity(sessionId, usageSummary);
     }
 
     return { renderContextRing, ensureContextFeed };

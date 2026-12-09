@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const {
   parseSpecTypeValues,
   parseServerBuild,
+  parseSupportsDirectLoad,
   peekCapabilities,
   probeCapabilities,
   probeCapabilitiesAsync,
@@ -46,6 +47,36 @@ const B10749_VERSION = `ggml_cuda_init: found 1 CUDA devices (Total VRAM: 16275 
 version: 0.3.0-dev (build 10749, commit dfc29b64e)
 built with Clang 19.1.5 for Windows x86_64
 `;
+
+// Verbatim from llama-server b12977 --help.
+const B12977_LOAD_MODE_HELP = `--repack, -nr, --no-repack              whether to enable weight repacking (default: enabled)
+                                        (env: LLAMA_ARG_REPACK)
+-lm,   --load-mode MODE                 model loading mode (default: auto)
+                                        - auto: mmap, unless a device does not support it
+                                        - none: no special loading mode
+                                        - mmap: memory-map model (if mmap disabled, slower load but may reduce
+                                        pageouts if not using mlock)
+                                        - mlock: force system to keep model in RAM rather than swapping or
+                                        compressing
+                                        - mmap+mlock: mmap + force system to keep model in RAM rather than
+                                        swapping or compressing
+                                        - dio: use DirectIO if available
+
+                                        (env: LLAMA_ARG_LOAD_MODE)
+-lzm,  --lazy-mode MODE                 on-demand reading of certain tensors
+`;
+
+test('parseSupportsDirectLoad needs the --load-mode option and dio among its own values', () => {
+  assert.equal(parseSupportsDirectLoad(B12977_LOAD_MODE_HELP), true);
+  assert.equal(parseSupportsDirectLoad(B12977_LOAD_MODE_HELP.replace(/\n/g, '\r\n')), true);
+  // An older build: mmap switches only.
+  assert.equal(parseSupportsDirectLoad('--mmap, --no-mmap    whether to memory-map model\n--mlock   keep in RAM\n'), false);
+  // The option without a dio value, and a prose mention of both under another option.
+  assert.equal(parseSupportsDirectLoad(B12977_LOAD_MODE_HELP.replace(/^.*- dio:.*\n/m, '')), false);
+  assert.equal(parseSupportsDirectLoad('--numa TYPE   see --load-mode\n                 - dio: not this one\n'), false);
+  assert.equal(parseSupportsDirectLoad(''), false);
+  assert.equal(parseSupportsDirectLoad(null), false);
+});
 
 test('parseSpecTypeValues reads the wrapped build-8846 help text', () => {
   const values = parseSpecTypeValues(REAL_HELP);

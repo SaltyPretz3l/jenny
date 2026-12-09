@@ -59,7 +59,6 @@ function assignSessionProjectDurably({
   shadowStore = null,
   sessionId,
   projectId,
-  updatedAt,
 } = {}) {
   const canonicalPort = usablePort(sessionStore);
   const shadowPort = shadowStore && shadowStore !== sessionStore
@@ -78,14 +77,13 @@ function assignSessionProjectDurably({
   const canonicalSnapshot = canonicalPort.getRollbackSnapshot(sessionId);
   if (!canonicalSnapshot) return failedAssignment('session_not_found', 'canonical');
   const shadowSnapshot = shadowPort?.getRollbackSnapshot(sessionId) || null;
-  const patch = {
-    project_id: projectId,
-    ...(updatedAt ? { updated_at: updatedAt } : {}),
-  };
+  // A move keeps the chat's place in time, as pin and archive do (owner, 2026-12-07).
+  const patch = { project_id: projectId };
+  const keepRecency = { durable: true, bumpUpdatedAt: false };
 
   let canonicalCommit;
   try {
-    canonicalCommit = canonicalPort.updateSession(sessionId, patch, { durable: true });
+    canonicalCommit = canonicalPort.updateSession(sessionId, patch, keepRecency);
   } catch (_error) {
     canonicalCommit = null;
   }
@@ -101,7 +99,7 @@ function assignSessionProjectDurably({
   let shadowCommit;
   try {
     shadowCommit = shadowSnapshot
-      ? shadowPort.updateSession(sessionId, patch, { durable: true })
+      ? shadowPort.updateSession(sessionId, patch, keepRecency)
       : shadowPort.createSession(sessionId, canonicalPort.getSession(sessionId), { durable: true });
   } catch (_error) {
     shadowCommit = null;

@@ -312,7 +312,7 @@ def prompt_schema_for_context(
     plan_mode: bool,
     read_only: bool,
 ) -> dict[str, Any]:
-    """Return the model-facing schema, narrowed before token-budget filtering."""
+    """Return the model-facing schema, narrowed for the request's mode."""
 
     parameters = model_facing_parameters(descriptor)
     description = str(getattr(descriptor, "description", "") or "")

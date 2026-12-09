@@ -58,6 +58,7 @@ function makeStore(extra = {}) {
     },
     onDirtyChange: (path, dirty) => dirtyEvents.push([path, dirty]),
     onModelChange: (path) => modelChanges.push(path),
+    onAdoptModel: extra.onAdoptModel,
   });
   return { store, dirtyEvents, modelChanges };
 }
@@ -395,4 +396,24 @@ test('a model created after an override was set starts with that language and in
   const doc = store.openFile({ path: 'a.js', content: 'x', monacoApi: fake.api });
   assert.equal(doc.model.language, 'python');
   assert.deepEqual(doc.model.updateCalls.at(-1), { insertSpaces: false, tabSize: 8 });
+});
+
+test('opening a file that already has a model (a definition preview) adopts it with the read text and the file language', () => {
+  const adoptedModels = [];
+  const { store } = makeStore({ onAdoptModel: (model) => adoptedModels.push(model) });
+  const fake = makeIndentMonaco();
+  const preview = withIndentModel(makeFakeModel('stale'));
+  preview.language = 'plaintext';
+  preview.getLanguageId = () => preview.language;
+  fake.api.editor.getModel = () => preview;
+  const doc = store.openFile({ path: 'a.js', content: 'fresh', monacoApi: fake.api });
+  assert.equal(doc.model, preview);
+  assert.equal(fake.models.length, 0, 'no second model for the same file');
+  assert.equal(preview.getValue(), 'fresh');
+  assert.equal(preview.language, 'javascript');
+  assert.equal(doc.savedAltVersionId, preview.getAlternativeVersionId(), 'the refreshed text is the saved state');
+  assert.equal(doc.dirty, false);
+  assert.deepEqual(adoptedModels, [preview], 'the language servers hear of it now');
+  store.openFile({ path: 'b.js', content: 'new', monacoApi: makeIndentMonaco().api });
+  assert.equal(adoptedModels.length, 1, 'a model made for the document is not an adoption');
 });

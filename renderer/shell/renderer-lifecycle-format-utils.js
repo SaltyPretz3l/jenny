@@ -11,7 +11,6 @@
   /* Pure, stateless lifecycle formatting helpers. */
 
   const DEFAULT_CONTEXT_PREFERENCES = Object.freeze({
-    historyScope: 'session',
     includePersonality: true,
     includeMemory: true,
     memoryOptOut: false,
@@ -43,22 +42,8 @@
     return String(value || '').trim();
   }
 
-  function normalizeContextHistoryScope(value) {
-    const normalized = String(value || '').trim().toLowerCase();
-    if (!normalized) {
-      return DEFAULT_CONTEXT_PREFERENCES.historyScope;
-    }
-    if (normalized === 'session' || normalized === 'recent' || normalized === 'fresh') {
-      return normalized;
-    }
-    return 'fresh';
-  }
-
   function normalizeContextPreferences(value) {
     const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
-    const historyScope = Object.prototype.hasOwnProperty.call(source, 'history_scope')
-      ? source.history_scope
-      : source.historyScope;
     const includePersonality = Object.prototype.hasOwnProperty.call(source, 'include_personality')
       ? source.include_personality
       : source.includePersonality;
@@ -69,7 +54,6 @@
       ? source.memory_opt_out
       : source.memoryOptOut;
     return {
-      historyScope: normalizeContextHistoryScope(historyScope),
       includePersonality: includePersonality === false ? false : DEFAULT_CONTEXT_PREFERENCES.includePersonality,
       includeMemory: includeMemory === false ? false : DEFAULT_CONTEXT_PREFERENCES.includeMemory,
       memoryOptOut: memoryOptOut === true,
@@ -156,7 +140,6 @@
     escapeHtml,
     getSessionMonogram,
     normalizeModelToken,
-    normalizeContextHistoryScope,
     normalizeContextPreferences,
     buildModelOptionsArray,
     buildModelOptionMarkup,

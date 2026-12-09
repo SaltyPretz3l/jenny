@@ -1,0 +1,7 @@
+C:/ws/src/win.c: In function 'run':
+C:/ws/src/win.c:21:7: warning: unused variable 'tmp' [-Wunused-variable]
+   21 |   int tmp;
+      |       ^~~
+C:\ws\src\win.c:30:3: error: expected ';' before '}' token
+D:\other\far.c:1:1: error: a different drive is outside the root
+..\outside.c:2:2: error: climbing out of the root

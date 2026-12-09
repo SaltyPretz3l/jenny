@@ -16,10 +16,10 @@ const { pipeline } = require('stream/promises');
 
 const { readGgufArchitecture } = require('./gguf-header');
 const { DEFAULT_MANAGED_SHELL_CONTEXT_LENGTH } = require('./backend/backend-config');
-const { estimateModelFit, DEFAULT_CONTEXT_LENGTH } = require('./model-fit-estimator');
+const { estimateModelFit, paramsFromName, DEFAULT_CONTEXT_LENGTH } = require('./model-fit-estimator');
 const { createArchSupport } = require('./main/llama-server-runtime-choice');
 const { companionFiles, createPlaceFile, safeFolderName } = require('./gguf-place');
-const { splitGgufFiles } = require('./llama-server-gguf-files');
+const { splitGgufFiles, systemMemoryShardBytes } = require('./llama-server-gguf-files');
 const { isLocalAbsolutePath } = require('./shell-config-engines');
 
 const MAX_PICKS = 16;
@@ -29,13 +29,12 @@ const SPACE_MARGIN_BYTES = 64 * 1024 * 1024;
 // while it is linked into place.
 const PARTIAL_SUFFIX = '.jenny-partial';
 const STAGED_SUFFIX = '.jenny-moving';
-
-// "Qwen3-14B-Q4_K_M.gguf" -> "14B", "…-30B-A3B-…" -> "30B-A3B": the size class the estimator reads from a name.
-const PARAMS_IN_NAME = /(?:^|[-_. ])(\d+(?:\.\d+)?[BM](?:-A\d+(?:\.\d+)?B)?)(?=[-_. ]|$)/i;
+// A scan tag is a folder name or a file stem.
+const MAX_SCAN_TAG_LENGTH = 256;
 
 // What the model would need from the card at the context a new model loads with, and at 8K. The card itself is the renderer's.
 function fitNeeds(file, sizeBytes) {
-  const params = (PARAMS_IN_NAME.exec(file) || [])[1] || '';
+  const params = paramsFromName(file);
   const needAt = (contextLength) => estimateModelFit({ sizeBytes, params, contextLength })?.vramRequiredMb || 0;
   const ctx = DEFAULT_MANAGED_SHELL_CONTEXT_LENGTH;
   return { ctx, needMb: needAt(ctx), smallNeedMb: needAt(DEFAULT_CONTEXT_LENGTH) };
@@ -86,6 +85,9 @@ function createGgufImportService({
   // Row 142 S3: the build "Get a build" would download for an architecture no
   // trusted build reads ({ build, sizeBytes } or null).
   runtimeDownloadOffer = () => null,
+  // Row 205 S1b: the chooser's answer for the bundled build, which knows the catalog's build
+  // floors; it can only lower this service's own name check.
+  bundledReads = () => 'yes',
   readArchitecture = readGgufArchitecture,
   log = () => {},
 } = {}) {
@@ -170,7 +172,11 @@ function createGgufImportService({
     try {
       bundled = String(resolveBundledRuntime() || '');
     } catch (_error) { /* no bundled build: unknown */ }
-    const support = archSupport(bundled, architecture);
+    let support = archSupport(bundled, architecture);
+    try {
+      const floored = support === 'yes' ? bundledReads(architecture) : support;
+      if (floored === 'no' || floored === 'unknown') support = floored;
+    } catch (_error) { /* the name check stands */ }
     let autoBuild = null;
     if (support === 'no') {
       try {
@@ -204,7 +210,8 @@ function createGgufImportService({
         return false;
       }
     });
-    const fit = fitNeeds(file, sizeBytes);
+    // A shard that is only an embedding table is not asked of the card.
+    const fit = fitNeeds(file, sizeBytes - systemMemoryShardBytes(sourceDir, companions, { fsImpl }));
     if (scannedRoots().some((root) => isWithinOrSame(sourceDir, real(root), platform))) {
       return { ...base, inside: true, sizeBytes, fit };
     }
@@ -384,7 +391,46 @@ function createGgufImportService({
     }
   }
 
+  // Row 205 C8: the main GGUF a scan entry names, or a refusal. Main's own scan
+  // listed it; the real file must still be a plain file in the real folder the
+  // scan listed, so a link or junction never names a file elsewhere.
+  const scannedModelFile = (entry) => {
+    const dir = String(entry?.dir || '');
+    const main = String(entry?.mainGguf || '');
+    if (entry?.source === 'ollama' || entry?.ollamaBlob || !/\.gguf$/i.test(main) || path.basename(main) !== main) return '';
+    const filePath = path.join(dir, main);
+    if (!isLocalAbsolutePath(filePath, { platform })) return '';
+    try {
+      if (!fsImpl.lstatSync(filePath).isFile()) return '';
+      return pathKey(path.dirname(fsImpl.realpathSync(filePath)), platform) === pathKey(real(dir), platform) ? filePath : '';
+    } catch (_error) {
+      return '';
+    }
+  };
+
+  // Row 205 C8: a model the scan found, added by its scan tag with no dialog.
+  // `getEntries` is main's latest scan; the renderer never supplies a path.
+  // A file already in a scanned folder is only registered (nothing moves);
+  // one elsewhere is refused.
+  async function addScanned(tag, getEntries) {
+    if (typeof tag !== 'string' || !tag.trim() || tag.length > MAX_SCAN_TAG_LENGTH || /[\0\r\n]/.test(tag)) {
+      return { ok: false, reason: 'invalid_tag' };
+    }
+    const entries = await getEntries();
+    const entry = (Array.isArray(entries) ? entries : []).find((item) => item?.tag === tag);
+    if (!entry) return { ok: false, reason: 'not_found' };
+    const filePath = scannedModelFile(entry);
+    if (!filePath) return { ok: false, reason: 'not_local_file' };
+    modelPicks.add(filePath);
+    const planned = plan(filePath);
+    if (!planned.ok) return planned;
+    // A click on a found row never moves a file: one outside the folders goes through the dialog.
+    if (!planned.inside) return { ok: false, reason: 'not_local_file' };
+    return { ...planned, modelPath: filePath, dir: path.dirname(filePath), moved: [] };
+  }
+
   return {
+    addScanned,
     recordModelPick: (value) => modelPicks.add(value),
     recordFolderPick: (value) => folderPicks.add(value),
     plan,

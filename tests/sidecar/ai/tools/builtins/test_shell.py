@@ -1134,7 +1134,7 @@ def _reset_distill_config() -> None:
 
 _PYTEST_PARADE = (
     "============================= test session starts =============================\n"
-    + "\n".join(f"tests/test_{i}.py .....                     [ {i}%]" for i in range(40))
+    + "\n".join(f"tests/test_{i}.py .....                     [ {i}%]" for i in range(120))  # past LOCAL_MIN_DISTILL_CHARS
     + "\n=================================== FAILURES ===================================\n"
     ">       assert compute() == 42\n"
     "E       assert 0 == 42\n"

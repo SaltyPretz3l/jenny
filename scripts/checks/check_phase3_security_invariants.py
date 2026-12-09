@@ -177,20 +177,6 @@ def _validate_source_attribution(root: Path) -> list[str]:
                 ),
             ),
             (
-                "approval_if_needed",
-                (
-                    (
-                        "scan_tool_arguments",
-                        "tool_name",
-                        ast.Attribute(
-                            value=ast.Name(id="call", ctx=ast.Load()),
-                            attr="tool_id",
-                            ctx=ast.Load(),
-                        ),
-                    ),
-                ),
-            ),
-            (
                 "execute_tool",
                 (
                     (
@@ -206,6 +192,24 @@ def _validate_source_attribution(root: Path) -> list[str]:
                         "bounded_tool_output",
                         "tool_name",
                         ast.Name(id="result_tool_name", ctx=ast.Load()),
+                    ),
+                ),
+            ),
+        ),
+        # approval_if_needed's per-call gate (row 208 item 5 batch 2) scans the arguments
+        # before it resolves the descriptor; the scan is read through the tool_execution hub.
+        "sidecar/ai/routing/tool_execution_approval.py": (
+            (
+                "_admitted_descriptor",
+                (
+                    (
+                        "_te_hub.scan_tool_arguments",
+                        "tool_name",
+                        ast.Attribute(
+                            value=ast.Name(id="call", ctx=ast.Load()),
+                            attr="tool_id",
+                            ctx=ast.Load(),
+                        ),
                     ),
                 ),
             ),
@@ -247,7 +251,7 @@ def _validate_safety_mode(root: Path) -> list[str]:
         "sidecar/ai/config_parsing.py": ("VALID_SAFETY_MODES",),
         "sidecar/ai/config_models.py": ("safety_mode: str = \"normal\"",),
         "sidecar/ai/tools/assembly.py": ("SAFETY_MODE_STRICT_REASON", "disabled_tool_families"),
-        "sidecar/ai/routing/tool_execution.py": ("paranoid_mode", "Paranoid safety mode"),
+        "sidecar/ai/routing/tool_execution_approval.py": ("paranoid_mode", "Paranoid safety mode"),
     }
     violations: list[str] = []
     for rel_path, required_fragments in checks.items():

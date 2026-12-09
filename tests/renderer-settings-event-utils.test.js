@@ -581,15 +581,15 @@ test('settings event bindings pass "section shown" through to the Runtime limits
   }
 });
 
-test('history scope and the context switches share one runtimePreferences write path', async () => {
+test('the context switches share one runtimePreferences write path', async () => {
   const harness = createHarness(
     '<div data-settings-section="context">'
-      + '<div role="radiogroup" data-inv-segmented="contextHistoryScopeSelect"></div>'
       + '<div id="contextSourcesList">'
       + '<button type="button" role="switch" aria-checked="true" data-inv-toggle="contextIncludePersonalityToggle"></button>'
+      + '<button type="button" role="switch" aria-checked="true" data-inv-toggle="contextIncludeMemoryToggle"></button>'
       + '</div></div>'
   );
-  const preferences = { contextPreferences: { historyScope: 'session', includePersonality: true, includeMemory: true } };
+  const preferences = { contextPreferences: { includePersonality: true, includeMemory: true } };
   const writes = [];
   const controller = createSettingsEventBindings(createBaseDeps({
     dom: {
@@ -610,19 +610,19 @@ test('history scope and the context switches share one runtimePreferences write 
     harness.document.getElementById('contextSourcesList').dispatchEvent(
       new harness.window.CustomEvent('inv-toggle-change', { bubbles: true, detail: { id: 'contextIncludePersonalityToggle', checked: false } })
     );
-    harness.document.querySelector('[data-inv-segmented="contextHistoryScopeSelect"]').dispatchEvent(
-      new harness.window.CustomEvent('inv-segmented-change', { bubbles: true, detail: { id: 'contextHistoryScopeSelect', value: 'recent' } })
+    harness.document.getElementById('contextSourcesList').dispatchEvent(
+      new harness.window.CustomEvent('inv-toggle-change', { bubbles: true, detail: { id: 'contextIncludeMemoryToggle', checked: false } })
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
-    assert.equal(writes.length, 1, 'the scope change queues behind the switch write instead of racing it');
+    assert.equal(writes.length, 1, 'the second switch queues behind the first write instead of racing it');
     writes[0].settle();
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(writes.length, 2);
     // The queued write composes on the acknowledged baseline: neither change is lost.
-    assert.deepEqual(writes[1].patch.contextPreferences, { historyScope: 'recent', includePersonality: false, includeMemory: true });
+    assert.deepEqual(writes[1].patch.contextPreferences, { includePersonality: false, includeMemory: false });
     writes[1].settle();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    assert.deepEqual(preferences.contextPreferences, { historyScope: 'recent', includePersonality: false, includeMemory: true });
+    assert.deepEqual(preferences.contextPreferences, { includePersonality: false, includeMemory: false });
   } finally {
     controller.dispose();
     harness.cleanup();

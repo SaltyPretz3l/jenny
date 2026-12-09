@@ -270,16 +270,16 @@ test('a fast returning launch dissolves quietly after the floor, with input rele
   assert.deepEqual(h.marks, ['shell-interactive']);
 });
 
-test('a longer returning launch collapses for as long as the sky has earned', (t) => {
+test('a longer returning launch fades quickly too, with no collapse', (t) => {
   const h = createControlledHandoff(t, true, { fullSkySeen: true, now: 5000 });
   h.controller.notifyBootViewReady();
   h.controller.notifyShellHydrated();
   assert.equal(h.overlay.classList.contains('hidden'), true, 'past the floor nothing waits');
   assert.equal(h.scheduled.some((entry) => entry.delay === 900), false);
-  assert.equal(h.collapseOptions.durationMs, 720);
-  assert.equal(h.overlay.getAttribute('data-exit'), 'collapse');
-  assert.equal(h.overlay.style.getPropertyValue('--startup-name-delay-ms'), '518ms');
-  assert.equal(h.background.inert, false, 'input reaches the shell during the collapse');
+  assert.equal(h.collapseOptions, null, 'the stars fade with the curtain');
+  assert.equal(h.overlay.getAttribute('data-exit'), 'quiet');
+  assert.equal(h.overlay.style.getPropertyValue('--startup-exit-fade-ms'), '220ms');
+  assert.equal(h.background.inert, false, 'input reaches the shell during the fade');
   h.finishFade();
   assert.equal(h.overlay.parentNode, null);
   assert.equal(h.removedCalls, 1);
@@ -289,8 +289,7 @@ test('the curtain clock starts when the sky started, not when the controller mou
   const dom = createCurtainDom('<main id="appShell"></main>', { sky: true, url: 'https://jenny.test/' });
   dom.window.localStorage.setItem('jenny.startup.fullSkySeen', '1');
   const previous = global.rendererStartupStarfield;
-  let collapse = null;
-  const sky = { startedAt: 1000, pause() {}, resume() {}, dispose() {}, isAnimated: () => true, collapse(options) { collapse = options; } };
+  const sky = { startedAt: 1000, pause() {}, resume() {}, dispose() {}, isAnimated: () => true, collapse() {} };
   global.rendererStartupStarfield = { getEarlySky: () => sky, resolveStartupExit: starfieldUtils.resolveStartupExit };
   const controller = createController(dom.window.document, {}, { now: () => 2200 });
   t.after(() => {
@@ -300,7 +299,7 @@ test('the curtain clock starts when the sky started, not when the controller mou
   });
   controller.notifyBootViewReady();
   controller.notifyShellHydrated();
-  assert.ok(collapse && collapse.durationMs > 600, 'the sky that ran during script loads counts');
+  assert.equal(dom.window.document.getElementById('startupOverlay').classList.contains('hidden'), true, 'the sky that ran during script loads counts toward the floor');
 });
 
 test('a failure during the returning-launch floor gives the dialog its clicks back', (t) => {

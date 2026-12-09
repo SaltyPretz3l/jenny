@@ -684,7 +684,7 @@ Corrupt or unreadable config files route through `FileJsonStore` as
 
 ## Usage history schema (JSON)
 
-**Source of truth:** `USAGE_HISTORY_SCHEMA_VERSION = 1` in
+**Source of truth:** `USAGE_HISTORY_SCHEMA_VERSION = 3` in
 [services/usage-history-service.js](../../services/usage-history-service.js),
 persisted as `{userData}/usage-history.json` and registered as
 `electron.usage_history`.
@@ -696,6 +696,12 @@ retention policy. Rows require a bounded stable `stream_id`, falling back to
 Retention keeps timestamps at the exact 30-day cutoff, then retains the newest
 500 by timestamp and stable identity.
 
+v3 (row 166 P2c) adds three prompt-cache counters per row (`cache_read_input_tokens`,
+`cache_creation_input_tokens`, `cache_creation_1h_input_tokens`) and the `estimated` cost
+source, priced in Electron from the bundled API-provider catalog. An older file loads with the
+counters at 0 and its stored cost fields kept, and the load repair rewrites it at v3; a stored
+row is never re-priced.
+
 A missing store is established before the undated legacy `cost-tracker.json` is
 retired; legacy aggregates are never synthesized into dated turns. A future
 schema is preserved byte-for-byte and all writes fail closed. Clear and
@@ -704,7 +710,7 @@ in-memory state, so write failure preserves both detail and derived totals.
 
 ## Usage rollup schema (JSON)
 
-**Source of truth:** `USAGE_ROLLUP_SCHEMA_VERSION = 1` in
+**Source of truth:** `USAGE_ROLLUP_SCHEMA_VERSION = 2` in
 [services/usage-rollup.js](../../services/usage-rollup.js), persisted as
 `{userData}/usage-rollup.json` and registered as `electron.usage_rollup`
 (row 98, the Home Usage section).
@@ -716,7 +722,9 @@ primary-chat reset leave it; `usage.clearHistory` clears it with the history.
 It is seeded from the retained history rows only when the file is missing.
 Past 1830 daily buckets the oldest merge into `archived`, so lifetime totals
 stay exact. A corrupt, wrong-shape, unreadable or future-schema file is kept
-byte-for-byte and writes fail closed until Clear usage.
+byte-for-byte and writes fail closed until Clear usage. v2 (row 166 P2c) adds the three
+prompt-cache counters and `estimated_cost_usd` per day and per model; a v1 file loads with
+them at 0 and is rewritten at v2.
 
 ## Personality workspace schema (JSON)
 

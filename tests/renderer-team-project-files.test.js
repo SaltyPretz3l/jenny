@@ -3,7 +3,7 @@
 // new-test-file: renderer-team-project-files.js and renderer-team-project-file-pane.js are new modules (row 175 round 2,
 // D13): a project's files as a tree in the Team preview column and the workspace panel. No existing file covers the
 // explorer; the preview column's own file stays on attachments.
-// Browse files on the project page through the Team tab harness (every bridge call checked against main's payload
+// Files opened from Project Home (Upload files, then Upload a file) through the Team tab harness (every bridge call checked against main's payload
 // rules at teardown): the tree and its states, paging, keys, the file preview (text, Markdown, picture, cut, gone), the
 // path menu, the workspace panel and its Esc, and that host names stay text.
 
@@ -29,6 +29,16 @@ async function browse(t, answers = {}, options = {}) {
   return { ...opened, h };
 }
 const button = (h, action) => region(h).querySelector(`[data-project-action="${action}"]`);
+// Row 223 Phase 7: the page's Browse files button moved to Home's Upload files menu, whose first entry opens Files.
+// The focus returns to that button. Where the menu is greyed (a host without files), the explorer is opened as the
+// Files tab opens it.
+const opener = (h) => button(h, 'upload-menu');
+function openFiles(h, project = P1) {
+  const from = opener(h);
+  if (from.disabled) { files.open({ teamId: OTHER, projectId: project, from }); return; }
+  from.click();
+  h.window.document.querySelector('.inv-context-menu-item').click();
+}
 const column = (h) => h.view.q('aside.team-preview');
 const rows = (h, scope = column(h)) => [...scope.querySelectorAll('.team-ftree__row')];
 const rowText = (el) => [el.querySelector('.team-row__name').textContent, el.querySelector('.team-row__meta').textContent];
@@ -39,7 +49,7 @@ const active = (h) => h.window.document.activeElement;
 
 async function openTree(t, answers, options) {
   const opened = await browse(t, answers, options);
-  button(opened.h, 'browse-files').click();
+  openFiles(opened.h, options?.project);
   await flush();
   return opened;
 }
@@ -72,12 +82,12 @@ test('Browse files opens the tree in the preview column: folders first, counts a
   await flush();
   assert.deepEqual(rows(h).map((el) => el.dataset.ftreePath), ['site', 'site/js', 'site/index.html', 'README.md', 'zeta.txt']);
   assert.equal(rowOf(h, 'site/js').getAttribute('aria-level'), '2');
-  // Close returns the focus to Browse files.
+  // Close returns the focus to Upload files.
   act(h, 'close').click();
   await flush();
   assert.equal(column(h).hidden, true);
   assert.equal(h.view.q('.team-shell').dataset.preview, undefined);
-  assert.equal(active(h), button(h, 'browse-files'));
+  assert.equal(active(h), opener(h));
 });
 
 test('keys: Up, Down, Home and End move; Right opens a folder and steps in; Left folds and steps out', async (t) => {
@@ -137,7 +147,7 @@ test('a host refusal in the tree: unavailable says the sentence, any other failu
   assert.match(column(h).querySelector('.team-ftree__state').textContent, /cannot give Jenny confined access to files yet/);
   act(h, 'close').click();
   answer = { ok: false, error: { code: '', reason: 'team_unavailable' } };
-  button(h, 'browse-files').click();
+  openFiles(h);
   await flush();
   const retry = column(h).querySelector('[data-ftree-action="retry"]');
   assert.ok(retry, 'Try again');
@@ -211,7 +221,7 @@ test('a picture shows as an image fitted to the width with its name as alt; not 
   assert.match(column(h).querySelector('.team-preview__state').textContent, /^This picture is too large to show here\./);
   // A path the host no longer lists.
   panes.closeWorkspace();
-  files.open({ teamId: OTHER, projectId: P1, path: 'site/gone.txt', from: button(h, 'browse-files') });
+  files.open({ teamId: OTHER, projectId: P1, path: 'site/gone.txt', from: opener(h) });
   await flush();
   assert.match(column(h).querySelector('.team-preview__state').textContent, /^This file is not in the project\.Jenny may have moved or deleted it since\./);
   assert.equal(column(h).querySelector('.team-preview__meta').textContent, 'site');
@@ -340,4 +350,68 @@ test('C18: Refresh, a turn ending or a file tool writing reads the tree again an
 test('a project with one file says "1 entry"', async (t) => {
   const { h } = await openTree(t, { projectFiles: page([file('README.md', 120)]) });
   assert.equal(column(h).querySelector('.team-preview__meta').textContent, 'jenny-site · 1 entry');
+});
+
+// ------------------------------------------------------------ L33: the toast stays as long as its sentence needs
+
+function toastHost(t) {
+  const { JSDOM } = require('jsdom');
+  const dom = new JSDOM('<!doctype html><body><div id="host"></div></body>');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const host = dom.window.document.getElementById('host');
+  return { dom, host, shown: () => host.querySelector('.team-copied') };
+}
+
+test('L33: a short toast still leaves at 1800 ms; a long sentence stays longer, up to a cap', (t) => {
+  const { host, shown } = toastHost(t);
+  files.say(host, 'Copied');
+  t.mock.timers.tick(1799);
+  assert.ok(shown(), 'still there just before 1800 ms');
+  t.mock.timers.tick(1);
+  assert.equal(shown(), null, 'gone at 1800 ms');
+
+  const long = 'Saved README.md. The old version is in Changes.';
+  files.say(host, long);
+  t.mock.timers.tick(1800);
+  assert.ok(shown(), 'the long sentence outlives the short minimum');
+  assert.equal(shown().querySelector('[role="status"]').getAttribute('aria-live'), 'polite');
+  assert.equal(shown().textContent, long);
+  t.mock.timers.tick(files.toastMs(long) - 1800 - 1);
+  assert.ok(shown());
+  t.mock.timers.tick(1);
+  assert.equal(shown(), null);
+
+  const huge = 'This sentence is refused for a very long reason. '.repeat(20);
+  assert.equal(files.toastMs(huge), 8000, 'capped at about eight seconds');
+  assert.ok(files.toastMs(long) > files.toastMs('Copied') && files.toastMs(long) < 8000);
+  assert.equal(files.toastMs('Copied'), 1800);
+});
+
+test('L33: the toast stays while the pointer is over it or it has the focus, then leaves after the minimum', (t) => {
+  const { dom, host, shown } = toastHost(t);
+  const fire = (type) => shown().dispatchEvent(new dom.window.Event(type, { bubbles: type.startsWith('focus') }));
+  files.say(host, 'Saved README.md. The old version is in Changes.');
+  fire('mouseenter');
+  t.mock.timers.tick(30_000);
+  assert.ok(shown(), 'held while the pointer is over it');
+  fire('mouseleave');
+  t.mock.timers.tick(1799);
+  assert.ok(shown());
+  t.mock.timers.tick(1);
+  assert.equal(shown(), null);
+
+  files.say(host, 'Copied');
+  fire('focusin');
+  t.mock.timers.tick(30_000);
+  assert.ok(shown(), 'held while it has the focus');
+  fire('mouseenter');
+  fire('focusout');
+  t.mock.timers.tick(30_000);
+  assert.ok(shown(), 'still held: the pointer is over it');
+  fire('mouseleave');
+  t.mock.timers.tick(1800);
+  assert.equal(shown(), null);
+  files.say(host, 'One');
+  files.say(host, 'Two');
+  assert.equal(host.querySelectorAll('.team-copied').length, 1, 'a new toast replaces the one there');
 });

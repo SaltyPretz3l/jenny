@@ -31,6 +31,8 @@ module.exports = Object.freeze({
   'apiProviders.discover': invokeMethod('api-providers:discover'),
   'apiProviders.setModelEnabled': invokeMethod('api-providers:set-model-enabled'),
   'apiProviders.setModelPin': invokeMethod('api-providers:set-model-pin'),
+  'apiProviders.setCacheTtl': invokeMethod('api-providers:set-cache-ttl'),
+  'apiProviders.setCredit': invokeMethod('api-providers:set-credit'),
   'apiProviders.acknowledgeNotice': invokeMethod('api-providers:acknowledge-notice'),
   'apiProviders.onChanged': subscribeMethod('api-providers:changed'),
   // Desktop-only settled-history copy; main owns receipts and assets.

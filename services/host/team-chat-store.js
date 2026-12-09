@@ -43,6 +43,7 @@ const { assertSafeFile } = require('./path-guard');
 const { hostFailure } = require('../../server/api-contract');
 const { safeLogger } = require('../../server/team/safe-logger');
 const schema = require('./team-chat-schema');
+const { isBriefNote, isPulse, isScopeNote } = require('./team-chat-extras');
 const retention = require('./team-chat-retention');
 const channels = require('./team-chat-channel');
 const files = require('./team-chat-files');
@@ -54,6 +55,7 @@ const { blobMethods, createTeamChatBlobs, isIdList, itemOf } = require('./team-c
 const { roomMethods } = require('./team-chat-room');
 const { removeMethods } = require('./team-chat-remove');
 const { manageMethods } = require('./team-chat-manage');
+const { jennyMethods } = require('./team-chat-jenny-prefs');
 
 const { LIMITS, SCHEMA_VERSION } = schema;
 const { bytesOf, segmentMeta } = channels;
@@ -65,6 +67,31 @@ const HARD = LIMITS.SEGMENT_HARD_MAX_BYTES;
 
 const iso = (ms) => new Date(ms).toISOString();
 const { logCode } = durable; // null, a fixed token (corrupt(), readFailure), or an fs code word
+
+// The extra fields a post of this author kind takes (row 223 Phase 3): a Jenny reply's `served_by` and `scope_note`, a
+// pulse row's `pulse` or (row 226) a daily brief's quiet line's `brief_note`, never both; a member's post takes none.
+// `digest` is what joins the request digest (null for none). A field of the wrong kind or shape refuses the post.
+function postExtras(authorKind, input) {
+  if (authorKind === 'jenny') {
+    const servedBy = input.servedBy === undefined ? null : input.servedBy;
+    if ((servedBy !== null && !schema.isMemberId(servedBy)) || !isScopeNote(input.scopeNote)) {
+      refuse('invalid', 'team_chat_request_invalid');
+    }
+    return { fields: { served_by: servedBy, scope_note: input.scopeNote }, digest: [servedBy, input.scopeNote] };
+  }
+  if (authorKind === 'system' && input.briefNote !== undefined) {
+    if (input.pulse !== undefined || !isBriefNote(input.briefNote)) refuse('invalid', 'team_chat_request_invalid');
+    return { fields: { brief_note: input.briefNote }, digest: [input.briefNote] };
+  }
+  if (authorKind === 'system') {
+    if (!isPulse(input.pulse)) refuse('invalid', 'team_chat_request_invalid');
+    return { fields: { pulse: input.pulse }, digest: [input.pulse] };
+  }
+  if (input.servedBy !== undefined || input.scopeNote !== undefined || input.pulse !== undefined || input.briefNote !== undefined) {
+    refuse('invalid', 'team_chat_request_invalid');
+  }
+  return { fields: {}, digest: null };
+}
 
 class TeamChatStore {
   constructor({
@@ -362,12 +389,15 @@ class TeamChatStore {
     return state?.doc.participants ?? null;
   }
 
-  // `profile(createdAt)` answers a custom channel's own fields (team-chat-manage.js); no other channel takes one.
+  // `profile(createdAt)` answers a custom channel's or a project sub-channel's own fields (team-chat-manage.js); no
+  // other channel takes one.
   _create(channelId, participants, profile = null) {
     const kind = schema.channelKind(channelId);
     // A direct conversation exists only through openDirect: one made without its participants would show to nobody.
     // A custom channel exists only through createCustomChannel: one made without its name would not load.
-    if (kind === null || (kind === 'dm' && participants === null) || (kind === 'channel') !== (profile !== null)) {
+    // A project sub-channel (row 223 Phase 3) exists only through createSubChannel, the same way.
+    if (kind === null || (kind === 'dm' && participants === null)
+      || (kind === 'channel' || kind === 'project_sub') !== (profile !== null)) {
       refuse('forbidden', 'team_chat_not_found');
     }
     const existing = this._channels.get(channelId);
@@ -408,8 +438,11 @@ class TeamChatStore {
       const attachmentIds = input.attachmentIds === undefined ? [] : input.attachmentIds;
       if (!isIdList(attachmentIds)) refuse('invalid', 'team_chat_request_invalid');
       // The ids join the digest only when there are some, so a post's digest without them is unchanged.
+      // Row 223 Phase 3: a Jenny reply's `served_by` and `scope_note`, a pulse row's `pulse` (team-chat-extras.js);
+      // only the host's own coordinators pass them, and they join the digest only when given.
+      const extras = postExtras(authorKind, input);
       const digest = channels.digestOf('post', [key.actorId, authorKind, text, refs, threadRootId,
-        ...(attachmentIds.length > 0 ? [attachmentIds] : [])]);
+        ...(attachmentIds.length > 0 ? [attachmentIds] : []), ...(extras.digest ? [extras.digest] : [])]);
       const replay = this._replay(state, key, digest);
       if (replay) return replay;
       if (state.doc.archived) refuse('forbidden', 'team_chat_archived');
@@ -421,6 +454,7 @@ class TeamChatStore {
         author: { kind: authorKind, member_id: key.actorId }, created_at: iso(now), edited_at: null, text,
         thread_root_id: root ? root.entry.id : null, reply_count: 0, last_reply_at: null, mentions: [...mentions],
         refs, attachments: records.map(itemOf), edits: [], reactions: {}, pinned: null, deleted: null, served_by: null,
+        ...extras.fields,
       };
       if (!schema.validateMessage(message, state.doc.channel_id)) throw corrupt('message_build_invalid');
       return this._withAttachments(state, records, () => this._append(state, key, digest, message, root, records));
@@ -546,6 +580,6 @@ class TeamChatStore {
 }
 
 Object.assign(TeamChatStore.prototype, readStateMethods, readMethods, loaderMethods, marksMethods, blobMethods,
-  roomMethods, removeMethods, manageMethods);
+  roomMethods, removeMethods, manageMethods, jennyMethods);
 
 module.exports = { TeamChatStore };

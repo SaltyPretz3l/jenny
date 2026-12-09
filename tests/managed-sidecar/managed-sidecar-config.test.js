@@ -142,6 +142,18 @@ test('managed sidecar memory tool follows the memory_v2 kill switch', () => {
   assert.equal(off._buildManagedSidecarConfig().tools_memory_enabled, false);
 });
 
+test('managed sidecar config sends ollama_allow_auto_pull only when the no-silent-pull rule is off', () => {
+  const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-managed-auto-pull-'));
+  trackDirectory(userDataPath);
+  const config = { getState() { return {}; } };
+  const build = featureFlags => createManagedServiceWithConfig(userDataPath, config, { featureFlags })
+    ._buildManagedSidecarConfig();
+
+  assert.equal(build({}).ollama_allow_auto_pull, false);
+  assert.equal(build({ no_silent_model_pull: true }).ollama_allow_auto_pull, false);
+  assert.equal(build({ no_silent_model_pull: false }).ollama_allow_auto_pull, true);
+});
+
 test('managed sidecar config carries the conversation index and the hybrid recall flag (row 58 W4)', () => {
   const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-managed-conversation-index-'));
   trackDirectory(userDataPath);
@@ -275,6 +287,22 @@ test('managed sidecar config reads the canonical nested tools settings shape', (
   assert.equal(config.tools_image_read_enabled, true);
   assert.equal(config.tools_python_runtime_enabled, true);
   assert.equal(config.tools_todo_enabled, true);
+});
+
+test('the lsp tool is on unless the owner saved it off (row 224 C8c)', () => {
+  const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-managed-config-lsp-'));
+  trackDirectory(userDataPath);
+  const enabledFor = (tools) => {
+    const service = createManagedServiceWithConfig(userDataPath, {
+      getState() { return { toolsWorkspaceRoot: userDataPath, ...(tools === undefined ? {} : { tools }) }; },
+    });
+    service.toolExecutor = {};
+    return service._buildManagedSidecarConfig().tools_lsp_enabled;
+  };
+  assert.equal(enabledFor(undefined), true, 'nothing saved: on');
+  assert.equal(enabledFor({ web: true }), true, 'other tools saved, lsp never touched: on');
+  assert.equal(enabledFor({ lsp: false }), false, 'a saved off is kept');
+  assert.equal(enabledFor({ lsp: true }), true);
 });
 
 test('managed sidecar config forwards runtime feature flags from Electron', () => {

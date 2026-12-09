@@ -169,6 +169,18 @@
   font-size: var(--tl-font-detail);
 }
 
+/* Row 186: a request kept for the owner. The kicker keeps its amber, but the dot holds still: a breathing
+   dot means a reply is blocked on you right now, and this one can wait for days. */
+.approval-gap-row[data-approval-status="parked"] .tool-approval-kicker-dot {
+  animation: none;
+}
+
+.tool-approval-parked-note {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--tl-font-detail);
+}
+
 /* A withdrawn approval folds to one quiet line. */
 .tool-approval-receipt {
   margin: 0;
@@ -404,4 +416,115 @@
 
 .tool-call-approval-note[data-approval-decision="allowed"] > span {
   color: var(--tl-status-ok);
+}
+
+/* ── The permission dock (row 206 C11): a row of the pane between the chat and the message box ── */
+.approval-dock {
+  grid-column: 1;
+  position: relative;
+  z-index: var(--z-raised);
+  box-sizing: border-box;
+  width: 100%;
+  max-width: var(--composer-width);
+  min-width: min(320px, 100%);
+  /* The card never pushes its own buttons out of the pane: past this the dock scrolls. */
+  max-block-size: 70vh;
+  margin: 0 auto var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--tl-panel-border);
+  border-radius: var(--tl-radius-panel);
+  background: var(--bg-surface);
+}
+
+.approval-dock[hidden] {
+  display: none;
+}
+
+/* The card sits flush in the tray: the chat's dot-axis inset and row padding do not apply here. */
+.approval-dock .approval-gap-row {
+  padding: 0;
+}
+
+.approval-dock .approval-gap-row[hidden] {
+  display: none;
+}
+
+.approval-dock .approval-gap-row .tool-approval-block {
+  gap: var(--space-4);
+  padding: 0;
+}
+
+/* Several waiting: the bar is a plain line on the tray, above the card. */
+.approval-dock .approval-batch-banner {
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.approval-dock .approval-batch-banner-body {
+  flex-wrap: wrap;
+}
+
+/* Why "Allow all once" is greyed, after the bar's own words. */
+.approval-batch-banner-note {
+  color: var(--text-muted);
+  font-size: var(--tl-font-detail);
+}
+
+/* "1 of 3" and the two arrows, at the end of the shown card's first line. */
+.approval-dock-nav {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.tool-approval-count {
+  color: var(--text-muted);
+  font-size: var(--tl-font-detail);
+  font-variant-numeric: tabular-nums;
+}
+
+.approval-dock-nav-btn {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 24px;
+  block-size: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--tl-radius-control);
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.approval-dock-nav-btn:hover {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+
+.approval-dock-nav-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.approval-dock-nav-icon {
+  inline-size: 6px;
+  block-size: 6px;
+  border-block-start: 1.5px solid currentColor;
+  border-inline-start: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+}
+
+.approval-dock-nav-icon--next {
+  transform: rotate(135deg);
+}
+
+/* A docked card leaves a row with no box in the chat. */
+.approval-gap-row[data-approval-status="docked"] {
+  display: none;
 }

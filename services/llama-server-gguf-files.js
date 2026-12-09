@@ -10,7 +10,9 @@ const fs = require('fs');
 const path = require('path');
 
 const { stripLatestTag } = require('./llama-server-readiness');
-const { readGgufArchitecture } = require('./gguf-header');
+const {
+  GENERAL_ONLY, GgufHeaderError, ggufHeaderFacts, readGgufArchitecture, readGgufFacts, readGgufHeader, readGgufTensorNames,
+} = require('./gguf-header');
 
 const DIFFUSION_ARCHITECTURES = Object.freeze(new Set([
   'qwen_image', 'qwen_image21', 'flux', 'flux2', 'sd1', 'sd2', 'sd3', 'sdxl', 'chroma', 'z_image',
@@ -95,6 +97,128 @@ function splitGgufFiles(names) {
   };
 }
 
+const MAX_QUANT_FOLDERS = 32;
+// A folder named for a quant: Q4_K_M, UD-Q5_K_XL, IQ4_XS, BF16.
+const QUANT_FOLDER = /(?:^|[-_.])(?:i?q\d|b?f(?:16|32))(?:[-_.]|$)/i;
+// Hugging Face repos keep each quant in its own subfolder. For a folder whose
+// top level holds no main GGUF: its plain subfolders (real directories, never
+// a link, a junction or a dot folder) that do, sorted, the first only unless
+// `all`. One level; the listing's entry types pick the subfolders, so loose
+// files cost nothing, and only the first 32 subfolders are opened. One that
+// cannot be read is skipped.
+function findModelFolders(dir, { fsImpl = fs, all = false } = {}) {
+  let names;
+  try {
+    names = fsImpl.readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && !String(entry.name).startsWith('.'))
+      .map((entry) => String(entry.name)).sort().slice(0, MAX_QUANT_FOLDERS);
+  } catch (_error) {
+    return [];
+  }
+  const found = [];
+  for (const name of names) {
+    const sub = path.join(dir, name);
+    try {
+      const files = splitGgufFiles(fsImpl.readdirSync(sub));
+      if (files.main.length > 0) found.push({ dir: sub, files });
+    } catch (_error) { /* skip this subfolder */ }
+    if (!all && found.length > 0) break;
+  }
+  return found;
+}
+
+// A later shard that holds nothing but embedding lookup tables (Qwen4's
+// per_layer_token_embd, 10.7 GiB at Q4) stays in system memory: llama.cpp
+// keeps the input layer on the CPU, measured 2026-12-04. The bytes of such
+// shards among `names`; 0 when a header cannot be read.
+const LATER_SHARD = /-(?!00001-)\d{5}-of-\d{5}\.gguf$/i;
+// Not the bare token_embd.weight: a model with tied embeddings also puts that one on the card.
+const EMBEDDING_TABLE = /[._]token_embd\.weight$/;
+const embeddingShardCache = new Map();
+function systemMemoryShardBytes(dir, names, { fsImpl = fs } = {}) {
+  let total = 0;
+  for (const name of names) {
+    if (!LATER_SHARD.test(name)) continue;
+    const filePath = path.join(dir, name);
+    try {
+      const info = fsImpl.lstatSync(filePath);
+      if (!info.isFile()) continue;
+      const { size, mtimeMs } = info;
+      let known = embeddingShardCache.get(filePath);
+      if (!known || known.size !== size || known.mtimeMs !== mtimeMs) {
+        const tensors = readGgufTensorNames(filePath, { fsImpl });
+        known = {
+          size, mtimeMs,
+          table: Boolean(tensors && tensors.length > 0 && tensors.every((tensor) => EMBEDDING_TABLE.test(tensor))),
+        };
+        // A header that could not be read is asked again next time.
+        if (tensors) {
+          if (embeddingShardCache.size >= 256) embeddingShardCache.clear();
+          embeddingShardCache.set(filePath, known);
+        }
+      }
+      if (known.table) total += size;
+    } catch (_error) { /* unreadable: counted as model weights */ }
+  }
+  return total;
+}
+
+// A split model ("<name>-00001-of-00003.gguf") is as big as its whole set:
+// { sizeBytes }, plus ramBytes when part of the set is held in system memory.
+const SHARD_PART = /^(.+)-\d{5}-of-(\d{5})\.gguf$/i;
+function splitModelBytes(dir, main, mains, { fsImpl = fs } = {}) {
+  const shard = SHARD_PART.exec(main);
+  const set = shard ? mains.filter((name) => {
+    const other = SHARD_PART.exec(name);
+    return Boolean(other) && other[1].toLowerCase() === shard[1].toLowerCase() && other[2] === shard[2];
+  }) : [];
+  const parts = set.length > 0 ? set : [main];
+  const fileSize = (name) => {
+    try {
+      const info = fsImpl.lstatSync(path.join(dir, name));
+      return info.isFile() ? info.size : 0;
+    } catch (_error) {
+      return 0;
+    }
+  };
+  const ramBytes = parts.length > 1 ? systemMemoryShardBytes(dir, parts, { fsImpl }) : 0;
+  return { sizeBytes: parts.reduce((total, name) => total + fileSize(name), 0), ...(ramBytes > 0 ? { ramBytes } : {}) };
+}
+
+// What a model file's header states about its size: the trained window
+// (`<architecture>.context_length`, 0 when absent) and the size class
+// (`general.size_label`, "35B-A3B"; '' when absent). A bounded read of the
+// general and architecture keys; throws when the header cannot be read. The default reader is the
+// scan's shared one (gguf-header readGgufFacts: one read per file for this and the architecture check);
+// `options` ({ fsImpl, cache }) go to it. An injected reader is called as given.
+function ggufContextFacts(modelPath, readHeader = readGgufHeader, options = {}) {
+  if (readHeader === readGgufHeader) {
+    const { trainedContext, sizeLabel, readable } = readGgufFacts(modelPath, options);
+    if (!readable) throw new GgufHeaderError('unreadable', 'Cannot read GGUF header');
+    return { trainedContext, sizeLabel };
+  }
+  return ggufHeaderFacts(readHeader(modelPath, { [GENERAL_ONLY]: true, maxBytes: 1024 * 1024 }));
+}
+
+// The trained window the header of a model's saved file states, for a local
+// GGUF that is not being served: Ollama has never heard of the file, and
+// without this a newly added model could not be given more than 32K before
+// its first load (row 205 F17). 0 when there is no saved llama-server file
+// or the header says nothing.
+function savedModelTrainedContext(configService, modelId, readHeader = readGgufHeader) {
+  try {
+    // Required here: shell-config-engines reaches this module through the acceleration catalog.
+    const { isManagedModelPath, managedModelKey } = require('./shell-config-engines');
+    const perModel = configService?.getLocalEngines?.()?.openaiCompatible?.managed?.perModel;
+    const entry = perModel?.[managedModelKey(modelId)];
+    const modelPath = entry?.engine === 'llama-server' && typeof entry.modelPath === 'string' ? entry.modelPath : '';
+    if (!modelPath || !isManagedModelPath(modelPath)) return 0;
+    return ggufContextFacts(modelPath, readHeader).trainedContext;
+  } catch (_error) {
+    return 0;
+  }
+}
+
 function resolveGgufPath({
   modelTag,
   userDataPath = '',
@@ -123,6 +247,14 @@ function resolveGgufPath({
         return {
           path: path.join(dir, split.main[0]),
           projectorPath: pairProjector(dir, split.main[0], split),
+          reason: 'resolved',
+        };
+      }
+      const [below] = findModelFolders(dir, { fsImpl });
+      if (below) {
+        return {
+          path: path.join(below.dir, below.files.main[0]),
+          projectorPath: pairProjectorBelow(below.dir, below.files.main[0], below.files, { dir, files: split }),
           reason: 'resolved',
         };
       }
@@ -294,28 +426,52 @@ function pairProjector(dir, modelFile, { main, projectors }) {
   return paired ? path.join(dir, paired) : '';
 }
 
+// A model one level below its folder (a Hugging Face quant subfolder) also
+// takes the folder's projector, judged against the subfolder's own models.
+// A folder with a model of its own keeps its projectors for that model.
+function pairProjectorBelow(dir, modelFile, files, parent) {
+  const own = pairProjector(dir, modelFile, files);
+  if (own || !parent || parent.files.projectors.length === 0 || parent.files.main.length > 0) return own;
+  return pairProjector(parent.dir, modelFile, { ...parent.files, main: files.main });
+}
+
 function resolveProjectorPath({ modelPath, fsImpl = fs } = {}) {
   try {
     if (!String(modelPath || '').trim()) {
       return '';
     }
     const dir = path.dirname(modelPath);
-    return pairProjector(dir, modelPath, splitGgufFiles(fsImpl.readdirSync(dir)));
+    const files = splitGgufFiles(fsImpl.readdirSync(dir));
+    const own = pairProjector(dir, modelPath, files);
+    const parentDir = path.dirname(dir);
+    // Only a folder named for a quant looks one level up: a loose projector
+    // beside any other model folder belongs to some other model, and a wrong
+    // projector fails the launch. It also keeps the parent unread on the
+    // preflight of every other model.
+    if (own || parentDir === dir || !QUANT_FOLDER.test(path.basename(dir))) return own;
+    return pairProjectorBelow(dir, modelPath, files, { dir: parentDir, files: splitGgufFiles(fsImpl.readdirSync(parentDir)) });
   } catch (_error) {
     return '';
   }
 }
 
 module.exports = {
+  EMBEDDING_TABLE,
   DIFFUSION_ARCHITECTURES,
   chatModelRefusal,
   filterDiffusionGgufs,
+  findModelFolders,
+  ggufContextFacts,
   modelFamily,
   modelFolderName,
   normalizeModelTagForFilename,
   pairProjector,
+  pairProjectorBelow,
   resolveGgufPath,
   resolveProjectorPath,
+  savedModelTrainedContext,
+  splitModelBytes,
+  systemMemoryShardBytes,
   SHARD_SUFFIX,
   splitGgufFiles,
 };

@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const path = require('node:path');
 const { test } = require('node:test');
 
 const {
@@ -200,6 +201,38 @@ test('disableOllamaStartupShortcutsSync moves only matching .lnk entries out of 
   assert.match(renameCalls[0].to, /disabled-startup-shortcuts[\\/]Ollama\.lnk\.disabled$/);
   // notes.txt must never be touched — findOllamaStartupShortcutsSync already
   // filters it out, but assert the rename call count stays at 1 as a guard.
+});
+
+test('disableOllamaStartupShortcutsSync quarantines under the injected userData, not %APPDATA%', () => {
+  const mkdirCalls = [];
+  const renameCalls = [];
+  const userDataPath = path.join(path.parse(process.cwd()).root, 'Jenny', 'profile');
+  const result = disableOllamaStartupShortcutsSync({
+    platform: 'win32',
+    env: { APPDATA: 'C:\\Users\\test\\AppData\\Roaming' },
+    userDataPath,
+    readdirSyncImpl: () => ['Ollama.lnk'],
+    renameSyncImpl: (from, to) => { renameCalls.push({ from, to }); },
+    existsSyncImpl: () => false,
+    mkdirSyncImpl: (dir) => { mkdirCalls.push(dir); },
+  });
+  assert.equal(result.ok, true);
+  assert.deepEqual(mkdirCalls, [path.join(userDataPath, 'disabled-startup-shortcuts')]);
+  assert.equal(renameCalls[0].to, path.join(userDataPath, 'disabled-startup-shortcuts', 'Ollama.lnk.disabled'));
+});
+
+test('disableOllamaStartupShortcutsSync falls back to the resolved owner profile with no userData injected', () => {
+  const mkdirCalls = [];
+  const profile = path.join(path.parse(process.cwd()).root, 'Jenny', 'profile');
+  disableOllamaStartupShortcutsSync({
+    platform: 'win32',
+    env: { APPDATA: 'C:\\Users\\test\\AppData\\Roaming', JENNY_PROFILE_DIR: profile },
+    readdirSyncImpl: () => ['Ollama.lnk'],
+    renameSyncImpl: () => {},
+    existsSyncImpl: () => false,
+    mkdirSyncImpl: (dir) => { mkdirCalls.push(dir); },
+  });
+  assert.deepEqual(mkdirCalls, [path.join(profile, 'disabled-startup-shortcuts')]);
 });
 
 test('disableOllamaStartupShortcutsSync uniquifies when the quarantine target already exists', () => {

@@ -14,10 +14,14 @@
   container-name: teamview;
 }
 
+/* Row 221 (the list spec, C1): the list's width is one property, read by every template of the shell. The drag edge
+   on the list's border sets it (renderer-team-list-rail.js); `position` is for that edge. */
 .team-shell {
+  position: relative;
+  --team-list-w: 288px;
   flex: 1;
   display: grid;
-  grid-template-columns: 288px minmax(0, 1fr);
+  grid-template-columns: var(--team-list-w) minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
   color: var(--text-primary);
@@ -30,7 +34,29 @@
 
 /* An open thread is a third column, 300-380px (slice 2a-6a; team-chat.css floats it under 980px). */
 .team-shell[data-thread="side"] {
-  grid-template-columns: 288px minmax(0, 1fr) clamp(300px, 30%, 380px);
+  grid-template-columns: var(--team-list-w) minmax(0, 1fr) clamp(300px, 30%, 380px);
+}
+
+/* The drag edges: 6px on the list's border, and on the right-hand column's (Files; `--team-side` is that column's
+   width). A separator a keyboard can move; drawn only where its column is a column. */
+.team-rail-grip { position: absolute; inset-block: 0; inset-inline-start: calc(var(--team-list-w) - 3px); z-index: 3; inline-size: 6px; cursor: col-resize; touch-action: none; }
+.team-rail-grip[data-side="end"] { display: none; inset-inline-start: auto; inset-inline-end: calc(var(--team-side) - 3px); }
+.team-rail-grip:hover, .team-rail-grip:focus-visible, .team-rail-grip[data-resizing] { background: color-mix(in srgb, var(--focus-outline) 55%, transparent); outline: 0; }
+.team-shell[data-column="none"] > .team-rail-grip { display: none; }
+
+/* "Hide the list" in the list's head and "Show the list" at the start of the main area's head (C2); the amber dot
+   says an approval waits in the hidden list. */
+.team-rail-toggle { position: relative; flex: none; }
+.team-rail-toggle .status-dot { position: absolute; inset-block-start: 2px; inset-inline-end: 2px; }
+.team-panel__head .team-rail-toggle { margin-inline-start: auto; }
+
+/* A hidden list gives its column to the conversation. Only where the list is a column: under 720px it is a screen. */
+@container teamview (width > 720px) {
+  .team-shell[data-list="hidden"] { grid-template-columns: minmax(0, 1fr); }
+  .team-shell[data-list="hidden"] > .team-panel, .team-shell[data-list="hidden"] > .team-rail-grip:not([data-side="end"]) { display: none; }
+}
+@container teamview (width > 980px) {
+  .team-shell[data-list="hidden"][data-thread="side"] { grid-template-columns: minmax(0, 1fr) clamp(300px, 30%, 380px); }
 }
 
 /* ---------------------------------------------------------------- column */
@@ -49,7 +75,7 @@
 .team-panel__head {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-1) var(--space-4);
   padding: var(--space-1) var(--space-4) var(--space-4);
@@ -113,6 +139,7 @@
 
 .team-panel__label {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   margin: var(--space-6) var(--space-4) var(--space-2);
   color: var(--text-muted);
@@ -121,6 +148,25 @@
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
+
+/* Row 221 (the list spec, C3 and C5): a heading folds its section. The caret sits on the headings' left line; what waits
+   inside a folded section is the row's own pill, right after the words; the quiet fact and the plus are at the end, on the
+   heading's centre line. */
+.team-panel__label .team-icon-btn { margin-block: -5px; }
+.team-label-fold { display: inline-flex; align-items: center; gap: var(--space-2); margin-inline-start: -3px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
+.team-label-fold:hover { color: var(--text-secondary); }
+.team-label-fold:focus-visible { outline: var(--focus-ring-width) solid var(--focus-outline); outline-offset: 2px; }
+.team-label-fold svg { flex: none; inline-size: 12px; block-size: 12px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.team-label-fold[aria-expanded="false"] svg { transform: rotate(-90deg); }
+[dir="rtl"] .team-label-fold[aria-expanded="false"] svg { transform: rotate(90deg); }
+.team-panel__label > .team-label-fold ~ .team-wait, .team-panel__label > .team-label-fold ~ .team-count { margin-inline-start: var(--space-4); text-transform: none; letter-spacing: 0; }
+.team-panel__fact { margin-inline-start: auto; font-weight: 400; letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; }
+
+/* People and the shared GPUs sit together under one thin line that sets them apart from the navigation above (D2). A
+   person's row is a button that opens the conversation with them; offline names are muted, the dot stays. */
+.team-aside { margin-block-start: var(--space-6); border-block-start: 1px solid var(--line); }
+.team-people [data-off] .team-row__name { color: var(--text-muted); }
+.team-people .team-row--link:disabled { color: var(--text-muted); background: transparent; cursor: not-allowed; }
 
 .team-list {
   display: flex;
@@ -392,6 +438,12 @@
 
   .team-shell[data-column="none"] > .team-main {
     flex: 1;
+  }
+
+  /* The list is its own screen here: no drag edge, no Hide or Show (over the icon button's own display). */
+  .team-shell .team-rail-grip,
+  .team-shell .team-rail-toggle {
+    display: none;
   }
 }
 

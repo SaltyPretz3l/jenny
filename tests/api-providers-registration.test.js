@@ -10,13 +10,14 @@ const assert = require('node:assert/strict');
 const { getBridgeChannel, JENNY_SHELL_BRIDGE_DESCRIPTORS } = require('../services/ipc-contract');
 const { registerApiProviders } = require('../services/main/api-providers-registration');
 const { registerCloudModels } = require('../services/main/cloud-models-registration');
-const { normalizeApiProvidersConfig } = require('../services/backend/api-provider-config');
+const { EventEmitter } = require('node:events');
+const { namespacedModelId, normalizeApiProvidersConfig } = require('../services/backend/api-provider-config');
 
 const KEY = 'Test-Key-Value-0123';
 const publicLookup = async () => [{ address: '104.18.2.1', family: 4 }];
 const METHODS = [
   'getState', 'addInstance', 'removeInstance', 'renameInstance', 'setKey', 'clearKey',
-  'discover', 'setModelEnabled', 'setModelPin', 'acknowledgeNotice',
+  'discover', 'setModelEnabled', 'setModelPin', 'acknowledgeNotice', 'setCacheTtl', 'setCredit',
 ];
 
 function fakeIpc() {
@@ -30,7 +31,7 @@ function fakeIpc() {
   };
 }
 
-function setup({ keys = {}, initial = {} } = {}) {
+function setup({ keys = {}, initial = {}, usageHistory } = {}) {
   let apiProviders = normalizeApiProvidersConfig(initial);
   const store = new Map(Object.entries(keys));
   const purges = [];
@@ -62,6 +63,7 @@ function setup({ keys = {}, initial = {} } = {}) {
     sendBridgeEvent: (channel, payload) => events.push({ channel, payload }),
     log: (...args) => logs.push(args),
     lookup: publicLookup,
+    ...(usageHistory ? { usageHistory } : {}),
   });
   return { ipc, registration, store, purges, events, logs, backendService, shellConfigService };
 }
@@ -169,4 +171,54 @@ test('registerCloudModels registers the apiProviders handlers and chains dispose
   assert.equal(state.enabled, true);
   assert.deepEqual(state.instances, []);
   cloud.dispose();
+});
+
+test('setCacheTtl and setCredit map their payloads onto the service', async () => {
+  const ctx = setup();
+  const { instanceId } = await ctx.ipc.invoke('apiProviders.addInstance', { presetId: 'anthropic-api' });
+  assert.deepEqual(await ctx.ipc.invoke('apiProviders.setCacheTtl', { instanceId, cacheTtl: '5m' }), { ok: true });
+  assert.deepEqual(await ctx.ipc.invoke('apiProviders.setCacheTtl', { instanceId, cacheTtl: '9d' }), { ok: false, code: 'invalid_request' });
+  assert.deepEqual(await ctx.ipc.invoke('apiProviders.setCredit', { instanceId, amountUsd: 25, warnUsd: 4 }), { ok: true });
+  assert.deepEqual(await ctx.ipc.invoke('apiProviders.setCredit', { instanceId, warnUsd: 6 }), { ok: true });
+  const [instance] = (await ctx.ipc.invoke('apiProviders.getState')).instances;
+  assert.equal(instance.cacheTtl, '5m');
+  assert.equal(instance.credit.amountUsd, 25);
+  assert.equal(instance.credit.warnUsd, 6);
+  assert.deepEqual(await ctx.ipc.invoke('apiProviders.setCredit', { instanceId, amountUsd: null }), { ok: true });
+  assert.equal((await ctx.ipc.invoke('apiProviders.getState')).instances[0].credit, null);
+});
+
+test('a recorded turn from the usage history grows the credit spend until dispose removes the listener', async () => {
+  const usageHistory = new EventEmitter();
+  const ctx = setup({ usageHistory });
+  const { instanceId } = await ctx.ipc.invoke('apiProviders.addInstance', { presetId: 'anthropic-api' });
+  await ctx.ipc.invoke('apiProviders.setCredit', { instanceId, amountUsd: 20 });
+  const spent = async () => (await ctx.ipc.invoke('apiProviders.getState')).instances[0].credit.spentUsd;
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const emit = (extra = {}) => usageHistory.emit('turn-recorded', {
+    model: namespacedModelId(instanceId, 'claude-sonnet-5-5'),
+    costDeltaUsd: 2,
+    errorCode: '',
+    recordedAt: new Date(Date.now() + 1000).toISOString(),
+    ...extra,
+  });
+  emit();
+  await settle();
+  assert.equal(await spent(), 2);
+  usageHistory.emit('turn-recorded', null);
+  usageHistory.emit('turn-recorded', 'x');
+  await settle();
+  assert.equal(await spent(), 2);
+  assert.equal(usageHistory.listenerCount('turn-recorded'), 1);
+  ctx.registration.dispose();
+  assert.equal(usageHistory.listenerCount('turn-recorded'), 0);
+  emit();
+  await settle();
+  assert.equal(await spent(), 2);
+});
+
+test('a usage history without an event surface is accepted and the handlers still answer', async () => {
+  const ctx = setup({ usageHistory: {} });
+  assert.deepEqual((await ctx.ipc.invoke('apiProviders.getState')).instances, []);
+  ctx.registration.dispose();
 });

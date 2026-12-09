@@ -191,8 +191,10 @@ function recordHead(type, rel, size) {
 /**
  * Writes the backup to `target` through a temporary file beside it (created 0600), renamed into place last; a
  * failure leaves no file. `entries`: [{ rel, abs, dir? }] with `/`-separated relative paths. Answers { bytes }.
+ * `halt()` throws to stop the write (a cancelled export): it is asked once the key is derived, which cannot itself
+ * be interrupted, and before every chunk of every file.
  */
-async function writeBackup({ target, password, manifest, entries, kdf = KDF, randomBytes = crypto.randomBytes }) {
+async function writeBackup({ target, password, manifest, entries, kdf = KDF, randomBytes = crypto.randomBytes, halt = () => {} }) {
   if (!isBackupPassword(password)) throw new BackupError('team_backup_password_short');
   const salt = randomBytes(16);
   const prefix = randomBytes(8);
@@ -202,6 +204,7 @@ async function writeBackup({ target, password, manifest, entries, kdf = KDF, ran
   let handle = null;
   try {
     // 0600 for every caller (slice 3-14): the file holds the team's key, sealed by the password.
+    halt();
     handle = await fs.promises.open(temp, 'wx', 0o600);
     const queue = [];
     const sealer = createSealer(key, header, prefix, (chunk) => queue.push(chunk));
@@ -222,6 +225,7 @@ async function writeBackup({ target, password, manifest, entries, kdf = KDF, ran
         let left = size;
         const piece = Buffer.alloc(CHUNK);
         while (left > 0) {
+          halt();
           const { bytesRead } = await source.read(piece, 0, Math.min(CHUNK, left), null);
           if (bytesRead === 0) throw new BackupError('team_backup_source_changed');
           sealer.push(Buffer.from(piece.subarray(0, bytesRead)));

@@ -5,12 +5,15 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { stableJson } = require('./contracts');
 const { createRuntimeStoreIO } = require('./store-io');
+const { isRecord } = require('../value-utils');
 
 const SCHEMA_VERSION = 1;
 const MAX_ROOT_RECORDS = 4096;
-const MAX_OPERATIONS_PER_ROOT = 4096;
+// One reservation per model generation in a root run: the parent's 1,000 rounds plus
+// its helpers (up to 200 rounds each) must fit.
+const MAX_OPERATIONS_PER_ROOT = 16_384;
 const MAX_PROVIDER_IDS = 32;
-const MAX_DOCUMENT_BYTES = 4 * 1024 * 1024;
+const MAX_DOCUMENT_BYTES = 16 * 1024 * 1024;
 const MAX_BUDGET_VALUE = 1_000_000_000_000;
 const ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/u;
 const OPERATION_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,255}$/u;
@@ -37,10 +40,6 @@ class RuntimeBudgetError extends Error {
 
 function fail(code, cause = null) {
   return new RuntimeBudgetError(code, cause);
-}
-
-function isRecord(value) {
-  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }
 
 function exactKeys(value, keys) {

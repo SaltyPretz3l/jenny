@@ -122,6 +122,7 @@ test('no managed input preserves the projection with neutral engine and accelera
       mtp: { eligible: false, enabled: false, headroomMb: 0 },
       serving: false,
       servingPaused: false,
+      servedFile: '',
       servingPort: 0,
       customBuild: 0,
       libraryGguf: false,

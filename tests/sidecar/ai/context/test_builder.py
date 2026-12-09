@@ -568,6 +568,20 @@ def test_tool_loop_guidance_counts_evidence_as_progress_and_tolerates_infrastruc
     assert "After roughly 4 tool calls without new progress" not in guidance
 
 
+def test_tool_loop_guidance_teaches_search_discipline_only_with_grep_search() -> None:
+    # Row 108: one line, and only when the model can search.
+    def guidance(name: str) -> str:
+        return ContextBuilder._render_tool_loop_guidance(
+            [RuntimeToolStatus(name=name, display_name=name, available=True)]
+        )
+
+    with_grep = guidance("grep_search")
+    assert "- Searching files: start with one grep_search" in with_grep
+    assert "do not repeat a search" in with_grep
+    assert "When two different searches find nothing, treat it as absent" in with_grep
+    assert "Searching files" not in guidance("read_file")
+
+
 def test_context_builder_renders_warning_and_auto_compact_advisories() -> None:
     builder = ContextBuilder(None)
 

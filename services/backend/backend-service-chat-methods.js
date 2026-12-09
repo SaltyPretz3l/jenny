@@ -15,6 +15,12 @@ const {
   answerUserQuestions: _answerUserQuestions,
   declineUserQuestions: _declineUserQuestions,
 } = require('./backend-chat-stream');
+const {
+  answerParkedApproval: _answerParkedApproval,
+  listParkedApprovals: _listParkedApprovals,
+  parkToolApproval: _parkToolApproval,
+  parkWaitingCardsForStream: _parkWaitingCardsForStream,
+} = require('./parked-approval-service');
 const { generateHandoffNote: _generateHandoffNote } = require('./backend-handoff');
 const {
   startManagedSidecarChatStream: _startManagedSidecarChatStream,
@@ -156,8 +162,25 @@ const chatMethods = {
     return _approveToolCall(this, callId, options);
   },
 
-  denyToolCall(callId) {
-    return _denyToolCall(this, callId);
+  denyToolCall(callId, options) {
+    return _denyToolCall(this, callId, options);
+  },
+
+  // Row 186: approval requests that wait for the owner (parked-approval-service.js).
+  parkToolApproval(approvalId, options) {
+    return _parkToolApproval(this, approvalId, options);
+  },
+
+  parkWaitingApprovals(streamId, trigger) {
+    return _parkWaitingCardsForStream(this, streamId, trigger);
+  },
+
+  listParkedApprovals(filter) {
+    return _listParkedApprovals(this, filter);
+  },
+
+  answerParkedApproval(answer) {
+    return _answerParkedApproval(this, answer);
   },
 
   hasPendingUserQuestions(questionRef) {

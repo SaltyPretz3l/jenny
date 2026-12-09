@@ -39,10 +39,12 @@
       }, PARKED_RECHECK_MS);
     }
 
+    // Read only while the section is on screen (watching, below) or a parked server is waiting to be restored.
     function syncLlamaServerStatus() {
       var bridge = windowRef.jennyShell && windowRef.jennyShell.llamaServer;
+      var lastStatus = d.getSourceData() && d.getSourceData().llamaServer;
       if (d.isDisposed() || statusReadPending || !d.accelerationFlagEnabled() || !d.getSourceData()
-        || !bridge || typeof bridge.getStatus !== 'function'
+        || !(watching || (lastStatus && lastStatus.identityRetained === true)) || !bridge || typeof bridge.getStatus !== 'function'
         || typeof d.sourcesModule.normalizeLlamaServer !== 'function') return;
       var generation = source.latestGeneration();
       statusReadPending = true;
@@ -77,8 +79,27 @@
       if (result.backendPending !== true) catchUpAttempts = 0;
     }
 
+    // The loaded model list is a snapshot too. A team that came online, or changed what it offers, after
+    // that read is in the app's list (the chat model menu) and not under "From your teams": the tick
+    // re-reads when the two name different team models, once per list the app reports.
+    var teamCatchUpKey = null;
+    function teamKey(rows) {
+      return (Array.isArray(rows) ? rows : []).map(function (row) { return String(row && row.id || ''); })
+        .filter(function (id) { return id.indexOf('team/') === 0; }).sort().join('\n');
+    }
+    function catchUpTeamModels() {
+      var sourceData = d.getSourceData();
+      var list = state.modelList;
+      if (d.isDisposed() || !sourceData || !Array.isArray(sourceData.installed) || !list || !Array.isArray(list.data)) return false;
+      var wanted = teamKey(list.data);
+      if (wanted === teamKey(sourceData.installed) || wanted === teamCatchUpKey) return false;
+      teamCatchUpKey = wanted;
+      void d.refresh();
+      return true;
+    }
+
     function syncFromState() {
-      if (catchUpPendingLoad()) return;
+      if (catchUpPendingLoad() || catchUpTeamModels()) return;
       d.rebuildFromState();
       syncLlamaServerStatus();
     }

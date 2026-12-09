@@ -598,10 +598,12 @@
   inset-inline-end: 0;
   min-width: 300px;
   max-width: 340px;
-  /* Opens upward: never above the top rail (190px is the composer and window edge below it); the list scrolls. */
+  /* Opens upward: never above the top rail; the list scrolls. The room is measured when the menu opens
+     (fitMenuRoom, renderer-composer-model-picker-utils.js); until then 190px stands for the composer and the
+     window edge below it. */
   display: flex;
   flex-direction: column;
-  max-block-size: calc(100dvh - var(--titlebar-height) - 190px);
+  max-block-size: var(--composer-model-popover-room, calc(100dvh - var(--titlebar-height) - 190px));
 }
 
 .composer-model-popover > .composer-model-picker { display: flex; flex: 1 1 auto; flex-direction: column; min-block-size: 0; }

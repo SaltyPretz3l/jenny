@@ -63,11 +63,14 @@ function base32(bytes) {
   return out;
 }
 
-// A custom channel id from 10 random bytes: `chan_c_` plus 16 base32 characters.
-function newCustomChannelId(randomBytes) {
+// The 16 base32 characters of a channel id suffix, from 10 random bytes.
+function newIdSuffix(randomBytes) {
   const bytes = randomBytes(ID_BYTES);
   if (!Buffer.isBuffer(bytes) || bytes.length !== ID_BYTES) throw new TypeError('randomBytes must return 10 bytes.');
-  return `chan_c_${base32(bytes)}`;
+  return base32(bytes);
 }
 
-module.exports = { isStoredName, isStoredTopic, nameKey, newCustomChannelId, normalizeName, normalizeTopic };
+// A custom channel id from 10 random bytes: `chan_c_` plus 16 base32 characters.
+const newCustomChannelId = (randomBytes) => `chan_c_${newIdSuffix(randomBytes)}`;
+
+module.exports = { isStoredName, isStoredTopic, nameKey, newCustomChannelId, newIdSuffix, normalizeName, normalizeTopic };

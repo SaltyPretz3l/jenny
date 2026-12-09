@@ -212,15 +212,23 @@ def test_reinitialize_still_reuses_the_live_builtin_transport(
     container = BrainContainer()
 
     first = container.configure(dict(_CONFIG))
-    with caplog.at_level(logging.INFO, logger="sidecar.ai.mcp.client"):
-        second = container.configure(dict(_CONFIG))
-
+    # An unchanged config keeps the whole live client: no reconnect, no second transport.
+    unchanged = container.configure(dict(_CONFIG))
+    assert unchanged.mcp_client is first.mcp_client
     assert len(spawned) == 1
+    # A changed server set builds a new client that adopts the builtin transport.
+    extra = {"name": "extra", "transport": "stdio", "command": "extra-server"}
+    with caplog.at_level(logging.INFO, logger="sidecar.ai.mcp.client"):
+        second = container.configure({**_CONFIG, "mcp_servers": [extra]})
+
+    builtin = first.config.mcp_servers[0].name
+    assert [transport.server_name for transport in spawned] == [builtin, "extra"]
     assert second.mcp_client is not first.mcp_client
     assert any("reused across generations" in r.getMessage() for r in caplog.records)
     # The retired first generation handed the transport off instead of closing it.
     assert spawned[0].close_calls == 0
-    assert [tool.name for tool in second.mcp_client.available_tools] == ["lookup"]
+    tools = sorted(tool.name for tool in second.mcp_client.available_tools)
+    assert tools == ["lookup", "mcp__extra__lookup"]
     container.close()
     assert spawned[0].close_calls == 1
     assert _connect_threads() == []

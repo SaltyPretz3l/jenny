@@ -3,7 +3,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { notifyWriteMeasured } = require('./session-write-meter');
 const {
-  corruptedReadResult, readFileWithRetry, renameWithRetrySync, unreadableReadResult,
+  corruptedReadResult, readFileWithRetry, renameWithRetryAsync, renameWithRetrySync, unreadableReadResult,
 } = require('./file-read-retry');
 const MAX_FLUSH_PASSES = 8;
 
@@ -167,7 +167,8 @@ class FileJsonStore {
     }
   }
 
-  write(value) {
+  // `ignoreCooldown` (the exit flush): the sync rename's full bounded retry even while the path cools down.
+  write(value, { ignoreCooldown = false } = {}) {
     this._assertWritable();
     this._writeGeneration += 1;
     const generation = this._writeGeneration;
@@ -175,7 +176,7 @@ class FileJsonStore {
     this._clearImmediateCorrection();
     if (this._writeDebounceMs <= 0) {
       try {
-        this._writeNow(value);
+        this._writeNow(value, { ignoreCooldown });
         this._durableGeneration = generation;
         this._failedGeneration = 0;
       } catch (error) {
@@ -198,7 +199,7 @@ class FileJsonStore {
     return { generation, durable: false };
   }
 
-  writeImmediate(value) {
+  writeImmediate(value, { ignoreCooldown = false } = {}) {
     this._assertWritable();
     this._cancelDebounce();
     this._writeGeneration += 1;
@@ -214,7 +215,7 @@ class FileJsonStore {
       this._lastUnflushedValue = undefined;
     }
     try {
-      this._writeNow(value);
+      this._writeNow(value, { ignoreCooldown });
       this._durableGeneration = this._writeGeneration;
       this._failedGeneration = 0;
       if (this._asyncWriteCount > 0) {
@@ -492,7 +493,7 @@ class FileJsonStore {
     }
   }
 
-  _writeNow(value) {
+  _writeNow(value, { ignoreCooldown = false } = {}) {
     const dir = path.dirname(this.filePath);
     fs.mkdirSync(dir, { recursive: true });
     const startedAt = performance.now();
@@ -502,7 +503,7 @@ class FileJsonStore {
     try {
       fs.writeFileSync(tempPath, payload, 'utf8');
       syncFile(tempPath);
-      renameWithRetrySync(tempPath, this.filePath);
+      renameWithRetrySync(tempPath, this.filePath, { ignoreCooldown });
       syncDirectory(dir);
       notifyWriteMeasured(this._onWriteMeasured, payload, startedAt, serializedAt, true);
     } catch (error) {
@@ -535,7 +536,8 @@ class FileJsonStore {
         }
         return false;
       }
-      await fs.promises.rename(tempPath, this.filePath);
+      // A lock can outlast the retry waits: a write a newer one supersedes meanwhile drops its temp file.
+      if (!(await renameWithRetryAsync(tempPath, this.filePath, { isSuperseded: () => generation !== this._writeGeneration }))) return false;
       await syncDirectoryAsync(dir);
       if (generation !== this._writeGeneration) {
         await this._repairStaleAsyncRename(generation);

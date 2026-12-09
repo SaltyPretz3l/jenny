@@ -36,8 +36,8 @@ test('context usage renders sent-context estimates when available', () => {
     });
 
     const html = contextUsageUtils.renderContextUsage('session-context-estimate');
-    assert.match(html, /1\.2k \/ 95\.8k est\. last request/);
-    assert.match(html, /Context usage: 1\.2k \/ 95\.8k est\. last request/);
+    assert.match(html, /1\.2k \/ 131\.1k est\. last request/); // row 206: of the whole window
+    assert.match(html, /Context usage: 1\.2k \/ 131\.1k est\. last request/);
   } finally {
     delete global.inventory;
     contextUsageUtils.clearAllUsage();
@@ -179,7 +179,7 @@ test('F8: context usage prefers sent context over visible transcript fallback', 
       fallbackEstimate,
     });
 
-    assert.match(html, /1\.2k \/ 95\.8k est\. last request/);
+    assert.match(html, /1\.2k \/ 131\.1k est\. last request/); // row 206: of the whole window
     assert.doesNotMatch(html, /est\. context/);
   } finally {
     delete global.inventory;
@@ -362,7 +362,7 @@ test('F8: composer context meter skips visible-message scan when sent context is
     assert.equal(visibleMessageReadCount, 0);
     const ring = slot.querySelector('#composerContextRing');
     assert.ok(ring, 'ambient ring renders into the composer slot');
-    assert.match(ring.getAttribute('title'), /1\.2k of 95\.8k tokens before auto-compact \(est\. last request\)/);
+    assert.match(ring.getAttribute('title'), /1\.2k of 131\.1k token context window \(est\. last request\)/);
   } finally {
     delete global.inventory;
     contextUsageUtils.clearAllUsage();
@@ -379,11 +379,6 @@ test('renderer persists context settings on the active session without a static 
   newChatButton.click();
   await waitForUi(window, 30);
 
-  const scope = window.document.getElementById('contextHistoryScopeSelect');
-  scope.value = 'recent';
-  scope.dispatchEvent(new window.Event('change', { bubbles: true }));
-  await waitForUi(window, 20);
-
   sourcesList.dispatchEvent(new window.CustomEvent('inv-toggle-change', {
     bubbles: true,
     detail: { id: 'contextIncludePersonalityToggle', checked: false },
@@ -396,11 +391,10 @@ test('renderer persists context settings on the active session without a static 
   }));
   await waitForUi(window, 20);
 
-  assert.equal(shell.__state.setPreferenceCalls.length, 3);
+  assert.equal(shell.__state.setPreferenceCalls.length, 2);
   assert.equal(
     JSON.stringify(shell.__state.setPreferenceCalls.at(-1).preferences.context_preferences),
     JSON.stringify({
-      history_scope: 'recent',
       include_personality: false,
       include_memory: false,
       memory_opt_out: false,
@@ -414,7 +408,7 @@ test('renderer persists context settings on the active session without a static 
     detail: { id: 'contextMemoryOptOutToggle', checked: true },
   }));
   await waitForUi(window, 20);
-  assert.equal(shell.__state.setPreferenceCalls.length, 4);
+  assert.equal(shell.__state.setPreferenceCalls.length, 3);
   assert.equal(shell.__state.setPreferenceCalls.at(-1).preferences.context_preferences.memory_opt_out, true);
 });
 
@@ -448,13 +442,11 @@ test('renderer disables context controls when the backend is external', async (t
   window.document.querySelector('[data-tab-id="settings"]').click();
   await waitForUi(window, 20);
   const status = window.document.getElementById('contextStatus');
-  const scopeGroup = window.document.getElementById('contextHistoryScopeSelect');
   const personalityToggle = window.document.querySelector('[data-inv-toggle="contextIncludePersonalityToggle"]');
   const memoryToggle = window.document.querySelector('[data-inv-toggle="contextIncludeMemoryToggle"]');
 
   assert.equal(window.document.getElementById('contextBadge'), null);
   assert.match(status.hidden ? '' : status.textContent, /only when the managed sidecar backend is active/, 'the unavailable state shows its reason');
-  assert.equal(scopeGroup.disabled, true, 'no scope can be chosen');
   assert.equal(personalityToggle.disabled, true);
   assert.equal(memoryToggle.disabled, true);
   assert.match(status.textContent, /managed sidecar backend is active/i);
@@ -469,13 +461,13 @@ test('Chat page shows Long chats and This chat as standard rows (row 133: the Co
   const chat = doc.querySelector('section.settings-card[data-settings-section="chat"]');
   assert.deepEqual([...chat.querySelectorAll('.settings-group-heading')].map((heading) => heading.textContent),
     ['Layout', 'Side panel', 'Long chats', 'This chat', 'Dictation', 'Jenny chat', 'While you are away']);
-  // The History scope row mounts card-scoped into this wrapper: it must render here, not nowhere.
+  // The Context rows mount card-scoped into this wrapper: they must render here, not nowhere.
   const card = chat.querySelector('[data-settings-merged-section="context"]');
   const groups = [...card.querySelectorAll('.settings-group')];
-  assert.ok(card.querySelector('[data-setting-mount="contextHistoryScopeSelect"] .settings-field'), 'the History scope row renders in Chat');
+  assert.equal(card.querySelector('[data-setting-mount="contextHistoryScopeSelect"]'), null, 'the retired History scope row is gone');
   const titles = (group) => [...group.querySelectorAll('.settings-field-title')].map((title) => title.textContent);
   assert.deepEqual(titles(groups[0]), ['Automatic summarization', 'Summary guidance']);
-  assert.deepEqual(titles(groups[1]), ['History scope', 'Personality and notes', 'Use memory in this chat', "Don't remember this chat"]);
+  assert.deepEqual(titles(groups[1]), ['Personality and notes', 'Use memory in this chat', "Don't remember this chat"]);
   assert.equal(card.querySelectorAll('input[type="checkbox"]').length, 0);
   assert.equal(card.querySelector('[data-inv-toggle="contextTokenBudgetToggle"]'), null);
   assert.equal(card.querySelector('[data-inv-toggle="contextCompactionToggle"]').getAttribute('role'), 'switch');
@@ -498,18 +490,18 @@ test('Chat › This chat: disabled with its reason while no chat is open, then n
   const doc = window.document;
   const note = doc.getElementById('contextScopeNote');
   const heading = doc.getElementById('contextSourcesHeading');
-  const scope = () => doc.getElementById('contextHistoryScopeSelect');
+  const personality = () => doc.querySelector('[data-inv-toggle="contextIncludePersonalityToggle"]');
   assert.equal(note.closest('.settings-card').dataset.settingsSection, 'chat');
   assert.equal(note.textContent, 'Open a chat to change its settings.');
   assert.equal(heading.textContent, 'This chat');
-  assert.equal(scope().disabled, true, 'no chat open: the rows cannot change anything');
+  assert.equal(personality().disabled, true, 'no chat open: the rows cannot change anything');
   doc.getElementById('newChatButton').click();
   await waitForUi(window, 30);
   await openSettingsView(window);
   assert.equal(heading.textContent, 'This chat: New Chat');
   assert.equal(note.textContent, 'These change only the chat you have open: New Chat.');
   assert.equal(note.children.length + heading.children.length, 0, 'the title is written as text, never as markup');
-  assert.equal(scope().disabled, false);
+  assert.equal(personality().disabled, false);
 });
 
 test('Settings keeps only additive custom summarization guidance', async (t) => {

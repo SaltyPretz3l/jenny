@@ -7,8 +7,7 @@ const {
   normalizeStreamInactivitySeconds,
 } = require('./shell-config-model-tuning');
 const {
-  CONTEXT_LENGTH_MAX,
-  CONTEXT_LENGTH_MIN,
+  COMPACT_TOKENS_MAX, COMPACT_TOKENS_MIN, CONTEXT_LENGTH_MAX, CONTEXT_LENGTH_MIN,
   CONTEXT_LENGTH_STEPS,
   CUSTOM_PROMPT_MAX_CHARS,
   RATIO_MAX,
@@ -17,11 +16,15 @@ const {
   normalizeRatio,
 } = require('./shell-config-compaction-tuning');
 const { estimateModelFit } = require('./model-fit-estimator');
+const { savedModelTrainedContext } = require('./llama-server-gguf-files');
+const { applyRatioLive } = require('./model-tuning-ratio-live');
+const { planContextRestart, refreshAfterPendingRestart, runContextRestart } = require('./model-tuning-context-restart');
 
 const SAFE_CONTEXT_WITHOUT_HARDWARE_PROFILE = 32_768;
 const MODEL_TUNING_REFRESH_TIMEOUT_MS = 30_000;
 const SUPPORTED_GENERATION_ENGINES = new Set(['ollama', 'vllm', 'openai-compatible']);
 const CONTEXT_CONTROL_ENGINES = new Set(['ollama', 'openai-compatible']);
+const COMPACT_TOKENS_DEFAULT = 200_000; // an api-provider model with no entry: API_PROVIDER_DEFAULT_COMPACT_TOKENS, sidecar/ai/config_models.py
 
 function hasOwn(value, key) {
   return Object.prototype.hasOwnProperty.call(value, key);
@@ -55,7 +58,8 @@ function validateGenerationProfile(value) {
 }
 
 class ModelTuningService {
-  constructor({ shellConfigService, backendService, offlineIntelligenceService, log = null } = {}) {
+  constructor({ shellConfigService, backendService, offlineIntelligenceService, log = null, readHeader } = {}) {
+    this.readHeader = readHeader;
     this.shellConfigService = shellConfigService || null;
     this.backendService = backendService || null;
     this.offlineIntelligenceService = offlineIntelligenceService || null;
@@ -85,6 +89,8 @@ class ModelTuningService {
     return { ok, state: {
       ...tuning,
       ratioByModel: { ...(compaction.ratioByModel || {}) },
+      compactTokensByModel: { ...(compaction.compactTokensByModel || {}) },
+      compactTokensBounds: { min: COMPACT_TOKENS_MIN, max: COMPACT_TOKENS_MAX, default: COMPACT_TOKENS_DEFAULT },
       contextLengthByModel: { ...(compaction.contextLengthByModel || {}) },
       customPrompt: String(compaction.customPrompt || ''),
       contextLengthSteps: [...CONTEXT_LENGTH_STEPS],
@@ -108,9 +114,7 @@ class ModelTuningService {
       requestedContextLength: Number(details.requestedContextLength) || null,
       contextLimit: Number(details.contextLimit) || null,
     };
-    // Additive, event-specific fields: only attached when the caller supplies
-    // them, so the fixed shape asserted by existing preflight log tests is
-    // unaffected.
+    // Additive, event-specific fields: attached only when supplied (the fixed shape existing tests assert).
     if (hasOwn(details, 'estimatedVramMb')) {
       bounded.estimatedVramMb = Number(details.estimatedVramMb) || 0;
     }
@@ -231,6 +235,11 @@ class ModelTuningService {
       } catch (_error) {
         inspectionReason = 'model_inspection_unavailable';
       }
+    }
+    if (!nativeContext) {
+      // Not served and unknown to Ollama: the saved file's own header (row 205 F17).
+      nativeContext = savedModelTrainedContext(this.shellConfigService, modelId, this.readHeader);
+      if (nativeContext) inspectionReason = '';
     }
     if (this.disposed) return { status: 'rejected', checked: false, reason: 'disposed' };
     if (nativeContext && contextLength > nativeContext) {
@@ -371,14 +380,15 @@ class ModelTuningService {
     const resetGenerationProfile = source.resetGenerationProfile === true;
     const hasContextLength = hasOwn(source, 'contextLength');
     const hasRatio = hasOwn(source, 'ratio');
+    const hasCompactTokens = hasOwn(source, 'compactTokens');
     const hasCustomPrompt = hasOwn(source, 'customPrompt');
     const hasModelChange = hasStreamTimeout || hasGenerationProfile || resetGenerationProfile
-      || hasContextLength || hasRatio;
+      || hasContextLength || hasRatio || hasCompactTokens;
     if (!hasModelChange && !hasCustomPrompt) {
       return { status: 'rejected', reason: 'no_changes', state: this.getState() };
     }
     const needsModelConfig = hasModelChange;
-    const needsCompactionConfig = hasContextLength || hasRatio || hasCustomPrompt;
+    const needsCompactionConfig = hasContextLength || hasRatio || hasCompactTokens || hasCustomPrompt;
     if (!this.shellConfigService
       || (needsModelConfig && typeof this.shellConfigService.updateModelTuning !== 'function')
       || (needsCompactionConfig && typeof this.shellConfigService.setCompactionTuning !== 'function')) {
@@ -391,8 +401,10 @@ class ModelTuningService {
       return { status: 'rejected', reason: 'invalid_model_id', state: this.getState() };
     }
     const currentEngineType = String(this.backendService?.currentEngineType || '').trim().toLowerCase();
+    const apiCostOnly = currentEngineType === 'api-provider' // takes the ratio and token point only
+      && !(hasStreamTimeout || hasGenerationProfile || resetGenerationProfile || hasContextLength);
     if (hasModelChange && currentEngineType && matchesModel(modelId, this.backendService?.currentModel)
-      && !SUPPORTED_GENERATION_ENGINES.has(currentEngineType)) {
+      && !SUPPORTED_GENERATION_ENGINES.has(currentEngineType) && !apiCostOnly) {
       return { status: 'rejected', reason: 'unsupported_engine', state: this.getState() };
     }
     // Ollama takes the window per request; the managed llama-server takes it as
@@ -422,6 +434,9 @@ class ModelTuningService {
     if (hasRatio && source.ratio != null && ratio == null) {
       return { status: 'rejected', reason: 'invalid_compaction_ratio', state: this.getState() };
     }
+    const compactTokens = source.compactTokens ?? null; // a whole number in [min, max], or null to clear
+    if (hasCompactTokens && compactTokens !== null && !(Number.isSafeInteger(compactTokens)
+      && compactTokens >= COMPACT_TOKENS_MIN && compactTokens <= COMPACT_TOKENS_MAX)) return { status: 'rejected', reason: 'invalid_compact_tokens', state: this.getState() };
     if (hasCustomPrompt && source.customPrompt != null && typeof source.customPrompt !== 'string') {
       return { status: 'rejected', reason: 'malformed_custom_prompt', state: this.getState() };
     }
@@ -430,8 +445,10 @@ class ModelTuningService {
       return { status: 'rejected', reason: 'custom_prompt_too_long', state: this.getState() };
     }
     const customPrompt = typeof source.customPrompt === 'string' ? source.customPrompt : '';
+    // Row 206 C26: the ratio alone is set live in the running sidecar, with no re-initialize, even while a turn runs.
+    if (hasRatio && !hasStreamTimeout && !hasGenerationProfile && !resetGenerationProfile && !hasContextLength && !hasCompactTokens && !hasCustomPrompt) return applyRatioLive(this, modelId, ratio);
     const requiresRuntimeRefresh = hasGenerationProfile || resetGenerationProfile
-      || hasContextLength || hasRatio || hasCustomPrompt;
+      || hasContextLength || hasRatio || hasCompactTokens || hasCustomPrompt;
     if (!requiresRuntimeRefresh) {
       try {
         this.shellConfigService.updateModelTuning({ modelId, streamInactivitySeconds });
@@ -450,7 +467,10 @@ class ModelTuningService {
         return { status: 'rejected', reason: 'config_write_failed', state: this.getState() };
       }
     }
-    const busyReason = this._runtimeBusyReason();
+    // D7: a context change on the running managed llama-server is one coordinated restart (see the module).
+    const restartInput = { modelId, hasContextLength, contextLength, source, matches: matchesModel, otherRefresh: hasGenerationProfile || resetGenerationProfile || hasRatio || hasCompactTokens || hasCustomPrompt };
+    let restartPlan = planContextRestart(this, restartInput);
+    const busyReason = restartPlan ? restartPlan.refuse : this._runtimeBusyReason();
     if (busyReason) return this._refuseBusy(modelId, busyReason, contextLength);
     const previousRead = this._readState();
     if (!previousRead.ok) {
@@ -472,7 +492,8 @@ class ModelTuningService {
         return { status: 'rejected', reason: preflight.reason, preflight, state: this.getState() };
       }
       if (this.disposed) return { status: 'rejected', reason: 'disposed', preflight, state: this.getState() };
-      const lateBusyReason = this._runtimeBusyReason();
+      restartPlan = restartPlan && planContextRestart(this, restartInput); // re-read after the preflight awaits
+      const lateBusyReason = restartPlan ? restartPlan.refuse : this._runtimeBusyReason();
       if (lateBusyReason) return { ...this._refuseBusy(modelId, lateBusyReason, contextLength), preflight };
       if (hasStreamTimeout || resetGenerationProfile || hasGenerationProfile) {
         const modelPatch = { modelId };
@@ -481,19 +502,21 @@ class ModelTuningService {
         if (resetGenerationProfile) modelPatch.resetGenerationProfile = true;
         this.shellConfigService.updateModelTuning(modelPatch);
       }
-      if (hasContextLength || hasRatio || hasCustomPrompt) {
-        const compactionPatch = {};
-        if (hasContextLength || hasRatio) compactionPatch.modelId = modelId;
-        if (hasContextLength) compactionPatch.contextLength = contextLength;
-        if (hasRatio) compactionPatch.ratio = ratio;
-        if (hasCustomPrompt) compactionPatch.customPrompt = customPrompt;
-        this.shellConfigService.setCompactionTuning(compactionPatch);
+      if (needsCompactionConfig) {
+        this.shellConfigService.setCompactionTuning({
+          modelId,
+          ...(hasContextLength && { contextLength }),
+          ...(hasRatio && { ratio }),
+          ...(hasCompactTokens && { compactTokens }),
+          ...(hasCustomPrompt && { customPrompt }),
+        });
       }
       applyStage = 'runtime_refresh';
-      await this._refreshOrThrow('model_tuning_transaction');
-      if (this.disposed) {
-        return { status: 'applied', reason: 'disposed_after_apply', preflight, state: this.getState() };
-      }
+      if (!restartPlan || restartPlan.refresh) await this._refreshOrThrow('model_tuning_transaction');
+      const restarted = restartPlan?.restart ? await runContextRestart(this, restartPlan, { modelId, contextLength }) : null;
+      await refreshAfterPendingRestart(this, restartPlan, restarted);
+      if (this.disposed) return { status: 'applied', reason: 'disposed_after_apply', preflight, state: this.getState() };
+      if (restarted?.status === 'rolled_back') return { ...restarted, preflight, state: this.getState() };
       this._emit('INFO', 'model_tuning.applied', {
         modelId,
         status: 'applied',
@@ -501,41 +524,33 @@ class ModelTuningService {
         contextLimit: preflight.contextLimit,
       });
       if (hasContextLength) {
-        // Wave 4 model-fit self-catalog: a context-length change alters the
-        // model's real VRAM footprint, so the last-observed measurement for
-        // this model is stale — invalidate it so the observer re-measures on
-        // the next load rather than waiting for an unrelated engine restart.
-        // Optional hook carried on backendService (see
-        // services/main/backend-service-wiring.js); never throws.
+        // Wave 4 model-fit self-catalog: a context change alters the model's real VRAM footprint, so its
+        // last-observed measurement is stale; the observer re-measures on the next load. Optional hook on
+        // backendService (backend-service-wiring.js); never throws.
         try {
           this.backendService?.modelFitObserver?.invalidate?.(modelId);
         } catch (_) {
           // best-effort only
         }
       }
-      return { status: 'applied', preflight, state: this.getState() };
+      return { status: 'applied', preflight, state: this.getState(), ...(restartPlan ? restarted || { restart: 'pending' } : {}) };
     } catch (_error) {
       try {
         if (hasStreamTimeout || resetGenerationProfile || hasGenerationProfile) {
           const currentConfig = this.shellConfigService.getState();
           const modelTuning = { ...currentConfig.modelTuning };
-          if (hasStreamTimeout) {
-            modelTuning.streamInactivitySecondsByModel = previous.streamInactivitySecondsByModel;
-          }
-          if (resetGenerationProfile || hasGenerationProfile) {
-            modelTuning.generationProfilesByModel = previous.generationProfilesByModel;
-          }
+          if (hasStreamTimeout) modelTuning.streamInactivitySecondsByModel = previous.streamInactivitySecondsByModel;
+          if (resetGenerationProfile || hasGenerationProfile) modelTuning.generationProfilesByModel = previous.generationProfilesByModel;
           this.shellConfigService.replaceState({ ...currentConfig, modelTuning }, 'model_tuning_rollback');
         }
-        if (hasContextLength || hasRatio || hasCustomPrompt) {
-          const rollbackCompactionPatch = {};
-          if (hasContextLength || hasRatio) rollbackCompactionPatch.modelId = modelId;
-          if (hasContextLength) {
-            rollbackCompactionPatch.contextLength = previous.contextLengthByModel?.[modelId] ?? null;
-          }
-          if (hasRatio) rollbackCompactionPatch.ratio = previous.ratioByModel?.[modelId] ?? null;
-          if (hasCustomPrompt) rollbackCompactionPatch.customPrompt = previous.customPrompt;
-          this.shellConfigService.setCompactionTuning(rollbackCompactionPatch);
+        if (needsCompactionConfig) {
+          this.shellConfigService.setCompactionTuning({
+            modelId,
+            ...(hasContextLength && { contextLength: previous.contextLengthByModel?.[modelId] ?? null }),
+            ...(hasRatio && { ratio: previous.ratioByModel?.[modelId] ?? null }),
+            ...(hasCompactTokens && { compactTokens: previous.compactTokensByModel?.[modelId] ?? null }),
+            ...(hasCustomPrompt && { customPrompt: previous.customPrompt }),
+          });
         }
       } catch (_rollbackError) {
         this._emit('ERROR', 'model_tuning.rollback_failed', {

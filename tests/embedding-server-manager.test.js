@@ -34,7 +34,7 @@ function createHarness(overrides = {}) {
   const states = [];
   let clock = 1_000_000;
   let nextPort = 41000;
-  const script = { fail: null, hold: null, stopResult: null, stopHold: null };
+  const script = { fail: null, hold: null, stopResult: null, stopHold: null, exitOnStop: true };
   const startServer = async (options) => {
     const launch = {
       options,
@@ -54,6 +54,8 @@ function createHarness(overrides = {}) {
       stop: async () => {
         launch.stops += 1;
         if (script.stopHold) await script.stopHold.promise;
+        // The real handle resolves once the child's exit event has fired.
+        if (script.exitOnStop) options.onExit({ pid: 7000 + launches.length, code: 0, signal: '' });
         return script.stopResult || { confirmed: true };
       },
       stopSync: () => {
@@ -80,6 +82,7 @@ function createHarness(overrides = {}) {
     onStateChange: (state) => states.push(state),
     fsImpl: { statSync: () => STAT },
     platform: 'win32',
+    exitConfirmTimeoutMs: 50,
     ...overrides,
   });
   return {
@@ -296,6 +299,30 @@ test('stop is serialized and confirmed; an exit we asked for is not a crash', as
   assert.equal(manager.getState().lastError, '');
   assert.equal(states.at(-1).status, 'stopped');
   assert.deepEqual(await manager.stop(), { confirmed: true }, 'stopping nothing is confirmed');
+});
+
+test('stop does not resolve before the child\'s exit event, and a missing event is an unconfirmed stop', async () => {
+  const harness = createHarness({ exitConfirmTimeoutMs: 5_000 });
+  const { manager, launches, script } = harness;
+  await manager.ensureRunning({ modelPath: MODEL });
+  script.exitOnStop = false; // the handle resolves (a liveness probe says the pid is gone) before the event
+  let settled = false;
+  const stopped = manager.stop().then((result) => { settled = true; return result; });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(launches[0].stops, 1);
+  assert.equal(settled, false, 'the handle returned, the child has not exited');
+  launches[0].exit({ pid: 7001, code: 0, signal: '' });
+  assert.deepEqual(await stopped, { confirmed: true });
+  assert.equal(manager.getState().status, 'stopped');
+
+  const lost = createHarness();
+  await lost.manager.ensureRunning({ modelPath: MODEL });
+  lost.script.exitOnStop = false;
+  assert.deepEqual(await lost.manager.stop(), { confirmed: false });
+  assert.equal(lost.manager.getState().status, 'failed');
+  assert.equal(lost.manager.getState().lastError, 'embedder_stop_unconfirmed');
+  await assert.rejects(lost.manager.ensureRunning({ modelPath: OTHER_MODEL }), { message: 'embedder_stop_unconfirmed' });
+  assert.equal(lost.launches.length, 1, 'no second server beside one that may still hold memory');
 });
 
 test('stopSync uses the handle\'s synchronous stop on the quit path', async () => {

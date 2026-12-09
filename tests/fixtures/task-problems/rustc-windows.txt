@@ -1,0 +1,6 @@
+error[E0599]: no method named `foo` found for struct `Bar` in the current scope
+ --> C:\ws\src\main.rs:7:9
+warning: unused import: `std::fmt`
+ --> src\fmt.rs:1:5
+error[E0425]: not in this root
+ --> D:\elsewhere\x.rs:1:1

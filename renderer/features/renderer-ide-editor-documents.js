@@ -18,6 +18,7 @@
     const monacoUtils = deps?.monacoUtils || {};
     const onDirtyChange = typeof deps?.onDirtyChange === 'function' ? deps.onDirtyChange : () => {};
     const onModelChange = typeof deps?.onModelChange === 'function' ? deps.onModelChange : () => {};
+    const onAdoptModel = typeof deps?.onAdoptModel === 'function' ? deps.onAdoptModel : () => {};
     // Set while a programmatic setValue runs so the host's own model-change
     // listener ignores it (see isApplyingValue).
     let applyingValue = false;
@@ -125,8 +126,16 @@
       if (monacoApi) {
         if (!doc.model) {
           const uri = monacoApi.Uri.parse(monacoUtils.workspacePathToMonacoUriString(normalizedPath));
-          doc.model = monacoApi.editor.getModel?.(uri)
-            || monacoApi.editor.createModel(text, doc.languageOverride || languageForPath(normalizedPath), uri);
+          const language = doc.languageOverride || languageForPath(normalizedPath);
+          // A model already there is a definition preview (renderer-ide-lsp-providers.js): it takes
+          // this read's text and the file's language before the document owns it.
+          const adopted = monacoApi.editor.getModel?.(uri) || null;
+          doc.model = adopted || monacoApi.editor.createModel(text, language, uri);
+          if (adopted) {
+            if (adopted.getLanguageId?.() !== language) monacoApi.editor.setModelLanguage?.(adopted, language);
+            if (adopted.getValue() !== text) runApplying(() => adopted.setValue(text));
+            onAdoptModel(adopted);
+          }
           if (doc.indent) doc.model.updateOptions?.({ insertSpaces: doc.indent.insertSpaces, tabSize: doc.indent.tabSize });
         } else if (doc.model.getValue() !== text) {
           runApplying(() => doc.model.setValue(text));

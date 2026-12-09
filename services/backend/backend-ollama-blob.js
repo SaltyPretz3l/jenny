@@ -1,12 +1,15 @@
 'use strict';
 
 const { SIDECAR_ERROR_CODES, RUNTIME_ERROR_CODES } = require('./error-codes');
+const { ensureOllamaStarted } = require('./ollama-lazy-start');
 
 async function getOllamaModelBlob(service, modelId) {
   const status = service?.sidecarManager?.getStatus?.();
   if (String(status?.phase || '') !== 'ready' || !service?.sidecarClient) {
     return null;
   }
+  // Ollama is lazy at boot: the lookup reads through the daemon, so it is up first (a down one is logged).
+  await ensureOllamaStarted(service, { reason: 'ollama_blob', optional: true, soft: true });
   try {
     const payload = await service.sidecarClient.modelsOllamaBlob(modelId);
     const blobPath = String(payload?.blob_path || '').trim();

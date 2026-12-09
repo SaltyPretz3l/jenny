@@ -11,6 +11,10 @@ plan). Strata is an optional local engine: off until the owner picks the model,
 nothing at startup or in chat when unused, and `JENNY_ENABLE_STRATA=0` turns it off entirely (no probe, no IPC data,
 no Settings row). Windows only.
 
+On the owner's machine Strata was uninstalled on 2026-12-06 (row 216 phase 3: its folders, its PATH entry and Jenny's
+`strata` cache removed; Strata ships no uninstaller). The engine reports it as not installed until Strata is installed
+again.
+
 ## Install (the owner's, never Jenny's)
 
 Jenny never installs Strata and never downloads its files. Strata's installer pipes a remote script into PowerShell

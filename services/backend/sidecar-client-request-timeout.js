@@ -14,7 +14,7 @@
 const { CANCEL_REASON_TIMEOUT } = require('./chat-stream-terminal-utils');
 const { SIDECAR_TERMINAL_SUBCODES } = require('./error-codes');
 
-const MCP_INSPECT_METHOD = 'mcp.inspect';
+const REQUEST_CANCEL_METHODS = new Set(['mcp.inspect', 'initialize']); // $/cancelRequest on timeout
 const CHAT_SEND_METHOD = 'chat.send';
 // The exact-command Run is a registered chat-shaped turn: the same chat.cancel stops it.
 const CHAT_TURN_METHODS = new Set([CHAT_SEND_METHOD, 'command.execute_proposal']);
@@ -57,7 +57,7 @@ function armPendingTimeout(client, pending, delayMs) {
   pending.timeoutArmedAt = Date.now();
   pending.timeoutRemainingMs = delayMs;
   pending.timer = setTimeout(() => {
-    if (pending.method === MCP_INSPECT_METHOD && pending.frameWritten) {
+    if (REQUEST_CANCEL_METHODS.has(pending.method) && pending.frameWritten) {
       client._sendBestEffortRequestCancel(pending.id);
     }
     if (pending.frameWritten) {

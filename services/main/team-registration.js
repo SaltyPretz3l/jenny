@@ -141,7 +141,7 @@ function sharingIsBusy(backendService) {
 }
 
 function registerTeam(ipcMainLike, {
-  featureFlags = null, backendService = null, userDataPath = '', getSecureStore = () => null,
+  featureFlags = null, backendService = null, userDataPath = '', storageRoot = '', getSecureStore = () => null,
   sendBridgeEvent = noop, authorization = {}, getMainLifecycle = () => null, appVersion = '', log = noop,
   serviceOptions = {}, loadService = () => require('../team/team-service'),
   hostOptions = {}, loadHost = () => require('../team/host/host-controller'),
@@ -150,8 +150,15 @@ function registerTeam(ipcMainLike, {
   loadHold = () => require('../team/force-local-hold'), modelSources = null,
 } = {}) {
   // Fail closed: a missing flag map or a flag that is not exactly true registers nothing.
-  if (!featureFlags || featureFlags.team !== true) return { registered: false, getService: () => null, dispose: noop };
+  if (!featureFlags || featureFlags.team !== true) return { registered: false, getService: () => null, subscribe: () => noop, dispose: noop };
   let service = null;
+  // Row 229 R4.1: Remote Control hears the team pushes through here; with no listener nothing differs.
+  const listeners = new Set();
+  const notify = (channel, payload) => {
+    for (const listener of [...listeners]) {
+      try { listener(channel, payload); } catch { log('WARN', 'team.push_listener_failed'); }
+    }
+  };
   let host = null;
   let engine = null;
   let gate = null;
@@ -188,15 +195,15 @@ function registerTeam(ipcMainLike, {
         isBusy: sharingIsBusy(backendService) });
       service = loadService().createTeamService({
         userDataPath, getSecureStore, appVersion, log, teamEngine: engine, teamSharing,
-        sendState: (snapshot) => { if (!disposed) sendBridgeEvent('team.onState', snapshot); },
-        sendChat: (payload) => { if (!disposed) sendBridgeEvent('team.onChat', payload); },
-        sendProject: (payload) => { if (!disposed) sendBridgeEvent('team.onProject', payload); },
+        sendState: (snapshot) => { if (!disposed) { sendBridgeEvent('team.onState', snapshot); notify('team.onState', snapshot); } },
+        sendChat: (payload) => { if (!disposed) { sendBridgeEvent('team.onChat', payload); notify('team.onChat', payload); } },
+        sendProject: (payload) => { if (!disposed) { sendBridgeEvent('team.onProject', payload); notify('team.onProject', payload); } },
         sendModel: (payload) => { if (!disposed) sendBridgeEvent('team.onModel', payload); },
         sendBoard: (payload) => { if (!disposed) sendBridgeEvent('team.onBoard', payload); },
         ...serviceOptions, gate: getGate(),
         // Slice 6-5: the `team_model_sharing` kill switch is read at each model call (default on: only `false` turns it
         // off); discovery and the model roots are late-bound (the engine handlers register after this).
-        modelOptions: { sources: modelSources, enabled: () => featureFlags.team_model_sharing !== false,
+        modelOptions: { sources: modelSources, enabled: () => featureFlags.team_model_sharing !== false, storageRoot: storageRoot || userDataPath,
           ...(serviceOptions.modelOptions || {}) },
       });
     }
@@ -265,6 +272,7 @@ function registerTeam(ipcMainLike, {
 
   async function dispose() {
     disposed = true;
+    listeners.clear();
     cancelWait();
     unsubscribe();
     clearTeamSelection(backendService);
@@ -284,6 +292,7 @@ function registerTeam(ipcMainLike, {
   if (typeof lifecycle?.registerShutdownTask === 'function') lifecycle.registerShutdownTask(dispose);
 
   return { registered: true, getService: () => service, getHost: () => host, dispose,
+    subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     forceLocalIdle: () => gate?.idle() ?? Promise.resolve() };
 }
 

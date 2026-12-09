@@ -15,7 +15,7 @@ const pin = { id: 'qwen3.8-27b-nvfp4', display_name: 'Qwen3.8 27B', model_id: 'q
   size_bytes: 23719715844, supports_mtp: true, context_windows: [16384, 65536], fp8_kv_windows: [], default_context_window: 65536,
   repo: 'neroued/x', revision: 'abc', file: 'model.ninfer', sha256: 'f'.repeat(64) };
 
-function fixture({ enabled = true, eligible = true, manager = true, state = 'stopped' } = {}) {
+function fixture({ enabled = true, eligible = true, manager = true, state = 'stopped', engineAction = null } = {}) {
   const calls = [];
   const authorizations = [];
   const handlers = new Map();
@@ -56,6 +56,8 @@ function fixture({ enabled = true, eligible = true, manager = true, state = 'sto
   };
   const backendService = { ninferRuntime: runtime, configService,
     options: { getNinferManager: () => (manager ? ninferManager : null) } };
+  // The backend service's lifecycle coordinator; absent where the service is built later than the handlers.
+  if (engineAction) backendService.runManagedEngineAction = engineAction;
   const ipcMain = { handle: (channel, handler) => handlers.set(channel, handler) };
   const authorization = { authorize: (event, metadata) => { authorizations.push(metadata); return event.trusted === true; } };
   registerNinferIpc(ipcMain, { backendService, authorization });
@@ -266,5 +268,60 @@ test('vision boolean crosses the existing settings and launch IPC methods', asyn
   const delegated = serviceCalls(f.calls);
   for (const name of ['manager.ensureRunning', 'manager.restart', 'config.updateNinferSettings']) {
     assert.ok(delegated.some(([method, payload]) => method === name && payload.vision === false), name);
+  }
+});
+
+// Row 224 D4: start / stop / restart run as coordinated transitions on the backend service.
+function coordinated(managerRef, { refuse = null } = {}) {
+  const asked = [];
+  return {
+    asked,
+    engineAction: async (request) => {
+      asked.push({ kind: request.kind, action: request.action, forceDuringStream: request.forceDuringStream });
+      if (refuse) throw refuse;
+      return request.call(managerRef.current);
+    },
+  };
+}
+
+test('with a backend service the actions run through it and keep their result shapes', async () => {
+  const hold = { current: null };
+  const probe = coordinated(hold);
+  const f = fixture({ engineAction: probe.engineAction });
+  hold.current = f.ninferManager;
+
+  const started = await f.invoke('start', { artifactId: pin.id, contextSize: 65536, forceDuringStream: true });
+  assert.deepEqual([started.ok, started.status.state], [true, 'ready']);
+  assert.deepEqual(f.calls.find(([name]) => name === 'manager.ensureRunning')[1], { artifactId: pin.id, contextSize: 65536 },
+    'the confirmation is not a launch setting');
+  const stopped = await f.invoke('stop', { forceDuringStream: false });
+  assert.deepEqual([stopped.ok, stopped.status.state], [true, 'stopped']);
+  const restarted = await f.invoke('restart', { forceDuringStream: 'yes' });
+  assert.deepEqual([restarted.ok, restarted.status.state], [true, 'ready']);
+
+  assert.deepEqual(probe.asked, [
+    { kind: 'ninfer', action: 'start', forceDuringStream: true },
+    { kind: 'ninfer', action: 'stop', forceDuringStream: false },
+    { kind: 'ninfer', action: 'restart', forceDuringStream: false },
+  ]);
+  assert.deepEqual(await f.invoke('stop', { forceDuringStream: 'yes' }), { ok: false, reason: 'invalid_payload' });
+  for (const payload of [{}, { forceDuringStream: true, extra: 1 }, null]) {
+    assert.deepEqual(await f.invoke('stop', payload), { ok: false, reason: 'unexpected_payload' });
+  }
+  assert.equal(probe.asked.length, 3, 'a bad payload never reaches the coordinator');
+});
+
+test('a refusal or a replaced action from the coordinator answers a stable reason, never a rejection', async () => {
+  for (const [error, reason] of [
+    [Object.assign(new Error('Stop the active response before changing the loaded model.'), { category: 'model_busy', code: 'stream_active' }), 'stream_active'],
+    [Object.assign(new Error('A privileged local workload is using the GPU.'), { category: 'model_busy', code: 'gpu_busy_plugin' }), 'gpu_busy'],
+    [Object.assign(new Error('replaced'), { superseded: true, category: 'cancelled' }), 'superseded'],
+    [new Error('boom at the install folder'), 'ninfer_operation_failed'],
+  ]) {
+    const f = fixture({ engineAction: coordinated({ current: null }, { refuse: error }).engineAction });
+    for (const method of ['start', 'stop', 'restart']) {
+      assert.deepEqual(await f.invoke(method), { ok: false, reason }, `${method} ${reason}`);
+    }
+    assert.equal(f.calls.some(([name]) => name.startsWith('manager.') && name !== 'manager.getStatus'), false);
   }
 });

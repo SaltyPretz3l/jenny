@@ -44,6 +44,7 @@ const { fieldsAnswer, historyAnswer, searchAnswer } = require('./chat-answers');
 const { CHANNELS_MAX, createChatCache } = require('./chat-cache');
 const { checkedMembers, checkedPresence, checkedTyping, createPresenceHold, createTypingGate } = require('./chat-live');
 const { createChatChannels } = require('./chat-channels');
+const { checkedCatchUp, createChatCollab } = require('./chat-collab');
 const { createChatDm } = require('./chat-dm');
 const { createChatMarks } = require('./chat-marks');
 const { createChatOutbox } = require('./chat-outbox');
@@ -60,7 +61,9 @@ const BUFFER_MAX = 2000;
 const RESYNC_BACKOFF = Object.freeze({ initialMs: 1000, maxMs: 60_000 });
 const RESYNC_FLOOR_MS = 1000;
 const CHAT_EVENTS = new Set(['team_chat_message', 'team_chat_channel', 'resync_required', 'team_presence',
-  'team_chat_typing', 'team_chat_read', 'team_project_changed']);
+  'team_chat_typing', 'team_chat_read', 'team_project_changed', 'team_chat_jenny_stream']);
+// Live only: never cached, and dropped during a resync.
+const LIVE_ONLY = new Set(['team_chat_typing', 'team_chat_jenny_stream']);
 // Slice 2b-3: a project change that can move a project channel's audience asks for one overview resync.
 const AUDIENCE_REASONS = new Set(['members', 'deleting', 'deleted']);
 // A search page when the renderer names no limit.
@@ -115,6 +118,7 @@ function createChatClient({
     pending: () => active && !stopped && online() && (needResync || syncing || resyncTimer !== null), next: () => new Promise((resolve) => { snapshotWaiters.push(resolve); }) };
   const channelOps = createChatChannels({ cache, ready, direct, resync: resyncHook });
   const dms = createChatDm({ memberId, cache, ready, direct, resync: resyncHook });
+  const collab = createChatCollab({ cache, ready, direct, resync: resyncHook });
 
   const outbox = createChatOutbox({
     store, timers, now, ...(randomId ? { randomId } : {}), recordOf: cache.record, reconcile: marks.reconcile,
@@ -126,19 +130,23 @@ function createChatClient({
   // ---------------------------------------------------------------- events
 
   function listener(event) {
+    // Row 223 Phase 4: a recap frame (the asker's alone) never waits for a sync or the cache, and is never cached.
+    if (!stopped && event?.event_type === 'team_catch_up') { sendCatchUp(event); return; }
     // Other host events matter only when they carry a new boot epoch.
     if (stopped || (!CHAT_EVENTS.has(event?.event_type) && event?.boot_epoch === lastEpoch)) return;
     if (queue.length >= QUEUE_MAX) { queue.length = 0; needResync = true; } else queue.push(event);
     if (!drainQueued) { drainQueued = true; defer(drain); }
   }
 
+  const sendCatchUp = (event) => { const frame = checkedCatchUp(event); if (frame && (frame.channel_id === null || cache.channel(frame.channel_id))) send('catch_up', frame); };
+
   function drain() {
     drainQueued = false;
     if (stopped) return;
     const events = queue.splice(0, queue.length);
     if (syncing) {
-      // Typing shown after the fact is wrong: it is dropped during a resync, never buffered (presence is buffered).
-      const kept = events.filter((event) => event.event_type !== 'team_chat_typing');
+      // Typing and a Jenny stream frame shown after the fact are wrong: dropped during a resync, never buffered (presence is buffered).
+      const kept = events.filter((event) => !LIVE_ONLY.has(event.event_type));
       if (buffer.length + kept.length > BUFFER_MAX) { buffer.length = 0; needResync = true; } else buffer.push(...kept);
       return;
     }
@@ -183,6 +191,10 @@ function createChatClient({
         if (typing && typing.member_id !== memberId && cache.channel(typing.channel_id) && cache.hasMember(typing.member_id)) {
           send('typing', typing);
         }
+      } else if (event.event_type === 'team_chat_jenny_stream') {
+        // Row 223 Phase 3, live only: a checked frame for a listed channel; its text is a model's and is never cached.
+        const frame = collab.jennyFrame(event);
+        if (frame && cache.channel(frame.channel_id)) send('jenny_stream', frame);
       } else if (event.event_type === 'team_chat_read') {
         // No channel_rev: never a revision gap, never a resync.
         const readChannel = cache.applyRead(event);
@@ -504,7 +516,7 @@ function createChatClient({
     chatSearch: (value) => search(value),
     chatTyping: (value) => typing(value),
     presenceSet: (value) => presenceSet(value),
-    ...marks.methods, ...dms.methods, ...channelOps.methods, ...readMarks.methods,
+    ...marks.methods, ...dms.methods, ...channelOps.methods, ...readMarks.methods, ...collab.methods,
   };
 
   return {

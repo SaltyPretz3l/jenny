@@ -254,7 +254,7 @@ test('the options button names itself and opens the menu with a #name heading; a
   await openMenu(h);
   assert.equal(menu(h).querySelector('.inv-context-menu-heading').textContent, '#design');
   assert.equal(optionsButton(h).getAttribute('aria-expanded'), 'true');
-  assert.deepEqual([...menu(h).querySelectorAll('[role="menuitem"]')].map((el) => el.dataset.value), ['rename', 'topic', 'archive', 'delete']);
+  assert.deepEqual([...menu(h).querySelectorAll('[role="menuitem"]')].map((el) => el.dataset.value), ['rename', 'topic', 'brief', 'archive', 'delete']);
   assert.equal(item(h, 'rename').disabled, false);
   assert.equal(item(h, 'archive').disabled, false);
   assert.equal(item(h, 'delete').disabled, true);
@@ -293,7 +293,7 @@ test('the menu for a member who did not make it, #team and an archived channel k
   await flush();
   await show(h, OLD);
   await openMenu(h);
-  assert.deepEqual([...menu(h).querySelectorAll('[role="menuitem"]')].map((el) => el.dataset.value), ['unarchive', 'delete']);
+  assert.deepEqual([...menu(h).querySelectorAll('[role="menuitem"]')].map((el) => el.dataset.value), ['unarchive', 'brief', 'delete']);
   assert.equal(itemReason(h, 'unarchive'), 'Only the owner can bring an archived channel back.');
   assert.equal(item(h, 'delete').classList.contains('inv-context-menu-item--danger'), true);
 });

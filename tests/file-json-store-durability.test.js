@@ -276,3 +276,80 @@ test('writeJsonAtomicAsync flushes the temp file before the rename', async (t) =
   assert.deepEqual(events, ['temp:fsync', 'rename', 'dir:open', 'dir:fsync']);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'doc.json'), 'utf8')), { value: 1 });
 });
+
+// Fails the async temp-file rename with EBUSY while `shouldFail(callNumber)` says so.
+function lockAsyncRename(t, shouldFail, onCall = () => {}) {
+  const realRename = fs.promises.rename;
+  let calls = 0;
+  t.mock.method(fs.promises, 'rename', async (from, to) => {
+    calls += 1;
+    onCall(calls);
+    if (shouldFail(calls)) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+    return realRename.call(fs.promises, from, to);
+  });
+  return { calls: () => calls };
+}
+
+test('a debounced write rides out a transient rename lock without a failure log', async (t) => {
+  const dir = makeDir(t);
+  const filePath = path.join(dir, 'data.json');
+  const logged = [];
+  const store = new FileJsonStore(filePath, {
+    writeDebounceMs: 30_000,
+    logger: (level, event) => logged.push(event),
+  });
+  const renames = lockAsyncRename(t, (call) => call <= 2);
+
+  const { generation } = store.write({ value: 'locked-then-free' });
+  await store.flushAsync();
+
+  assert.equal(renames.calls(), 3);
+  assert.deepEqual(JSON.parse(fs.readFileSync(filePath, 'utf8')), { value: 'locked-then-free' });
+  assert.deepEqual(tempFilesIn(dir), []);
+  const state = store.getWriteState();
+  assert.equal(state.durableGeneration, generation);
+  assert.equal(state.failedGeneration, 0);
+  assert.equal(logged.includes('store.debounced_write_failed'), false);
+});
+
+test('a write superseded while it waits out a rename lock drops its temp file and never lands', async (t) => {
+  const dir = makeDir(t);
+  const filePath = path.join(dir, 'data.json');
+  const store = new FileJsonStore(filePath, { writeDebounceMs: 30_000 });
+  const renames = lockAsyncRename(
+    t,
+    () => true,
+    (call) => { if (call === 1) store.writeImmediate({ value: 'newest' }); }
+  );
+
+  store.write({ value: 'stale' });
+  await store.flushAsync();
+
+  assert.equal(renames.calls(), 1, 'no rename after the generation moved');
+  assert.deepEqual(JSON.parse(fs.readFileSync(filePath, 'utf8')), { value: 'newest' });
+  assert.deepEqual(tempFilesIn(dir), []);
+  const state = store.getWriteState();
+  assert.equal(state.durableGeneration, state.acceptedGeneration);
+  assert.equal(state.failedGeneration, 0);
+});
+
+test('write and writeImmediate pass ignoreCooldown to the sync rename retry', (t) => {
+  const dir = makeDir(t);
+  const store = new FileJsonStore(path.join(dir, 'data.json'));
+  let renames = 0;
+  t.mock.method(fs, 'renameSync', (from) => {
+    if (isTemp(from)) renames += 1;
+    throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+  });
+  const attempts = (run) => {
+    renames = 0;
+    assert.throws(run, { code: 'EBUSY' });
+    return renames;
+  };
+
+  assert.equal(attempts(() => store.write({ value: 1 })), 4, 'the first lock gets the full retry (1 + 3)');
+  assert.equal(attempts(() => store.write({ value: 2 })), 1, 'a plain write gets one try inside the cooldown');
+  assert.equal(attempts(() => store.writeImmediate({ value: 3 })), 1);
+  assert.equal(attempts(() => store.write({ value: 4 }, { ignoreCooldown: true })), 4);
+  assert.equal(attempts(() => store.writeImmediate({ value: 5 }, { ignoreCooldown: true })), 4);
+});

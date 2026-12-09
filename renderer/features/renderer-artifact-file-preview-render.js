@@ -202,9 +202,13 @@
     const dir = fileDirOf(path);
     return '<div class="artifact-file-preview-bar">'
       + '<span class="artifact-file-preview-name" title="' + esc(path) + '">' + esc(fileNameOf(path)) + '</span>'
-      + (dir ? '<span class="artifact-file-preview-path">' + esc(dir) + '</span>' : '')
+      + (dir ? '<span class="artifact-file-preview-path" title="' + esc(dir) + '"><bdi>' + esc(dir) + '</bdi></span>' : '')
       + (line ? '<span class="artifact-file-preview-line">Line ' + esc(String(line)) + '</span>' : '')
-      + '<span class="artifact-file-preview-kind">' + esc(kindLabel(kind, source.view)) + '</span>'
+      // Plain code carries no information in a "Code" label (the file header already names it, and there is no
+      // Preview/Code toggle to explain), so only the kinds that tell the reader something are labelled.
+      + (kind === 'code' && source.canToggleView !== true
+        ? ''
+        : '<span class="artifact-file-preview-kind">' + esc(kindLabel(kind, source.view)) + '</span>')
       + (typeof source.note === 'string' && source.note.length > 0
         ? '<span class="artifact-file-preview-bar-note" data-file-preview-note>' + esc(source.note) + '</span>'
         : '')

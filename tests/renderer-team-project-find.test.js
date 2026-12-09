@@ -64,9 +64,12 @@ test('the count covers channel rows and Jenny\'s work in reading order; Enter wa
   assert.equal(m.q('[id$="teamTurnPop"]'), null, 'the first match is a message: no popover');
   assert.deepEqual(painted(registry, 'chat-search-current'), ['hero'], 'the current match is painted');
   assert.equal(painted(registry, 'chat-search-match').length, 4, 'the four matches in the rows shown are painted (the work\'s are not drawn yet)');
+  let said = 0;
+  m.root.addEventListener('team:work-panel', () => { said += 1; });
   key(m, input(m), 'Enter');
   assert.equal(count(m), '2 of 6');
   assert.equal(m.q('[id$="teamTurnPop"]').dataset.turnId, 'turn_1', 'her work opens on that turn');
+  assert.equal(said, 1, 'a jump into her work opens the panel as "Details" does: the Team tab closes Files (row 221 C5)');
   assert.deepEqual(openRows(m), ['reason'], 'only the matching row is open');
   assert.equal(m.window.document.activeElement, input(m), 'the focus stays in the field');
   assert.deepEqual(painted(registry, 'chat-search-current'), ['hero'], 'the current match is inside the popover now');
@@ -162,7 +165,7 @@ test('rows the reader opened by hand shut when find opens one; a row that is not
   const m = mount(t, { open: { ok: true, snapshot: snapshot({ messages: TURNS() }) } });
   withHighlights(m);
   await flush();
-  click(m, m.q('.team-turn-chip[data-turn-id="turn_1"]'));
+  click(m, m.q('.team-steps__more[data-turn-id="turn_1"]'));
   for (const toggle of m.root.querySelectorAll('[id$="teamTurnPop"] [data-tool-row-toggle]')) click(m, toggle);
   assert.deepEqual(openRows(m), ['tool'], 'opened by hand');
   key(m, field(m), 'f', { ctrlKey: true });
@@ -232,4 +235,103 @@ test('G1: the count and the painted ranges agree: a match whose last character i
   assert.equal(count(m), '1 of 1', 'stepping wraps on the one match');
   assert.deepEqual(painted(registry, 'chat-search-current'), ['cat'], 'and the current match is painted');
   assert.equal(painted(registry, 'chat-search-match').length, 1);
+});
+
+// 2026-11-29: the count read a tool row's output while the current match was looked up in the whole row, so it landed on the
+// file path in the row's header; a reasoning row's one-line summary took matches from its body the same way.
+test("G2: a match in Jenny's work is the one painted where that text is drawn, not one in the row's summary or a tool's input", async (t) => {
+  const m = mount(t, { open: { ok: true, snapshot: snapshot({ messages: [ask('u1', 'Give me the line', 'turn_1'),
+    said('a1', '', 'turn_1', { reasoning: { source: 'provider', entries: [{ id: 'r1', text: 'Think about the **he**ro line `hero` options' }] } }),
+    toolUse('t1', 'turn_1', 'src/hero.js'), toolResult('tr1', 'turn_1', 'call_t1', 'export const hero = "Less to click"'), said('a2', 'Short.', 'turn_1')] }) } });
+  const registry = withHighlights(m);
+  await flush();
+  key(m, field(m), 'f', { ctrlKey: true });
+  typeFind(m, 'hero');
+  const current = () => registry.get('chat-search-current').ranges[0];
+  const inside = (selector) => Boolean(current() && current().startContainer.parentElement.closest(selector));
+  assert.equal(count(m), '1 of 3', 'two in the reasoning, one in the tool output; the path src/hero.js is not counted');
+  assert.equal(inside('.reasoning-row-panel-body'), true, 'the first is in the reasoning as written, not its one-line summary');
+  key(m, input(m), 'Enter');
+  assert.equal(inside('.reasoning-row-panel-body code'), true, 'the second is the code span');
+  key(m, input(m), 'Enter');
+  assert.equal(count(m), '3 of 3', 'the count holds once the rows are drawn');
+  assert.equal(inside('.tool-call-output'), true, 'the tool match is in its output, not the path in the header or the input');
+  assert.equal(current().toString(), 'hero');
+});
+
+// 2026-11-29: a tool row shows ten lines and 10,000 characters of a long output. A match past that was counted from the
+// saved text and had no highlight; the row's Show more did nothing in this popover (the local chat's handler is not here).
+test("G3: a match past what a long tool output shows opens the output in full and is painted; Show more works by hand", async (t) => {
+  const long = Array.from({ length: 400 }, (_, i) => 'line ' + i + ' filler filler filler filler').join('\n') + '\nneedle at the end';
+  assert.ok(long.length > 10000);
+  const m = mount(t, { open: { ok: true, snapshot: snapshot({ messages: [ask('u1', 'Read it', 'turn_1'),
+    toolUse('t1', 'turn_1', 'src/a.js'), toolResult('tr1', 'turn_1', 'call_t1', long), said('a2', 'The needle is last.', 'turn_1')] }) } });
+  const registry = withHighlights(m);
+  await flush();
+  key(m, field(m), 'f', { ctrlKey: true });
+  typeFind(m, 'needle');
+  const output = () => m.q('[id$="teamTurnPop"] .tool-call-output');
+  assert.equal(count(m), '1 of 2', 'the output and the answer');
+  assert.equal(output().getAttribute('data-detail-clamped'), 'false', 'the output is opened in full');
+  assert.equal(output().textContent.length, long.length);
+  assert.deepEqual(painted(registry, 'chat-search-current'), ['needle']);
+  assert.ok(registry.get('chat-search-current').ranges[0].startContainer.parentElement.closest('.tool-call-output'), 'the current match is in the output');
+  const more = () => m.q('[id$="teamTurnPop"] [data-tool-detail-toggle]');
+  click(m, more());
+  assert.deepEqual([output().getAttribute('data-detail-clamped'), more().getAttribute('aria-expanded')], ['true', 'false'], 'Show less shuts it');
+  click(m, more());
+  assert.deepEqual([output().getAttribute('data-detail-clamped'), more().getAttribute('aria-expanded')], ['false', 'true'], 'Show more opens it');
+});
+
+// A row can draw its text another way than it was saved (JSON laid out over lines here): the saved text holds a match the
+// drawn text does not. Opening the row holds the count to what it draws and the place moves on, forward or back.
+test('G4: a match a work row cannot draw leaves the count when the row opens, and stepping passes it in both directions', async (t) => {
+  const query = '"needle","x"';
+  const m = mount(t, { open: { ok: true, snapshot: snapshot({ messages: [ask('u1', 'List ' + query, 'turn_1'),
+    message('t2', 'assistant', 'list_directory', { kind: 'tool_use', turn_id: 'turn_1', timestamp: at(2),
+      tool_call: { call_id: 'call_t2', tool_name: 'list_directory', input_json: JSON.stringify({ path: 'src' }), status: 'complete' } }),
+    message('tr2', 'tool', '', { kind: 'tool_result', turn_id: 'turn_1', timestamp: at(3),
+      tool_result: { call_id: 'call_t2', tool_name: 'list_directory', output_text: JSON.stringify({ a: 1, list: ['needle', 'x'] }), is_error: false, duration_ms: 40 } }),
+    said('a2', 'It holds ' + query + ' and no more.', 'turn_1')] }) } });
+  const registry = withHighlights(m);
+  await flush();
+  key(m, field(m), 'f', { ctrlKey: true });
+  typeFind(m, query);
+  assert.equal(count(m), '1 of 3', 'the question, the saved output, the answer');
+  key(m, input(m), 'Enter');
+  assert.equal(count(m), '2 of 2', 'the row draws the JSON over lines: its match is gone and the place is the answer');
+  assert.ok(m.q('[id$="teamTurnPop"] .tool-call-output').textContent.includes('"needle",\n'), 'drawn over lines');
+  assert.deepEqual(painted(registry, 'chat-search-current'), [query], 'the answer is the current match');
+  key(m, input(m), 'Enter');
+  assert.equal(count(m), '1 of 2', 'on to the question, with no stop on a match that is not there');
+  // A changed option reads the saved text again; going back onto the row from the answer lands on the question.
+  click(m, m.q('.chat-search-bar-toggle-case'));
+  assert.equal(count(m), '1 of 3');
+  key(m, input(m), 'Enter', { shiftKey: true });
+  assert.equal(count(m), '3 of 3', 'back from the first is the last');
+  key(m, input(m), 'Enter', { shiftKey: true });
+  assert.equal(count(m), '1 of 2', 'back past the row to the question');
+  assert.deepEqual(painted(registry, 'chat-search-current'), [query]);
+});
+
+test('G5: a work row that draws more matches than its saved text holds gains them, and going back enters it at its last', async (t) => {
+  const query = ': 1';
+  const m = mount(t, { open: { ok: true, snapshot: snapshot({ messages: [ask('u1', 'What is x: 1 about?', 'turn_1'),
+    message('t2', 'assistant', 'list_directory', { kind: 'tool_use', turn_id: 'turn_1', timestamp: at(2),
+      tool_call: { call_id: 'call_t2', tool_name: 'list_directory', input_json: JSON.stringify({ path: 'src' }), status: 'complete' } }),
+    message('tr2', 'tool', '', { kind: 'tool_result', turn_id: 'turn_1', timestamp: at(3),
+      tool_result: { call_id: 'call_t2', tool_name: 'list_directory', output_text: JSON.stringify({ note: 'x: 1', x: 1 }), is_error: false, duration_ms: 40 } }),
+    said('a2', 'It is x: 1 there.', 'turn_1')] }) } });
+  const registry = withHighlights(m);
+  await flush();
+  key(m, field(m), 'f', { ctrlKey: true });
+  typeFind(m, query);
+  assert.equal(count(m), '1 of 3', 'the question, the saved output (once), the answer');
+  key(m, input(m), 'Enter', { shiftKey: true });
+  assert.equal(count(m), '3 of 3', 'back from the first is the answer');
+  key(m, input(m), 'Enter', { shiftKey: true });
+  assert.equal(count(m), '3 of 4', 'the row draws "x": 1 too: back from the answer is the row\'s last match');
+  assert.deepEqual(painted(registry, 'chat-search-current'), [query]);
+  key(m, input(m), 'Enter', { shiftKey: true });
+  assert.equal(count(m), '2 of 4', 'then its first, with no second count of the row');
 });

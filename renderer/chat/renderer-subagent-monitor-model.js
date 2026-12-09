@@ -472,6 +472,23 @@
     };
   }
 
+  // The delegate call's own input names each helper's task and mode. It is untrusted model output: only the task
+  // text (cut at 2000) and the mode are read. No call, or no readable input, gives no tasks (nothing is guessed).
+  const parsedDelegates = new WeakMap(); // a delegate call's tasks, parsed once per call object
+  function delegateTasks(list, key) {
+    const call = list.find((m) => m?.kind === 'tool_use' && m.tool_call?.tool_name === 'delegate' && m.tool_call.call_id === key)?.tool_call;
+    if (!call || parsedDelegates.has(call)) return call ? parsedDelegates.get(call) : [];
+    let input = call.input;
+    if (!input || typeof input !== 'object') try { input = JSON.parse(call.input_json); } catch (_error) { input = null; }
+    const items = input && typeof input === 'object' ? (input.tasks ?? input.task ?? input.prompt) : null;
+    const tasks = items == null ? [] : (Array.isArray(items) ? items : [items]).map((item) => ({
+      prompt: normalizeText(item && typeof item === 'object' ? (item.task ?? item.prompt) : item, 2000),
+      mode: item?.mode === 'write' ? 'write' : 'read',
+    }));
+    parsedDelegates.set(call, tasks);
+    return tasks;
+  }
+
   function buildMonitorFromMessages(messages, key, selectedKey, now, carryChildren) {
     const list = Array.isArray(messages) ? messages : [];
     let terminal = null;
@@ -511,12 +528,19 @@
       String(message?.role || '').toLowerCase() === 'assistant' && Boolean(normalizeText(message?.content, 1))
     )) : null;
     const parentResponding = Boolean(parentAnswer) && String(parentAnswer.status || '') === 'streaming';
-    return buildMonitorViewModel({
+    const monitor = buildMonitorViewModel({
       steps, terminal, key: key || toolCallId || tooLarge?.callId || '', toolCallId: toolCallId || tooLarge?.callId || '',
       selectedKey, now, parentResponding,
       parentDone: Boolean(parentAnswer) && !parentResponding,
       detailsUnavailable: tooLarge !== null, detailsFailed: tooLarge?.isError === true, carryChildren,
     });
+    const tasks = monitor.childCount ? delegateTasks(list, monitor.key) : [];
+    for (const child of monitor.children) { // a running helper has no prompt of its own: its call's task is it
+      const task = tasks[child.ordinal - 1];
+      if (task && !child.prompt) child.prompt = task.prompt;
+      child.access = child.worktree ? 'write' : (task?.mode || '');
+    }
+    return monitor;
   }
 
   // What a repaint depends on: every model field but the clock ones (the tick

@@ -24,7 +24,7 @@ async function flush() {
 function makeDom() {
   return new JSDOM(`<!doctype html><body>
     <nav class="settings-nav"><button data-settings-section="models">Models</button></nav>
-    <section class="settings-card" data-settings-section="models">
+    <section class="settings-card settings-section-active" data-settings-section="models">
       <div id="modelLibrarySectionToolbarHost"></div>
       <div class="model-library-section-status" aria-live="polite"></div>
       <div id="modelRunningHost"></div>
@@ -60,7 +60,7 @@ function diagnostics() {
   };
 }
 
-function harness(t, { state = makeState(), installed, llamaServer } = {}) {
+function harness(t, { state = makeState(), installed, llamaServer, create = createModelLibrarySectionController } = {}) {
   const dom = makeDom();
   const { window: windowRef } = dom;
   let modelListCalls = 0;
@@ -78,7 +78,7 @@ function harness(t, { state = makeState(), installed, llamaServer } = {}) {
     ...(llamaServer ? { llamaServer } : {}),
     features: { onChanged: () => () => {} },
   };
-  const controller = createModelLibrarySectionController({
+  const controller = create({
     state,
     windowRef,
     documentRef: windowRef.document,
@@ -281,9 +281,9 @@ test('a serving card reads paused while an image render parks llama-server, then
   });
   h.state.status.model = 'gemma4:12b';
   await bindAndFlush(h);
-  // The active model sits in Running now, whose meta line carries the port or the pause.
+  // The active model sits in Running now, whose meta line carries the port or the pause, and keeps its Library row.
   const meta = () => h.document.querySelector('#modelRunningHost .mm-meta').textContent;
-  assert.equal(h.host.querySelector('[data-model-key="gemma4:12b"]'), null, 'the active model is not a Library row');
+  assert.ok(h.host.querySelector('[data-model-key="gemma4:12b"]'), 'the active model is a Library row too');
   assert.match(meta(), /port 8033/);
 
   h.controller.syncFromState();
@@ -334,4 +334,55 @@ test('syncEngineSettings re-renders engine pills without refetching bridge sourc
   assert.match(row.querySelector('.mrow-meta').textContent, /^llama-server/);
   assert.equal(row.querySelector('.mrow-flag').textContent, 'MTP');
   assert.equal(h.modelListCalls(), 1);
+});
+
+// Loads the section file as the app window does: siblings come from globals, and the global require is Monaco's
+// AMD loader, which throws for a script the page has not loaded yet.
+function loadSectionAsBrowser(globals) {
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const shell = path.join(__dirname, '..', 'renderer', 'shell');
+  const sandbox = {
+    require(id) { throw new Error(`Check dependency list! Synchronous require cannot resolve module '${id}'.`); },
+    ...globals,
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(fs.readFileSync(path.join(shell, 'renderer-settings-model-library-section.js'), 'utf8'), sandbox);
+  return sandbox.rendererSettingsModelLibrarySection;
+}
+
+test('in the browser, the toolbar renders before the lazy Hugging Face module loads (Monaco\'s require is not called)', async (t) => {
+  // Row 205 shipped a renderer error toast: the toolbar's hf() fell back to Monaco's require for model-library-hf.js.
+  const globals = {
+    modelLibrarySources: require('../renderer/shell/model-library/model-library-sources'),
+    modelLibraryMerge: require('../renderer/shell/model-library/model-library-merge'),
+    modelLibraryView: require('../renderer/shell/model-library/model-library-view'),
+    modelLibraryRuntimeActions: require('../renderer/shell/model-library/model-library-runtime-actions'),
+    rendererSetupService: require('../renderer/services/renderer-setup-service'),
+    inventoryActionButton: require('../renderer/inventory/action-button'),
+    inventoryTextField: require('../renderer/inventory/text-field'),
+    inventoryStepModal: require('../renderer/inventory/step-modal'),
+    inventoryContextMenu: require('../renderer/inventory/context-menu'),
+    rendererModelLibraryFormatUtils: require('../renderer/shell/renderer-model-library-format-utils'),
+    inventorySegmentedControl: require('../renderer/inventory/segmented-control'),
+    jennyModelLoadFailure: require('../renderer/shared/model-load-failure'),
+    modelLibrarySectionMerge: require('../renderer/shell/model-library/model-library-section-merge'),
+    modelLibrarySectionRender: require('../renderer/shell/model-library/model-library-section-render'),
+    modelLibrarySectionMenu: require('../renderer/shell/model-library/model-library-section-menu'),
+    modelLibrarySectionDelete: require('../renderer/shell/model-library/model-library-section-delete'),
+    modelLibrarySectionLiveSync: require('../renderer/shell/model-library/model-library-section-live-sync'),
+    // index.html loads these two eagerly; model-library-hf.js waits for the Settings manifest.
+    rendererModelLibraryFolders: require('../renderer/shell/renderer-model-library-folders'),
+    modelLibraryEngineBlocks: require('../renderer/shell/model-library/model-library-engine-blocks'),
+  };
+  const section = loadSectionAsBrowser(globals);
+  const h = harness(t, {
+    state: makeState({ accelerationFlag: true, catalog: ACCELERATION_CATALOG }),
+    llamaServer: { listLocalGgufs: async () => ({ ok: true, entries: [] }), getStatus: async () => ({ ok: true, state: 'idle' }) },
+    create: section.createModelLibrarySectionController,
+  });
+  await bindAndFlush(h);
+  assert.ok(h.document.querySelector('#modelLibrarySectionToolbarHost input'), 'the toolbar rendered');
+  assert.ok(h.host.querySelector('[data-model-key="gemma4:12b"]'), 'the rows rendered');
 });

@@ -161,6 +161,32 @@
   font-family: var(--font-family-body);
   font-size: var(--tl-font-meta);
 }
+/* Row 206, the Changes page: a run of unmodified lines is a quiet text button that opens them in place; a changed
+   file or a failed read says so beside its own button. The This chat label only says where to read them. */
+.file-diff-body .diff-gap-button {
+  padding-block: 0;
+  padding-inline: 1.5ch 0;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font-family: var(--font-family-body);
+  font-size: var(--tl-font-meta);
+  text-decoration: underline;
+  text-decoration-color: var(--line);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.file-diff-body .diff-gap-label + .diff-gap-button { padding-inline-start: var(--space-3); }
+.file-diff-body .diff-gap-button:hover { color: var(--text-primary); }
+.file-diff-body .diff-gap-button:disabled { color: var(--text-muted); cursor: progress; }
+.file-diff-body .diff-gap-button:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: 2px; }
+.file-diff-body .diff-hunk-separator--label {
+  padding-block: 3px;
+  padding-inline-start: calc(8ch + 1.5ch);
+  color: var(--text-muted);
+  font-family: var(--font-family-body);
+  font-size: var(--tl-font-meta);
+}
 /* The changed words of an isolated removed/added pair read stronger than the line wash. */
 .file-diff-body mark.diff-word { border-radius: 2px; color: inherit; }
 .file-diff-body .diff-line-add mark.diff-word { background: color-mix(in srgb, var(--tl-status-ok) 26%, transparent); }
@@ -171,8 +197,10 @@
 
 .file-diff-foot { display: flex; justify-content: flex-end; }
 
-/* The code-review rail remains an independent product surface. */
-.jenny-code-review-affordance {
+/* The code-review rail remains an independent product surface. An artifact's Open on its
+   step's line wears the same pill, so a step's one action looks the same whatever it is. */
+.jenny-code-review-affordance,
+.tool-call-artifact-open {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
@@ -186,8 +214,13 @@
   white-space: nowrap;
   cursor: pointer;
 }
-.jenny-code-review-affordance:hover { background: var(--widget-tool-code-bg); }
-.jenny-code-review-affordance:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: 2px; }
+.jenny-code-review-affordance:hover,
+.tool-call-artifact-open:hover { background: var(--widget-tool-code-bg); }
+.jenny-code-review-affordance:focus-visible,
+.tool-call-artifact-open:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: 2px; }
+/* Several artifacts on one step: each Open names its artifact, so a long title gives way
+   (inline-block, not the pill's inline-flex, so the ellipsis applies to its text). */
+.tool-call-artifact-open { display: inline-block; max-width: 16em; overflow: hidden; text-overflow: ellipsis; }
 
 @media (prefers-reduced-motion: reduce) {
   .file-diff-chevron { transition: none; }

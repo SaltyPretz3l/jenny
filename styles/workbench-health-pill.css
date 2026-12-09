@@ -204,7 +204,12 @@
   z-index: var(--z-popover, 1100);
   width: 300px;
   min-width: 280px;
-  max-width: 340px;
+  max-width: calc(100vw - 24px);
+  /* Never taller than the window: scroll inside instead of flipping off screen.
+     The controller also sets an inline max-height, which wins. */
+  max-height: calc(100vh - 64px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--space-5);
   border: 1px solid var(--border-default);
   border-radius: 10px;
@@ -240,6 +245,13 @@
   font-size: var(--font-size-body);
   font-weight: 500;
   line-height: 1.4;
+  /* The generic popover's status line carries the load clock. */
+  font-variant-numeric: tabular-nums;
+}
+
+/* Region wrappers: an empty one takes no space in the flex gap. */
+.workbench-health-popover-region {
+  display: contents;
 }
 
 .workbench-health-popover-summary {
@@ -283,6 +295,10 @@
 }
 
 .workbench-health-popover-errors-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4);
   margin-bottom: var(--space-2);
 }
 
@@ -368,43 +384,36 @@
   line-height: 1.45;
 }
 
-.workbench-health-popover-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--border-subtle);
-}
-
-.workbench-health-popover-action {
+/* Text links: the accent nav links, the amber issues count, and the one quiet
+   "Clear errors" link at the end of the errors head. */
+.workbench-health-popover-action,
+.workbench-health-popover-link,
+.workbench-health-popover-issues {
   appearance: none;
   padding: 0;
   border: 0;
-  background: transparent;
-  color: var(--text-secondary);
-  font-family: inherit;
-  font-size: var(--font-size-body);
-  font-weight: 500;
-  line-height: 1.4;
+  background: none;
+  font: inherit;
   cursor: pointer;
 }
 
-.workbench-health-popover-action:hover {
-  color: var(--accent-cyan);
-}
-
-.workbench-health-popover-action:focus-visible {
+.workbench-health-popover-action:focus-visible,
+.workbench-health-popover-link:focus-visible,
+.workbench-health-popover-issues:focus-visible,
+.workbench-health-popover-tech > summary:focus-visible {
   outline: 2px solid var(--focus-outline);
   outline-offset: 2px;
 }
 
-.workbench-health-popover-action[data-health-pill-action="clear-errors"] {
+.workbench-health-popover-action {
   margin-inline-start: auto;
   color: var(--text-muted);
+  font-size: var(--font-size-body);
+  font-weight: 500;
+  line-height: 1.4;
 }
 
-.workbench-health-popover-action[data-health-pill-action="clear-errors"]:hover {
+.workbench-health-popover-action:hover {
   color: var(--accent-cyan);
 }
 
@@ -422,44 +431,6 @@
 
 .workbench-health-pill--named .workbench-health-pill-label {
   max-inline-size: 22ch;
-}
-
-/* The engine and graphics-memory popover: the Running now bar at popover width. */
-.workbench-health-popover--engine {
-  width: 340px;
-}
-
-.workbench-health-popover--engine .mm-bar {
-  margin-block: var(--space-3) var(--space-2);
-}
-
-.workbench-health-popover--engine .mm-legend {
-  font-size: var(--font-size-footnote);
-}
-
-.workbench-health-popover--engine .workbench-health-popover-gpu-caveat .workbench-health-popover-action {
-  display: inline;
-  padding: 0;
-}
-
-.workbench-health-popover-tech > summary {
-  cursor: pointer;
-  color: var(--text-muted);
-  font-size: var(--font-size-footnote);
-}
-
-.workbench-health-popover-tech > summary:focus-visible {
-  outline: 2px solid var(--focus-outline);
-  outline-offset: 2px;
-}
-
-.workbench-health-popover-tech .workbench-health-popover-facts {
-  margin-block-start: var(--space-2);
-}
-
-.workbench-health-popover-tech .workbench-health-popover-fact {
-  font-size: var(--font-size-footnote);
-  color: var(--text-muted);
 }
 
 @media (prefers-reduced-motion: reduce) {

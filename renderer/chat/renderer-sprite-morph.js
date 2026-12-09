@@ -22,15 +22,16 @@
   const DEFAULT_EASE = 'cubic-bezier(.2,.7,.2,1)';
   const SPIN_FACTOR = 1.8;
   const SETTLE_SLACK_MS = 20;
-  const THINK_LEAVE_MS = 200;
   const DONE_DRAW_MS = 480;
   const DONE_HOLD_MS = 1000;
   const NIB_SAMPLES = 28;
   const URGENT = new Set(['approve', 'stopped', 'error']);
-  // Composing forms must outlast a 200 ms flicker before they leave think.
-  const TRANSIENT = new Set(['compose', 'check']);
-  // A running tool's form shows at once and holds at least FORM_HOLD_MS, so a
-  // 30 ms write still registers; only these change states cut a hold short.
+  // A new shape shows once its state has been the requested one this long (row 206 D4).
+  // These show at once: they carry information, or end the turn (rest: nothing is drawn after it).
+  const SHOW_AFTER_MS = 1000;
+  const SHOW_AT_ONCE = new Set([...URGENT, 'done', 'rest']);
+  // A tool form that is showing holds at least FORM_HOLD_MS, so a 30 ms write
+  // still registers; only these change states cut a hold short.
   const TOOL_FORMS = new Set(['search', 'make', 'run', 'tool']);
   const FORM_HOLD_MS = 800;
   const HOLD_BYPASS = new Set(['approve', 'stopped', 'error', 'wait', 'stuck', 'done', 'rest']);
@@ -121,11 +122,12 @@
     let docHidden = false;
     let suspended = false;
     let doneActive = false;
+    let closingToRest = false; // done's hold ended; its rest morph is still easing
     let holdDeadline = 0;
     let settleTimer = null;
     let holdTimer = null;
     let pending = null;
-    // { timer, next }: a tool form's minimum hold and the latest change it deferred.
+    // { timer, next, since }: a tool form's minimum hold, the latest change it deferred and when it was asked.
     let formHold = null;
     let nibAnims = [];
     let checkAnims = [];
@@ -263,6 +265,7 @@
       if (next === 'done') cancelCheck();
       current = next;
       doneActive = next === 'done';
+      closingToRest = false;
       holdDeadline = 0;
       dot.setAttribute('data-activity', next);
       dot.toggleAttribute('data-morph-urgent', urgent);
@@ -279,6 +282,14 @@
       releaseLoops();
       if (current === 'done') beginDone();
       else cancelCheck();
+      if (current === 'rest') endClosing();
+    }
+
+    // The closing shape has played: tell the owner once, so it can stop drawing the dot.
+    function endClosing() {
+      if (!closingToRest) return;
+      closingToRest = false;
+      options.onRest?.();
     }
 
     // The nib's path is measured here, while the rail is visible, never at construction.
@@ -328,6 +339,7 @@
         holdTimer = null;
         holdDeadline = 0;
         transition('rest');
+        closingToRest = true;
       }, ms);
     }
 
@@ -348,6 +360,7 @@
       }
       cancelNib();
       cancelCheck();
+      if (current === 'rest') endClosing();
     }
 
     // Straight to rest with nothing running: a hold that expired while suspended,
@@ -361,6 +374,7 @@
       generation += 1;
       cancelTimers();
       doneActive = false;
+      closingToRest = false;
       holdDeadline = 0;
       current = next;
       dot.setAttribute('data-activity', next);
@@ -375,6 +389,7 @@
         const remaining = holdDeadline - now();
         if (remaining <= 0) {
           reset();
+          options.onRest?.();
           return;
         }
         allAnims().filter((anim) => anim.playState === 'paused').forEach((anim) => anim.play());
@@ -405,20 +420,28 @@
     }
 
     function startFormHold() {
-      const entry = { timer: null, next: '' };
+      const entry = { timer: null, next: '', since: 0 };
       entry.timer = setTimer(() => {
         if (formHold !== entry || disposed) return;
         formHold = null;
-        if (entry.next) setActivity(entry.next);
+        if (entry.next) request(entry.next, entry.since);
       }, FORM_HOLD_MS);
       formHold = entry;
     }
 
-    function setActivity(next) {
+    function show(next) {
+      transition(next);
+      if (TOOL_FORMS.has(next) && !suspended) startFormHold();
+    }
+
+    // `since` is when `next` was first asked for in an unbroken run of asking for it.
+    function request(next, since) {
       if (disposed || !ACTIVITIES.has(next)) return;
       if (doneActive && next === 'rest') return; // the hold always ends in rest
       if (formHold && !HOLD_BYPASS.has(next)) {
-        formHold.next = next === current ? '' : next; // the latest change waits out the hold
+        // The latest change waits out the hold; asking for the same one again keeps its clock.
+        if (next === current) formHold.next = '';
+        else if (formHold.next !== next) Object.assign(formHold, { next, since });
         return;
       }
       if (pending) {
@@ -426,19 +449,21 @@
         clearPending();
       }
       if (next === current) return;
-      if (current === 'think' && TRANSIENT.has(next)) {
-        const entry = { activity: next, timer: null };
-        entry.timer = setTimer(() => {
-          if (pending !== entry || disposed) return;
-          pending = null;
-          transition(next);
-        }, THINK_LEAVE_MS);
-        pending = entry;
+      const wait = SHOW_AT_ONCE.has(next) ? 0 : since + SHOW_AFTER_MS - now();
+      if (wait <= 0) {
+        show(next);
         return;
       }
-      transition(next);
-      if (TOOL_FORMS.has(next) && !suspended) startFormHold();
+      const entry = { activity: next, timer: null };
+      entry.timer = setTimer(() => {
+        if (pending !== entry || disposed) return;
+        pending = null;
+        show(next);
+      }, wait);
+      pending = entry;
     }
+
+    const setActivity = (next) => request(next, now());
 
     function onVisibility() {
       docHidden = documentRef.hidden === true;
@@ -452,6 +477,8 @@
     return {
       setActivity,
       reset,
+      // True from the done until its rest morph has settled: the dot is still playing its closing shape.
+      isClosing: () => doneActive || closingToRest,
       suspend() {
         explicitSuspend = true;
         syncSuspension();

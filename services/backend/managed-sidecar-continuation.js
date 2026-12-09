@@ -6,7 +6,8 @@ const { captureRuntimeContinuationHistory } = require('./runtime-continuation-hi
 const { applyCompactionSnapshotToHistory } = require('./session-compaction-snapshot');
 const { prepareResumedHistory } = require('./managed-sidecar-chat-helpers');
 
-function prepareManagedCheckpointHistory(service, runtimeContinuation) {
+// `speakers`: the host's names for the conversation's project (team-speakers.js), or null.
+function prepareManagedCheckpointHistory(service, runtimeContinuation, { speakers = null } = {}) {
   const hydration = runtimeContinuation?.resumeHydration;
   if (!hydration) return null;
   const view = hydration.historyView();
@@ -15,14 +16,14 @@ function prepareManagedCheckpointHistory(service, runtimeContinuation) {
     : { applied: false, messages: view.canonicalHistoryMessages };
   if (view.compactionSnapshot && !compactedHistory.applied) throw new Error('runtime_resume_compaction_unavailable');
   return { ...view, compactedHistory,
-    preparedMessages: hydration.buildMessages({ hydrateHistory: messages => prepareResumedHistory(service, { messages }) }) };
+    preparedMessages: hydration.buildMessages({ hydrateHistory: messages => prepareResumedHistory(service, { messages }), speakers }) };
 }
 
 // Negotiated after sidecar readiness and before dispatch. Legacy initial sends
 // retain their existing behavior; a checkpoint resume never falls back to a new
 // generation when the paired receiver cannot consume its saved tool batch.
 function createManagedContinuationSend({ service, runtimeContinuation, gateway, collector, executionAuthority,
-  canonicalSessionMessages, contextPreferences, compactedHistory, sessionSummary, traceId, controller, activateCanonical } = {}) {
+  canonicalSessionMessages, narrowedHistory, compactedHistory, sessionSummary, traceId, controller, activateCanonical } = {}) {
   if (!runtimeContinuation) return null;
   if (!supportsRuntimeContinuationProtocol(service.sidecarClient)) {
     if (runtimeContinuation.resumeHydration) assertRuntimeContinuationProtocol(service.sidecarClient);
@@ -49,7 +50,7 @@ function createManagedContinuationSend({ service, runtimeContinuation, gateway, 
     if (frameFit.outcome.fitsBudget !== true || (runtimeContinuation.resumeHydration
       && frameFit.outcome.historyScopeFallback !== null)) throw new Error('runtime_continuation_frame_unavailable');
     const historySelector = runtimeContinuation.resumeHydration?.historyView().historySelector
-      || captureRuntimeContinuationHistory({ canonicalSessionMessages, contextPreferences,
+      || captureRuntimeContinuationHistory({ canonicalSessionMessages, narrowedHistory,
         compactedHistory, sessionSummary, frameOutcome: frameFit.outcome });
     const boundary = createManagedContinuationBoundary({ ...runtimeContinuation, assertProtocol, gateway,
       collector, historySelector, traceId, signal: controller?.signal, dependencyRuntime: service.sessionRuntime,

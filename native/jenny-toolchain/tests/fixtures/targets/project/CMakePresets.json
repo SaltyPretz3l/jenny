@@ -1,0 +1,10 @@
+{
+  // Presets may carry comments.
+  "version": 6,
+  "configurePresets": [
+    { "name": "dev", "displayName": "Dev" },
+    { "name": "base", "hidden": true },
+  ],
+  "buildPresets": [ { "name": "dev", "configurePreset": "dev" } ],
+  "testPresets": [ { "name": "dev", "configurePreset": "dev" } ]
+}

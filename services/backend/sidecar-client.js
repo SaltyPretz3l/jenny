@@ -36,7 +36,7 @@ const JSONRPC_VERSION = '2.0';
 const CHAT_CANCEL_METHOD = 'chat.cancel';
 const TOOL_REQUEST_APPROVAL_METHOD = 'tool.request_approval';
 const TOOL_EXECUTE_ELECTRON_METHOD = 'tool.execute_electron';
-const MCP_INSPECT_METHOD = 'mcp.inspect';
+const REQUEST_CANCEL_METHODS = new Set(['mcp.inspect', 'initialize']); // $/cancelRequest on abort
 const JSONRPC_CANCEL_REQUEST_METHOD = '$/cancelRequest';
 const MAX_HEADER_BYTES = 16 * 1024;
 // Must stay aligned with MAX_IMAGE_SIZE_BYTES in services/attachment-asset-store.js:
@@ -270,7 +270,7 @@ class SidecarClient extends EventEmitter {
       if (signal && typeof signal === 'object') {
         const handleAbort = () => {
           sendPendingChatCancel(this, pending, this._cancelReasonFromSignal(signal, CANCEL_REASON_USER));
-          if (method === MCP_INSPECT_METHOD && pending.frameWritten) {
+          if (REQUEST_CANCEL_METHODS.has(method) && pending.frameWritten) {
             this._sendBestEffortRequestCancel(id);
           }
           this._finalizePendingRequest(id, {

@@ -5,14 +5,20 @@
  * the team's GPU list, handles its own clicks and keys, and asks `change(patch)` (conversationPreferences) to write.
  *
  * Data in, all read defensively (an older host sends none of it): `snapshot.session` { preferred_model, reasoning_effort,
- * team_tools { read, write }, file_tools, preference_log }. Who may change: whoever may send now (`mayDrive`); anybody
+ * team_tools { read, write }, file_tools, preference_log }. Who may change: any writer (`mayWrite`; row 223 retired the driver seat); anybody
  * else sees both controls disabled, not hidden, and the popover opens read-only with its reason. While a turn runs both
  * lock. No state is optimistic: a refused call changes nothing; an accepted one is kept only until the next snapshot.
  *
  * `foldLog(log, stamps, { nameOf, timeText })` is the pure part: the host's `preference_log` as quiet channel lines.
- * `createControls(o)`: o = { root, nameOf(id), projectName(), role(), mayDrive(), driver() (member id or null), running(),
+ * `createControls(o)`: o = { root, nameOf(id), projectName(), role(), mayWrite(), running(),
  * busy(), paused() (the project's rules are paused: no rule allows a change), session() (the snapshot's session or null), pool() ({ nodes, team_model, automatic_model } or null), change(patch)
- * (a promise of the host's answer), redraw(), timeText } -> { box, offline, notes, click, key, dispose }. */
+ * (a promise of the host's answer), redraw(), timeText } -> { box, offline, notes, click, key, dispose }.
+ *
+ * Row 226: the team channel's message box builds the same chip, panel, pill and picker (renderer-team-channel-controls.js) over a channel's
+ * settings. `o.text` (name -> (view) -> string or null) swaps a sentence, `o.counted` the switches the chip counts, `o.rows(view, rows)` the
+ * panel's rows, `o.noReset` drops Reset to defaults and `o.sayDefault` says "the team default is not available" with no ready PC at all too.
+ * With none of them given, nothing here differs from a Project Chat's. `offersFrom` and `modelState` are the pool reading and what it means
+ * for a model, for a caller with no controls to draw (the channel's Catch me up). */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('./renderer-team-project-column'));
@@ -67,6 +73,54 @@
   // Attributes put on the first tag of a primitive's markup (it has no slot for aria-disabled or aria-checked).
   const withAttrs = (html, attrs) => html.replace(/^<(\w+)/, '<$1 ' + attrs);
 
+  // ------------------------------------------------------------ what the GPU list offers
+
+  // The GPUs this team offers, grouped by the PC's owner. A model is listed once, under the first PC that offers it.
+  // `read`: { nodes, team_model, automatic_model } or null while the list is unread.
+  function offersFrom(read) {
+    const nodes = read && Array.isArray(read.nodes) ? read.nodes : null;
+    const groups = [];
+    const thinking = new Map();
+    const ready = new Set(); // models an online, unpaused PC offers
+    for (const node of nodes || []) {
+      if (!node || node.online !== true || !Array.isArray(node.models)) continue;
+      const key = String(node.member_id || node.node_id || '');
+      let group = groups.find((g) => g.key === key);
+      if (!group) { group = { key, owner: typeof node.member_id === 'string' ? node.member_id : '', pc: text(node.label || '', 64), models: [] }; groups.push(group); }
+      for (const m of node.models) {
+        if (!m || typeof m.name !== 'string' || !MODEL_NAME.test(m.name)) continue;
+        if (node.paused !== true) ready.add(m.name);
+        if (thinking.has(m.name)) continue;
+        thinking.set(m.name, m.thinking === true);
+        group.models.push({ name: text(m.name, MODEL_MAX), key: m.name, thinking: m.thinking === true });
+      }
+    }
+    return { known: nodes !== null, groups: groups.filter((g) => g.models.length), thinking, ready, team: read ? text(read.team_model, 64) : '', automatic: read ? text(read.automatic_model, 64) : '' };
+  }
+
+  // What the offers mean for the model a conversation or a channel would use (`model`: the pick, or null for the team default).
+  function modelState(offer, model) {
+    const only = offer.thinking.size === 1 ? [...offer.thinking.keys()][0] : '';
+    const named = offer.team || offer.automatic || text(only, 64);
+    const defaultName = named || jt('team.conv.prefs.automatic', 'Automatic');
+    const shown = model || defaultName;
+    const gone = model !== null && offer.known && !offer.thinking.has(model);
+    const stalled = model !== null && offer.known && !gone && !offer.ready.has(model); // listed, but every PC that offers it is paused
+    // The team default (no pick) that no ready PC offers; a default named by no model (Automatic) needs any ready PC.
+    const defaultDown = model === null && offer.known && !(named ? offer.ready.has(named) : offer.ready.size > 0);
+    // The team default named by no offered model (Automatic, or a model not listed): the pool picks, so the segments show
+    // while any offered model thinks (the gateway drops the effort for one that does not).
+    const thinks = !gone && (offer.thinking.has(shown) ? offer.thinking.get(shown) === true : model === null && [...offer.thinking.values()].some(Boolean));
+    return { defaultName, shown, gone, stalled, offline: gone || stalled, defaultDown, thinks };
+  }
+
+  // The line above the field while the picked model's PC is gone or paused.
+  function offlineText(model, stalled) {
+    const name = column.clean(model, 64);
+    return stalled ? jt('team.conv.prefs.pausedLine', '{model} is paused. Pick another model or use the team default.', { model: name })
+      : jt('team.conv.prefs.offlineLine', '{model} is offline. Pick another model or use the team default.', { model: name });
+  }
+
   // ------------------------------------------------------------ the folded log
 
   // A host entry's values: the model (or null for the team default), the effort and the two switches.
@@ -81,7 +135,8 @@
   }
 
   // "{name} {parts} · {time}": plain text, and the same sentence with the name in bold.
-  function noteOf(group, { nameOf, timeText }) {
+  function noteOf(group, helpers) {
+    const { nameOf, timeText } = helpers;
     const first = group[0];
     const last = group[group.length - 1];
     const { from } = first;
@@ -99,9 +154,10 @@
     if (from.plan !== to.plan) parts.push(to.plan ? jt('team.plan.logOn', 'turned on plan mode: Jenny plans and changes nothing until a plan is accepted') : jt('team.plan.logOff', 'turned off plan mode'));
     if (!parts.length) return null;
     const name = (last.by && column.clean(nameOf(last.by), 64)) || jt('team.conv.prefs.someone', 'Someone');
-    const line = jt('team.conv.prefs.line', '{name} {parts} · {time}', { name: SLOT, parts: parts.join(jt('team.conv.prefs.and', ' and ')), time: timeText(last.raw) });
+    const params = { name: SLOT, parts: parts.join(jt('team.conv.prefs.and', ' and ')), time: timeText(last.raw) };
+    const line = typeof helpers.line === 'function' ? helpers.line(params) : jt('team.conv.prefs.line', '{name} {parts} · {time}', params);
     const html = line.split(SLOT).map(escapeHtml).join('<b>' + escapeHtml(name) + '</b>');
-    return { kind: 'note', at: last.at, text: line.split(SLOT).join(name), html: '<div class="team-conv-note" role="note" dir="auto">' + html + '</div>' };
+    return { kind: 'note', at: last.at, text: line.split(SLOT).join(name), inner: html, html: '<div class="team-conv-note" role="note" dir="auto">' + html + '</div>' };
   }
 
   // The host's `preference_log` as quiet lines, one per group: consecutive entries by one member with no message and no
@@ -134,29 +190,10 @@
     const P = typeof o.idPrefix === 'string' ? o.idPrefix : '';
     const ids = Object.freeze({ chip: P + IDS.chip, pill: P + IDS.pill, tools: P + IDS.tools, model: P + IDS.model });
     const pref = (name) => P + 'teamPref' + name;
-
-    // The GPUs this team offers, grouped by the PC's owner. A model is listed once, under the first PC that offers it.
-    function offers() {
-      const read = o.pool();
-      const nodes = read && Array.isArray(read.nodes) ? read.nodes : null;
-      const groups = [];
-      const thinking = new Map();
-      const ready = new Set(); // models an online, unpaused PC offers
-      for (const node of nodes || []) {
-        if (!node || node.online !== true || !Array.isArray(node.models)) continue;
-        const key = String(node.member_id || node.node_id || '');
-        let group = groups.find((g) => g.key === key);
-        if (!group) { group = { key, owner: typeof node.member_id === 'string' ? node.member_id : '', pc: text(node.label || '', 64), models: [] }; groups.push(group); }
-        for (const m of node.models) {
-          if (!m || typeof m.name !== 'string' || !MODEL_NAME.test(m.name)) continue;
-          if (node.paused !== true) ready.add(m.name);
-          if (thinking.has(m.name)) continue;
-          thinking.set(m.name, m.thinking === true);
-          group.models.push({ name: text(m.name, MODEL_MAX), key: m.name, thinking: m.thinking === true });
-        }
-      }
-      return { known: nodes !== null, groups: groups.filter((g) => g.models.length), thinking, ready, team: read ? text(read.team_model, 64) : '', automatic: read ? text(read.automatic_model, 64) : '' };
-    }
+    // A sentence of this view: the caller's (`o.text[name](view)`), unless it answers null; else the Project Chat's own.
+    const say = (name, v, fallback) => { const f = o.text && o.text[name]; const r = typeof f === 'function' ? f(v) : null; return r == null ? fallback : r; };
+    const counted = o.counted || FAMILIES;
+    const offers = () => offersFrom(o.pool());
 
     function view() {
       const base = o.session();
@@ -169,32 +206,15 @@
       const effort = EFFORTS.includes(pick('reasoning_effort')) ? pick('reasoning_effort') : 'default';
       const available = s.file_tools === 'available';
       const on = { read: available && switches.read !== false, write: available && switches.write !== false };
-      const only = offer.thinking.size === 1 ? [...offer.thinking.keys()][0] : '';
-      const named = offer.team || offer.automatic || text(only, 64);
-      const defaultName = named || jt('team.conv.prefs.automatic', 'Automatic');
-      const shown = model || defaultName;
-      const gone = model !== null && offer.known && !offer.thinking.has(model);
-      const stalled = model !== null && offer.known && !gone && !offer.ready.has(model); // listed, but every PC that offers it is paused
-      const offline = gone || stalled;
-      // The team default (no pick) that no ready PC offers; a default named by no model (Automatic) needs any ready PC.
-      const defaultDown = model === null && offer.known && !(named ? offer.ready.has(named) : offer.ready.size > 0);
       const gate = gateOf();
-      // The team default named by no offered model (Automatic, or a model not listed): the pool picks, so the segments show
-      // while any offered model thinks (the gateway drops the effort for one that does not).
-      const thinks = !gone && (offer.thinking.has(shown) ? offer.thinking.get(shown) === true : model === null && [...offer.thinking.values()].some(Boolean));
       const paused = typeof o.paused === 'function' && o.paused() === true;
-      return { model, effort, available, paused, on, offer, defaultName, shown, offline, gone, stalled, defaultDown, thinks, locked: gate.locked, line: gate.line,
-        count: FAMILIES.filter((f) => on[f.id]).length, off: FAMILIES.filter((f) => available && !on[f.id]).length };
+      return { model, effort, available, paused, on, offer, ...modelState(offer, model), locked: gate.locked, line: gate.line,
+        count: counted.filter((f) => on[f.id]).length, off: counted.filter((f) => available && !on[f.id]).length, total: counted.length };
     }
 
     // Why the controls cannot change now, or '' when they can.
     function gateOf() {
-      if (!o.mayDrive()) {
-        const driver = o.driver();
-        if (o.role() === 'reader') return { locked: true, line: jt('team.conv.prefs.reader', 'Only writers and admins can change these.') };
-        return { locked: true, line: driver ? jt('team.conv.prefs.driving', '{name} is driving. Take control to change these.', { name: column.clean(o.nameOf(driver), 64) })
-          : jt('team.conv.prefs.nobody', 'Nobody is driving. Take control to change these.') };
-      }
+      if (!o.mayWrite()) return { locked: true, line: say('reader', null, jt('team.conv.prefs.reader', 'Only writers and admins can change these.')) };
       return o.running() ? { locked: true, line: jt('team.conv.prefs.running', 'Changes apply from the next turn.') } : { locked: false, line: '' };
     }
     const readOnly = (v) => (v.line ? '<p class="team-conv-ro" role="status" dir="auto">' + escapeHtml(v.line) + '</p>' : '');
@@ -202,42 +222,48 @@
     // ---------------------------------------------------------- the Tools chip and its panel
 
     function toolsHtml(v) {
-      const label = jt('team.conv.prefs.chipTitle', 'Tools for this conversation');
-      const count = !v.available ? jt('team.conv.prefs.hostOff', 'off on this host') : v.off ? jt('team.conv.prefs.offCount', '{count} off', { count: v.off }) : '';
+      const label = say('chipTitle', v, jt('team.conv.prefs.chipTitle', 'Tools for this conversation'));
+      const count = say('chipCount', v, !v.available ? jt('team.conv.prefs.hostOff', 'off on this host') : v.off ? jt('team.conv.prefs.offCount', '{count} off', { count: v.off }) : '');
       const opened = open === 'tools';
       const button = chipOf({ domId: ids.chip, label: jt('team.conv.prefs.tools', 'Tools'), count, iconHtml: SLIDERS, hasPopup: true, ariaControls: opened ? ids.tools : '', title: label,
-        ariaLabel: jt('team.conv.prefs.chipLabel', 'Tools for this conversation: {on} of {total} on', { on: v.count, total: FAMILIES.length }),
+        ariaLabel: say('chipLabel', v, jt('team.conv.prefs.chipLabel', 'Tools for this conversation: {on} of {total} on', { on: v.count, total: v.total })),
         className: 'composer-tools-chip' + (count ? ' composer-tools-chip--off' : '') + (opened ? ' inv-chip--open' : '') });
       const chip = withAttrs(button.replace('aria-expanded="false"', 'aria-expanded="' + opened + '"'), v.locked ? 'aria-disabled="true"' : '');
       return '<span class="team-conv-ctl team-conv-ctl--tools">' + chip + (opened ? panelHtml(v) : '') + '</span>';
     }
 
-    function rowHtml(family, v) {
-      const id = family.id;
-      const checked = v.on[id];
-      const disabled = v.locked || !v.available;
-      const label = familyLabel(id);
-      const names = jtn('team.conv.prefs.toolCount', family.members.length, { count: family.members.length }, '{count} tool', '{count} tools');
-      const sub = v.available ? escapeHtml(familySub(id, v.paused))
-        : '<span class="composer-tool-warn">' + escapeHtml(jt('team.conv.prefs.hostReason', 'Off on this host: file access on this team host is not available yet')) + '</span>';
+    // The panel's rows as data (a caller may change them: `o.rows`): { id, icon, label, sub, warn (shown in place of sub), checked, disabled, blocked, members (tool names, or null for none) }.
+    function defaultRows(v) {
+      return FAMILIES.map((family) => ({ id: family.id, icon: family.icon, label: familyLabel(family.id), members: family.members, checked: v.on[family.id],
+        sub: v.available ? familySub(family.id, v.paused) : '', warn: v.available ? '' : jt('team.conv.prefs.hostReason', 'Off on this host: file access on this team host is not available yet'),
+        disabled: v.locked || !v.available, blocked: !v.available }));
+    }
+
+    function rowHtml(d) {
+      const id = d.id;
+      const label = d.label;
+      const sub = d.warn ? '<span class="composer-tool-warn">' + escapeHtml(d.warn) + '</span>' : escapeHtml(d.sub);
       const shown = members === id;
-      return '<div class="composer-tool-row" data-on="' + checked + '" data-blocked="' + !v.available + '"><span class="composer-tool-icon" aria-hidden="true">' + family.icon + '</span>'
+      const count = d.members ? buttonOf({ plain: true, className: 'composer-tool-count', ariaExpanded: shown, ariaControls: pref('Members-' + id), title: jt('team.conv.prefs.showMembers', 'Show the tools in {label}', { label }), dataset: { 'pref-members': id },
+        label: jtn('team.conv.prefs.toolCount', d.members.length, { count: d.members.length }, '{count} tool', '{count} tools') }) : '';
+      return '<div class="composer-tool-row" data-on="' + d.checked + '" data-blocked="' + d.blocked + '"><span class="composer-tool-icon" aria-hidden="true">' + d.icon + '</span>'
         + '<span class="composer-tool-text"><span class="composer-tool-label" id="' + pref('Label-' + id) + '">' + escapeHtml(label) + '</span><span class="composer-tool-sub" id="' + pref('Sub-' + id) + '">' + sub + '</span></span>'
-        + '<span class="composer-tool-trail">'
-        + buttonOf({ plain: true, className: 'composer-tool-count', ariaExpanded: shown, ariaControls: pref('Members-' + id), title: jt('team.conv.prefs.showMembers', 'Show the tools in {label}', { label }), dataset: { 'pref-members': id }, label: names })
-        + toggleOf({ domId: pref('Switch-' + id), bare: true, labelledBy: pref('Label-' + id), describedBy: pref('Sub-' + id), checked, disabled })
-        + '</span><div class="composer-tool-members" id="' + pref('Members-' + id) + '"' + (shown ? '' : ' hidden') + '>' + family.members.map((n) => '<code>' + escapeHtml(n) + '</code>').join(', ') + '</div></div>';
+        + '<span class="composer-tool-trail">' + count
+        + toggleOf({ domId: pref('Switch-' + id), bare: true, labelledBy: pref('Label-' + id), describedBy: pref('Sub-' + id), checked: d.checked, disabled: d.disabled })
+        + '</span>' + (d.members ? '<div class="composer-tool-members" id="' + pref('Members-' + id) + '"' + (shown ? '' : ' hidden') + '>' + d.members.map((n) => '<code>' + escapeHtml(n) + '</code>').join(', ') + '</div>' : '') + '</div>';
     }
 
     function panelHtml(v) {
-      const title = jt('team.conv.prefs.chipTitle', 'Tools for this conversation');
-      const reset = v.off ? buttonOf({ plain: true, className: 'composer-chat-link', label: jt('team.conv.prefs.reset', 'Reset to defaults'), title: jt('team.conv.prefs.resetTitle', 'Turn every tool switch back on'),
+      const title = say('panelTitle', v, jt('team.conv.prefs.chipTitle', 'Tools for this conversation'));
+      const tally = say('tally', v, jt('team.conv.prefs.tally', '{on} of {total} on', { on: v.count, total: v.total }));
+      const rows = o.rows ? o.rows(v, defaultRows(v)) : defaultRows(v);
+      const reset = v.off && !o.noReset ? buttonOf({ plain: true, className: 'composer-chat-link', label: jt('team.conv.prefs.reset', 'Reset to defaults'), title: jt('team.conv.prefs.resetTitle', 'Turn every tool switch back on'),
         disabled: v.locked, dataset: { 'pref-reset': 'tools' } }) : '';
-      const inner = '<div class="composer-chat-panel-head"><span class="composer-chat-panel-title">' + escapeHtml(title) + '</span><span class="composer-chat-panel-tally">'
-        + escapeHtml(jt('team.conv.prefs.tally', '{on} of {total} on', { on: v.count, total: FAMILIES.length })) + '</span></div>' + readOnly(v)
-        + '<div class="composer-chat-list"><section><div class="composer-chat-section-label" dir="auto">' + escapeHtml(jt('team.conv.prefs.section', 'In this project · {project}', { project: o.projectName() })) + '</div>'
-        + FAMILIES.map((f) => rowHtml(f, v)).join('') + '</section><p class="composer-chat-always-on">' + escapeHtml(jt('team.conv.prefs.alwaysOn', 'Always on: questions')) + '</p></div>'
-        + '<div class="composer-chat-panel-foot">' + reset + '<span>' + escapeHtml(jt('team.conv.prefs.everyone', 'For everyone in this conversation')) + '</span></div>';
+      const inner = '<div class="composer-chat-panel-head"><span class="composer-chat-panel-title">' + escapeHtml(title) + '</span>'
+        + (tally ? '<span class="composer-chat-panel-tally">' + escapeHtml(tally) + '</span>' : '') + '</div>' + readOnly(v)
+        + '<div class="composer-chat-list"><section><div class="composer-chat-section-label" dir="auto">' + escapeHtml(say('section', v, jt('team.conv.prefs.section', 'In this project · {project}', { project: o.projectName() }))) + '</div>'
+        + rows.map(rowHtml).join('') + '</section><p class="composer-chat-always-on">' + escapeHtml(say('alwaysOn', v, jt('team.conv.prefs.alwaysOn', 'Always on: questions'))) + '</p></div>'
+        + '<div class="composer-chat-panel-foot">' + reset + '<span>' + escapeHtml(say('foot', v, jt('team.conv.prefs.everyone', 'For everyone in this conversation'))) + '</span></div>';
       return withAttrs(popoverOf({ domId: ids.tools, ariaLabel: title, className: 'composer-chat-panel', trustedHtml: inner }).replace(' hidden>', '>'), 'tabindex="-1"');
     }
 
@@ -245,7 +271,7 @@
 
     function pillHtml(v) {
       const label = v.shown + (v.effort !== 'default' ? ' · ' + effortLabel(v.effort) : '');
-      const title = v.model ? jt('team.conv.prefs.pickedTitle', 'Picked for this conversation') : jt('team.conv.prefs.defaultTitle', 'The team default, set by the host in Settings › Team');
+      const title = v.model ? say('pickedTitle', v, jt('team.conv.prefs.pickedTitle', 'Picked for this conversation')) : jt('team.conv.prefs.defaultTitle', 'The team default, set by the host in Settings › Team');
       const dot = v.offline || v.defaultDown ? 'error' : v.offer.ready.has(v.shown) ? 'ok' : '';
       const opened = open === 'model';
       const button = chipOf({ domId: ids.pill, label, iconHtml: dot ? '<span class="composer-model-pill-dot status-dot status-dot--' + dot + '" aria-hidden="true"></span>' : '', hasPopup: true,
@@ -277,17 +303,15 @@
         + EFFORTS.map((e) => withAttrs(buttonOf({ plain: true, role: 'radio', className: 'composer-model-picker-segment' + (v.effort === e ? ' is-active' : ''), disabled: v.locked, domId: pref('Effort-' + e),
           title: jt('team.conv.prefs.thinkingValue', 'Thinking: {effort}', { effort: effortLabel(e) }), dataset: { 'pref-effort': e }, trustedHtml: escapeHtml(effortLabel(e)) }), 'aria-checked="' + (v.effort === e) + '"')).join('') + '</div></div>' : '';
       const inner = '<div class="composer-model-picker">' + readOnly(v) + '<div class="composer-model-picker-list" role="listbox" aria-label="' + escapeHtml(jt('team.conv.prefs.modelLabel', 'Model')) + '">' + items.join('') + '</div>'
-        + segments + '<div class="inv-popover-footer">' + escapeHtml(jt('team.conv.prefs.footer', 'Applies to this conversation, for everyone in it. The team default lives in Settings › Team.')) + '</div></div>';
+        + segments + '<div class="inv-popover-footer">' + escapeHtml(say('footer', v, jt('team.conv.prefs.footer', 'Applies to this conversation, for everyone in it. The team default lives in Settings › Team.'))) + '</div></div>';
       return withAttrs(popoverOf({ domId: ids.model, ariaLabel: jt('team.conv.prefs.modelPopover', 'Model and thinking'), trustedHtml: inner, className: 'composer-model-popover' }).replace(' hidden>', '>'), 'tabindex="-1"');
     }
 
     // The line above the field while the picked model's PC is gone or paused; Send waits for it (the box reads `offline`).
     function offlineHtml(v) {
-      const model = column.clean(v.model, 64);
       const use = column.button('pref-default', jt('team.conv.prefs.useDefault', 'Use the team default'), { disabled: v.locked,
         title: v.locked ? v.line : jt('team.conv.prefs.useDefaultTitle', 'Go back to the team default ({model})', { model: v.defaultName }) });
-      return '<div class="team-drive team-drive--above" role="status"><span dir="auto">' + escapeHtml((v.stalled ? jt('team.conv.prefs.pausedLine', '{model} is paused. Pick another model or use the team default.', { model })
-      : jt('team.conv.prefs.offlineLine', '{model} is offline. Pick another model or use the team default.', { model }))) + '</span>' + use + '</div>';
+      return '<div class="team-drive team-drive--above" role="status"><span dir="auto">' + escapeHtml(offlineText(v.model, v.stalled)) + '</span>' + use + '</div>';
     }
     // The team default no ready PC offers: said, but Send is not held (with no ready PC at all the box's own "nobody shares" line says it).
     const defaultDownHtml = (v) => '<div class="team-drive team-drive--above" role="status"><span dir="auto">' + escapeHtml(jt('team.conv.prefs.defaultDownLine', 'The team default, {model}, is not available now. Pick another model.', { model: column.clean(v.shown, 64) })) + '</span></div>';
@@ -301,11 +325,16 @@
       // A node the redraw just replaced (the chip that opened it) is no longer in any view: that click is this view's own.
       if (t && t.closest && (!t.closest('.team-conv-ctl') || (t.isConnected && !o.root.contains(t)))) close(false);
     };
+    // The model menu's height limit, as in the local composer (menuRoomWatcher). It is kept on the view's root, because
+    // the menu itself is written again with every redraw.
+    const watchRoom = (globalThis.rendererComposerModelPickerUtils || require('../chat/renderer-composer-model-picker-utils'))
+      .menuRoomWatcher(doc.defaultView, () => (open === 'model' ? byId(ids.model) : null), o.root);
     function close(refocus) {
       if (!open) return;
       const trigger = byId(open === 'tools' ? ids.chip : ids.pill);
       open = null;
       members = null;
+      watchRoom(false);
       doc.removeEventListener('click', away);
       o.redraw();
       const again = byId(trigger ? trigger.id : '');
@@ -317,6 +346,7 @@
       open = kind;
       members = null;
       o.redraw();
+      watchRoom(kind === 'model');
       const pop = byId(kind === 'tools' ? ids.tools : ids.model);
       const first = pop ? pop.querySelector('.composer-model-picker-option.is-active:not([disabled]), button:not([disabled])') || pop : null;
       if (first) first.focus({ preventScroll: true });
@@ -397,7 +427,12 @@
 
     return {
       // The box's three pieces and whether a send must wait: the Tools chip, the model pill, the line above the field.
-      box() { const v = view(); return { tools: toolsHtml(v), model: pillHtml(v), above: v.offline ? offlineHtml(v) : v.defaultDown && v.offer.ready.size ? defaultDownHtml(v) : '', offline: v.offline }; },
+      // `reason`: the line above the field as text while the picked model is gone or paused; `down`: the team default is offered by no ready PC.
+      box() {
+        const v = view();
+        return { tools: toolsHtml(v), model: pillHtml(v), above: v.offline ? offlineHtml(v) : v.defaultDown && (o.sayDefault || v.offer.ready.size) ? defaultDownHtml(v) : '', offline: v.offline,
+          reason: v.offline ? offlineText(v.model, v.stalled) : '', down: v.defaultDown, shown: v.shown };
+      },
       offline: () => view().offline,
       // True when the pool is read and no ready PC offers the model this conversation would use; the caller decides what that blocks.
       unanswerable() { const v = view(); return v.offline || v.defaultDown; },
@@ -414,9 +449,9 @@
         return notesMemo.notes;
       },
       click, key,
-      dispose() { doc.removeEventListener('click', away); open = null; },
+      dispose() { doc.removeEventListener('click', away); watchRoom(false); open = null; },
     };
   }
 
-  return { createControls, foldLog, IDS };
+  return { createControls, foldLog, offersFrom, modelState, offlineText, ICONS: Object.freeze({ read: FILE, write: PEN }), IDS };
 });

@@ -116,9 +116,15 @@ function createHarness(t) {
   h.dom.window.jennyShell = {
     modelTuning: {
       async getState() { return tuningState(); },
-      async update() {
+      async update(payload) {
         await h.tuningGate;
-        return { status: 'applied', state: tuningState() };
+        if (payload.restart !== true) return { status: 'applied', state: tuningState() };
+        // D7: main restarts the served model inside the update (a context change); counted with the drawer's own restarts.
+        h.calls.restart += 1;
+        const status = await h.manager.restart();
+        return status.state === 'ready'
+          ? { status: 'applied', restart: 'done', state: tuningState() }
+          : { status: 'rolled_back', reason: 'llama_server_restart_failed', state: tuningState() };
       },
     },
     engines: {

@@ -1,7 +1,9 @@
 /* renderer/chat/renderer-turn-row-approval-gap-markup.js renders the
  * approval_gap row: the inline approval card beside the tool row it gates,
  * with the live card state the runtime reports. Once answered the row renders
- * visually empty and the step carries the answer (row 192 D2 A).
+ * visually empty and the step carries the answer (row 192 D2 A). A card that
+ * still waits is drawn in the pane's permission dock where there is one, and
+ * its row in the chat has no height (row 206 C11).
  * Loaded before renderer-turn-row-tool-render-utils.js, which builds one per
  * row renderer from its settings and shared helpers. */
 (function (root, factory) {
@@ -99,8 +101,15 @@
         rememberOffer: cardState.rememberOffer,
         roundApproval: cardState.roundApproval,
         mode: 'inline',
+        // Row 206 C11: a live card of a pane that has a permission dock is drawn there, not in the chat.
+        docked: !resolved && typeof settings.isApprovalDocked === 'function' && settings.isApprovalDocked() === true,
         cardState: cardState.state,
         resumeKey: cardState.resumeKey,
+        parkedId: cardState.parkedId,
+        parkedAskedAt: cardState.askedAt,
+        parkedExpiresAt: cardState.expiresAt,
+        parkedOrigin: cardState.origin,
+        parkedAnswered: cardState.answered,
         variant: normalizeId(payload.approval_variant),
         decision: resolved ? normalizeId(payload.decision) : '',
         approvalScope: resolved ? normalizeId(payload.approval_scope) : '',

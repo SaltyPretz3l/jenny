@@ -395,6 +395,32 @@ test('freed tally stats candidates asynchronously and never blocks on a big set'
   assert.equal(syncStats, 0);
 });
 
+test('runSessionPurges deletes a chat\'s stored approval requests and says so; an unreadable file is left alone', async (t) => {
+  const userDataPath = tempRoot(t);
+  const runStep = async (_service, _sessionId, cleanupErrors, step, cleanup) => {
+    try { await cleanup(); } catch (_error) { cleanupErrors.push({ step, code: 'cleanup_failed' }); }
+  };
+  const removed = [];
+  const changed = [];
+  const store = { usable: true, available() { return this.usable; },
+    removeForSession(id) { removed.push(id); return id === 'sess_a' ? 2 : 0; } };
+  const service = { options: { userDataPath }, parkedDecisions: store,
+    onParkedApprovalsChanged: (ids) => { changed.push(ids); throw new Error('renderer gone'); } };
+  const errors = [];
+
+  await runSessionPurges(service, 'sess_a', errors, runStep, makeTally());
+  await runSessionPurges(service, 'sess_b', errors, runStep, makeTally());
+  store.usable = false;
+  await runSessionPurges(service, 'sess_a', errors, runStep, makeTally());
+  store.usable = true;
+  store.removeForSession = () => { throw new Error('write failed'); };
+  await runSessionPurges(service, 'sess_a', errors, runStep, makeTally());
+
+  assert.deepEqual(removed, ['sess_a', 'sess_b']);
+  assert.deepEqual(changed, [['sess_a']]);
+  assert.deepEqual(errors, [{ step: 'parked_approvals', code: 'cleanup_failed' }]);
+});
+
 test('runSessionPurges records each failing step as degraded and keeps going', async (t) => {
   const root = tempRoot(t);
   const userDataPath = path.join(root, 'profile');

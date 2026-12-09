@@ -7,6 +7,8 @@ const { refusalMessageForStatus } = require('./vram-load-preflight');
 const { managedModelKey } = require('../shell-config-engines');
 const { createCancellationError } = require('./chat-stream-terminal-utils');
 const { isStrataModel } = require('./strata-load-path');
+const { isModelTransitionActive } = require('./managed-engine-load');
+const { modelLifecycleCoordinatorFor } = require('./model-lifecycle-coordinator');
 
 async function waitForManagedInitialization(service, signal) {
   while (service._managedInitializeFlight) {
@@ -294,6 +296,13 @@ async function ensureManagedOllamaReadyForChat(
   return true;
 }
 
+// A coordinated load, unload or engine action owns the GPU servers until it settles: a turn that
+// arrives meanwhile waits for it, so its relaunch cannot bring the old model back beside the new one.
+async function modelTransitionSettled(service) {
+  if (!isModelTransitionActive(service)) return;
+  await Promise.resolve(modelLifecycleCoordinatorFor(service).settled()).catch(() => null);
+}
+
 async function ensureManagedLlamaServerReadyForChat(
   service,
   { engineType, sessionId, streamId, traceId } = {}
@@ -304,6 +313,7 @@ async function ensureManagedLlamaServerReadyForChat(
   if (String(engineType || '').trim().toLowerCase() !== 'openai-compatible') {
     return false;
   }
+  await modelTransitionSettled(service);
   const manager = service.options?.getLlamaServerManager?.() || null;
   const managed = service.configService?.getLocalEngines?.()?.openaiCompatible?.managed || null;
   const key = String(managed?.lastUsedTag || '').trim();
@@ -372,6 +382,7 @@ async function ensureManagedNinferReadyForChat(
   if (String(engineType || '').trim().toLowerCase() !== 'openai-compatible') {
     return false;
   }
+  await modelTransitionSettled(service);
   const manager = service.options?.getNinferManager?.() || null;
   const artifactId = String(service.configService?.getLocalEngines?.()?.ninfer?.lastUsedArtifactId || '').trim();
   if (!manager || !artifactId) {
@@ -424,6 +435,7 @@ async function ensureManagedStrataReadyForChat(
 ) {
   if (service?.hostPorts?.posture?.ownsEngineLifecycle === false) return false;
   if (String(engineType || '').trim().toLowerCase() !== 'openai-compatible') return false;
+  await modelTransitionSettled(service);
   if (service.configService?.getLocalEngines?.()?.strata?.lastUsed !== true) return false;
   const manager = service.options?.getStrataManager?.() || null;
   if (!manager) return false;

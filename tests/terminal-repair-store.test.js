@@ -13,6 +13,7 @@ const {
 const {
   overlayPendingTerminalRepairs,
 } = require('../services/backend/terminal-repair-overlay');
+const { MAX_CONTINUATION_TURN_EVENTS } = require('../services/session-runtime/continuation-events');
 
 function createFixture(overrides = {}) {
   const fixture = {
@@ -296,4 +297,16 @@ test('session deletion durably scrubs pending and discarded repairs', (t) => {
   const reloaded = new TerminalRepairStore(filePath);
   assert.deepEqual(reloaded.listPending('session-a'), []);
   assert.equal(reloaded.listPending('session-b').length, 1);
+});
+
+test('terminal repair keeps a snapshot of a turn as long as a saved one', (t) => {
+  const { store } = createStore(t);
+  const turnEvents = Array.from({ length: MAX_CONTINUATION_TURN_EVENTS }, (_, index) => ({
+    event_id: `stream-a:canonical:${index + 1}`, turn_id: 'turn-a', kind: 'reasoning_phase',
+    payload: { canonical_seq: index + 1 } }));
+  const fixture = createFixture();
+  const result = store.savePending({ ...fixture,
+    terminal_snapshot: { ...fixture.terminal_snapshot, turn_events: turnEvents } });
+  assert.equal(result.ok, true);
+  assert.equal(store.listPending('session-a')[0].terminal_snapshot.turn_events.length, MAX_CONTINUATION_TURN_EVENTS);
 });

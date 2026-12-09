@@ -45,6 +45,37 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Credit at or under the warning level, or out: the app's warning colour. */
+.usage-stat-note--low {
+  color: var(--accent-amber);
+}
+
+/* The Estimated spend tile leads the row when the scope has any estimated turn (5 tiles). */
+.usage-stats--spend {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.usage-col-spend {
+  white-space: nowrap;
+}
+
+/* Spend by day: the By model table; the total row reads as a sum, not a day. */
+.usage-day-table {
+  max-width: 520px;
+}
+
+.usage-table.usage-day-table tbody th,
+.usage-table.usage-day-table tfoot th {
+  font-family: var(--font-family-body);
+}
+
+.usage-day-table tfoot th,
+.usage-day-table tfoot td {
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
 .usage-stat-note--action {
   color: var(--state-warning);
   cursor: pointer;
@@ -282,9 +313,15 @@
 }
 
 @media (max-width: 899px) {
-  .usage-stats {
+  .usage-stats,
+  .usage-stats--spend {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-12);
+  }
+
+  /* The spend tile takes the first row whole, so four tiles stay a tidy 2 x 2 under it. */
+  .usage-stats--spend .usage-stat--spend {
+    grid-column: 1 / -1;
   }
 
   .usage-recent-table .usage-col-ttft {

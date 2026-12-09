@@ -354,9 +354,9 @@ test('tool toggles save one features patch, honor runtime availability and roll 
     assert.equal(harness.renderSettingsCalls.length, 1);
 
     harness.failures.features = new Error('disk full');
-    await flip(harness, 'settings-tool-config-lsp', true);
-    assert.deepEqual(harness.featurePatches.at(-1), { tools: { lsp: true } });
-    assert.equal(checkedOf(harness, 'settings-tool-config-lsp'), 'false', 'the switch rolls back');
+    await flip(harness, 'settings-tool-config-lsp', false); // on by default (row 224 C8c)
+    assert.deepEqual(harness.featurePatches.at(-1), { tools: { lsp: false } });
+    assert.equal(checkedOf(harness, 'settings-tool-config-lsp'), 'true', 'the switch rolls back');
     assert.equal(shownError(harness, 'settings-tool-config-lsp'), 'disk full', 'the reason shows under the switch');
     assert.equal(harness.errors.length, 0, 'and is not toasted as well');
 

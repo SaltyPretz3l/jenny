@@ -1,8 +1,9 @@
 'use strict';
 
-/* Running jobs in the session rail (owner pick 2026-11-01, moved to Running now by row 195; renderer-session-rail-jobs.js
-   with the model and render rows): live command and server rows with Stop, rows that open the run, the ticking clock,
-   the browser page's Close, and the shared output path menu. */
+/* Running jobs in the session rail (owner pick 2026-11-01, moved to Running now by row 195, Background tasks since row
+   206; renderer-session-rail-jobs.js with the model and render rows): live command and server rows with Stop, rows
+   that open the run, a type icon per kind, the ticking clock where a row has a start time, a linked chat's Stop, the
+   browser page's Close, "{count} finished", and the shared output path menu. */
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -39,18 +40,17 @@ const ITEMS = [
 
 test('model: running commands and servers become rows, a stopped or finished job none', () => {
   const vm = model.buildRailViewModel({ summary: summaryFor('s1', { background_tasks: tasks([...ITEMS, jobItem('eeeeeeeeeeee', 'running', SERVING)]) }), sessionId: 's1', jt });
-  const rows = vm.sections.find((section) => section.key === 'running_now').rows.filter((row) => row.key !== 'all');
+  const rows = vm.sections.find((section) => section.key === 'running_now').rows;
   assert.deepEqual(rows.map((row) => [row.kind, row.jobId]), [['server', 'eeeeeeeeeeee'], ['job', 'aaaaaaaaaaaa']], 'a server first, then the commands');
-  assert.equal(rows[1].dot.tone, 'active');
-  assert.match(rows[1].meta, /^01:1[23]$/);
-  assert.equal(rows[1].stopAria, 'Stop background job: cmd aaaaaaaaaaaa');
-  assert.equal(rows[0].stopAria, 'Stop server: localhost:5173');
+  assert.equal(rows[1].startedAtMs, NOW - 72_000, 'the command\u2019s own start time drives its clock');
+  assert.equal(rows[1].stopAria, 'Stop cmd aaaaaaaaaaaa');
+  assert.equal(rows[0].stopAria, 'Stop localhost:5173');
   assert.equal(JSON.stringify(vm).includes('bbbbbbbbbbbb'), false, 'finished work belongs to the Runs tab');
 });
 
 test('render: job markup carries the controls and never turns a command into markup', () => {
   const html = render.bodyHtml({ rows: [
-    { kind: 'job', key: 'run:job:aaaaaaaaaaaa', runId: 'job:aaaaaaaaaaaa', jobId: 'aaaaaaaaaaaa', dot: { tone: 'active', pulse: true }, text: '<img src=x>', title: '<b>', meta: '00:01', startedAtMs: 5, stopLabel: 'Stop', stopAria: 'Stop it', stopTitle: 'Stop', canStop: true, surface: 'background_tasks', resourceRef: 'job:aaaaaaaaaaaa' },
+    { kind: 'job', key: 'run:job:aaaaaaaaaaaa', runId: 'job:aaaaaaaaaaaa', jobId: 'aaaaaaaaaaaa', icon: 'command', text: '<img src=x>', title: '<b>', startedAtMs: 5, stopLabel: 'Stop', stopAria: 'Stop it', stopTitle: 'Stop', canStop: true, surface: 'background_tasks', resourceRef: 'job:aaaaaaaaaaaa' },
   ] });
   const doc = new JSDOM(`<body>${html}</body>`).window.document;
   assert.equal(doc.querySelector('img'), null);
@@ -76,6 +76,7 @@ test('rail: Stop kills, a job row opens the run on that job, no inline output', 
     readOutput: async (jobId) => { calls.read.push(jobId); return { ok: true, text: '15947 passed', fullOutputPath: 'G:/w/.jenny/tool-results/x/output.txt' }; },
   } };
   const stop = f.section('running_now').querySelector('[data-rail-job-stop]');
+  assert.deepEqual([stop.getAttribute('aria-label'), stop.textContent], ['Stop cmd aaaaaaaaaaaa', ''], 'an icon button named for its run');
   stop.click();
   await flush();
   assert.deepEqual(calls.kill, ['aaaaaaaaaaaa']);
@@ -254,4 +255,70 @@ test('jobs helper: a missing browser bridge, or a state that is not ok, reads as
   }
   assert.deepEqual(seen, []);
   window.close();
+});
+
+/* Row 206 wave 3 (C22): a type icon per kind, a clock only where a row has a start time, Stop only where one exists. */
+const RUNS = [
+  { id: 'job:aaaaaaaaaaaa', kind: 'server', label: 'npm run dev', detail: 'localhost:5173', startedAt: 1000, canStop: true },
+  { id: 'job:bbbbbbbbbbbb', kind: 'command', label: 'npm test', detail: '', startedAt: 2000, canStop: true },
+  { id: 'chat:kid1', kind: 'linked', label: 'Fix the flaky test', detail: 'Running', startedAt: 3000, canStop: false, sessionId: 'kid1' },
+  { id: 'helper:h1', kind: 'helper', label: 'Helper: summarise', detail: '', startedAt: 0, canStop: false },
+  { id: 'test:op_1', kind: 'test', label: 'Test run', detail: 'Running', startedAt: 0, canStop: false },
+  { id: 'live:p1', kind: 'live', label: 'game.exe', detail: 'Building', startedAt: 4000, canStop: false },
+];
+
+test('Background tasks: a type icon per kind, a clock only on a row with a start time, no Running word, Stop where one exists', async (t) => {
+  const f = await docked({ mountOptions: { getRunningRows: () => RUNS, stopRun: () => true, getBrowserUse: () => ({ getState: async () => PAGE }) } });
+  t.after(() => { f.api.dispose(); f.window.close(); });
+  f.api.syncHost();
+  await flush();
+  const rows = [...f.section('running_now').querySelectorAll('.session-rail-job')];
+  const glyphs = rows.map((row) => row.querySelector('.session-rail-fact .session-rail-icon').innerHTML);
+  assert.equal(new Set(glyphs).size, 7, 'the browser page and six kinds of run each have their own glyph');
+  assert.ok(glyphs.every((html) => html.includes('<svg')), 'every row leads with an icon, never the running dot');
+  const byRun = (id) => rows.find((row) => row.querySelector(`[data-rail-run="${id}"]`));
+  const clock = (id) => byRun(id).querySelector('[data-rail-started-at]')?.getAttribute('data-rail-started-at') || null;
+  assert.deepEqual(['job:aaaaaaaaaaaa', 'job:bbbbbbbbbbbb', 'chat:kid1', 'helper:h1', 'test:op_1', 'live:p1'].map(clock), ['1000', '2000', '3000', null, null, '4000']);
+  assert.doesNotMatch(byRun('chat:kid1').textContent, /Running/, 'the word Running is gone');
+  assert.match(byRun('live:p1').textContent, /Building/, 'a Live program keeps its state word');
+  const stops = (id) => byRun(id).querySelectorAll('[data-rail-job-stop], [data-rail-server-stop], [data-rail-run-stop]').length;
+  assert.deepEqual(['job:aaaaaaaaaaaa', 'job:bbbbbbbbbbbb', 'chat:kid1', 'helper:h1', 'test:op_1', 'live:p1'].map(stops), [1, 1, 1, 0, 0, 0]);
+  assert.equal(byRun('chat:kid1').querySelector('[data-rail-run-stop]').getAttribute('aria-label'), 'Stop Fix the flaky test');
+  assert.equal(f.section('running_now').querySelector('[data-rail-server-stop="browser"]').textContent.trim(), 'Close', 'the browser page keeps its Close');
+  const bare = await docked({ mountOptions: { getRunningRows: () => RUNS } });
+  t.after(() => { bare.api.dispose(); bare.window.close(); });
+  assert.equal(bare.section('running_now').querySelector('[data-rail-run-stop]'), null, 'no stopRun seam: a linked chat has no Stop here');
+});
+
+test('Background tasks: a linked chat\u2019s Stop calls stopRun with its run id, stays disabled while it runs, re-enables on false', async (t) => {
+  const asked = [];
+  let answer = null;
+  const f = await docked({ mountOptions: { getRunningRows: () => RUNS, stopRun: (id, context) => { asked.push([id, context.ownerSessionId, context.pane]); return new Promise((resolve) => { answer = resolve; }); } } });
+  t.after(() => { f.api.dispose(); f.window.close(); });
+  const stop = f.section('running_now').querySelector('[data-rail-run-stop="chat:kid1"]');
+  stop.click();
+  await flush();
+  assert.deepEqual(asked, [['chat:kid1', 'sess_a', f.pane]]);
+  assert.equal(stop.disabled, true, 'disabled while the stop runs');
+  assert.equal(f.detail.calls.length, 0, 'Stop opens nothing');
+  answer(false);
+  await flush();
+  assert.deepEqual([stop.disabled, stop.title], [false, 'Could not stop this chat.']);
+});
+
+test('Background tasks: "{count} finished" shows only above 0, opens the Background tasks page, and replaces All runs', async (t) => {
+  let finished = 0;
+  const opened = [];
+  const f = await docked({ mountOptions: { getRunningRows: () => RUNS.slice(0, 1), getFinishedCount: () => finished, openRuns: (context) => opened.push(context.ownerSessionId) } });
+  t.after(() => { f.api.dispose(); f.window.close(); });
+  assert.equal(f.section('running_now').querySelector('[data-rail-runs]'), null, 'no finished work: no row, and no All runs');
+  assert.doesNotMatch(f.text('running_now'), /All runs/);
+  finished = 2;
+  f.api.syncHost();
+  f.api.refresh();
+  await flush();
+  const row = f.section('running_now').querySelector('[data-rail-runs]');
+  assert.equal(row.textContent.trim(), '2 finished');
+  row.click();
+  assert.deepEqual(opened, ['sess_a']);
 });

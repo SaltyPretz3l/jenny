@@ -226,33 +226,30 @@ test('scratchpad widget renders the active note, not just the first, and falls b
   assert.equal(dangling.querySelector('#homeScratchpadInput').value, 'A');
 });
 
-test('scratchpad widget (no notes yet: single pad) wires input to queueSave and the loop button to promote', async () => {
+test('scratchpad widget draws nothing until the config carries a note, then the tabbed pad', () => {
+  // The saved config always has at least one note (home-config-schema); the old
+  // single-pad path for an empty list was dead and is removed (debt register C6).
   const dom = new JSDOM('<section id="body"></section>');
   const body = dom.window.document.getElementById('body');
-  const seen = { saved: [], promoted: [] };
+  const seen = { saved: [] };
   const widget = createScratchpadWidget({
     textField: inventoryTextField,
     actionButton: inventoryActionButton,
-    actions: {
-      queueSave: (text) => seen.saved.push(text),
-      promoteToLoop: async (text) => {
-        seen.promoted.push(text);
-        return { ok: true };
-      },
-    },
+    actions: { queueSave: (text, noteId) => seen.saved.push([text, noteId]) },
   });
 
+  widget.render(body, { state: { homeConfig: {} } });
   widget.render(body, { state: { homeConfig: { scratchpad: { ...scratch(''), notes: [], activeNoteId: '' } } } });
+  assert.equal(body.innerHTML, '');
+  assert.equal(body.querySelector('[data-scratchpad-to-loop]'), null);
+
+  widget.render(body, { state: { homeConfig: { scratchpad: scratch('') } } });
+  assert.ok(body.querySelector('[data-scratchpad-v2]'));
   const textarea = body.querySelector('#homeScratchpadInput');
   textarea.value = 'note';
   textarea.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
-  assert.deepEqual(seen.saved, ['note']);
-
-  body.querySelector('[data-scratchpad-to-loop]')
-    .dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(seen.promoted, ['note']);
-  assert.match(body.querySelector('[data-scratchpad-note]').textContent, /Saved to Open Loops\./);
+  assert.equal(seen.saved.length, 1);
+  assert.equal(seen.saved[0][0], 'note');
 });
 
 // ---- Phase 2: note CRUD, race-safe saves, and routing --------------------

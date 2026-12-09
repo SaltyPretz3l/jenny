@@ -113,17 +113,18 @@
     }
   }
 
+  const MORPH_SLOT_CLASS_RE = /\b(status-dot|tool-run-summary|tool-run-lines|tool-run-failed|tool-run-notrun|tool-call-status-cluster|tool-call-meta|tool-result-duration|tool-call-disclosure)\b/;
   function getMorphKey(node) {
-    if (!node || node.nodeType !== 1 || typeof node.getAttribute !== 'function') {
-      return '';
-    }
+    if (!node || node.nodeType !== 1 || typeof node.getAttribute !== 'function') return '';
     const componentKey = componentRegistry?.getNodeKey?.(node) || '';
     if (componentKey) return componentKey;
     for (const attr of MORPH_KEY_ATTRIBUTES) {
       const value = String(node.getAttribute(attr) || '').trim();
-      if (value) {
-        return `${attr}:${value}`;
-      }
+      if (value) return `${attr}:${value}`;
+    }
+    if (node.tagName === 'SPAN' && typeof node.className === 'string') {
+      const match = MORPH_SLOT_CLASS_RE.exec(node.className);
+      if (match) return match[1] === 'tool-run-notrun' ? `slot:tool-run-notrun:${node.getAttribute('data-not-run') || ''}` : `slot:${match[1]}`;
     }
     return '';
   }

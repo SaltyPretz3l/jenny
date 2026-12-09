@@ -375,13 +375,14 @@
       badgeAnchor: documentRef?.getElementById?.('workbenchHealthPillSlot'),
       actionButton: windowRef.inventoryActionButton,
       facts: windowRef.toolCallUtils,
-      onInboxRows: (rows) => desktopNotificationsController?.onInboxRows?.(rows),
+      onInboxRows: (rows, quiet) => desktopNotificationsController?.onInboxRows?.(rows, quiet),
       getPendingQuestionCards: () => controllers.multiStreamController?.getPendingQuestionCards?.(),
       callbacks: {
         openSession: (...a) => callbacks.activateWorkspaceSession?.(...a),
         setActiveView: (...a) => callbacks.setActiveView?.(...a),
         appendClientLog: (...a) => callbacks.appendClientLog?.(...a),
         showComposerActionError: (...a) => callbacks.showComposerActionError?.(...a),
+        renderChat: () => callbacks.renderAll?.(), // a waiting request arrived, left or was answered (row 186)
       },
     }) || null;
     state.attentionInboxController = attentionInboxController;

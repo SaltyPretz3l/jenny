@@ -8,13 +8,13 @@ import shutil
 import threading
 import time
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Callable
 
 from sidecar.ai.error_codes import (
     CMP_TOOL_EXECUTION_FAILED,
 )
+from sidecar.ai.memory.datetime_utils import utc_now_iso_ms as _utc_now_iso
 from sidecar.ai.tools.builtins.shell_background import (
     ManagedBackgroundProcess,
 )
@@ -34,10 +34,6 @@ MONITOR_RECORD_VERSION = 1
 MAX_MONITOR_TERMINAL_STATUS_DIRS = 200
 
 NotificationWriter = Callable[[dict[str, Any]], None]
-
-
-def _utc_now_iso() -> str:
-    return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 @dataclass(frozen=True)

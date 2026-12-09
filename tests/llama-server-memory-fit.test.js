@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const {
   FLOOR_CONTEXT,
   fitToolPath,
+  isOutOfMemoryLine,
   memoryDefaultArgs,
   parseFitOutput,
   planLaunchMemory,
@@ -160,4 +161,26 @@ test('an abort signal is handed to the fit tool', async () => {
   const controller = new AbortController();
   await plan({ execFileImpl: exec.execFileImpl, signal: controller.signal });
   assert.equal(exec.calls[0].options.signal, controller.signal);
+});
+
+test('isOutOfMemoryLine recognises allocation failures and nothing ordinary', () => {
+  for (const line of [
+    'E ggml_backend_cuda_buffer_type_alloc_buffer: allocating 512 MiB on device 0: cudaMalloc failed: out of memory',
+    'E llama_model_load: error loading model: unable to allocate CUDA0 buffer',
+    'E llama_init_from_model: failed to initialize the context: failed to allocate buffer for kv cache',
+    'E graph_reserve: failed to allocate compute buffers',
+    'CUDA error: out of memory',
+    'vk::Device::allocateMemory: ErrorOutOfDeviceMemory',
+  ]) {
+    assert.equal(isOutOfMemoryLine(line), true, line);
+  }
+  for (const line of [
+    '',
+    null,
+    'I load_tensors: offloaded 66/66 layers to GPU',
+    'I llama_kv_cache: CUDA0 KV buffer size = 4096.00 MiB',
+    "E gguf_init_from_reader: tensor 'output.weight' has invalid ggml type 142",
+  ]) {
+    assert.equal(isOutOfMemoryLine(line), false, String(line));
+  }
 });

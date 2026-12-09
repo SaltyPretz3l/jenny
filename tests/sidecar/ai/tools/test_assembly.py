@@ -421,11 +421,6 @@ def test_assemble_tool_contract_hides_budget_filtered_tools_and_exposes_tool_sea
     resolution_context = ToolResolutionContext(
         deferred_names=frozenset(),
         budget_filtered_names=frozenset({"web_search"}),
-        budget_filter_metadata={
-            "level": "warning",
-            "cap": 1,
-            "filtered_count": 1,
-        },
         search_index=build_search_index(
             frozenset({"web_search"}),
             (read_file, web_search),

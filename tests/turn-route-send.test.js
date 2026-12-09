@@ -127,6 +127,31 @@ test('with a route the exact token rides the send, the request names the member,
   assertTokenNowhere(f, route.tokens[0]);
 });
 
+test('row 174: the route says who serves the turn and the host port restates its own block; a bad port changes nothing', async (t) => {
+  const team = (sent) => sent[0].context_blocks.find((block) => block.kind === 'team')?.content;
+  const served = (servedBy) => createRoute({ acquire: async (request, self) => ({ token: tokenOf('served'), servedBy,
+    release: (outcome) => self.releases.push(outcome) }) });
+  const build = () => ({ kind: 'team', content: 'Team facts' });
+  const cases = [
+    ['member_bob', (block, id) => (block.kind === 'team' ? { kind: 'team', content: `${block.content}\nserved by ${id}` } : block), 'Team facts\nserved by member_bob'],
+    ['member_bob', () => { throw new Error('closed'); }, 'Team facts'],
+    ['member_bob', () => ({ kind: 'git', content: 'another kind' }), 'Team facts'],
+    ['member_bob', () => null, 'Team facts'],
+    [null, () => ({ kind: 'team', content: 'never asked' }), 'Team facts'],
+    [{ member_id: 'member_bob' }, () => ({ kind: 'team', content: 'never asked' }), 'Team facts'],
+  ];
+  for (const [servedBy, withServer, expected] of cases) {
+    const f = fixture(t, { turnRoute: served(servedBy) });
+    f.service.hostTurnContext = { build, withServer };
+    const { sent } = await runTurn(f);
+    assert.equal(sent.length, 1, JSON.stringify(errorEvent(f.service)));
+    assert.equal(team(sent), expected);
+  }
+  const plain = fixture(t, { turnRoute: served('member_bob') });
+  plain.service.hostTurnContext = { build };
+  assert.equal(team((await runTurn(plain)).sent), 'Team facts', 'a port with no withServer');
+});
+
 test('a turn with no author asks the route with no member id; it is never replaced by a default', async (t) => {
   const route = createRoute();
   const f = fixture(t, { turnRoute: route });

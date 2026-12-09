@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import importlib
+import logging
 import re
 import urllib.parse
+from dataclasses import dataclass
 from html import escape, unescape
 from html.parser import HTMLParser
+
+logger = logging.getLogger(__name__)
 
 _DROP_CONTENT_TAGS = frozenset(
     {
@@ -33,6 +37,10 @@ _KEEP_ATTRS = frozenset(
         "title",
     }
 )
+# Kept only on request (`keep_structure_attrs`): the main-content selector reads them to find
+# landmarks and clutter; the markdown emitter ignores them. Values are capped and escaped.
+_STRUCTURE_ATTRS = frozenset({"aria-hidden", "class", "hidden", "id", "itemprop", "role"})
+_STRUCTURE_ATTR_MAX_CHARS = 200
 _SELF_CLOSING_TAGS = frozenset({"br", "hr", "img"})
 _SAFE_LINK_SCHEMES = frozenset({"", "http", "https", "mailto"})
 _SAFE_IMAGE_SCHEMES = frozenset({"", "http", "https"})
@@ -75,10 +83,11 @@ def _is_safe_attr_value(name: str, value: str) -> bool:
 class _SanitizingHtmlParser(HTMLParser):
     """Rebuild a safe HTML subset for markdown conversion."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, keep_structure_attrs: bool = False) -> None:
         super().__init__(convert_charrefs=False)
         self._parts: list[str] = []
         self._drop_depth = 0
+        self._keep_structure_attrs = keep_structure_attrs
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         normalized = tag.lower()
@@ -135,19 +144,21 @@ class _SanitizingHtmlParser(HTMLParser):
     def get_html(self) -> str:
         return "".join(self._parts)
 
-    @staticmethod
-    def _serialize_attrs(attrs: list[tuple[str, str | None]]) -> str:
+    def _serialize_attrs(self, attrs: list[tuple[str, str | None]]) -> str:
         pairs: list[str] = []
         for raw_name, raw_value in attrs:
             name = str(raw_name or "").strip().lower()
+            structural = self._keep_structure_attrs and name in _STRUCTURE_ATTRS
             if (
                 not name
                 or name.startswith("on")
                 or name in {"style", "srcset"}
-                or name not in _KEEP_ATTRS
+                or (name not in _KEEP_ATTRS and not structural)
             ):
                 continue
             value = "" if raw_value is None else str(raw_value)
+            if structural:
+                value = value[:_STRUCTURE_ATTR_MAX_CHARS]
             if not _is_safe_attr_value(name, value):
                 continue
             pairs.append(f' {name}="{escape(value, quote=True)}"')
@@ -158,13 +169,18 @@ def sanitize_html_for_markdown(
     html: str,
     *,
     max_bytes: int = HTML_SANITIZE_MAX_BYTES,
+    keep_structure_attrs: bool = False,
 ) -> tuple[str, bool]:
-    """Return sanitized HTML plus a truncation flag."""
+    """Return sanitized HTML plus a truncation flag.
+
+    ``keep_structure_attrs`` also keeps ``class``, ``id``, ``role``, ``hidden``, ``aria-hidden``
+    and ``itemprop`` (values capped at 200 characters) for the main-content selector.
+    """
     raw = str(html or "")
     encoded = raw.encode("utf-8", errors="replace")
     truncated = len(encoded) > max_bytes
     limited = encoded[:max_bytes].decode("utf-8", errors="ignore")
-    parser = _SanitizingHtmlParser()
+    parser = _SanitizingHtmlParser(keep_structure_attrs=keep_structure_attrs)
     try:
         parser.feed(limited)
         parser.close()
@@ -233,6 +249,77 @@ def convert_html_to_markdown(
     sanitized_html, truncated = sanitize_html_for_markdown(html, max_bytes=max_bytes)
     markdown = _build_html2text().handle(sanitized_html)
     return _collapse_markdown(markdown), truncated
+
+
+@dataclass(frozen=True)
+class FetchConversion:
+    """A converted page; ``extraction`` is None when the main-content flag is off."""
+
+    markdown: str
+    truncated: bool
+    extraction: dict[str, str] | None
+
+
+def _convert_main_content(
+    raw_html: str, sanitized: str, truncated: bool, *, content_mode: str, base_url: str
+) -> FetchConversion:
+    # The selector and the emitter load here: the flag-off path must not need them.
+    from sidecar.ai.tools.builtins.web_main_content import (
+        MIN_MAIN_CHARS,
+        REASON_SHORT,
+        extract_page_metadata,
+        metadata_header,
+        select_main_content,
+    )
+    from sidecar.ai.tools.builtins.web_markdown import html_to_markdown
+
+    if content_mode == "full":
+        markdown = html_to_markdown(sanitized, base_url=base_url)
+        return FetchConversion(markdown, truncated, {"returned": "full", "reason": "requested"})
+    selection = select_main_content(sanitized)
+    reason = selection.reason
+    if selection.confident:
+        markdown = html_to_markdown(selection.html, base_url=base_url)
+        if len(markdown) >= MIN_MAIN_CHARS:
+            header = metadata_header(extract_page_metadata(raw_html), markdown)
+            extraction = {"returned": "main", "reason": reason}
+            return FetchConversion(header + markdown, truncated, extraction)
+        reason = REASON_SHORT  # the emitter kept less than the selector counted
+    markdown = html_to_markdown(sanitized, base_url=base_url)
+    return FetchConversion(markdown, truncated, {"returned": "full", "reason": reason})
+
+
+def convert_html_for_fetch(
+    html: str,
+    *,
+    content_mode: str,
+    main_content: bool,
+    base_url: str = "",
+    max_bytes: int = HTML_SANITIZE_MAX_BYTES,
+) -> FetchConversion:
+    """Convert a fetched HTML page for ``fetch_url``.
+
+    ``main_content`` off is exactly ``convert_html_to_markdown`` (the kill switch's restore).
+    On, the page is sanitized once and either the whole page (``full``, or when the selector is
+    not confident) or its main content is emitted, with ``extraction`` saying which and why.
+    """
+    if not main_content:
+        markdown, truncated = convert_html_to_markdown(html, max_bytes=max_bytes)
+        return FetchConversion(markdown, truncated, None)
+    sanitized, truncated = sanitize_html_for_markdown(
+        html, max_bytes=max_bytes, keep_structure_attrs=True
+    )
+    try:
+        return _convert_main_content(
+            html, sanitized, truncated, content_mode=content_mode, base_url=base_url
+        )
+    except Exception:  # noqa: BLE001 - see below
+        # Two parsers over hostile HTML: a bug in either must not fail the fetch.
+        logger.warning("fetch_url main-content conversion failed; using the old one", exc_info=True)
+        markdown, truncated = convert_html_to_markdown(html, max_bytes=max_bytes)
+        return FetchConversion(
+            markdown, truncated, {"returned": "full", "reason": "converter_error"}
+        )
 
 
 def _content_type_mime(content_type: str) -> str:

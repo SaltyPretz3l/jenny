@@ -111,6 +111,7 @@ def compacted_event_extras(result: Any) -> dict[str, Any]:
     return {
         "window_shape": compaction_window_shape(result.messages),
         "summary_source_dropped_messages": max(0, int(result.summary_input_dropped_messages or 0)),
+        "target_met": bool(getattr(result, "target_met", True)),
     }
 
 

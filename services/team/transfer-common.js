@@ -8,12 +8,16 @@ const {
   isSensitiveSegment, sensitiveSegment, validateRelativePath, validateSegment,
 } = require('../../server/team/path-segments');
 const { TRANSFER_LIMITS, foldKey } = require('../../server/team/transfer-manifest');
+const { MAX_PROJECT_FILES, STORAGE_PRESETS } = require('../../server/team/storage-presets');
 const { failureAnswer } = require('./team-errors');
 
 // The host's caps (server/team/project-files.js FILE_LIMITS, server/team/transfer-manifest.js TRANSFER_LIMITS).
 const LIMITS = Object.freeze({
   beginFiles: 2_000, maxFileBytes: TRANSFER_LIMITS.maxFileBytes, maxUploadBytes: TRANSFER_LIMITS.maxUploadBytes,
-  maxPartBytes: TRANSFER_LIMITS.maxPartBytes, projectFiles: 10_000,
+  maxPartBytes: TRANSFER_LIMITS.maxPartBytes,
+  // Row 225: a host's listing is bounded by the largest storage preset; an import with no caps from the host (an
+  // older host) is checked against the standard one.
+  projectFiles: MAX_PROJECT_FILES, standardFiles: STORAGE_PRESETS.standard.projectFiles, projectBytes: STORAGE_PRESETS.standard.projectBytes,
   // A walk stops counting after this many entries (a folder this large is refused as too many files).
   walkEntries: 200_000,
   // At most two parts of one upload in flight (the host takes four per member across both routes).

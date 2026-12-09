@@ -1,11 +1,10 @@
 const mainModuleEntryAt = Date.now(); // first executable line: anchors the cold-start audit's 'main-entry' mark
 const { app, BrowserWindow, clipboard, ClipboardItem, desktopCapturer, dialog, ipcMain, Menu, nativeImage, powerMonitor, protocol, safeStorage, screen, session, shell } = require('electron');
-// Agent/dev profile isolation must precede every require that can touch userData.
-// This lets automation use a throwaway profile beside the user's real one.
-const jennyUserDataDirOverride = String(process.env.JENNY_USER_DATA_DIR || '').trim();
-if (jennyUserDataDirOverride) {
-  app.setPath('userData', require('path').resolve(jennyUserDataDirOverride));
-}
+// The profile location precedes every require that can touch userData: JENNY_USER_DATA_DIR (automation's throwaway
+// profile), then the owner's moved profile (JENNY_PROFILE_DIR); a moved or invalid profile, or an unusable models folder (storage.modelsFolder), blocks the launch.
+const { applyProfileLocation, isAgentMode } = require('./services/main/profile-location');
+const profileLocation = applyProfileLocation({ app, dialog });
+const storageLocation = profileLocation.blocked ? { blocked: false } : require('./services/main/storage-roots').applyStorageRoot({ app, dialog });
 // Route this process before the module graph below loads: a second launch takes
 // the single-instance lock here (waking the running window) and exits at once.
 const { MAIN_BOOT_MODES, resolveMainBootMode } = require('./services/main/main-boot-gate');
@@ -17,7 +16,7 @@ const {
 } = require('./services/main/packaged-smoke');
 const PACKAGED_SMOKE_CONFIG = resolvePackagedSmokeConfig();
 const mainBootMode = resolveMainBootMode({
-  app, packagedSmokeConfig: PACKAGED_SMOKE_CONFIG, onSecondInstance: (...args) => { focusMainWindow(); outsideFileLaunch.onSecondInstance(...args); },
+  app, profileBlocked: profileLocation.blocked || storageLocation.blocked, packagedSmokeConfig: PACKAGED_SMOKE_CONFIG, onSecondInstance: (...args) => { focusMainWindow(); outsideFileLaunch.onSecondInstance(...args); },
 });
 // V8 compile cache for the module graph below, under the settled userData path
 // (NODE_DISABLE_COMPILE_CACHE=1 turns it off; runtimes without it no-op).
@@ -31,6 +30,8 @@ if (mainBootMode === MAIN_BOOT_MODES.PRIMARY) {
     }
   }
 }
+if (process.platform === 'linux') require('./services/main/linux-password-store').applyLinuxPasswordStore({ app }); // keyring choice, before ready (row 217)
+const bootLoadTimer = require('./services/main/boot-load-timer').installBootLoadTimer({ enabled: mainBootMode === MAIN_BOOT_MODES.PRIMARY, rootDir: __dirname });
 const outsideFileLaunch = require('./services/main/outside-files/outside-file-launch-buffer').createOutsideFileLaunchBuffer({ app, enabled: mainBootMode === MAIN_BOOT_MODES.PRIMARY }); // row 137
 const { revealExistingWindow, startWhenSingleInstanceAvailable } = require('./services/apply-single-instance');
 const { ensureDevPreloadBundle } = require('./services/main/dev-preload-bundle');
@@ -52,10 +53,11 @@ const {
 const { probeGpuTelemetry } = require('./services/gpu-telemetry-probe');
 const { createGpuMemorySampleController } = require('./services/main/gpu-memory-sample');
 const { MainLifecycleController, registerEmergencyShutdownHandlers, registerMainProcessLifecycleHandlers } = require('./services/main-lifecycle');
-const { createStartupAudit } = require('./services/main/startup-audit');
+const { createStartupAudit, describeMainEntry } = require('./services/main/startup-audit');
 const { createSetupReadinessProbe } = require('./services/main/setup-readiness');
 const { createLogRedactionPrefixesProvider } = require('./services/main/client-log-forwarding');
 const { createMainWindowWithDeps, resolveWindowIconPath } = require('./services/main/main-window-composition');
+const { runAtNavigationCommit } = require('./services/main/navigation-commit-gate');
 const { shouldRevealWindowInactive } = require('./services/agent-quiet-launch');
 const { createRuntimeServicesWithDeps, resolveUiLanguage } = require('./services/main/runtime-service-composition');
 const { scheduleStartupRetentionTasks } = require('./services/main/startup-retention-tasks');
@@ -133,8 +135,8 @@ const gpuMemorySampleController = createGpuMemorySampleController({
 });
 const { getCurrentSystemStatsPayload, refreshGpuMemorySample, resetGpuMemorySample } = gpuMemorySampleController;
 const suggestionCache = createSuggestionCache();
-const appStartupStartedAt = Date.now();
-const getStartupElapsedMs = () => Math.max(Date.now() - appStartupStartedAt, 0);
+const appStartupStartedAt = bootLoadTimer.mark('pre_window'); // the top-level requires above end here
+const getStartupElapsedMs = () => Math.max(Date.now() - mainModuleEntryAt, 0); // counted from the first line of this file
 let refreshElectronToolRegistry = () => {};
 let runtimeShutdownController = null;
 let displayMediaSourceHandler = null;
@@ -592,7 +594,7 @@ function startMainProcess() {
           emitStartupAuditMark('main-sync-init-start', {
             source: 'main',
             ts_ms: mainSyncInitStartedAt,
-            startupMs: Math.max(mainSyncInitStartedAt - appStartupStartedAt, 0),
+            startupMs: Math.max(mainSyncInitStartedAt - mainModuleEntryAt, 0),
           });
           createRuntimeServices();
           for (const entry of restoreLogs) log(...entry);
@@ -613,10 +615,10 @@ function startMainProcess() {
             getMainWindow: () => mainWindow,
             getShellConfigService: () => shellConfigService,
           }));
-          log('INFO', 'app.ready', { startupMs: getStartupElapsedMs(), preloadBundle: preloadBundle.status });
-          if (/^(1|true|yes|on)$/i.test(String(process.env.JENNY_AGENT_DEV || '').trim())) {
+          log('INFO', 'app.ready', { startupMs: getStartupElapsedMs(), preloadBundle: preloadBundle.status, ...describeMainEntry({ mainModuleEntryAt, appStartupStartedAt }) });
+          if (isAgentMode(process.env)) {
             log('INFO', 'app.agent_mode_active', {
-              userDataOverridden: Boolean(jennyUserDataDirOverride),
+              userDataOverridden: profileLocation.kind === 'user-data-override',
             });
           }
           emitStartupAuditMark('app-ready', { source: 'main' });
@@ -642,20 +644,20 @@ function startMainProcess() {
           app.on('window-all-closed', () => {
             log('INFO', 'app.window_all_closed');
           });
-          // The renderer boots (spawn, preload, HTML parse) while the backend and
-          // IPC handlers are built below. No await may sit between createWindow()
-          // and registerIpcHandlers(): renderer IPC is dispatched only after this
-          // synchronous block yields, when every handler already exists.
+          // Runs when the page commits (navigation-commit-gate.js). No await inside: renderer IPC is dispatched only after it returns.
+          bootLoadTimer.mark('post_window');
           createWindow();
-          createBackendService();
-          scheduleStartupRetentionTasks({ artifactService, backendService, attachmentAssetStore, log });
-          workspaceProcessServices = registerIpcHandlers() || {};
-          if (backendService) backendService.workspacePtyService = workspaceProcessServices.workspacePtyService || null; // row 94 P4 terminal_read/run
-          workspaceProcessServices.windowExitGuard?.attach?.(mainWindow);
-          startPostWindowServices();
-          emitStartupAuditMark('main-sync-init-end', { source: 'main' });
+          await runAtNavigationCommit(mainWindow?.webContents, () => {
+            createBackendService();
+            scheduleStartupRetentionTasks({ artifactService, backendService, attachmentAssetStore, log });
+            workspaceProcessServices = registerIpcHandlers() || {};
+            if (backendService) backendService.workspacePtyService = workspaceProcessServices.workspacePtyService || null; // row 94 P4 terminal_read/run
+            workspaceProcessServices.windowExitGuard?.attach?.(mainWindow);
+            startPostWindowServices();
+            emitStartupAuditMark('main-sync-init-end', { source: 'main' });
+          });
           systemStats.start();
-          log('INFO', 'app.bootstrap_ready', { startupMs: getStartupElapsedMs() });
+          log('INFO', 'app.bootstrap_ready', { startupMs: getStartupElapsedMs(), moduleLoad: bootLoadTimer.finish() });
           bootChildrenStarted = true;
           const localServerReadyPromise = startLlamaServerBeforeBackend();
           emitStartupAuditMark('backend-start', { source: 'main' });

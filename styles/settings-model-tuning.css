@@ -183,6 +183,19 @@
   flex: 0 0 160px;
 }
 
+/* Step 5: the Hugging Face repo box of a model the catalog does not list. */
+.model-tuning-companion-repo {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 320px;
+}
+
+.model-tuning-companion-repo .inv-text-field-control {
+  inline-size: 100%;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-footnote);
+}
+
 .model-tuning-companion-bytes {
   flex: 1 1 auto;
   min-width: 0;
@@ -405,4 +418,15 @@
   .model-tuning-context-custom {
     max-width: 220px;
   }
+}
+
+/* Tune > Engine > Extra arguments (row 205 S5b): the box fills the wide row and reads as code. */
+.model-tuning-row[data-model-tuning-row="extraArgs"] .model-tuning-extra-args {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+.model-tuning-extra-args .inv-text-field-control {
+  inline-size: 100%;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-footnote);
 }

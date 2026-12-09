@@ -98,3 +98,31 @@ test('getOllamaModelBlob rethrows a worker-cap refusal at DEBUG so callers do no
   }, 'gemma4:12b'), refusal);
   assert.deepEqual(logs, [{ level: 'DEBUG', event: 'backend.models_ollama_blob_failed' }]);
 });
+
+test('getOllamaModelBlob starts a stopped Ollama daemon before it asks the sidecar, and a failed start does not block it', async () => {
+  const events = [];
+  const manager = {
+    _host: '127.0.0.1', _port: 11434, _ownedProcess: false,
+    async _isRunning() { return false; },
+    async start() { events.push('start'); throw new Error('spawn exploded'); },
+  };
+  const service = {
+    ollamaManager: manager,
+    _emitServiceLog: (level, event) => events.push(`${level}:${event}`),
+    sidecarManager: { getStatus: () => ({ phase: 'ready' }) },
+    sidecarClient: { async modelsOllamaBlob() { events.push('lookup'); return { available: true, blob_path: 'b' }; } },
+  };
+
+  assert.deepEqual(await getOllamaModelBlob(service, 'gemma4:12b'), { blobPath: 'b', mmprojPath: '' });
+  assert.deepEqual(events, ['INFO:ollama.on_demand_start', 'start', 'WARN:ollama.on_demand_start_failed', 'lookup']);
+});
+
+test('getOllamaModelBlob starts nothing before the sidecar is ready', async () => {
+  let starts = 0;
+  await getOllamaModelBlob({
+    ollamaManager: { async _isRunning() { return false; }, async start() { starts += 1; return { started: true }; } },
+    sidecarManager: { getStatus: () => ({ phase: 'starting' }) },
+    sidecarClient: {},
+  }, 'gemma4:12b');
+  assert.equal(starts, 0);
+});

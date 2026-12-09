@@ -19,11 +19,12 @@ test.afterEach(async () => {
   await cleanupTrackedResources();
 });
 
-function makeService({ managerStatus, managerStop } = {}) {
+function makeService({ managerStatus, managerStop, cleanupUnconfirmed } = {}) {
   const calls = [];
   const logs = [];
   const manager = managerStatus ? {
     getStatus: () => managerStatus,
+    ...(cleanupUnconfirmed === undefined ? {} : { cleanupUnconfirmed: () => cleanupUnconfirmed }),
     async stop() {
       calls.push('managerStop');
       return managerStop ? managerStop() : { state: 'stopped', lastError: '' };
@@ -90,6 +91,23 @@ test('unload stops a server that is still starting', async () => {
   await unloadModel(service, { stopManagedServer: true });
 
   assert.deepEqual(service.calls, ['managerStop', 'modelsUnload']);
+});
+
+test('unload also stops a stopping or crashed server, and one whose earlier stop was never confirmed', async () => {
+  for (const state of ['stopping', 'crashed']) {
+    const service = makeService({ managerStatus: { state, reused: false } });
+    await unloadModel(service, { stopManagedServer: true });
+    assert.deepEqual(service.calls, ['managerStop', 'modelsUnload'], state);
+  }
+  const unconfirmed = makeService({ managerStatus: { state: 'stopped', reused: false }, cleanupUnconfirmed: true });
+  await unloadModel(unconfirmed, { stopManagedServer: true });
+  assert.deepEqual(unconfirmed.calls, ['managerStop', 'modelsUnload']);
+  const clean = makeService({ managerStatus: { state: 'stopped', reused: false }, cleanupUnconfirmed: false });
+  await unloadModel(clean, { stopManagedServer: true });
+  assert.deepEqual(clean.calls, ['modelsUnload']);
+  const reused = makeService({ managerStatus: { state: 'crashed', reused: true }, cleanupUnconfirmed: true });
+  await unloadModel(reused, { stopManagedServer: true });
+  assert.deepEqual(reused.calls, ['modelsUnload'], 'an external server is never ours to stop');
 });
 
 test('unload never stops a reused (external) server', async () => {
@@ -169,4 +187,22 @@ test('BackendService.unloadModel passes its options through to the runtime unloa
   assert.deepEqual(stops, [], 'no option, no stop (shutdown and plugin paths)');
   await service.unloadModel({ stopManagedServer: true });
   assert.deepEqual(stops, ['stop']);
+});
+
+test('unload pushes exactly one backend-status that already reads unloaded and not loaded', async () => {
+  const service = makeService();
+  service._managedEngineLoad = { model: 'ornith:9b', started_at: new Date().toISOString(), serverReady: true };
+  const pushes = [];
+  service.emit = (event, status) => {
+    pushes.push({ event, status, modelLoadedAtEmit: service.currentStatus.model_loaded });
+  };
+
+  await unloadModel(service);
+
+  const statusPushes = pushes.filter(({ event }) => event === 'backend-status');
+  assert.equal(statusPushes.length, 1);
+  assert.equal(statusPushes[0].status.model_lifecycle.state, 'unloaded');
+  assert.equal(statusPushes[0].modelLoadedAtEmit, false);
+  assert.equal(service._managedEngineLoad, null);
+  assert.equal(service._modelLifecycle.engine, 'openai-compatible');
 });

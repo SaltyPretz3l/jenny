@@ -405,6 +405,15 @@ test('requestOpen on a live page: its team project is shown and the named board 
   assert.equal(await until(m, () => m.page.getOpenBoardId() === boardId(1)), true);
 });
 
+test('requestOpen with a card id: the board opens and that card is selected; an id of another shape is dropped (row 223 Phase 7)', async (t) => {
+  const m = await mount(t, { boards: [teamBoard(1, 'Plan'), teamBoard(2, 'Ideas', note(1, 'a'), note(2, 'b'))] });
+  assert.equal(boardTeam.requestOpen({ teamId: TEAM, projectId: PROJECT, boardId: boardId(2), cardId: uid(102) }), true);
+  assert.equal(await until(m, () => m.page.getOpenBoardId() === boardId(2) && m.captured.ctx.editor.getSelection().length > 0), true);
+  assert.deepEqual([...m.captured.ctx.editor.getSelection()], [uid(102)]);
+  assert.equal(boardTeam.requestOpen({ teamId: TEAM, projectId: PROJECT, boardId: boardId(1), cardId: 'card_1' }), true);
+  assert.equal(await until(m, () => m.page.getOpenBoardId() === boardId(1)), true);
+});
+
 test('requestOpen with no page up waits for the next Board page that attaches the team', async (t) => {
   const m = await mount(t, { boards: [teamBoard(1, 'Plan'), teamBoard(2, 'Ideas')] });
   m.page.dispose();

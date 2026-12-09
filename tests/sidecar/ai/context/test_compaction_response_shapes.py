@@ -27,67 +27,67 @@ from sidecar.ai.context.token_budget import TokenBudget
 UNCLOSED_BOLD = (
     "<analysis>\nThe user is fixing a parser.\n</analysis>\n\n"
     "<summary>\n"
-    "1. **Intent Summary** — Fix the compaction parser.\n"
-    "2. **Key Technical Concepts** — Regex, fallbacks.\n"
-    "3. **Relevant Files & Code** — sidecar/ai/context/compaction.py\n"
-    "4. **Errors & Debugging** — KeyError in the pars"
+    "1. **Goal & Constraints** — Fix the compaction parser.\n"
+    "2. **Current State & Decisions** — Regex, fallbacks.\n"
+    "3. **Files & Code** — sidecar/ai/context/compaction.py\n"
+    "4. **Errors & Attempts** — KeyError in the pars"
 )
 
 UNCLOSED_MARKDOWN = (
     "<analysis>\nThe user discussed testing.\n</analysis>\n\n"
     "<summary>\n"
-    "## 1. Intent Summary\nUser is building tests.\n"
-    "## 2. Key Technical Concepts\nPytest, mocking.\n"
-    "## 3. Relevant Files & Code\ntest_foo.py\n"
-    "## 4. Errors & Debugging\n(none)\n"
-    "## 5. Problem-Solving Approaches\nInline stu"
+    "## 1. Goal & Constraints\nUser is building tests.\n"
+    "## 2. Current State & Decisions\nPytest, mocking.\n"
+    "## 3. Files & Code\ntest_foo.py\n"
+    "## 4. Errors & Attempts\n(none)\n"
+    "## 5. Pending & Next Step\nInline stu"
 )
 
 # -- (b) headings without the prompt's bold markup ---------------------------
 
 MARKDOWN_HEADINGS = (
-    "## Intent Summary\nUser is building tests.\n\n"
-    "## Key Technical Concepts\nPytest.\n\n"
-    "## Relevant Files and Code\ntest_foo.py\n\n"
-    "## Next Step\nRun the suite.\n"
+    "## Goal & Constraints\nUser is building tests.\n\n"
+    "## Current State & Decisions\nPytest.\n\n"
+    "## Files and Code\ntest_foo.py\n\n"
+    "## Pending & Next Step\nRun the suite.\n"
 )
 
 NUMBERED_PLAIN_HEADINGS = (
-    "1. Intent Summary: User is building tests.\n"
-    "2. Key Technical Concepts: Pytest.\n"
-    "3. Relevant Files & Code: test_foo.py\n"
-    "4. Errors & Debugging: (none)\n"
+    "1. Goal & Constraints: User is building tests.\n"
+    "2. Current State & Decisions: Pytest.\n"
+    "3. Files & Code: test_foo.py\n"
+    "4. Errors & Attempts: (none)\n"
 )
 
 BOLD_COLON_LOWERCASE = (
-    "**Intent summary:** User is building tests.\n"
-    "**Key technical concepts:** Pytest.\n"
-    "**Pending tasks:** Finish compaction tests.\n"
-    "**Current work:** Writing compaction.py.\n"
+    "**Goal & constraints:** User is building tests.\n"
+    "**Current state & decisions:** Pytest.\n"
+    "**Pending & next step:** Finish compaction tests.\n"
+    "**Files & code:** Writing compaction.py.\n"
 )
 
 # -- (c) fenced replies -------------------------------------------------------
 
 WHOLE_REPLY_FENCED = (
     "```markdown\n"
-    "1. **Intent Summary** — User is building tests.\n"
-    "2. **Key Technical Concepts** — Pytest.\n"
-    "3. **Relevant Files & Code** — test_foo.py\n"
+    "1. **Goal & Constraints** — User is building tests.\n"
+    "2. **Current State & Decisions** — Pytest.\n"
+    "3. **Files & Code** — test_foo.py\n"
     "```"
 )
 
 FENCED_MARKDOWN_HEADINGS = (
     "```\n"
-    "### Intent Summary\nUser is building tests.\n"
-    "### Pending Tasks\nFinish compaction tests.\n"
-    "### Current Work\nWriting compaction.py.\n"
+    "### Goal & Constraints\nUser is building tests.\n"
+    "### Pending & Next Step\nFinish compaction tests.\n"
+    "### Current State & Decisions\nWriting compaction.py.\n"
     "```"
 )
 
 SUMMARY_INSIDE_FENCE = (
     "```xml\n"
     "<summary>\n"
-    "1. **Intent Summary** — User is building tests.\n"
+    "1. **Goal & Constraints** — User is building tests.\n"
     "</summary>\n"
     "```"
 )
@@ -95,9 +95,9 @@ SUMMARY_INSIDE_FENCE = (
 UNCLOSED_SUMMARY_INSIDE_FENCE = (
     "```\n"
     "<summary>\n"
-    "## Intent Summary\nUser is building tests.\n"
-    "## Pending Tasks\nFinish compaction tests.\n"
-    "## Current Work\nWriting compaction.py.\n"
+    "## Goal & Constraints\nUser is building tests.\n"
+    "## Pending & Next Step\nFinish compaction tests.\n"
+    "## Current State & Decisions\nWriting compaction.py.\n"
     "```"
 )
 
@@ -113,9 +113,9 @@ READY_REPLY = "Understood. Please share the conversation you want me to summaris
 # A draft summary written while thinking: analysis, never the reply
 # (Astra review of the sweep's waves 2-3, P2).
 _DRAFT_SECTIONS = (
-    "**Intent Summary**\nPrivate draft.\n"
-    "**Key Technical Concepts**\nPrivate draft.\n"
-    "**Relevant Files & Code**\nPrivate draft.\n"
+    "**Goal & Constraints**\nPrivate draft.\n"
+    "**Current State & Decisions**\nPrivate draft.\n"
+    "**Files & Code**\nPrivate draft.\n"
 )
 DRAFT_IN_ANALYSIS_UPPER = "<analysis><SUMMARY>" + _DRAFT_SECTIONS + "</SUMMARY></analysis>"
 DRAFT_IN_ANALYSIS_LOWER = "<analysis><summary>" + _DRAFT_SECTIONS + "</summary></analysis>"
@@ -125,9 +125,9 @@ DRAFT_IN_UNCLOSED_ANALYSIS = "<analysis>\nThinking.\n<summary>" + _DRAFT_SECTION
 DRAFT_THEN_REAL = (
     DRAFT_IN_ANALYSIS_LOWER
     + "\n<summary>\n"
-    + "1. **Intent Summary** — Fix the compaction parser.\n"
-    + "2. **Key Technical Concepts** — Regex.\n"
-    + "3. **Relevant Files & Code** — compaction.py\n"
+    + "1. **Goal & Constraints** — Fix the compaction parser.\n"
+    + "2. **Current State & Decisions** — Regex.\n"
+    + "3. **Files & Code** — compaction.py\n"
     + "</summary>"
 )
 
@@ -135,25 +135,25 @@ DRAFT_THEN_REAL = (
 
 UPPERCASE_TAGS = (
     "<SUMMARY>\n"
-    "## Intent Summary\nUser is building tests.\n"
-    "## Key Technical Concepts\nPytest.\n"
-    "## Relevant Files & Code\ntest_foo.py\n"
+    "## Goal & Constraints\nUser is building tests.\n"
+    "## Current State & Decisions\nPytest.\n"
+    "## Files & Code\ntest_foo.py\n"
     "</SUMMARY>"
 )
 
 SPACED_CLOSE_TAG = (
     "<summary>\n"
-    "1. **Intent Summary** — User is building tests.\n"
-    "2. **Key Technical Concepts** — Pytest.\n"
-    "3. **Relevant Files & Code** — test_foo.py\n"
+    "1. **Goal & Constraints** — User is building tests.\n"
+    "2. **Current State & Decisions** — Pytest.\n"
+    "3. **Files & Code** — test_foo.py\n"
     "</ summary>"
 )
 
 SELF_CLOSING_AS_CLOSE = (
     "<summary>\n"
-    "1. **Intent Summary** — User is building tests.\n"
-    "2. **Key Technical Concepts** — Pytest.\n"
-    "3. **Relevant Files & Code** — test_foo.py\n"
+    "1. **Goal & Constraints** — User is building tests.\n"
+    "2. **Current State & Decisions** — Pytest.\n"
+    "3. **Files & Code** — test_foo.py\n"
     "<summary/>"
 )
 
@@ -201,14 +201,14 @@ def test_short_or_sectionless_reply_is_still_rejected(reply: str) -> None:
     "reply",
     [
         # Unclosed, two sections: below the minimum.
-        "<summary>\n## Intent Summary\nx\n## Key Technical Concepts\ny",
+        "<summary>\n## Goal & Constraints\nx\n## Current State & Decisions\ny",
         # Heading names used in prose, not as headings.
-        "The intent summary is that the user wants tests. Key technical concepts "
-        "include pytest. Relevant files & code: none. Pending tasks: none.",
+        "The goal and constraints are that the user wants tests. Current state & "
+        "decisions include pytest. Files & code: none. Pending & next step: none.",
         # Uppercase-tagged but sectionless.
         "<SUMMARY>Short note.</SUMMARY>",
         # Sections that exist only inside an unterminated analysis block.
-        "<analysis>\n## Intent Summary\nx\n## Pending Tasks\ny\n## Current Work\nz",
+        "<analysis>\n## Goal & Constraints\nx\n## Pending & Next Step\ny\n## Current State & Decisions\nz",
     ],
     ids=["unclosed_two_sections", "prose_mentions", "upper_sectionless", "in_analysis"],
 )
@@ -231,7 +231,7 @@ def test_unclosed_analysis_still_yields_the_summary_that_follows() -> None:
     # The opener after an unterminated <analysis> is the reply, not thinking.
     summary = parse_compaction_response(DRAFT_IN_UNCLOSED_ANALYSIS)
 
-    assert summary.startswith("**Intent Summary**")
+    assert summary.startswith("**Goal & Constraints**")
     assert "Thinking." not in summary
     assert "<analysis" not in summary.lower()
 
@@ -247,9 +247,9 @@ def test_real_summary_after_a_drafted_analysis_wins() -> None:
 
 _GOOD_REPLY = (
     "<summary>\n"
-    "1. **Intent Summary** — User is building tests.\n"
-    "2. **Key Technical Concepts** — Pytest.\n"
-    "3. **Relevant Files & Code** — test_foo.py\n"
+    "1. **Goal & Constraints** — User is building tests.\n"
+    "2. **Current State & Decisions** — Pytest.\n"
+    "3. **Files & Code** — test_foo.py\n"
     "</summary>"
 )
 

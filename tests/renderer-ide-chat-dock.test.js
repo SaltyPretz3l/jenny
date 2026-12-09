@@ -168,6 +168,22 @@ test('leaving Workspace restores the nodes into #chatView before #artifactReview
   assert.equal(dock.reconcile(), false, 'restore is idempotent too');
 });
 
+// Row 206 C11: the pane's permission dock is made by script directly above the message box.
+test('the permission dock moves with the thread and the message box, and comes back in order', () => {
+  const { doc, byId, state, dock } = setupDock();
+  const approvals = doc.createElement('div');
+  approvals.id = 'approvalDock';
+  approvals.setAttribute('data-approval-dock', '');
+  byId('chatView').insertBefore(approvals, byId('composerWrap'));
+  assert.equal(dock.reconcile(), true);
+  assert.deepEqual([...byId('ideChatDockBody').children].map((el) => el.id), ['chatThreadStage', 'approvalDock', 'composerWrap']);
+  assert.equal(dock.reconcile(), false, 'idempotent with three nodes');
+  state.ui.activeView = 'chat';
+  assert.equal(dock.reconcile(), true);
+  assert.deepEqual([...byId('chatView').children].map((el) => el.id),
+    ['chatThreadStage', 'approvalDock', 'composerWrap', 'artifactReviewPanel'], 'the dock is back directly above the message box');
+});
+
 test('with no chat surface on screen (Home) a docked transcript stays docked; Chat takes it back', () => {
   const { byId, state, dock, calls } = setupDock();
   dock.reconcile();

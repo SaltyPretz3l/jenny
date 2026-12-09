@@ -1,7 +1,8 @@
 // DOM-level regression: a pending tool approval must surface Allow/Deny
-// controls in the chat timeline (not just state). Guards the full
-// stream-event -> projection -> markup path that the state-only lifecycle
-// tests do not cover.
+// controls in the pane's dock above the message box (row 206 C11), not just
+// state, and its row in the chat must hold no card. Guards the full
+// stream-event -> projection -> markup -> dock path that the state-only
+// lifecycle tests do not cover.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
@@ -138,24 +139,31 @@ async function runApprovalScenario(t, { sessionId, streamId, rowModelEnabled, om
     .find((message) => message.kind === 'tool_use');
   assert.equal(toolUseMessage.tool_call.reason, reason);
 
-  const timeline = doc.getElementById('chatTimeline') || doc.body;
+  const chat = doc.getElementById('chatTimeline') || doc.body;
+  // The card is in the dock, directly above the message box; the chat keeps one row for it with no box and no control.
+  const timeline = doc.querySelector('[data-approval-dock]');
+  assert.ok(timeline && timeline.hidden !== true, `the pane's dock is open; chat HTML was:\n${String(chat.innerHTML || '').slice(0, 4000)}`);
+  assert.equal(timeline.nextElementSibling, doc.getElementById('composerWrap'), 'the dock sits directly above the message box');
+  assert.equal(chat.querySelector('.tool-approve-btn, .tool-deny-btn, .tool-approval-block'), null, 'the chat gains no card');
+  assert.equal(chat.querySelectorAll('.approval-gap-row[data-approval-status="docked"]').length, 1, 'one empty row holds the place');
   if (rehydratedShape) {
     assert.equal(timeline.querySelector('.tool-approve-btn'), null, 'no Allow without the exact presentation');
     assert.ok(timeline.querySelector('[data-approval-exact-unavailable="missing"]'));
     assert.ok(timeline.querySelector('.tool-deny-btn'), 'Deny stays available');
-    return { window, shell, timeline };
+    return { window, shell, timeline, chat };
   }
   const approveBtn = timeline.querySelector('.tool-approve-btn');
   const denyBtn = timeline.querySelector('.tool-deny-btn');
   assert.ok(
     approveBtn,
-    `expected a visible .tool-approve-btn in the timeline DOM; timeline HTML was:\n${String(timeline.innerHTML || '').slice(0, 4000)}`
+    `expected a visible .tool-approve-btn in the dock; its HTML was:\n${String(timeline.innerHTML || '').slice(0, 4000)}`
   );
-  assert.ok(denyBtn, 'expected a .tool-deny-btn in the timeline DOM');
+  assert.ok(denyBtn, 'expected a .tool-deny-btn in the dock');
+  assert.equal(timeline.querySelector('.tool-approval-prompt')?.textContent, 'Write notes.md?', "the title is the app's question");
   assert.equal(
     timeline.querySelector('[data-approval-fact="scope"]')?.textContent,
     'Workspace files',
-    `timeline should render policy scope; HTML ended with:\n${String(timeline.innerHTML || '').slice(-5000)}`
+    `the card should render policy scope; HTML ended with:\n${String(timeline.innerHTML || '').slice(-5000)}`
   );
   assert.equal(
     timeline.querySelector('.tool-approval-consequence')?.textContent,
@@ -173,7 +181,7 @@ async function runApprovalScenario(t, { sessionId, streamId, rowModelEnabled, om
     );
     assert.ok(timeline.querySelector('.tool-approve-always-btn'), 'Always allow is its own button');
   }
-  return { window, shell, timeline };
+  return { window, shell, timeline, chat };
 }
 
 test('pending tool approval renders Allow/Deny mid-stream (row model on)', async (t) => {
@@ -230,10 +238,10 @@ test('a write approval without its exact presentation renders Deny but no Allow'
 test('a pending approval survives a chat switch away and back', async (t) => {
   const sessionId = 'session-approval-switch';
   const otherSessionId = 'session-approval-switch-other';
-  const { window, shell, timeline } = await runApprovalScenario(t, {
+  const { window, shell, chat } = await runApprovalScenario(t, {
     sessionId, streamId: 'stream-approval-switch', rowModelEnabled: true, otherSessionId,
   });
-  const rowOrder = () => [...timeline.querySelectorAll('.chat-row[data-row-kind]')]
+  const rowOrder = () => [...chat.querySelectorAll('.chat-row[data-row-kind]')]
     .map((row) => row.getAttribute('data-row-kind')).filter((kind) => kind !== 'thread_compat');
   const before = rowOrder();
   // The store holds the prompt and the requested tool call, not the segment
@@ -268,10 +276,38 @@ test('a pending approval survives a chat switch away and back', async (t) => {
   const after = window.document.getElementById('chatTimeline');
   assert.equal(window.__rendererState.pendingToolApprovals.size, 1, 'the approval is still pending');
   assert.equal(after.querySelectorAll('.chat-row[data-row-kind="approval_gap"]').length, 1, 'one approval row after switching back');
-  assert.equal(after.querySelectorAll('.tool-approve-btn:not(.tool-approve-always-btn)').length, 1, 'one Allow after switching back');
-  assert.equal(after.querySelectorAll('.tool-deny-btn').length, 1, 'one Deny after switching back');
+  const dock = window.document.querySelector('[data-approval-dock]');
+  assert.equal(dock.querySelectorAll('.tool-approve-btn:not(.tool-approve-always-btn)').length, 1, 'one Allow after switching back');
+  assert.equal(dock.querySelectorAll('.tool-deny-btn').length, 1, 'one Deny after switching back');
+  assert.equal(after.querySelector('.tool-approve-btn, .tool-deny-btn'), null, 'and none in the chat');
   assert.equal(after.querySelectorAll('.chat-row[data-row-kind="tool_call"][data-tool-call-id="call-approval-dom"]').length, 1,
     'one card for the tool call');
   assert.deepEqual([...after.querySelectorAll('.chat-row[data-row-kind]')].map((row) => row.getAttribute('data-row-kind'))
     .filter((kind) => kind !== 'thread_compat'), before, 'the rows keep their order');
+});
+
+// Row 206 C11: only a tool approval that is being waited on goes to the dock. A plan card's row, a
+// paused card, a card parked for later and an answered card's receipt are drawn in the chat as before.
+// (A question card is not built by this builder at all: `.user-questions-block` never docks.)
+test('plan, paused and parked cards and receipts stay in the chat when the pane has a dock', () => {
+  const { renderApprovalBlock } = require('../renderer/chat/renderer-approval-block');
+  const base = { toolCallId: 'call_stay', approvalId: 'approval_stay', toolName: 'todo_write', mode: 'inline', docked: true };
+  const waiting = renderApprovalBlock(base);
+  assert.match(waiting, /data-approval-status="docked"/);
+  assert.match(waiting, /^<div class="approval-gap-row"[^>]* data-approval-docked-card="[^"<>]+"><\/div>$/, 'an empty row that holds the card as text');
+  const stays = {
+    plan: renderApprovalBlock({ ...base, variant: 'plan' }),
+    paused: renderApprovalBlock({ ...base, cardState: 'paused', resumeKey: 'detached:work_1' }),
+    parked: renderApprovalBlock({ ...base, cardState: 'parked' }),
+    resolved: renderApprovalBlock({ ...base, cardState: 'resolved', decision: 'approved' }),
+    inactive: renderApprovalBlock({ ...base, cardState: 'inactive' }),
+  };
+  for (const [name, html] of Object.entries(stays)) {
+    assert.doesNotMatch(html, /data-approval-status="docked"|data-approval-docked-card/, `${name} is drawn in the chat`);
+  }
+  assert.match(stays.paused, /data-approval-status="paused"/);
+  assert.match(stays.paused, /tool-approval-kicker/, 'a card that is not being waited on still says its state');
+  assert.match(stays.parked, /data-approval-status="parked"/);
+  // A card in a Team project box is built in card mode and never docks.
+  assert.doesNotMatch(renderApprovalBlock({ ...base, mode: 'card' }), /data-approval-docked-card/);
 });

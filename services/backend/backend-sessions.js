@@ -1,6 +1,6 @@
 const { isDeepStrictEqual } = require('node:util');
 const { createSessionId } = require('./electron-session-store');
-const { validateImageAttachmentsForManagedSend, createSessionWithImageAdmission } = require('./managed-sidecar-attachments');
+const { validateAssetAttachmentsForManagedSend, createSessionWithImageAdmission } = require('./managed-sidecar-attachments');
 const {
   collectAssetPaths,
 } = require('../attachment-service');
@@ -12,6 +12,7 @@ const {
   readStoreMessages,
 } = require('./backend-session-reference-scan');
 const { hydrateMessagesWithTerminalRepairs } = require('./terminal-repair-service');
+const { viewWithCurrentAssetPaths } = require('./session-asset-path-view');
 const { purgeSessionTodoList } = require('./session-todo-list-purge');
 const { beginFreedTally, runSessionPurges } = require('./session-delete-purges');
 const { resolveCanonicalTextMessageOwners } = require('./canonical-text-message-ownership');
@@ -116,7 +117,7 @@ async function createSession(service, {
     }
     if (draftImageAttachments !== undefined && (!Array.isArray(draftImageAttachments)
       || draftImageAttachments.length > 8
-      || draftImageAttachments.some(image => image?.kind !== 'image'))) throw new TypeError('session_draft_images_invalid');
+      || draftImageAttachments.some(image => image?.kind !== 'image' && image?.kind !== 'audio'))) throw new TypeError('session_draft_images_invalid');
     const createOptions = {
       title,
       preferences: normalizedPreferences,
@@ -129,7 +130,7 @@ async function createSession(service, {
     let session;
     if (draftImageAttachments?.length) {
       const sessionId = createSessionId();
-      const admission = validateImageAttachmentsForManagedSend(service, draftImageAttachments,
+      const admission = validateAssetAttachmentsForManagedSend(service, draftImageAttachments,
         { requestedSessionId: '', resolvedSessionId: sessionId });
       session = createSessionWithImageAdmission(admission,
         () => service.sessionStore.createSessionWithId(sessionId, createOptions), created => {
@@ -617,15 +618,17 @@ async function getSessionMessages(service, sessionId) {
     }
     return {
       object: 'list',
-      data: hydrateMessagesWithTerminalRepairs(
+      // Saved attachment paths from an older profile root read as current-root
+      // paths (row 216), also a read-time view.
+      data: viewWithCurrentAssetPaths(hydrateMessagesWithTerminalRepairs(
         service,
         sessionId,
         messages
       ).map(message => runtimeStatuses.has(message.turn_id)
         ? { ...message, runtime_status: runtimeStatuses.get(message.turn_id) }
-        : message),
+        : message), service.attachmentAssetStore),
       turn_event_log_version: Number(session?.turn_event_log_version || 0),
-      turn_events: resolveCanonicalTextMessageOwners(turnEvents, messages),
+      turn_events: viewWithCurrentAssetPaths(resolveCanonicalTextMessageOwners(turnEvents, messages), service.attachmentAssetStore),
       // Authoritative in-flight signal for the renderer's rehydrate gate: a
       // settled turn has active_turn === null (clearActiveTurn always persists),
       // so reopening it does not resurrect a phantom Active Turn deck
@@ -744,7 +747,11 @@ function pauseSessionAutoRun(service, sessionId, {
     reason,
   });
   const controller = service.activeStreams.get(activeStreamId);
-  if (controller && reason === 'unattended_idle') controller.unattendedPauseRequested = true;
+  if (controller && reason === 'unattended_idle') {
+    controller.unattendedPauseRequested = true;
+    // Row 186: a card already waiting on this stream is stored for the owner at once, not held for 4 hours.
+    service.parkWaitingApprovals?.(activeStreamId, 'away');
+  }
   service._emitServiceLog('INFO', 'session.auto_run_pause_requested', {
     sessionId,
     streamId: activeStreamId,

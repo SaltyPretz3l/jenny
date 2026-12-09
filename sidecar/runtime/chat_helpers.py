@@ -306,6 +306,7 @@ def attach_compact_threshold(
                 TokenBudget,
                 engine_fits_output_to_window,
                 resolve_auto_compact_ratio,
+                resolve_auto_compact_tokens,
                 resolve_context_window_hint,
             )
 
@@ -326,9 +327,14 @@ def attach_compact_threshold(
                         config,
                         model_id=str(getattr(config, "model", "") or ""),
                     ),
+                    auto_compact_tokens=resolve_auto_compact_tokens(
+                        config,
+                        model_id=str(getattr(config, "model", "") or ""),
+                    ),
                 )
                 tool_count = max(int(num_tools or 0), 0)
-                threshold = budget.meter_compact_threshold(tool_count)
+                whole = budget.meter_compact_threshold(tool_count)
+                threshold = budget.new_turn_tick(whole, tool_count)
                 tool_overhead = budget.tool_overhead(tool_count) if threshold > 0 else 0
         except Exception:  # noqa: BLE001 — meter hint must never break a turn
             threshold = 0
@@ -374,6 +380,29 @@ def attach_context_used_tokens(
     usage_payload["context_used_source"] = (
         "provider" if provider_tokens >= estimate else "estimate"
     )
+
+
+_MAX_TOOL_TRIM_MARK_CHARS = 128
+_MAX_IDLE_SECONDS = 30 * 24 * 60 * 60
+
+
+def tool_trim_mark_from_params(params: Any) -> str | None:
+    """A call id of 1-128 characters with no whitespace or control characters, else None."""
+    value = params.get("tool_trim_mark") if isinstance(params, dict) else None
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text or len(text) > _MAX_TOOL_TRIM_MARK_CHARS:
+        return None
+    return None if any(ch.isspace() or not ch.isprintable() for ch in text) else text
+
+
+def idle_seconds_from_params(params: Any) -> int | None:
+    """Seconds since the chat's last turn ended, or None when absent or malformed."""
+    value = params.get("idle_seconds") if isinstance(params, dict) else None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return min(value, _MAX_IDLE_SECONDS)
 
 
 def context_calibration_from_params(params: Any) -> ContextCalibration | None:

@@ -123,6 +123,11 @@ test('the model roots follow the discovery rules: a local drive path only, no ne
     .map((root) => root.path).slice(1), ['/srv/models']);
 });
 
+test('the first model root is the models folder of the base main passes: the storage root, not the profile folder', () => {
+  assert.equal(teamModelRoots({ userDataPath: 'D:\\JennyModels', platform: 'win32', libraryRoots: [] })[0].path, 'D:\\JennyModels\\models');
+  assert.equal(teamModelRoots({ userDataPath: '/mnt/models', platform: 'linux', libraryRoots: [] })[0].path, '/mnt/models/models');
+});
+
 test('host answers are rebuilt field by field: a missing key or a wrong type drops the row, an extra field is dropped', () => {
   const summary = { offer_id: OFFER, sender_member_id: MEMBER, audience: 'team', display_name: 'Qwen', files: 2, total_bytes: 10, state: 'open' };
   const view = { transfer_id: TRANSFER, offer_id: OFFER, sender_member_id: MEMBER, receiver_member_id: MEMBER, state: 'flowing',

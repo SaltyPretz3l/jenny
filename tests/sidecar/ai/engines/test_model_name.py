@@ -1,6 +1,44 @@
 from __future__ import annotations
 
-from sidecar.ai.engines.model_name import canonical_model_token
+import pytest
+
+from sidecar.ai.app_profiles import resolve_profile, resolve_variant
+from sidecar.ai.engines.model_name import (
+    canonical_model_token,
+    is_qwen38_model,
+    uses_qwen38_chat_contract,
+)
+from sidecar.ai.engines.openai_compatible import OpenAICompatibleEngine
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Swift-1.5-Qwen3.8-27B-Q6_K_S",
+        "ukisai/Swift-1.5-Qwen3.8-27B-GSQ-RCO-GGUF:IQ3_XXS",
+        "swift_1.5_qwen38-27b",
+        "some finetune qwen-3.8-27b",
+    ],
+)
+def test_a_qwen38_finetune_takes_the_qwen38_contract_and_sampler(name: str) -> None:
+    assert is_qwen38_model(name) is True
+    assert uses_qwen38_chat_contract(name) is True
+    assert OpenAICompatibleEngine._detect_thinking(name) is True
+    profile = resolve_profile(name)
+    assert profile is not None
+    assert profile.family == "qwen38"
+    assert resolve_profile(name, "qwen38") is profile  # an explicit choice is not stale
+    assert resolve_variant(profile, name).name == "27b"
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["MyQwen3.8-27B", "Qwen3.6-35B-A3B", "swift-1.5-qwen3-8b", "gemma4:26b", ""],
+)
+def test_a_name_without_the_family_at_a_separator_is_not_qwen38(name: str) -> None:
+    assert is_qwen38_model(name) is False
+    profile = resolve_profile(name)
+    assert profile is None or profile.family != "qwen38"
 
 
 def test_canonical_model_token_strips_hf_registry_namespace() -> None:

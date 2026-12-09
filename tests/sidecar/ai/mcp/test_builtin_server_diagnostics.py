@@ -50,6 +50,7 @@ def _assert_tool_record(tmp_path: Path, mode: str) -> None:
 def test_logging_setup_writes_private_argument_projection(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys, mode: str,
 ) -> None:
+    monkeypatch.delenv("JENNY_SIDECAR_LOG_DIR", raising=False)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
 
     assert builtin_server._configure_logging(log_level="debug", capture_mode=mode)
@@ -61,6 +62,44 @@ def test_logging_setup_writes_private_argument_projection(
 
     _assert_tool_record(tmp_path, mode)
     assert capsys.readouterr() == ("", "")
+
+
+def test_logging_setup_follows_an_existing_profile_log_dir(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    profile_logs = tmp_path / "profile" / "logs"
+    profile_logs.mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("JENNY_SIDECAR_LOG_DIR", str(profile_logs))
+
+    assert builtin_server._configure_logging()
+    diagnostics.log_tool_execution(
+        builtin_server.logger, tool_name="run_command", arguments={"command": "x"},
+        level=logging.INFO,
+    )
+    diagnostics.shutdown_sidecar_logging()
+
+    assert (profile_logs / "builtin-tools.log").is_file()
+    assert not (home / ".companion").exists()
+
+
+def test_logging_setup_falls_back_when_the_profile_log_dir_is_unusable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.setenv("JENNY_SIDECAR_LOG_DIR", str(tmp_path / "missing"))
+
+    assert builtin_server._configure_logging()
+    diagnostics.log_tool_execution(
+        builtin_server.logger, tool_name="run_command", arguments={"command": "x"},
+        level=logging.INFO,
+    )
+    diagnostics.shutdown_sidecar_logging()
+
+    assert (tmp_path / ".companion" / "logs" / "builtin-tools.log").is_file()
+    assert not (tmp_path / "missing").exists()
 
 
 @pytest.mark.parametrize("error_type", [RuntimeError, OSError])

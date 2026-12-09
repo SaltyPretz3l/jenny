@@ -1,7 +1,10 @@
 {
   "schema_version": 1,
-  "worker_version": 1,
-  "platform": "linux/amd64",
+  "worker_version": 2,
+  "platforms": {
+    "linux/amd64": "sha256:e5a8dee7bc1e6a215d224a7ef8206f7e77271bc3cabd5febf2beafac0674f174",
+    "linux/arm64": "sha256:be8929e08ae137e81b5e1edba02259e6c4cb2f5ad655092bb9f56b97e41c4536"
+  },
   "base_image": "node:24.19.0-bookworm-slim@sha256:a9f5f7c91a432850b2a8a7797adf5eadb6c733ceed61167806cee7ea7fbc29df",
   "qualified_platforms": ["windows-x64"],
   "source_files": [

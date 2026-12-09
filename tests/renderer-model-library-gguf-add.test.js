@@ -473,13 +473,14 @@ test('a Local GGUF card menu leads with Remove from library, which drops only th
   assert.ok(h.row('installed:1b'));
 });
 
-test('Remove from library is disabled while the model is serving; the active model is no library row', async (t) => {
+test('Remove from library is disabled while the model is serving or running; the running model keeps its row', async (t) => {
   const active = sectionHarness(t, { activeModel: OWNER_TAG });
   const serving = sectionHarness(t, { status: { state: 'ready', alias: OWNER_TAG, port: 8093 } });
   active.controller.bind();
   serving.controller.bind();
   await flush();
-  assert.equal(active.row(OWNER_CARD), undefined, 'Running now owns the active model');
+  assert.ok(active.row(OWNER_CARD), 'the running model is listed as well as shown in Running now');
+  assert.equal(active.menuFor(OWNER_CARD)[0].disabled, true, 'a running model cannot be removed');
   const items = serving.menuFor(OWNER_CARD);
   assert.deepEqual(items.map((item) => item.label), ['Remove from library', 'Copy tag']);
   assert.equal(items[0].disabled, true);

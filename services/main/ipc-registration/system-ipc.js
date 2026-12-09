@@ -25,12 +25,12 @@ function registerSystemIpcHandlers(ipcMain, {
 }) {
   registerIpcInvokeHandlers(ipcMain, {
     'status.get': () => backendService.refreshStatusSnapshot(),
-    'system.getStats': () => {
-      // The renderer invokes this exactly once at boot; the 2s system:stats push
-      // feeds it thereafter. Keep this unforced so cold boot never spawns a GPU probe.
-      void refreshGpuMemorySample().catch(() => null);
-      return getCurrentSystemStatsPayload();
-    },
+    // The renderer invokes this exactly once at boot; the 2s system:stats push
+    // feeds it thereafter. It starts no GPU sample: nothing has been sampled yet,
+    // so even an unforced one would spawn nvidia-smi / ioreg during cold boot.
+    // The first sample comes from the ready backend (backend-service-wiring) or
+    // from the first tick with a watcher (runtime-service-composition).
+    'system.getStats': () => getCurrentSystemStatsPayload(),
     'system.refreshStats': async () => {
       await refreshGpuMemorySample({ force: true, manual: true }).catch(() => null);
       return getCurrentSystemStatsPayload(null, { fresh: true });

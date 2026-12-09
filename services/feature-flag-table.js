@@ -167,6 +167,8 @@ const FEATURE_FLAG_ROWS = [
   { key: 'background_job_wake', env: 'BACKGROUND_JOB_WAKE', default: true, internal: true },
   { key: 'background_job_notices', env: 'BACKGROUND_JOB_NOTICES', default: true, internal: true },
   { key: 'child_auto_resume', env: 'CHILD_AUTO_RESUME', default: true, internal: true },
+  // Row 186: an approval card nobody answered waits for the owner for up to 7 days (=0: it times out as before).
+  { key: 'deferred_approvals', env: 'DEFERRED_APPROVALS', default: true, internal: true },
   // Row 180: a message sent while a turn works is taken at the model's next tool-loop step (=0: offers refused).
   { key: 'mid_turn_steer', env: 'MID_TURN_STEER', default: true, internal: true },
   // Default-on kill switches. Row 76 (plan PRIMARY_CHAT_CONTROLS_2026-10-25.md):
@@ -219,6 +221,10 @@ const FEATURE_FLAG_ROWS = [
   // Row 123 slice 6-5: kill switch for model sharing on the member side; =0 answers every model method
   // team_model_sharing_off and builds, reads and sends nothing. The host's own switch is a separate setting.
   { key: 'team_model_sharing', env: 'TEAM_MODEL_SHARING', default: true, internal: true },
+  // Row 229: Desktop Remote Control. The flag is on so Settings can show the page; the owner's own switch
+  // (shell config remoteControl.enabled) is off on a fresh install. =0 beats everything: no listener, no
+  // tray, no IPC answers, and nothing under services/remote/ is loaded.
+  { key: 'remote_control', env: 'REMOTE_CONTROL', default: true, internal: true, forceDeny: true },
   { key: 'ide_hot_exit', env: 'IDE_HOT_EXIT', default: true, internal: true },
   { key: 'model_catalog_guard', env: 'MODEL_CATALOG_GUARD', default: true, internal: true },
   // Startup and "Default" chats load only an installed default and never pull one (owner, 2026-11-13).
@@ -231,9 +237,11 @@ const FEATURE_FLAG_ROWS = [
   { key: 'loop_result_aware_signature', env: 'LOOP_RESULT_AWARE_SIGNATURE', default: true, internal: true },
   { key: 'edit_match_fallbacks', env: 'EDIT_MATCH_FALLBACKS', default: true, internal: true },
   { key: 'compaction_reject_truncated_summary', env: 'COMPACTION_REJECT_TRUNCATED_SUMMARY', default: true, internal: true },
-  { key: 'compaction_micro_first', env: 'COMPACTION_MICRO_FIRST', default: true, internal: true },
   { key: 'compaction_recall_tool', env: 'COMPACTION_RECALL_TOOL', default: true, internal: true },
   { key: 'compaction_touched_files', env: 'COMPACTION_TOUCHED_FILES', default: true, internal: true },
+  // Row 230: the cold-chat tool trim and the per-conversation prompt_cache_key.
+  { key: 'context_cold_trim', env: 'CONTEXT_COLD_TRIM', default: true, internal: true },
+  { key: 'prompt_cache_key', env: 'PROMPT_CACHE_KEY', default: true, internal: true },
   // Row 58 W4 hybrid (vector + lexical) memory recall: adds the vector leg and
   // lets the conversation index pump embed memories. DEFAULT-OFF until the
   // owner's real-model qualification; =1 turns it on.
@@ -350,6 +358,9 @@ const FEATURE_FLAG_ROWS = [
   // trusted build that can (services/main/llama-server-runtime-choice.js); =0
   // keeps every launch on the saved or bundled build and refuses runtime folders.
   { key: 'auto_runtime_pick', env: 'AUTO_RUNTIME_PICK', default: true, internal: true },
+  // Row 143: audio and video attachments offered by what the model can take
+  // (composer gate + intake); =0 keeps images as the only attachable media.
+  { key: 'media_attachments', env: 'MEDIA_ATTACHMENTS', default: true, internal: true },
   // Row 54: the managed NInfer runtime for an eligible RTX 5090. With the flag
   // off there is no nvidia-smi probe for NInfer, no NInfer IPC data and no
   // NInfer DOM. Not user-overridable.
@@ -382,6 +393,15 @@ const FEATURE_FLAG_ROWS = [
   // llama-server) running for its delegate children (services/backend/local-subagent-engine.js).
   // Inert until a model is picked; =0 restores "a cloud load stops every managed server".
   { key: 'local_subagent_engine', env: 'LOCAL_SUBAGENT_ENGINE', default: true, internal: true },
+  // Row 185: fetch_url returns a page's main text as markdown (the sidecar reads it from
+  // feature_flags); =0 restores the previous conversion exactly and drops the `extraction` result field.
+  { key: 'fetch_main_content', env: 'FETCH_MAIN_CONTENT', default: true, internal: true },
+  // Row 108: grep_search lists matches under one line per file (the sidecar reads it from
+  // feature_flags); =0 restores a path on every line, byte for byte.
+  { key: 'grep_grouped_output', env: 'GREP_GROUPED_OUTPUT', default: true, internal: true },
+  // Row 224 C4: while the agent's lsp tools are on, an edit_file / write_file result lists the
+  // written file's language-server errors (the sidecar reads it from feature_flags); =0 leaves it out.
+  { key: 'lsp_edit_diagnostics', env: 'LSP_EDIT_DIAGNOSTICS', default: true, internal: true },
 
   // ---- Defaults only: in neither exported key list ----
   // Rows 96-97 (2026-11-01): live test-run progress, cross-process work leases on run_command.
@@ -399,6 +419,24 @@ const FEATURE_FLAG_ROWS = [
   // Row 197: the chat's Live tab (the project's own program in its own window, shown live);
   // =0 hides the tab and every run-view call answers `disabled`.
   { key: 'live_run_view', env: 'LIVE_RUN_VIEW', default: true },
+  // Row 224: the project's environment (a `.env` or a confirmed setup script) applied to
+  // the terminal, Run tasks and the test runner; =0 gives every spawn the base environment
+  // and never starts the jenny-toolchain helper for it.
+  { key: 'project_env', env: 'PROJECT_ENV', default: true },
+  // Row 224 C1: language servers for a Workspace project (found on PATH, never downloaded),
+  // run inside the jenny-toolchain helper after the owner confirmed the project's tooling.
+  // =0 starts none.
+  { key: 'ide_lsp', env: 'IDE_LSP', default: true },
+  // Row 224 C5: the Workspace debugger (adapters found on the machine, never downloaded),
+  // started in the jenny-toolchain helper after the same project-tooling grant. =0 starts none.
+  { key: 'ide_debug', env: 'IDE_DEBUG', default: true },
+  // Row 224 Track D: a project's dev container, made by the owner's own `devcontainer` CLI and
+  // Docker (found, never downloaded) after the owner confirmed its config. =0 opens none and
+  // every Workspace process runs on this PC.
+  { key: 'devcontainer', env: 'DEVCONTAINER', default: true },
+  // Row 224 setup check: Settings > "Tools on this PC", one read-only list of the tools the
+  // Workspace can use, found on this PC without starting any of them. =0 searches nothing.
+  { key: 'ide_setup_check', env: 'IDE_SETUP_CHECK', default: true },
 ];
 
 const FEATURE_FLAG_TABLE = Object.freeze(FEATURE_FLAG_ROWS.map((row) => Object.freeze(row)));

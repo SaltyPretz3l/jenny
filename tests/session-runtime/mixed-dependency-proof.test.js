@@ -4,6 +4,7 @@ const test = require('node:test');
 const { fixture } = require('../helpers/session-runtime-children-fixture');
 const { dependencyFixture } = require('../helpers/session-runtime-dependency-fixture');
 const { completedEffectRefs } = require('../../services/session-runtime/continuation-effect-refs');
+const { MAX_CONTINUATION_TURN_EVENTS } = require('../../services/session-runtime/continuation-events');
 const { proveMixedDependencyPrefix, assertPredecessorWaitOrder } = require('../../services/session-runtime/dependency-mixed-proof');
 const { assertDecisionProgress } = require('../../services/backend/runtime-decision-proof');
 
@@ -63,4 +64,11 @@ test('dependency predecessor must finish its saved wait before any new effect', 
   assert.doesNotThrow(() => assertPredecessorWaitOrder(previous, current, [event]));
   assert.throws(() => assertPredecessorWaitOrder(previous, current, [{ ...event, tool_call_id: 'new_effect' }, event]));
   assert.throws(() => assertPredecessorWaitOrder(previous, current, [{ ...event, payload: { ...event.payload, success: false } }]));
+});
+
+test('completed effect refs accept a ceiling-sized turn and refuse one event more', () => {
+  const reasoning = { kind: 'reasoning_phase', payload: { text: 'r' } };
+  assert.deepEqual(completedEffectRefs(Array(MAX_CONTINUATION_TURN_EVENTS).fill(reasoning)), []);
+  assert.throws(() => completedEffectRefs(Array(MAX_CONTINUATION_TURN_EVENTS + 1).fill(reasoning)),
+    /runtime_continuation_effects_unproven/);
 });

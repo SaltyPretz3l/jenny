@@ -38,13 +38,17 @@ def _summariser_prompt_tokens() -> int:
     return estimate_messages_tokens([*messages, _RETRY_REMINDER_MESSAGE])
 
 
-def test_64k_window_with_42_measured_tools_compacts_near_33_7k() -> None:
+def test_64k_window_with_42_measured_tools_compacts_at_the_trigger_less_the_tools() -> None:
     budget = TokenBudget(
         context_window=65_536, max_output_tokens=16_384, tool_overhead_per_tool=278
     )
     assert budget.summary_reservation() == 8_192
     assert budget.effective_context(42) == 65_536 - 16_384 - 42 * 278 == 37_476
-    assert budget.auto_compact_threshold(42) == 33_728  # was 26,355 with the sum
+    # error line = 65_536 - max(16_384, 8_192 + 1_200) = 49_152; trigger = min(0.9 * 65_536 =
+    # 58_982, 49_152, 49_152 - 1) = 49_151; less 42 * 278 = 11_676 of tool schemas = 37_475
+    # (the sum of the two reserves compacted at 26,355).
+    assert budget.trigger() == 49_151
+    assert budget.auto_compact_threshold(42) == 49_151 - 42 * 278 == 37_475
 
 
 def test_small_window_uses_the_minimum_caps() -> None:
@@ -71,8 +75,17 @@ def test_summary_reservation_wins_when_larger_than_the_output() -> None:
     assert capped.effective_context(0) == 65_536 - 8_192
 
 
-def test_the_answer_request_still_fits_at_the_error_threshold() -> None:
-    budget = TokenBudget(context_window=65_536, max_output_tokens=16_384)
+@pytest.mark.parametrize(
+    "context_window",
+    [
+        # reply_reserve binds the trigger at the error line - 1 = 49_151: the error line is
+        # exactly W - floor = 49_152, so history + schemas = 32_768 + 16_384 = 49_152.
+        65_536,
+        200_000,  # the ratio binds (180_000 < 183_616), so the line is exactly W - floor
+    ],
+)
+def test_the_answer_request_still_fits_at_the_error_threshold(context_window: int) -> None:
+    budget = TokenBudget(context_window=context_window, max_output_tokens=16_384)
     # history + tool schemas + the full output reservation <= window
     assert budget.error_threshold(42) + budget.tool_overhead(42) <= budget.hard_prompt_limit()
 
@@ -80,11 +93,13 @@ def test_the_answer_request_still_fits_at_the_error_threshold() -> None:
 @pytest.mark.parametrize(
     ("context_window", "max_output_tokens", "num_tools", "per_tool"),
     [
-        (8_192, 8_192, 0, 500),
+        (8_192, 8_192, 0, 500),  # error line 8_192 - 2_224 = 5_968: 5_968 + 1_126 + 1_024 = 8_118
         (16_384, 16_384, 0, 500),
         (32_768, 8_192, 24, 500),
         (65_536, 16_384, 42, 278),  # the dogfood window
-        (65_536, 2_048, 0, 500),  # summary reservation larger than the output
+        # summary reservation larger than the output: error line 65_536 - 9_392 = 56_144,
+        # 56_144 + 1_126 + 8_192 = 65_462 <= 65_536
+        (65_536, 2_048, 0, 500),
         (131_072, 16_384, 0, 500),
         (200_000, 16_384, 46, 500),
     ],
@@ -129,30 +144,33 @@ def test_summariser_admits_the_whole_history_at_the_threshold(
     assert limit >= budget.error_threshold(num_tools)
 
 
-# -- a provider count: ~90% of the whole window, short of the reply floor (row 183 D1) ----------
+# -- one trigger for every engine: ~90% of the window, short of the reply floor (row 230) --------
 
 
 @pytest.mark.parametrize(
-    ("window", "trigger"),
-    [(350_000, 315_000), (262_144, 235_929), (200_000, 179_520), (65_536, 49_152),
-     (32_768, 24_576)],
+    ("window", "trigger", "reason"),
+    [(350_000, 315_000, "setting"), (262_144, 235_929, "setting"),
+     (200_000, 179_520, "reply_reserve"), (65_536, 49_152, "reply_reserve"),
+     (32_768, 24_576, "reply_reserve")],
 )
-def test_a_provider_count_triggers_at_the_plan_table(window: int, trigger: int) -> None:
+def test_the_trigger_follows_the_plan_table(window: int, trigger: int, reason: str) -> None:
     budget = TokenBudget(
-        context_window=window, max_output_tokens=128_000, fitted_output=True, provider_units=True,
+        context_window=window, max_output_tokens=128_000, fitted_output=True,
         tool_overhead_per_tool=900,
     )
-    assert budget.provider_trigger() == trigger
+    assert budget.trigger() == trigger
+    assert budget.trigger_reason() == reason
     # The message-estimate figure sits below it by the tool schemas, which the count includes.
     assert budget.auto_compact_threshold(44) == trigger - budget.tool_overhead(44)
     assert budget.warning_threshold(44) < budget.auto_compact_threshold(44)
     assert budget.auto_compact_threshold(44) < budget.error_threshold(44)
-    assert budget.provider_error_line() <= window
+    assert budget.error_line() <= window
 
 
-def test_the_estimate_source_keeps_its_reserves() -> None:
+def test_the_estimate_source_uses_the_same_formula_as_a_provider_count() -> None:
     padded = TokenBudget(context_window=245_000, max_output_tokens=128_000, fitted_output=True)
-    assert padded.auto_compact_threshold(0) == int(padded.effective_context(0) * 0.9)
-    assert padded.auto_compact_threshold(0) < TokenBudget(
-        context_window=245_000, max_output_tokens=128_000, fitted_output=True, provider_units=True,
-    ).auto_compact_threshold(0)
+    # floor = 20_480; trigger = min(int(0.9 * 245_000) = 220_500, 245_000 - 20_480 = 224_520)
+    assert padded.trigger() == 220_500
+    assert padded.auto_compact_threshold(0) == 220_500
+    # The old reserved shape (int(effective * 0.9) = 202_068) no longer sets any threshold.
+    assert padded.auto_compact_threshold(0) != int(padded.effective_context(0) * 0.9)

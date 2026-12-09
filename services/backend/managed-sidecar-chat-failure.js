@@ -98,6 +98,13 @@ async function settleManagedTurnFailure(service, {
   if (sidecarErrorMessage && !normalizedErrorPayload.error_message) {
     normalizedErrorPayload.error_message = sidecarErrorMessage;
   }
+  // A provider failure arrives as the generic loop code; its cloud code and classification ride in
+  // the RPC data (sidecar ToolExecutionFailure.to_error_data). Carry both, so an out-of-credit
+  // refusal gets its own card and zeroes the credit estimate (row 166 P2e).
+  for (const key of ['provider_code', 'classification']) {
+    const value = String(effectiveError?.rpc?.data?.[key] || '').trim().slice(0, 64);
+    if (/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value) && !normalizedErrorPayload[key]) normalizedErrorPayload[key] = value;
+  }
   noteToolObservationPayload(effectiveError?.rpc?.data?.tool_observations);
   const visibleCompletionEmitted = runtime.isVisibleCompletionEmitted();
   const reconnectReason = scheduleManagedSidecarReconnectAfterFailure(

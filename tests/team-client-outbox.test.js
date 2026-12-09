@@ -568,3 +568,15 @@ test('a stop during the stale sync writes nothing and sends nothing more', async
   assert.equal(o.sends.length, 1);
   assert.equal(o.writes.length, writesAtStop);
 });
+
+// Row 223 Phase 7: a waiting post tells the renderer what it links, so its row shows the chips before the host has it.
+test('a waiting post\'s view carries its refs; one without links has no refs key', async (t) => {
+  const s = await setup(t, { online: false });
+  const refs = [{ kind: 'conversation', session_id: 'sess_alpha_1' }];
+  assert.equal((await post(s, 'see this', { refs })).ok, true);
+  assert.equal((await post(s, 'plain')).ok, true);
+  const [linked, plain] = lastOutbox(s).outbox;
+  assert.deepEqual(linked.refs, refs);
+  assert.equal(Object.hasOwn(plain, 'refs'), false);
+  assert.equal(Object.hasOwn(linked, 'request_id'), false);
+});

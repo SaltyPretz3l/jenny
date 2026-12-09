@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import ctypes
 import os
 
@@ -12,10 +13,12 @@ except ImportError:  # pragma: no cover - resource is POSIX-only
 import selectors
 import subprocess
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
-from threading import Event
+from threading import Event, Lock
 from typing import Callable
 
+from .protocol import ENV_NAME_RE, MAX_ENV_VARS
 from .snapshot import snapshot_inputs
 
 OUTPUT_LIMIT = 256 * 1024
@@ -27,6 +30,7 @@ JOB_ARG_COUNT = 7
 MODES = ("copy", "synced")
 DRAIN_SECONDS = 0.1
 READY_MARKER_LIMIT = 16
+OUTPUT_PULL_LIMIT = 64 * 1024
 
 
 @dataclass(frozen=True)
@@ -50,6 +54,61 @@ class JobResult:
             "output_truncated": self.output_truncated,
             "reason": self.reason,
         }
+
+
+class OutputBuffer:
+    """Bounded, append-only live view of one job's stdout and stderr.
+
+    The job thread appends exactly the bytes the result keeps, so the chunk total never
+    exceeds the output budget. The control thread pulls chunks by sequence number; a pulled
+    chunk is never changed, and small appends merge only into a tail chunk nobody has pulled.
+    The final result stays authoritative and is never rebuilt from these chunks.
+    """
+
+    def __init__(self, job_id: str, limit: int = OUTPUT_LIMIT) -> None:
+        self.job_id = job_id
+        self._limit = limit
+        self._lock = Lock()
+        self._chunks: list[tuple[str, bytearray]] = []  # seq is the 1-based index
+        self._total = 0
+        self._served = 0  # highest seq ever handed out
+        self._finished = False
+
+    def append(self, stream: str, data: bytes) -> None:
+        with self._lock:
+            data = data[: max(0, self._limit - self._total)]
+            if not data or self._finished:
+                return
+            self._total += len(data)
+            if self._chunks and self._served < len(self._chunks):
+                last_stream, last = self._chunks[-1]
+                if last_stream == stream and len(last) + len(data) <= OUTPUT_PULL_LIMIT:
+                    last.extend(data)
+                    return
+            for start in range(0, len(data), OUTPUT_PULL_LIMIT):
+                self._chunks.append((stream, bytearray(data[start : start + OUTPUT_PULL_LIMIT])))
+
+    def finish(self) -> None:
+        with self._lock:
+            self._finished = True
+
+    def pull(self, after_seq: int) -> dict[str, object]:
+        """Return the response fields for chunks after after_seq, at most 64 KiB of data."""
+        with self._lock:
+            chunks: list[dict[str, object]] = []
+            size = 0
+            for index in range(after_seq, len(self._chunks)):
+                stream, data = self._chunks[index]
+                if chunks and size + len(data) > OUTPUT_PULL_LIMIT:
+                    break
+                size += len(data)
+                chunks.append({"seq": index + 1, "stream": stream,
+                               "data_b64": base64.b64encode(bytes(data)).decode("ascii")})
+            next_seq = after_seq + len(chunks)
+            # A cursor past the end (only the controller sends one) must not stop later tail merges.
+            self._served = max(self._served, min(next_seq, len(self._chunks)))
+            return {"job_id": self.job_id, "chunks": chunks, "next_seq": next_seq,
+                    "done": self._finished and next_seq >= len(self._chunks)}
 
 
 def _set_no_new_privs() -> None:
@@ -78,13 +137,39 @@ def _capability_sets_empty() -> bool:
         return False
 
 
-def _job_environment() -> dict[str, str]:
-    return {
-        "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-        "HOME": "/tmp",
-        "LANG": "C.UTF-8",
-        "LC_ALL": "C.UTF-8",
-    }
+# Names a job never takes from the project's variables: the fixed base below, and the
+# ones a shell or loader reads before the command runs. The host already drops these;
+# the worker does not rely on it.
+_FIXED_ENV = {
+    "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+    "HOME": "/tmp",
+    "LANG": "C.UTF-8",
+    "LC_ALL": "C.UTF-8",
+}
+_REFUSED_ENV = frozenset({
+    "ENV", "BASH_ENV", "IFS", "PS4", "SHELLOPTS", "BASHOPTS", "PROMPT_COMMAND", "CDPATH",
+    "GLOBIGNORE",
+})
+_REFUSED_ENV_PREFIXES = ("LD_", "JENNY_", "BASH_FUNC_")
+# One rule and one count with the request check in protocol.py.
+MAX_JOB_ENV_VARS = MAX_ENV_VARS
+
+
+def _job_environment(extra: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The fixed base, plus the project's variables that may ride with it."""
+    env: dict[str, str] = {}
+    for name, value in (extra or {}).items():
+        if len(env) >= MAX_JOB_ENV_VARS:
+            break
+        if (
+            not isinstance(name, str) or not isinstance(value, str) or "\x00" in value
+            or not ENV_NAME_RE.fullmatch(name) or name in _FIXED_ENV or name in _REFUSED_ENV
+            or name.startswith(_REFUSED_ENV_PREFIXES)
+        ):
+            continue
+        env[name] = value
+    env.update(_FIXED_ENV)
+    return env
 
 
 def _decode_output(value: bytearray, limit: int) -> tuple[str, bool]:
@@ -155,7 +240,8 @@ def job_entry() -> None:
         os.write(ready_fd, b"ready")
         os.close(0)
         os.open(os.devnull, os.O_RDONLY)
-        os.execve("/bin/sh", ["/bin/sh", "-c", command], _job_environment())
+        # This process was started with exactly the job's environment; filter it once more.
+        os.execve("/bin/sh", ["/bin/sh", "-c", command], _job_environment(os.environ))
     except (OSError, ValueError, RuntimeError):
         try:
             os.write(ready_fd, b"failed")
@@ -177,8 +263,14 @@ def run_command(  # noqa: C901, PLR0912, PLR0913, PLR0915 - bounded selector sta
     output_limit: int = OUTPUT_LIMIT,
     popen: Callable[..., subprocess.Popen[bytes]] = subprocess.Popen,
     mode: str = "copy",
+    on_output: Callable[[str, bytes], None] | None = None,
+    extra_env: Mapping[str, str] | None = None,
 ) -> JobResult:
-    """Capture one foreground command; PID1 exit owns all descendant cleanup."""
+    """Capture one foreground command; PID1 exit owns all descendant cleanup.
+
+    on_output(stream, data) is called with exactly the bytes kept under output_limit, so a
+    live view can never show more than the result keeps.
+    """
     if os.name != "posix":
         return JobResult("failed", None, "", "", False, "linux_required")
     if mode not in MODES:
@@ -207,7 +299,7 @@ def run_command(  # noqa: C901, PLR0912, PLR0913, PLR0915 - bounded selector sta
             user=uid,
             group=gid,
             extra_groups=[],
-            env=_job_environment(),
+            env=_job_environment(extra_env),
             pass_fds=(ready_w,),
         )
     except (OSError, ValueError):
@@ -266,6 +358,11 @@ def run_command(  # noqa: C901, PLR0912, PLR0913, PLR0915 - bounded selector sta
                 room = output_limit - total
                 output[key.data].extend(chunk[:room])
                 total += min(room, len(chunk))
+                if on_output is not None and room > 0:
+                    try:
+                        on_output(key.data, bytes(chunk[:room]))
+                    except Exception:  # noqa: BLE001 - a faulty live view must not fail the job
+                        on_output = None
                 if len(chunk) > room:
                     terminal, truncated = "output_limit", True
                     break

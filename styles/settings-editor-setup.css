@@ -1,0 +1,87 @@
+/* styles/settings-editor-setup.css - the Settings > Editor group "Tools on this PC"
+ * (renderer-settings-editor-setup.js) and the Workspace status-bar item "Setup: n missing"
+ * (renderer-ide-setup-status.js). Loaded via @import in styles.css after settings.css, which
+ * imports settings-rows.css; the rows reuse .settings-field--row and .settings-fold from there. */
+
+/* The summary line under the group copy: one dot and one sentence. */
+.setup-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin: 0 0 var(--space-4);
+  color: var(--text-secondary);
+  font-size: var(--font-size-footnote);
+}
+
+/* A sub-heading inside the one group ("This project uses"). No box of its own. */
+.setup-subheading {
+  margin: var(--space-4) 0 var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+/* One tool: a status dot and its name, then one line saying what it is for or what is wrong. */
+.setup-row .settings-field-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-4);
+}
+
+/* What the tool is for: beside the name when there is room, on its own line when there is not. */
+.setup-row-for {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.setup-row .settings-field-text {
+  min-width: 0;
+}
+
+/* Where a found tool lives: one line, shortened with an ellipsis, full text on hover. */
+.setup-row-where {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The command to type, on a line of its own, with Copy beside it. */
+.setup-command {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin-block-start: var(--space-2);
+  min-width: 0;
+}
+
+.setup-command code {
+  overflow: hidden;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-input-background);
+  color: var(--text-primary);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: all;
+}
+
+/* A tool this project does not use reads quieter: same row, muted name. */
+.setup-row[data-relevant="false"] .settings-field-title {
+  color: var(--text-secondary);
+}
+
+/* The Workspace status-bar item: the existing status dot and a short count. */
+.ide-statusbar-setup {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+}

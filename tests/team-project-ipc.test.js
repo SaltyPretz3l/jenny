@@ -3,7 +3,7 @@
 // Slice 3-9: the member client for shared projects (services/team/team-projects.js, project-list.js,
 // project-conversations.js) through team-service.js against the real in-process team host with the project half
 // (tests/helpers/team-client-host.js `projects: true`): each method's host operation and exact params, refused
-// payloads, role boundaries, the list's re-reads, the conversation and lease flow, and that nothing is left running.
+// payloads, role boundaries, the list's re-reads, the conversation flow (no driver seat), and that nothing is left running.
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -19,14 +19,31 @@ const {
   BACKGROUND, PROJECT_METHODS, drained, fakeTimers, lastPush, online, projectTeam, sentBy,
 } = require('./helpers/team-project-client-host');
 
-test('the method list is the 36 project methods, each with its mapped operation', () => {
+const THUMBS_UP = '\u{1F44D}'; // the host's reaction key rule: a non-ASCII character
+const ROOM_ADDED = ['conversationMessagePost', 'conversationMessageEdit', 'conversationMessageDelete', 'conversationMessageReact',
+  'conversationTyping', 'conversationQueueEdit', 'conversationQueueRemove', 'conversationQueueReorder', 'conversationAttach',
+  'conversationAttachCancel', 'conversationThreadRead', 'conversationThreadPost', 'conversationThreadEdit', 'conversationThreadDelete',
+  'conversationThreadReact'];
+
+test('the method list is the project methods, each with its mapped operation; the driver seat\'s two are gone, the ten room methods are in', () => {
   // Row 175 wave 5: the reader view's two methods follow the shared list.
-  // Row 175 round 2b: regenerate, edit and resend, branch, ask a teammate, hand the driver seat.
-  assert.deepEqual(Object.keys(PROJECT_OPERATIONS), [...PROJECT_METHODS, 'projectFiles', 'projectFileRead',
-    'projectRegenerate', 'projectEditResend', 'projectBranch', 'projectAskTeammate', 'projectHandDriver']);
-  assert.equal(PROJECT_OPERATIONS.conversationPreferences, 'sessions.preferences', 'row 172: leased, as conversationSend');
-  assert.deepEqual([PROJECT_OPERATIONS.projectFiles, PROJECT_OPERATIONS.projectFileRead],
-    ['team.project.files.list', 'team.project.files.read']);
+  // Row 175 round 2b: regenerate, edit and resend, branch, ask a teammate. Row 223: no control or hand-driver method.
+  assert.deepEqual(Object.keys(PROJECT_OPERATIONS).sort(), [...PROJECT_METHODS, 'projectFiles', 'projectFileRead',
+    'projectRegenerate', 'projectEditResend', 'projectBranch', 'projectAskTeammate', 'projectSettingsGet', 'projectSettingsSet', 'projectBriefGet', // row 223 Phase 4
+    'projectDecisionsList', 'projectBriefSet', 'projectDecisionAdd', 'projectDecisionUpdate', 'projectDecisionArchive', 'projectDecisionDelete', 'projectDecisionRestore', 'projectCatchUp', 'projectCatchUpCancel', 'conversationResume', 'projectChangesList', 'projectChangeRevert', 'projectFileWrite', 'projectFileUpload', 'conversationStatus', 'search', 'conversationAttachmentImage', 'conversationAttachmentText'].sort()); // Phase 6, Phase 7, L73/L74.2
+  for (const gone of ['conversationControl', 'projectHandDriver']) assert.equal(PROJECT_METHODS.includes(gone) || Object.hasOwn(PROJECT_OPERATIONS, gone), false, gone);
+  for (const added of ROOM_ADDED) assert.equal(PROJECT_METHODS.includes(added) && Object.hasOwn(PROJECT_OPERATIONS, added), true, added);
+  assert.equal(PROJECT_OPERATIONS.conversationPreferences, 'sessions.preferences', 'row 172');
+  // Row 223 Phase 1: each room call is one host operation; the attachment methods and close are local; no lease method remains.
+  assert.deepEqual([PROJECT_OPERATIONS.conversationMessagePost, PROJECT_OPERATIONS.conversationMessageEdit, PROJECT_OPERATIONS.conversationMessageDelete,
+    PROJECT_OPERATIONS.conversationMessageReact, PROJECT_OPERATIONS.conversationTyping, PROJECT_OPERATIONS.conversationQueueEdit,
+    PROJECT_OPERATIONS.conversationQueueRemove, PROJECT_OPERATIONS.conversationQueueReorder], ['team.project.message.post',
+    'team.project.message.edit', 'team.project.message.delete', 'team.project.message.react', 'team.project.typing',
+    'team.project.queue.edit', 'team.project.queue.remove', 'team.project.queue.reorder']);
+  assert.deepEqual(['Read', 'Post', 'Edit', 'Delete', 'React'].map((one) => PROJECT_OPERATIONS[`conversationThread${one}`]), ['read', 'post', 'edit', 'delete', 'react'].map((one) => `team.project.thread.${one}`));
+  assert.deepEqual([PROJECT_OPERATIONS.conversationAttach, PROJECT_OPERATIONS.conversationAttachCancel, PROJECT_OPERATIONS.conversationClose], [null, null, null]);
+  assert.deepEqual([PROJECT_OPERATIONS.projectFiles, PROJECT_OPERATIONS.projectFileRead, PROJECT_OPERATIONS.projectSettingsGet, PROJECT_OPERATIONS.projectSettingsSet],
+    ['team.project.files.list', 'team.project.files.read', 'team.project.settings.get', 'team.project.settings.set']); // row 223 Phase 3
 });
 
 // Row 175 wave 5: the reader view through main and the real host: each method's operation and exact params, the answer
@@ -98,51 +115,63 @@ test('each project method reaches the host as its operation with exactly its par
   assert.equal(created.ok, true, JSON.stringify(created));
   const sessionId = created.session.session_id;
   const bySession = { session_id: (value) => value === sessionId };
-  const leased = { ...bySession, control_generation: Number.isSafeInteger, expected_revision: (v) => typeof v === 'string' };
+  // Row 223 C4: no lease, so no command carries a control generation or an expected revision.
+  const unleased = { ...bySession, control_generation: (v) => v === undefined, expected_revision: (v) => v === undefined };
   const s = { session_id: sessionId };
   const opened = await expectOne(writer, 'conversationOpen', s, 'sessions.snapshot', { max_messages: 20 }, bySession);
   assert.equal(opened.ok, true, JSON.stringify(opened));
-  await expectOne(writer, 'conversationControl', { ...s, action: 'take' }, 'control.acquire', {}, bySession);
-  const sent = await expectOne(writer, 'conversationSend', { ...s, prompt: 'hello' }, 'chat.send', { prompt: 'hello' }, leased);
+  const sent = await expectOne(writer, 'conversationSend', { ...s, prompt: 'hello' }, 'chat.send', { prompt: 'hello' }, unleased);
   assert.equal(sent.ok, true, JSON.stringify(sent));
-  await expectOne(writer, 'conversationCancel', { ...s, stream_id: 'stream_1' }, 'chat.cancel', { stream_id: 'stream_1' }, leased);
-  await expectOne(writer, 'conversationRename', { ...s, title: 'Plan B' }, 'sessions.rename', { title: 'Plan B' }, leased);
+  await expectOne(writer, 'conversationCancel', { ...s, stream_id: 'stream_1' }, 'chat.cancel', { stream_id: 'stream_1' }, unleased);
+  await expectOne(writer, 'conversationRename', { ...s, title: 'Plan B' }, 'sessions.rename', { title: 'Plan B' }, unleased);
+  // Row 223 Phase 1: a teammate's message, its edit and reaction and deletion, and the typing hint, each as its host operation.
+  const room = { project_id: projectId, ...s };
+  const posted = await expectOne(writer, 'conversationMessagePost', { ...room, text: 'Hello team' }, 'team.project.message.post',
+    { ...room, text: 'Hello team' }, unleased);
+  assert.equal(posted.ok, true, JSON.stringify(posted));
+  const [edited, reacted, typed] = [
+    await expectOne(writer, 'conversationMessageEdit', { ...room, message_id: posted.message_id, text: 'Hello all' }, 'team.project.message.edit',
+      { ...room, message_id: posted.message_id, text: 'Hello all' }, unleased),
+    await expectOne(writer, 'conversationMessageReact', { ...room, message_id: posted.message_id, key: THUMBS_UP, on: true },
+      'team.project.message.react', { ...room, message_id: posted.message_id, key: THUMBS_UP, on: true }, unleased),
+    await expectOne(writer, 'conversationTyping', room, 'team.project.typing', room, unleased)];
+  assert.deepEqual([edited.ok, reacted.ok, typed], [true, true, { ok: true }], JSON.stringify([edited, reacted]));
+  const deleted = await expectOne(writer, 'conversationMessageDelete', { ...room, message_id: posted.message_id }, 'team.project.message.delete',
+    { ...room, message_id: posted.message_id }, unleased);
+  assert.equal(deleted.ok, true, JSON.stringify(deleted));
   const decide = { stream_id: 'stream_1', approval_id: 'approval_x', decision_revision: 'rev_1', approved: true };
   await expectOne(writer, 'conversationDecide', { ...s, ...decide }, 'approval.resolve', decide, bySession);
   const answer = { stream_id: 'stream_1', question_ref: 'question_x', answers: [{ question_id: 'q1', answer: 'yes' }] };
   await expectOne(writer, 'conversationAnswer', { ...s, ...answer }, 'questions.answer', answer, bySession);
   await expectOne(writer, 'conversationDecline', { ...s, stream_id: 'stream_1', question_ref: 'question_x' }, 'questions.decline',
     { stream_id: 'stream_1', question_ref: 'question_x' }, bySession);
-  await expectOne(writer, 'conversationControl', { ...s, action: 'release' }, 'control.release', {},
-    { ...bySession, control_generation: Number.isSafeInteger });
-  // A delete with no lease held takes it first (an admin's, on a conversation with no running turn).
+  // A delete is one command (an admin's, on a conversation with no running turn).
   const spare = await owner.call('conversationCreate', { ...team, project_id: projectId });
   await owner.call('conversationOpen', { ...team, session_id: spare.session.session_id });
   const del = await sentBy(seen, () => owner.call('conversationDelete', { ...team, session_id: spare.session.session_id }));
-  assert.deepEqual(del.sent.map((c) => c.operation), ['control.acquire', 'sessions.delete'], JSON.stringify(del.answer));
-  assert.deepEqual(del.sent[1].params, {});
-  assert.equal(del.sent[1].session_id, spare.session.session_id);
-  assert.equal(leased.expected_revision(del.sent[1].expected_revision), true);
+  assert.deepEqual(del.sent.map((c) => c.operation), ['sessions.delete'], JSON.stringify(del.answer));
+  assert.deepEqual(del.sent[0].params, {});
+  assert.equal(del.sent[0].session_id, spare.session.session_id);
+  assert.equal(unleased.expected_revision(del.sent[0].expected_revision), true);
   assert.equal(del.answer.ok, true, JSON.stringify(del.answer));
-  // Row 169, the list's row menu: a rename of a conversation this client has not open reads its revision, borrows
-  // the lease and hands it back; the host applies the title and the conversation is still not open here.
+  // Row 169, the list's row menu: a rename of a conversation this client has not open is one command with no lease and no
+  // read first; the host applies the title and the conversation is still not open here.
   const rowMade = await writer.call('conversationCreate', { ...team, project_id: projectId });
   const rowIds = { ...team, session_id: rowMade.session.session_id };
   const rowRenamed = await sentBy(seen, () => writer.call('conversationRename', { ...rowIds, title: 'From the list' }), ['sessions.snapshot']);
-  assert.deepEqual(rowRenamed.sent.map((c) => c.operation), ['sessions.snapshot', 'control.acquire', 'sessions.rename', 'control.release'],
-    JSON.stringify(rowRenamed.answer));
+  assert.deepEqual(rowRenamed.sent.map((c) => c.operation), ['sessions.rename'], JSON.stringify(rowRenamed.answer));
   assert.equal(rowRenamed.answer.ok, true, JSON.stringify(rowRenamed.answer));
   assert.equal((await writer.call('conversationSend', { ...rowIds, prompt: 'x' })).error.reason, 'team_conversation_not_open');
   const rowRead = await writer.call('conversationOpen', rowIds);
   assert.equal(rowRead.snapshot.session.title, 'From the list');
-  assert.equal(rowRead.snapshot.control, null, 'the borrowed lease was handed back');
+  assert.equal(rowRead.snapshot.control, null, 'no lease anywhere');
   // Row 169: the page before a message is the host's own paging, for an open conversation.
   const olderPage = await expectOne(writer, 'conversationOpen', { session_id: rowIds.session_id, before_message_id: 'msg_none' }, 'sessions.snapshot',
     { max_messages: 20, before_message_id: 'msg_none' }, { session_id: (value) => value === rowIds.session_id });
   assert.equal(olderPage.error.reason, 'message_cursor_unknown', 'the host answers a cursor it does not know; the conversation stays open');
   assert.equal((await writer.call('conversationOpen', rowIds)).ok, true);
   await writer.call('conversationClose', rowIds);
-  // Closing a conversation that holds no lease sends nothing.
+  // Closing a conversation sends nothing.
   const reopened = await writer.call('conversationCreate', { ...team, project_id: projectId });
   await writer.call('conversationOpen', { ...team, session_id: reopened.session.session_id });
   const closed = await sentBy(seen, () => writer.call('conversationClose', { ...team, session_id: reopened.session.session_id }));
@@ -174,6 +203,7 @@ test('each project method reaches the host as its operation with exactly its par
   const tried = await expectOne(owner, 'conversationDecide', { session_id: sessionId, ...always }, 'approval.resolve', always,
     bySession);
   assert.equal(tried.ok, false, 'no approval waits: the host answers stale');
+  assert.deepEqual(seen.filter((c) => c.operation.startsWith('control.')), [], 'no control.acquire, heartbeat or release in the whole run');
 });
 
 test('a bad payload is refused in main with zero host requests', async (t) => {
@@ -195,11 +225,36 @@ test('a bad payload is refused in main with zero host requests', async (t) => {
     ['conversationOpen', { team_id: teamId, session_id: '../etc' }],
     ['conversationSend', { team_id: teamId, session_id: s, prompt: 'x'.repeat(100_001) }],
     ['conversationSend', { team_id: teamId, session_id: s }],
-    ['conversationControl', { team_id: teamId, session_id: s, action: 'steal' }],
+    ['conversationSend', { team_id: teamId, session_id: s, prompt: 'x', attachment_ids: [] }],
+    ['conversationSend', { team_id: teamId, session_id: s, prompt: 'x', attachment_ids: ['a', 'a'] }],
+    ['conversationControl', { team_id: teamId, session_id: s, action: 'take' }], ['projectHandDriver', { team_id: teamId, project_id: projectId, session_id: s, member_id: 'member_x' }],
+    // Row 223 Phase 1: the message, typing, queue and attachment payloads.
+    ['conversationMessagePost', { team_id: teamId, project_id: projectId, session_id: s, text: '' }],
+    ['conversationMessagePost', { team_id: teamId, project_id: projectId, session_id: s, text: 'x'.repeat(16_001) }],
+    ['conversationMessagePost', { team_id: teamId, project_id: projectId, session_id: s, text: 'hi', mentions: ['device_x'] }],
+    ['conversationMessagePost', { team_id: teamId, session_id: s, text: 'hi' }],
+    ['conversationMessageEdit', { team_id: teamId, project_id: projectId, session_id: s, message_id: 'has space', text: 'hi' }],
+    ['conversationMessageDelete', { team_id: teamId, project_id: projectId, session_id: s }],
+    ['conversationMessageReact', { team_id: teamId, project_id: projectId, session_id: s, message_id: 'm1', key: 'k'.repeat(33), on: true }],
+    ['conversationTyping', { team_id: teamId, project_id: projectId, session_id: s, extra: 1 }],
+    ['conversationQueueEdit', { team_id: teamId, project_id: projectId, session_id: s, queue_id: 'q_bad', prompt: 'x' }],
+    ['conversationQueueRemove', { team_id: teamId, project_id: projectId, session_id: s, queue_id: 'q_0123456789ABCDEFGHJKMNPQRS', extra: 1 }],
+    ['conversationQueueReorder', { team_id: teamId, project_id: projectId, session_id: s, queue_id: 'q_0123456789ABCDEFGHJKMNPQRS', position: 9 }],
+    // Row 223 Phase 2: the side-thread payloads (a bad root kind, reply id, text or an unknown field).
+    ['conversationThreadPost', { team_id: teamId, project_id: projectId, session_id: s, root_id: 'msg_1', root_kind: 'row', text: 'hi' }],
+    ['conversationThreadPost', { team_id: teamId, project_id: projectId, session_id: s, root_id: 'msg_1', root_kind: 'message', text: 'x'.repeat(32_001) }],
+    ['conversationThreadPost', { team_id: teamId, project_id: projectId, session_id: s, root_id: 'has space', root_kind: 'message', text: 'hi' }],
+    ['conversationThreadEdit', { team_id: teamId, project_id: projectId, session_id: s, root_id: 'msg_1', reply_id: 'thr_bad', text: 'hi' }],
+    ['conversationThreadDelete', { team_id: teamId, project_id: projectId, session_id: s, root_id: 'msg_1', reply_id: 'thr_0123456789ABCDEFGHJKMNPQRS', extra: 1 }],
+    ['conversationThreadReact', { team_id: teamId, project_id: projectId, session_id: s, root_id: 'msg_1', reply_id: 'thr_0123456789ABCDEFGHJKMNPQRS', key: 'k', on: 'yes' }],
+    ['conversationThreadRead', { team_id: teamId, project_id: projectId, session_id: s, root_id: 'x'.repeat(513) }],
+    ['conversationAttach', { team_id: teamId, session_id: s, upload_id: 'u1', name: 'a.pdf', type: 'application/pdf', bytes: new Uint8Array(1) }],
+    ['conversationAttach', { team_id: teamId, session_id: s, upload_id: 'bad id', name: 'a.png', type: 'image/png', bytes: new Uint8Array(1) }],
+    ['conversationAttachCancel', { team_id: teamId, session_id: s, upload_id: 'u1' }],
     ['conversationDecide', { team_id: teamId, session_id: s, stream_id: 'stream_1', approval_id: 'a', decision_revision: 'r', approved: 'yes' }],
     ['conversationAnswer', { team_id: teamId, session_id: s, stream_id: 'stream_1', question_ref: 'q', answers: [1] }],
     ['uploadFolder', { team_id: teamId, project_id: projectId, path: 'C:\\x' }],
-    ['downloadProject', { team_id: teamId, project_id: projectId, folder: '/tmp' }],
+    ['downloadProject', { team_id: teamId, project_id: projectId, folder: '/tmp' }], ...['importPlan', 'projectLink', 'updatePlan'].map((method) => [method, { team_id: teamId, project_id: projectId, path: 'C:\\x' }]), ['importStart', { team_id: teamId, project_id: projectId, token: 'not-a-token', leave_out: true }], ['projectUnlink', { team_id: teamId, project_id: 'nope' }], ['updateStart', { team_id: teamId, project_id: projectId, token: 'not-a-token' }], // row 225
     ['uploadCancel', { team_id: teamId, project_id: projectId }],
     ['projectMembers', { team_id: teamId, project_id: 'project_bad id' }],
     ['projectRemoveMember', { team_id: teamId, project_id: projectId, member_id: 'device_x' }],
@@ -328,7 +383,7 @@ test('a read an event overtook is dropped and read again', async () => {
   list.stop();
 });
 
-test('the conversation and lease flow: viewing, take over, refused heartbeat, not viewing, unattended', async (t) => {
+test('the conversation flow with no driver seat: viewing, a second member sends, no lease event, not viewing, unattended', async (t) => {
   const f = await projectTeam(t);
   const { teamId, projectId, writer, owner } = f;
   const team = { team_id: teamId };
@@ -337,29 +392,35 @@ test('the conversation and lease flow: viewing, take over, refused heartbeat, no
   const s = { ...team, session_id: sessionId };
   await writer.call('conversationOpen', s);
   assert.ok(await waitUntil(() => lastPush(writer, 'viewers')?.viewers.includes(writer.member.member_id)), 'viewing at open');
-  // A tick sends the viewing heartbeat; a send without the lease takes it first.
+  // A tick sends the viewing heartbeat; a send is one command, with no lease to take first.
   const views = () => f.seen.filter((c) => c.operation === 'session.view').length;
   const v = views();
   writer.timers.tick();
   assert.ok(await waitUntil(() => views() > v));
   assert.equal((await writer.call('conversationSend', { ...s, prompt: 'go' })).ok, true);
-  assert.equal(lastPush(writer, 'lease')?.held, true);
-  // Another member's plain take is refused as it is, once.
+  // Another member sends into the same conversation at once: nothing refuses it, and nothing looks for a seat; the turn
+  // is running, so the ask joins the shared Next up queue, which the writer's open view reads again.
   await owner.call('conversationOpen', s);
   const before = f.seen.length;
-  const refused = await owner.call('conversationSend', { ...s, prompt: 'me too' });
-  assert.equal(refused.error.reason, 'control_lease_unavailable');
-  assert.equal(f.seen.slice(before).filter((c) => c.operation === 'control.acquire').length, 1, 'never looped');
-  // A take over by the owner: the writer's lease ends on the control_changed naming someone else.
-  assert.equal((await owner.call('conversationControl', { ...s, action: 'takeover' })).ok, true);
-  assert.ok(await waitUntil(() => lastPush(writer, 'lease')?.held === false), 'lease dropped on control_changed');
-  const forwarded = lastPush(writer, 'conversation_event', (p) => p.event_type === 'control_changed');
-  assert.equal(forwarded.event.member_id, f.me.member_id);
+  const second = await owner.call('conversationSend', { ...s, prompt: 'me too' });
+  assert.deepEqual([second.ok, second.queued, second.position], [true, true, 1], JSON.stringify(second));
+  assert.deepEqual(f.seen.slice(before).filter((c) => c.operation === 'chat.send').length, 1, 'sent once, never looped');
+  assert.ok(await waitUntil(() => lastPush(writer, 'snapshot')?.snapshot.queue.length === 1), 'the writer reads the queue');
+  const queued = { ...team, project_id: projectId, session_id: sessionId, queue_id: second.queue_id };
+  for (const [method, extra] of [['conversationQueueEdit', { prompt: 'me too, later' }], ['conversationQueueReorder', { position: 1 }]]) {
+    const changed = await owner.call(method, { ...queued, ...extra });
+    assert.deepEqual([changed.ok, changed.queue_id, changed.size], [true, second.queue_id, 1], `${method} ${JSON.stringify(changed)}`);
+  }
+  assert.equal((await owner.call('conversationQueueRemove', queued)).size, 0);
+  assert.ok(await waitUntil(() => lastPush(writer, 'snapshot')?.snapshot.queue.length === 0), 'and reads it empty again');
+  // Typing is live only: the writer's open view is told who is typing.
+  assert.equal((await owner.call('conversationTyping', { ...team, project_id: projectId, session_id: sessionId })).ok, true);
+  assert.ok(await waitUntil(() => lastPush(writer, 'conversation_event', (p) => p.event_type === 'team_conv_typing'
+    && p.event.member_id === f.me.member_id)), 'typing forwarded');
   assert.equal(JSON.stringify(writer.pushes).includes('client_id'), false, 'no client id in a push');
   // A waiting approval in a turn the writer started: a writer whose device is not viewing is refused by the host.
   const backend = f.host.env.core.composition.backend;
   backend.approveToolCall = (key) => backend.pendingToolApprovals.delete(key); // as team-approvals-fixture.js
-  await owner.call('conversationControl', { ...s, action: 'release' });
   backend.cancelChatStream(backend.sessionStore.peekActiveTurn(sessionId).stream_id);
   const now = new Date().toISOString();
   backend.sessionStore.appendMessage(sessionId, { id: 'message_turn', role: 'user', content: 'x',
@@ -384,16 +445,20 @@ test('the conversation and lease flow: viewing, take over, refused heartbeat, no
   assert.equal(decided.ok, true, JSON.stringify(decided));
   assert.ok(await waitUntil(() => lastPush(writer, 'conversation_event', (p) => p.event_type === 'decision_changed'
     && p.event.approver_member_id === writer.member.member_id && p.event.approved === true)), 'approver forwarded');
-  // An unattended approval is forwarded for an open conversation and counted on the list.
+  // An unattended approval is forwarded for an open conversation and counted on the list. The retired seat's event
+  // came first on the same stream: it is not forwarded and no lease push ever exists.
   await writer.call('projectList', team);
+  f.host.publishEvent('control_changed', { session_id: sessionId, member_id: f.me.member_id, expires_at: 5 });
   f.host.publishEvent('approval_unattended', { session_id: sessionId, stream_id: 'stream_1', approval_id: 'approval_u',
     prompter_member_id: writer.member.member_id });
   assert.ok(await waitUntil(() => lastPush(writer, 'conversation_event', (p) => p.event_type === 'approval_unattended')));
   // The count change pushes that conversation's entry alone (fix 14).
   assert.ok(await waitUntil(() => lastPush(writer, 'activity', (p) => p.session_id === sessionId)?.approvals === 1));
+  assert.equal(writer.pushes.some((p) => p.kind === 'lease' || p.event_type === 'control_changed'), false, 'no seat event reached the renderer');
+  assert.deepEqual(f.seen.filter((c) => c.operation.startsWith('control.')), [], 'and none was ever asked of the host');
 });
 
-test('a refused heartbeat ends the lease; at most eight conversations open per team', async (t) => {
+test('at most eight conversations open per team; a writer made a reader keeps viewing, with one timer each and no lease timer', async (t) => {
   const f = await projectTeam(t);
   const { teamId, projectId, writer, owner } = f;
   const team = { team_id: teamId };
@@ -407,36 +472,34 @@ test('a refused heartbeat ends the lease; at most eight conversations open per t
   const again = await writer.call('conversationOpen', { ...team, session_id: ids[0] });
   assert.equal(again.snapshot.session.session_id, ids[0], JSON.stringify(again));
   assert.equal(writer.service.projectResources().conversations, CONVERSATION_LIMITS.MAX_OPEN);
-  const s = { ...team, session_id: ids[0] };
-  assert.equal((await writer.call('conversationControl', { ...s, action: 'take' })).ok, true);
-  // The writer becomes a reader: the host drops its lease and sends no event; the next heartbeat is refused.
+  // The writer becomes a reader: it still reads, so every conversation stays open and viewed.
   await owner.call('projectSetMember', { ...team, project_id: projectId, member_id: writer.member.member_id, role: 'reader' });
   await drained(writer, f.seen);
+  const views = f.seen.filter((c) => c.operation === 'session.view').length;
   writer.timers.tick();
-  assert.ok(await waitUntil(() => lastPush(writer, 'lease', (p) => p.session_id === ids[0])?.held === false), 'refused heartbeat');
-  assert.equal(writer.service.projectResources().timers, CONVERSATION_LIMITS.MAX_OPEN, 'one viewing timer each, no lease timer');
+  assert.ok(await waitUntil(() => f.seen.filter((c) => c.operation === 'session.view').length > views), 'a viewing tick goes');
+  assert.deepEqual([writer.service.projectResources().conversations, writer.service.projectResources().timers],
+    [CONVERSATION_LIMITS.MAX_OPEN, CONVERSATION_LIMITS.MAX_OPEN], 'one viewing timer each, no lease timer');
+  assert.deepEqual(f.seen.filter((c) => c.operation.startsWith('control.')), [], 'no lease traffic');
 });
 
-test('fix list M4: after a reload with no close, opening again keeps one entry; close-all releases the lease and the view', async (t) => {
+test('fix list M4: after a reload with no close, opening again keeps one entry; close-all ends the view and sends nothing', async (t) => {
   const f = await projectTeam(t);
   const { teamId, projectId, writer, owner } = f;
   const team = { team_id: teamId };
   const s = { ...team, session_id: (await owner.call('conversationCreate', { ...team, project_id: projectId })).session.session_id };
   const counts = () => { const r = writer.service.projectResources(); return { conversations: r.conversations, timers: r.timers }; };
   assert.equal((await writer.call('conversationOpen', s)).ok, true);
-  assert.equal((await writer.call('conversationControl', { ...s, action: 'take' })).ok, true);
   // The renderer reloads: nothing was closed. The new one opens it again.
   const again = await writer.call('conversationOpen', s);
   assert.equal(again.ok, true, JSON.stringify(again));
   assert.equal(again.snapshot.session.session_id, s.session_id);
-  assert.deepEqual(counts(), { conversations: 1, timers: 2 }, 'one entry: one view timer and the lease heartbeat');
+  assert.deepEqual(counts(), { conversations: 1, timers: 1 }, 'one entry: one view timer');
   await drained(writer, f.seen);
-  const closed = await sentBy(f.seen, () => writer.call('conversationCloseAll', team), ['control.release'], writer);
-  assert.equal(closed.answer.ok, true);
-  assert.equal(closed.sent.filter((command) => command.operation === 'control.release').length, 1, 'the held lease released');
-  assert.deepEqual(counts(), { conversations: 0, timers: 0 }, 'no view heartbeat, no lease heartbeat');
+  const closed = await sentBy(f.seen, () => writer.call('conversationCloseAll', team), [], writer);
+  assert.deepEqual(closed, { answer: { ok: true }, sent: [] }, 'nothing to release');
+  assert.deepEqual(counts(), { conversations: 0, timers: 0 }, 'no view heartbeat');
   assert.equal((await owner.call('conversationOpen', s)).ok, true);
-  assert.equal((await owner.call('conversationControl', { ...s, action: 'take' })).ok, true, 'the lease is free for another member');
 });
 
 test('nothing is left running after leave, revoke, drop and stopAll', async (t) => {
@@ -449,8 +512,7 @@ test('nothing is left running after leave, revoke, drop and stopAll', async (t) 
     await one.call('conversationOpen', s);
     assert.equal(one.service.projectResources().timers >= 1, true);
   }
-  await f.writer.call('conversationControl', { ...s, action: 'take' });
-  assert.deepEqual(f.writer.service.projectResources().timers, 2);
+  assert.deepEqual(f.writer.service.projectResources().timers, 1, 'the viewing timer only');
   // Leave: the team is gone from this Jenny.
   assert.equal((await f.writer.service.handle('leave', team)).ok, true);
   assert.ok(await waitUntil(() => lastPush(f.writer, 'team_gone')), 'leave drops the team');
@@ -468,19 +530,19 @@ test('nothing is left running after leave, revoke, drop and stopAll', async (t) 
   assert.equal(f.owner.timers.size(), 0);
 });
 
-test('a stale revision is answered as it is, one snapshot read takes the current one, nothing is resent', async () => {
+test('a send carries no expected revision; a host revision conflict is answered as it is, once, and the next try lands', async () => {
   const sent = [];
   const snapshot = (rev) => ({ ok: true, snapshot: { cursor: 1, session: { session_id: 'sess_a', title: 'T', revision: rev,
     plan_mode: false }, messages: [], message_count: 0, has_more: false, active_turn: null, pending_approvals: [],
     pending_questions: [] } });
   let revision = 'boot:1';
+  let refuseOnce = 1;
   const manager = { command: async (operation, params, { envelope }) => {
-    sent.push([operation, envelope.expected_revision ?? null]);
+    sent.push([operation, Object.keys(envelope)]);
     if (operation === 'sessions.snapshot') return snapshot(revision);
-    if (operation === 'control.acquire') return { ok: true, lease: { session_id: 'sess_a', client_id: 'c', generation: 1, expires_at: 1 } };
     if (operation === 'chat.send') {
-      return envelope.expected_revision === revision ? { ok: true, revision }
-        : { ok: false, error: { code: 'CMP-HOST-0004', reason: 'revision_conflict', retryable: true } };
+      return refuseOnce-- > 0 ? { ok: false, error: { code: 'CMP-HOST-0004', reason: 'revision_conflict', retryable: true } }
+        : { ok: true, revision };
     }
     return { ok: true, viewing: true, viewers: [] };
   } };
@@ -490,9 +552,10 @@ test('a stale revision is answered as it is, one snapshot read takes the current
   revision = 'boot:2';
   const refused = await conv.call('conversationSend', { session_id: 'sess_a', prompt: 'hi' });
   assert.deepEqual(refused, { ok: false, error: { code: 'CMP-HOST-0004', reason: 'revision_conflict', retryable: true } });
-  assert.deepEqual(sent.filter(([op]) => op === 'chat.send'), [['chat.send', 'boot:1']], 'sent once');
+  assert.deepEqual(sent.filter(([op]) => op === 'chat.send'), [['chat.send', ['session_id']]], 'sent once, the session id alone in the envelope');
   assert.equal((await conv.call('conversationSend', { session_id: 'sess_a', prompt: 'hi' })).ok, true, 'the next try lands');
-  assert.deepEqual(sent.filter(([op]) => op === 'chat.send').at(-1), ['chat.send', 'boot:2']);
+  assert.deepEqual(sent.filter(([op]) => op === 'chat.send').at(-1), ['chat.send', ['session_id']]);
+  assert.equal(sent.some(([op]) => op.startsWith('control.')), false);
   conv.stop();
   assert.equal(timers.size(), 0);
 });

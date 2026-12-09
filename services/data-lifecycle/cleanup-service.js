@@ -7,6 +7,9 @@ const { removeTree } = require('../fs-remove-no-follow');
 const { parsePreservedCorruptName } = require('../backend/corrupt-file-preserve');
 const { WORKSPACE_PORTABLE_NAMES } = require('./data-inventory');
 const { DERIVED_INDEX_CHILDREN, isDerivedIndexCorruptCopy } = require('./derived-indexes');
+const {
+  STORAGE_ROOT_CHILDREN, isSameLocation, isWithinOrEqual, pathsOverlap, separateStorageRoot,
+} = require('./storage-root-paths');
 
 const MAX_RETAINED_WORKSPACE_CHILDREN = 50;
 const KNOWN_RUNTIME_CHILDREN = Object.freeze([
@@ -65,6 +68,7 @@ const KNOWN_USER_DATA_CHILDREN = Object.freeze([
   'image-models.json.part',
   'IndexedDB',
   'knowledge.json',
+  'llama-server-fit-cache.json', // backend/llama-server-fit-cache.js
   'llama-server.pid',
   'Local State',
   'Local Storage',
@@ -200,6 +204,7 @@ const WORKSPACE_CHILD_KINDS = Object.freeze({
   workspace_cache_child: WORKSPACE_PURGE_ONLY_NAMES,
 });
 
+
 // Only the exact string 'all' selects whole-.jenny removal. Anything else,
 // including a missing value, removes just the children the workspace archive
 // carries (WORKSPACE_PORTABLE_NAMES) and the purge-only caches.
@@ -211,6 +216,8 @@ function buildCleanupTargets({
   workspaceRemovalScope = 'archived',
   includeUserData = true,
   removeSkills = false,
+  storageRoot = '',
+  removeStorageModels = false,
 } = {}) {
   if (includeUserData && !String(userDataPath || '').trim()) {
     throw new TypeError('buildCleanupTargets requires userDataPath.');
@@ -240,6 +247,16 @@ function buildCleanupTargets({
       targets.push({ kind: 'runtime_skills', root, name: RUNTIME_SKILLS_NAME, path: path.join(root, RUNTIME_SKILLS_NAME) });
     }
   }
+  const separateRoot = removeStorageModels === true ? separateStorageRoot(userDataPath, storageRoot) : '';
+  if (separateRoot) {
+    for (const name of STORAGE_ROOT_CHILDREN) {
+      const targetPath = path.join(separateRoot, name);
+      // A folder that holds the profile is never a target, whatever the setting says.
+      if (fs.existsSync(targetPath) && !pathsOverlap(targetPath, userDataPath)) {
+        targets.push({ kind: 'storage_root_child', root: separateRoot, name, path: targetPath });
+      }
+    }
+  }
   if (removeWorkspaceData && workspaceRoot) {
     const root = path.resolve(workspaceRoot);
     if (workspaceRemovalScope === 'all') {
@@ -259,13 +276,17 @@ function buildCleanupTargets({
   return targets;
 }
 
-function validateCleanupTarget(target) {
+function validateCleanupTarget(target, { storageRoot = '' } = {}) {
   const resolved = path.resolve(String(target?.path || ''));
   if (!resolved || resolved === path.parse(resolved).root) return false;
   const root = path.resolve(String(target.root || ''));
   if (!root || root === path.parse(root).root) return false;
   const relative = path.relative(root, resolved);
   if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return false;
+  if (target.kind === 'storage_root_child') {
+    return STORAGE_ROOT_CHILDREN.includes(target.name) && relative === target.name
+      && Boolean(storageRoot) && isSameLocation(root, storageRoot);
+  }
   if (target.kind === 'runtime_child') {
     return KNOWN_RUNTIME_CHILDREN.includes(target.name) && relative === target.name;
   }
@@ -324,7 +345,7 @@ function listUnknownRuntimeChildren(runtimePath) {
     .sort();
 }
 
-function listUnknownUserDataChildren(userDataPath) {
+function listUnknownUserDataChildren(userDataPath, storageRoot = '') {
   if (!userDataPath || !fs.existsSync(userDataPath)) return [];
   const rootStat = safeLstat(userDataPath);
   if (!rootStat?.isDirectory() || rootStat.isSymbolicLink()) return [];
@@ -332,6 +353,8 @@ function listUnknownUserDataChildren(userDataPath) {
   const owned = new Set(listOwnedDerivedFiles(userDataPath));
   return fs.readdirSync(userDataPath)
     .filter((name) => !known.has(name.toLocaleLowerCase('en-US')) && !owned.has(name))
+    // A models folder kept inside the profile is the root's to keep, not an unknown item.
+    .filter((name) => !storageRoot || !isWithinOrEqual(storageRoot, path.join(userDataPath, name)))
     .sort();
 }
 
@@ -360,10 +383,18 @@ async function finishArchivedWorkspaceRemoval(workspaceRoot, results) {
 }
 
 async function cleanupJennyData(options = {}) {
-  const targets = buildCleanupTargets(options);
+  // Row 216 phase 2: cleanup never touches a separate storage root, except the three folders an explicit choice names.
+  const storageRoot = separateStorageRoot(options?.userDataPath, options?.storageRoot);
+  const targets = buildCleanupTargets({ ...options, storageRoot });
   const results = [];
   for (const target of targets) {
-    if (!validateCleanupTarget(target)) {
+    // Defense in depth: nothing in, equal to, or around the storage root goes, unless it is
+    // one of the three folders an explicit choice named.
+    if (storageRoot && target.kind !== 'storage_root_child' && pathsOverlap(storageRoot, target.path)) {
+      results.push(cleanupResult(target, 'retained', 'storage_root'));
+      continue;
+    }
+    if (!validateCleanupTarget(target, { storageRoot })) {
       results.push(cleanupResult(target, 'retained', 'unsafe_target'));
       continue;
     }
@@ -402,7 +433,7 @@ async function cleanupJennyData(options = {}) {
     results.push(cleanupResult({ kind: 'runtime_inventory', name: '.companion' }, 'retained', boundedFsReason(error)));
   }
   try {
-    unknownUserDataChildren = listUnknownUserDataChildren(options.userDataPath);
+    unknownUserDataChildren = listUnknownUserDataChildren(options.userDataPath, storageRoot);
   } catch (error) {
     results.push(cleanupResult({ kind: 'profile_inventory', name: 'Jenny profile' }, 'retained', boundedFsReason(error)));
   }
@@ -410,6 +441,7 @@ async function cleanupJennyData(options = {}) {
     !results.some((entry) => entry.status === 'retained')
     && unknownUserDataChildren.length === 0
     && options.includeUserData !== false
+    && !(storageRoot && isWithinOrEqual(options.userDataPath, storageRoot))
   ) {
     try {
       await fs.promises.rmdir(path.resolve(options.userDataPath));

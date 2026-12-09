@@ -1,6 +1,6 @@
 //! The typed control messages and their validation.
 
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr};
 
 use serde_json::Value;
 use zeroize::Zeroizing;
@@ -45,6 +45,9 @@ pub struct HostStart {
     pub map_port: bool,
     /// The optional `relay` field: `None` for absent or `null`.
     pub relay: Option<RelayStart>,
+    /// The optional `bind_ip` field (the pairing bridge): bind this IPv4 address only, with no
+    /// IPv6 socket. Needs `direct_port`; refused with `internet` or a `relay`. `None` binds as before.
+    pub bind_ip: Option<Ipv4Addr>,
 }
 
 pub struct MemberLimits {
@@ -145,6 +148,25 @@ fn map_port(fields: &serde_json::Map<String, Value>, direct_port: Option<u16>) -
     }
 }
 
+/// The optional `bind_ip` field: absent or `null` is `None`; otherwise a string holding one IPv4
+/// literal that is not unspecified, broadcast or multicast, and a `direct_port` to bind it on.
+fn bind_ip(
+    fields: &serde_json::Map<String, Value>,
+    direct_port: Option<u16>,
+) -> Result<Option<Ipv4Addr>, ()> {
+    match fields.get("bind_ip") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) if direct_port.is_some() => {
+            let ip: Ipv4Addr = text.parse().map_err(|_| ())?;
+            if ip.is_unspecified() || ip.is_broadcast() || ip.is_multicast() {
+                return Err(());
+            }
+            Ok(Some(ip))
+        }
+        _ => Err(()),
+    }
+}
+
 /// An optional boolean field: absent is false, anything but a boolean is invalid.
 fn optional_bool(fields: &serde_json::Map<String, Value>, name: &str) -> Result<bool, ()> {
     match fields.get(name) {
@@ -168,6 +190,11 @@ fn host_start_fields(message: &mut Message) -> Result<HostStart, ()> {
     let loopback_only = optional_bool(fields, "loopback_only")?;
     let map_port = map_port(fields, direct_port)?;
     let relay = crate::relay::parse(fields)?;
+    let bind_ip = bind_ip(fields, direct_port)?;
+    // The pairing bridge has a fixed port and no port mapping and no relay.
+    if bind_ip.is_some() && (map_port || relay.is_some()) {
+        return Err(());
+    }
     let limits = field::object(fields, "limits")?;
     let limits = HostLimits {
         max_connections: field::limit(&limits, "max_connections")?,
@@ -196,6 +223,7 @@ fn host_start_fields(message: &mut Message) -> Result<HostStart, ()> {
         loopback_only,
         map_port,
         relay,
+        bind_ip,
     })
 }
 

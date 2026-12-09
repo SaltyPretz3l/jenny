@@ -35,6 +35,8 @@
   // loaded before this panel by the IDE script manifest (and required directly under Node).
   const filterLib = globalRef.rendererIdeProblemsFilter || require('./renderer-ide-problems-filter');
   const { GLYPHS, SEVERITY_ICON, fileNameOf, parentDirOf } = filterLib;
+  // Language-server marker dedupe, empty-state hint and status binding; loaded before this panel by the IDE script manifest.
+  const lspLib = globalRef.rendererIdeProblemsLsp || require('./renderer-ide-problems-lsp');
   function noop() {}
   // Trailing window that folds a burst of marker events into one refresh.
   const REFRESH_COALESCE_MS = 100;
@@ -94,6 +96,9 @@
 
     let markersDisposable = null;
     let taskDisposable = null;
+    // The live language-server bridge may load after this panel: bind() subscribes once it is there, so the
+    // empty-state hint follows the servers starting and stopping.
+    const lspStatus = lspLib.createStatusBinding(() => globalRef.rendererIdeLsp, () => refresh());
     let refreshTimer = null;
     let filterTimer = null;
     let boundPanel = null;
@@ -114,7 +119,7 @@
     function buildModel() {
       const markers = typeof editorHost.getMarkers === 'function' ? editorHost.getMarkers() : [];
       const tasks = getTaskProblems()?.getMarkers?.() || [];
-      const all = tasks.length ? markers.concat(tasks) : markers;
+      const all = lspLib.dropRepeatedTaskMarkers(tasks.length ? markers.concat(tasks) : markers);
       const built = Object.assign(filterLib.groupMarkers(all), { markers: all });
       const paths = new Set(built.groups.map((group) => group.path));
       for (const path of [...collapsed]) {
@@ -227,7 +232,7 @@
     function buildListMarkup(counts, visible) {
       if (!counts.total) {
         return '<div class="ide-prb-empty">' + escapeHtml(jt('ide.problems.empty', 'No problems detected in open files.')) + '</div>'
-          + '<p class="ide-prb-empty-hint">' + escapeHtml(jt('ide.problems.emptyHintWithRun', 'Diagnostics from open TypeScript, JavaScript, JSON and CSS files, and problems found in Run output, appear here.')) + '</p>';
+          + '<p class="ide-prb-empty-hint">' + escapeHtml(lspLib.emptyHintText(globalRef.rendererIdeLsp)) + '</p>';
       }
       const listed = filterLib.capRows(visible.groups, (path) => collapsed.has(path));
       let status = '';
@@ -321,6 +326,7 @@
       if (!panel || !isActivePanel()) {
         return;
       }
+      lspStatus.bind();
       const parts = buildParts();
       const markup = panelMarkupOf(parts);
       if (panel.__jennyIdeRailMarkup === markup) {
@@ -409,6 +415,7 @@
     }
 
     function disposeSubscription() {
+      lspStatus.dispose();
       markersDisposable?.dispose?.();
       markersDisposable = null;
       taskDisposable?.dispose?.();
@@ -542,6 +549,7 @@
         markersDisposable = editorHost.onMarkersChanged(() => refresh());
       }
       bindTaskSource();
+      lspStatus.bind();
     }
 
     function bindTaskSource() {

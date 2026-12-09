@@ -42,7 +42,7 @@ test.beforeEach(() => {
 
 /* ── pure default rules ── */
 
-test('reasoning default: answers never opens, everything always opens, thinking keeps the streaming rule', () => {
+test('reasoning default: answers never opens, everything always opens, thinking keeps the streaming rule unless the turn has a steady line', () => {
   for (const status of ['streaming', 'complete', 'error', 'empty']) {
     assert.equal(shouldAutoExpandReasoningV2(status, { isStreaming: true, transcriptView: 'answers' }), false, `answers ${status} live`);
     assert.equal(shouldAutoExpandReasoningV2(status, { isStreaming: false, transcriptView: 'answers' }), false, `answers ${status}`);
@@ -51,19 +51,23 @@ test('reasoning default: answers never opens, everything always opens, thinking 
   assert.equal(shouldAutoExpandReasoningV2('complete', { isStreaming: false, transcriptView: 'thinking' }), false);
   assert.equal(shouldAutoExpandReasoningV2('streaming', { isStreaming: false, transcriptView: 'thinking' }), true);
   assert.equal(shouldAutoExpandReasoningV2('complete', { isStreaming: true, transcriptView: 'thinking' }), true);
+  // Row 206 C4: a running turn with a steady line carries the thought there; its row never opens itself.
+  assert.equal(shouldAutoExpandReasoningV2('streaming', { isStreaming: true, transcriptView: 'thinking', onSteadyLine: true }), false);
+  assert.equal(shouldAutoExpandReasoningV2('complete', { isStreaming: true, onSteadyLine: true }), false);
+  assert.equal(shouldAutoExpandReasoningV2('complete', { isStreaming: true, transcriptView: 'everything', onSteadyLine: true }), true);
   // A missing view is today's behaviour.
   assert.equal(shouldAutoExpandReasoningV2('complete', { isStreaming: false }), false);
   assert.equal(shouldAutoExpandReasoningV2('complete', { isStreaming: true }), true);
 });
 
-test('tool default: everything opens every status; answers and thinking keep the approval-only rule', () => {
+test('tool default: everything opens every status; answers and thinking open none (row 206 C11)', () => {
   for (const status of ['completed', 'running', 'errored', 'awaiting_approval']) {
     assert.equal(toolCallUtils.shouldAutoExpandToolDetails(status, { transcriptView: 'everything' }), true, `everything ${status}`);
   }
   for (const view of ['answers', 'thinking', undefined]) {
     assert.equal(toolCallUtils.shouldAutoExpandToolDetails('completed', { transcriptView: view }), false, `${view} completed`);
     assert.equal(toolCallUtils.shouldAutoExpandToolDetails('errored', { transcriptView: view }), false, `${view} errored`);
-    assert.equal(toolCallUtils.shouldAutoExpandToolDetails('awaiting_approval', { transcriptView: view }), true, `${view} approval`);
+    assert.equal(toolCallUtils.shouldAutoExpandToolDetails('awaiting_approval', { transcriptView: view }), false, `${view} approval`);
   }
   assert.equal(toolCallUtils.shouldAutoExpandToolDetails('completed'), false, 'no options object');
 });
@@ -111,10 +115,10 @@ test('minimal tool row: everything materializes the details by default; answers 
     const html = renderer.buildToolCallRowMarkup(toolRow('call-c'), [], { sessionId: 's1', transcriptView: view });
     assert.match(html, /data-expanded="false"/, view);
   }
-  // An approval row stays open in answers: the user still has to act on it.
+  // An approval row stays folded too (row 206 C11): the user answers it in the permission dock.
   assert.match(
     renderer.buildToolCallRowMarkup(toolRow('call-a', 'awaiting_approval'), [], { sessionId: 's1', transcriptView: 'answers' }),
-    /data-expanded="true"/
+    /data-expanded="false"/
   );
 });
 
@@ -230,6 +234,8 @@ test('reasoning row: answers keeps a streaming phase collapsed (header-only prog
   assert.match(answersHeader, /data-reasoning-toggle="true"/);
   const thinking = renderer.renderThinkingWidget(message, 'a-live', { transcriptView: 'thinking' });
   assert.match(thinking, /data-default-expanded="true"/);
+  // Row 206 C4: with a steady line the streaming thought is on that line, so its row starts closed.
+  assert.match(renderer.renderThinkingWidget(message, 'a-live', { transcriptView: 'thinking', onSteadyLine: true }), /data-default-expanded="false"/);
   assert.doesNotMatch(thinking, /<button[^>]*\sdisabled/, 'thinking keeps the toggle');
   const thinkingHeader = /<button[^>]*class="reasoning-row-header"[^>]*>/.exec(thinking)[0];
   for (const attr of ['aria-label', 'aria-expanded', 'aria-controls']) {
@@ -278,5 +284,8 @@ test('chat-thread-rail.css hides settled reasoning rows in answers and keeps the
     /\.chat-timeline\[data-transcript-view="answers"\] \.reasoning-row-header:disabled \{ cursor: default; background: transparent; color: var\(--text-secondary\); \}/,
     'the disabled live header is a plain line'
   );
-  assert.doesNotMatch(compact, /data-transcript-view="thinking"|data-transcript-view="everything"/, 'the other views need no rules');
+  assert.doesNotMatch(compact, /data-transcript-view="everything"/, 'Everything needs no rules');
+  // Row 206: the Thinking view's folded turn has rules of its own, and every one of them is about the steps heading.
+  const thinkingRules = [...compact.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{[^{}]*\}/g)].map((match) => match[1]).filter((selector) => selector.includes('data-transcript-view="thinking"'));
+  assert.ok(thinkingRules.length > 0 && thinkingRules.every((selector) => selector.split(',').every((part) => part.includes('[data-row-kind="work_ledger"]'))));
 });

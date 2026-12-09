@@ -41,6 +41,7 @@ test('settings section registry preserves ids and defaults', () => {
     'advanced',
     'runtimeLimits',
     'team',
+    'remote',
     'general',
     'chat',
     'permissions',
@@ -73,7 +74,7 @@ test('Runs lives in Diagnostics, not Settings (owner, 2026-10-03)', () => {
   // A stored or deep-linked `runs` section opens the default section.
   assert.equal(normalizeSettingsSectionId('runs'), 'models');
   const work = getSettingsGroups().find((group) => group.id === 'work').sections.map((section) => section.id);
-  assert.deepEqual(work, ['runtime', 'team', 'usage']);
+  assert.deepEqual(work, ['runtime', 'team', 'remote', 'usage']);
   // Search no longer finds a Runs page in Settings.
   for (const section of getSettingsSections()) {
     assert.equal((section.keywords || []).some((keyword) => /^(runs|orchestration|subagents)$/i.test(String(keyword))), false, section.id);
@@ -90,7 +91,7 @@ test('settings section registry exposes the five rail groups of row 133 (overvie
     ['overview', '', ['readiness']],
     ['jenny', 'Jenny', ['models', 'permissions', 'tools', 'extensions', 'memories', 'personality']],
     ['app', 'App', ['general', 'appearance', 'chat', 'editor', 'notifications']],
-    ['work', 'Work', ['runtime', 'team', 'usage']],
+    ['work', 'Work', ['runtime', 'team', 'remote', 'usage']],
     ['system', 'System', ['account', 'aboutUpdates', 'advanced']],
   ]);
   assert.ok(groups.every(group => !group.disclosure));
@@ -118,6 +119,16 @@ test('Team page (row 123, slice 1g-1) follows Projects and is shown only with th
   assert.equal(Boolean(section.lazy), false);
   assert.equal(getSettingsSectionDefinition('runtime').featureFlag, '', 'no other section is gated');
   for (const word of ['invite', 'host', 'server', 'members']) assert.ok(section.keywords.includes(word), word);
+});
+
+test('Remote Control page (row 229) follows Team in Work and is never gated by a flag', () => {
+  const section = getSettingsSectionDefinition('remote');
+  assert.equal(section.label, 'Remote Control');
+  assert.equal(section.group, 'work');
+  assert.equal(section.featureFlag, '', 'the page itself says when the install has switched the feature off');
+  assert.equal(Boolean(section.lazy), false);
+  assert.equal(normalizeSettingsSectionId('remote'), 'remote');
+  for (const word of ['phone', 'mobile', 'pair', 'tailscale']) assert.ok(section.keywords.includes(word), word);
 });
 
 test('row 133 merged pages keep their old search words on the host page', () => {

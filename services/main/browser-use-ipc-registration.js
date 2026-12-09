@@ -4,13 +4,13 @@
 // back, snapshots it and closes it; it never drives the page. Every channel goes
 // through the trusted-sender authorizer. Payloads are closed: { session_id } or,
 // for show and setBounds, { session_id, bounds }; the by-hand controls below add
-// their own fixed keys. Flag off or no service answers
+// their own fixed keys (configure also carries reduced motion and the cue words, row 227). Flag off or no service answers
 // browser_unavailable before anything is validated or touched. Answers are
 // { ok, ... } or { ok: false, reason }; a thrown error never crosses the bridge.
 const { validSessionId } = require('../chat-messaging-contract');
 const { registerIpcInvokeHandlers } = require('../ipc-contract');
 const { isPlainObject } = require('../value-utils');
-const { CLOSED_STATE } = require('../browser-use/service-support');
+const { CLOSED_STATE, CUE_LABEL_KEYS } = require('../browser-use/service-support');
 
 const REASON = /^[a-z][a-z0-9_]{0,63}$/u;
 const MAX_OFFSET = 32767;
@@ -60,10 +60,16 @@ const REQUEST_PARSERS = Object.freeze({
     && typeof rest.forward === 'boolean' && typeof rest.next === 'boolean' ? { text: rest.text, forward: rest.forward, next: rest.next } : null),
   removeSite: (rest) => (hasExactKeys(rest, ['site']) && isShortText(rest.site, MAX_SITE_CHARS) ? { site: rest.site } : null),
   setAdBlock: (rest) => (hasExactKeys(rest, ['enabled']) && typeof rest.enabled === 'boolean' ? { enabled: rest.enabled } : null),
+  setActionCues: (rest) => (hasExactKeys(rest, ['enabled']) && typeof rest.enabled === 'boolean' ? { enabled: rest.enabled } : null),
   configure(rest) {
-    if (!hasExactKeys(rest, ['background', 'labels']) || typeof rest.background !== 'string' || !COLOR.test(rest.background)) return null;
+    if (!hasExactKeys(rest, ['background', 'labels', 'reducedMotion', 'cueLabels'])) return null;
+    if (typeof rest.background !== 'string' || !COLOR.test(rest.background) || typeof rest.reducedMotion !== 'boolean') return null;
     if (!isPlainObject(rest.labels) || !hasExactKeys(rest.labels, MENU_LABELS)) return null;
-    return MENU_LABELS.every((key) => isShortText(rest.labels[key], MAX_LABEL_CHARS)) ? { background: rest.background, labels: rest.labels } : null;
+    if (!isPlainObject(rest.cueLabels) || !hasExactKeys(rest.cueLabels, CUE_LABEL_KEYS)) return null;
+    if (!MENU_LABELS.every((key) => isShortText(rest.labels[key], MAX_LABEL_CHARS))) return null;
+    if (!CUE_LABEL_KEYS.every((key) => isShortText(rest.cueLabels[key], MAX_LABEL_CHARS))) return null;
+    const pick = (source, keys) => Object.fromEntries(keys.map((key) => [key, source[key]]));
+    return { background: rest.background, labels: pick(rest.labels, MENU_LABELS), reducedMotion: rest.reducedMotion, cueLabels: pick(rest.cueLabels, CUE_LABEL_KEYS) };
   },
 });
 
@@ -148,6 +154,7 @@ function registerBrowserUseIpc(ipcMain, { getService, authorization, isEnabled =
     'browserUse.configure': request('configure', (service, sessionId, fields) => service.configure(sessionId, fields)),
     'browserUse.toggleSound': simple('toggleSound'),
     'browserUse.setAdBlock': request('setAdBlock', (service, sessionId, { enabled }) => service.setAdBlock(sessionId, enabled)),
+    'browserUse.setActionCues': request('setActionCues', (service, sessionId, { enabled }) => service.setActionCues(sessionId, enabled)),
   }, authorization);
 }
 

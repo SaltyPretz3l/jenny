@@ -22,7 +22,7 @@
  *   host's session id `sess_...`, a message id of the host's id characters). `build` and the parser accept it only
  *   for the shown team and a conversation the project store lists for it (`ctx.conversationListed` when the caller
  *   gives one). Its chip is labelled with the conversation's title, and a click opens that conversation through the
- *   notify intent (the scroll to the message is a later slice). Channel tokens are unchanged.
+ *   notify intent with the message id (row 223 Phase 7: the chat lands on it, renderer-team-project-landing.js). Channel tokens are unchanged.
  * Host text is untrusted: chip words go through `escapeHtml`. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
@@ -196,12 +196,13 @@
     if (!notify && typeof require === 'function') { try { notify = require('./renderer-team-notify'); } catch (_error) { notify = null; } }
     if (notify && typeof notify.request === 'function') notify.request(intent);
   }
-  function openConversationIntent(teamId, sessionId) { requestIntent({ kind: 'conversation', teamId, sessionId }); }
+  // Row 223 Phase 7 (C13): the message the link names goes into the intent, which lands on it; none opens the chat at the bottom.
+  function openConversationIntent(teamId, sessionId, messageId) { requestIntent({ kind: 'conversation', teamId, sessionId, ...(typeof messageId === 'string' && CONV_MESSAGE_ID.test(messageId) ? { messageId } : {}) }); }
 
   // A chip into another joined team: the notify intent selects that team, then shows the channel (and jumps to the message
   // when the link names one); a team left since says so in the shown channel.
   function openOtherTeam(target) {
-    if (typeof target.session_id === 'string') { openConversationIntent(target.team_id, target.session_id); return; }
+    if (typeof target.session_id === 'string') { openConversationIntent(target.team_id, target.session_id, target.message_id); return; }
     requestIntent({ kind: 'open', teamId: target.team_id, channelId: target.channel_id,
       ...(target.channel_only ? {} : { messageId: target.message_id, seq: target.seq, threadRootId: target.root_id || undefined }) });
   }
@@ -250,7 +251,7 @@
       const stale = () => disposed || mine !== turn;
       note('');
       if (target && target.team_id && target.team_id !== teamId) { openOtherTeam(target); return; }
-      if (target && typeof target.session_id === 'string') { openConversation(teamId, target.session_id); return; }
+      if (target && typeof target.session_id === 'string') { openConversation(teamId, target.session_id, target.message_id); return; }
       if (target && target.channel_only) {
         if (target.channel_id === channelId) showScreen('channel');
         else if (!elsewhere || !elsewhere(target)) note(jt('team.jump.notListed', 'That message is in a channel this tab does not show yet.'));
@@ -303,5 +304,5 @@
     };
   }
 
-  return { build, linkKey, markLinks, chipTarget, createJumper };
+  return { build, linkKey, markLinks, chipTarget, createJumper, TINT_MS };
 });

@@ -1,0 +1,13 @@
+{
+  "name": "fixture-root",
+  "private": true,
+  "workspaces": ["packages/*"],
+  "scripts": {
+    "build": "tsc -b",
+    "test": "node --test",
+    "test:unit": "node --test unit",
+    "dev": "vite",
+    "lint": "eslint .",
+    "typecheck:ci": "tsc"
+  }
+}

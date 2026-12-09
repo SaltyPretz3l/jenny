@@ -1,0 +1,20 @@
+{
+  "description": "Semantic landmarks (header, nav, main, article, aside, footer); share bar, newsletter box and related teasers sit inside main next to the article; off-canvas menu is aria-hidden.",
+  "expect": "main",
+  "article": true,
+  "keep": [
+    "Port Verrin council has agreed to pay for a tidal barrier across the mouth of the Verrin estuary",
+    "Engineers from the consultancy Rydell and Haig, who designed the scheme, say it can close in nineteen minutes and stay shut for up to six hours.",
+    "Council borrowing over thirty years",
+    "Foundation works and the steel fabrication contract through the summer of 2027.",
+    "Commissioning trials, a public open day and handover to the harbour authority by November 2028."
+  ],
+  "drop": [
+    "Obituaries and notices",
+    "We use cookies to personalise content and measure how our site is used.",
+    "Get the Harbour Ledger morning briefing in your inbox every weekday at 7 am.",
+    "Ferry timetable cut again as winter schedule starts",
+    "Corrections and clarifications",
+    "Copy link to this story"
+  ]
+}

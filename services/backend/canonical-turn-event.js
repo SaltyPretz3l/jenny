@@ -7,6 +7,7 @@ const {
   truncateUtf8,
   utf8Bytes,
 } = require('./generated-chat-lifecycle-contract');
+const { isRecord: isPlainObject } = require('../value-utils');
 
 const CANONICAL_TURN_SCHEMA_VERSION = 1;
 
@@ -160,10 +161,6 @@ const DATA_URI_RE = /data:[a-z0-9.+-]+\/[a-z0-9.+-]+;base64,[a-z0-9+/=_-]+/gi;
 // still redacted here. Mirrored by sidecar/ai/routing/turn_event_contract.py;
 // behavior table: tests/fixtures/canonical-turn-events/cases.json.
 const SECRET_VALUE_RE = /\b(?:sk|pk|tok|ghp|gho)_[A-Za-z0-9_-]{8,}|\bsk-[A-Za-z0-9_-]{8,}/g;
-
-function isPlainObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function normalizeToken(value, { limit = EVENT_CAPS.id, lower = false } = {}) {
   const text = typeof value === 'string'

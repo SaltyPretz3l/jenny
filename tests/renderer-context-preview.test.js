@@ -7,7 +7,8 @@ test('draft text and attachments share the existing local estimate without chang
   const preview = { used_tokens: 100, capacity_tokens: 1000, breakdown: { messages: 0, system_prompt: 100 } };
   const next = withDraft(preview, '12345678', [{ kind: 'image' }]);
   assert.equal(next.used_tokens, 870);
-  assert.equal(next.breakdown.messages, 770);
+  assert.equal(next.breakdown.messages, 0, 'row 206: the draft is carried apart from Messages');
+  assert.equal(next.draft_tokens, 770);
   assert.equal(next.available_tokens, 130);
   assert.equal(preview.used_tokens, 100);
   assert.equal(withDraft({ ...preview, capacity_tokens: null }, '', []).available_tokens, null);
@@ -60,4 +61,59 @@ test('one keystroke paints once: the bubbling input after composer-state-rendere
   input.value = 'ab';
   handlers.input({ target: input });
   assert.equal(paints, 2, 'a pane without composer-state-rendered still paints its own keystrokes');
+});
+
+test('row 206 C24: the projection measures against the whole window and carries the nested breakdown, the ratio and the draft', () => {
+  const { project, describeLine, remember, latest, subscribe, resetForTests } = require('../renderer/chat/renderer-context-preview');
+  const detail = { version: 1, categories: [{ key: 'messages', tokens: 90 }, { key: 'skills', tokens: 10, items: [{ id: 'pdf', name: 'pdf', tokens: 10 }] }, { key: 'nope', tokens: 5 }],
+    not_loaded_tools: { tokens: 0, items: [] } };
+  const data = withDraft({ status: 'estimated', measurement: 'estimated', used_tokens: 100, capacity_tokens: 1000, compact_at_tokens: 800,
+    breakdown: { messages: 90 }, breakdown_detail: detail, auto_compact_ratio: 0.85, auto_compact_model: ' qwen3.8 ' }, '1234', []);
+  const p = project(data);
+  assert.equal(p.model, 'qwen3.8', 'the model the ratio belongs to');
+  assert.deepEqual([p.used, p.capacity, p.compactAt, p.ratio, p.draft], [101, 1000, 800, 0.85, 1]);
+  assert.equal(project(data).detail, p.detail, 'the detail is checked once per answer, not once per paint');
+  assert.deepEqual(p.detail.categories.map((entry) => entry.key), ['messages', 'skills'], 'unknown categories are not drawn');
+  assert.equal(describeLine(p), 'about 101 / 1k');
+  assert.equal(describeLine({ ...p, estimated: false }), '101 / 1k');
+  const bare = project({ used_tokens: 5, capacity_tokens: 10, breakdown_detail: { version: 2, categories: [] }, auto_compact_ratio: 'x' });
+  assert.deepEqual([bare.detail, bare.ratio, bare.draft, bare.model], [null, null, 0, ''], 'everything tolerates an older or odd preview');
+  resetForTests();
+  let heard = 0;
+  subscribe(() => { heard += 1; });
+  const base = { status: 'estimated', used_tokens: 100, capacity_tokens: 1000, breakdown: { messages: 100 }, sampled_at: '2026-12-04T10:00:00.000Z' };
+  remember('s1', base);
+  remember('s1', { ...base, sampled_at: '2026-12-04T10:00:01.000Z', breakdown_detail: detail });
+  remember('s1', { ...base, sampled_at: '2026-12-04T10:00:02.000Z', breakdown_detail: detail, auto_compact_ratio: 0.8 });
+  assert.equal(heard, 3, 'a changed nested breakdown or ratio is a real change');
+  assert.equal(latest('s1').data.auto_compact_ratio, 0.8);
+  resetForTests();
+});
+
+test('row 230 C9: the projection names what set the compaction point, and only when there is one', () => {
+  const { project, remember, subscribe, resetForTests } = require('../renderer/chat/renderer-context-preview');
+  const base = { used_tokens: 100, capacity_tokens: 1000, compact_at_tokens: 800 };
+  for (const reason of ['setting', 'cost_cap', 'reply_reserve']) {
+    const p = project({ ...base, compact_at_reason: reason });
+    assert.deepEqual([p.compactAt, p.compactReason], [800, reason]);
+  }
+  assert.equal(project({ ...base, compact_at_reason: 'something_new' }).compactReason, '', 'an unknown reason is not drawn');
+  assert.equal(project({ ...base, compact_at_reason: 7 }).compactReason, '', 'a non-string reason is not drawn');
+  assert.equal(project({ ...base }).compactReason, '', 'an older sidecar sends none');
+  const none = project({ used_tokens: 100, capacity_tokens: 1000, compact_at_reason: 'setting' });
+  assert.deepEqual([none.compactAt, none.compactReason], [null, ''], 'no compact_at_tokens: no reason');
+  const past = project({ ...base, compact_at_tokens: 1000, compact_at_reason: 'reply_reserve' });
+  assert.deepEqual([past.compactAt, past.compactReason], [null, ''], 'a point at or past the window means none applies');
+
+  resetForTests();
+  let heard = 0;
+  subscribe(() => { heard += 1; });
+  const sample = { status: 'estimated', used_tokens: 100, capacity_tokens: 1000, compact_at_tokens: 800, compact_at_reason: 'setting',
+    breakdown: { messages: 100 }, sampled_at: '2026-12-09T10:00:00.000Z' };
+  remember('s1', sample);
+  remember('s1', { ...sample, sampled_at: '2026-12-09T10:00:01.000Z' });
+  assert.equal(heard, 1, 'the same point and reason is not a change');
+  remember('s1', { ...sample, sampled_at: '2026-12-09T10:00:02.000Z', compact_at_reason: 'cost_cap' });
+  assert.equal(heard, 2, 'a changed reason is a real change');
+  resetForTests();
 });

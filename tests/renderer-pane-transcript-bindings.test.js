@@ -184,18 +184,26 @@ test('an inline approval in pane 1 resolves pane 1\'s approval', async (t) => {
     callId: 'call-write-b', approvalId: 'approval-b', toolName: 'write_file', input: { path: 'b.txt', content: 'x' } };
   // Without the backend's exact presentation (a rehydrated approval's shape) pane 1 offers no Allow.
   await shell.__emitChat(approvalNeeded);
-  await waitFor(window, () => pane1.dom.chatTimeline.querySelector('[data-approval-exact-unavailable="missing"]'),
+  // Row 206 C11: the card opens in pane 1's own dock, directly above pane 1's message box.
+  const paneRoot = pane1.dom.chatTimeline.closest('.chat-pane');
+  const dock1 = () => paneRoot.querySelector('[data-approval-dock]');
+  await waitFor(window, () => dock1()?.querySelector('[data-approval-exact-unavailable="missing"]'),
     'pane 1 to render the approval card without an exact presentation');
   await settle(window);
-  assert.equal(pane1.dom.chatTimeline.querySelector('.tool-approve-btn'), null, 'no Allow without the exact presentation');
-  assert.ok(pane1.dom.chatTimeline.querySelector('[data-approval-exact-unavailable="missing"]'));
+  assert.equal(dock1().querySelector('.tool-approve-btn'), null, 'no Allow without the exact presentation');
+  assert.ok(dock1().querySelector('[data-approval-exact-unavailable="missing"]'));
   await shell.__emitChat(withExactApproval(approvalNeeded));
-  await waitFor(window, () => pane1.dom.chatTimeline.querySelector('.tool-approve-btn:not(.tool-approve-always-btn)'),
+  await waitFor(window, () => dock1().querySelector('.tool-approve-btn:not(.tool-approve-always-btn)'),
     'pane 1 to offer Allow once the exact presentation arrives');
   await settle(window);
-  assert.equal(doc.getElementById('chatTimeline').querySelector('.tool-approve-btn'), null, 'pane 0 shows no approval card');
-  const allow = pane1.dom.chatTimeline.querySelector('.tool-approve-btn:not(.tool-approve-always-btn)');
+  assert.equal(doc.querySelectorAll('[data-approval-dock]:not([hidden]) .tool-approval-block').length, 1, 'pane 0 shows no approval card');
+  assert.equal(doc.querySelector('.chat-timeline .tool-approve-btn, #chatTimeline .tool-approve-btn'), null, 'neither chat holds a card');
+  assert.equal(dock1().nextElementSibling, pane1.dom.chatInput.closest('.composer-wrap'), 'above pane 1\'s message box');
+  assert.equal(pane1.dom.chatInput.disabled, false, 'pane 1\'s message box stays usable while the card waits');
+  const allow = dock1().querySelector('.tool-approve-btn:not(.tool-approve-always-btn)');
   assert.ok(allow, 'precondition: pane 1 renders the approval card');
+  // A click right after a card takes the place answers nothing: the reader gets past that moment first.
+  await new Promise((resolve) => setTimeout(resolve, window.rendererApprovalDock.PLACE_GUARD_MS + 50));
   allow.click();
   await waitFor(window, () => approveCalls.length > 0, 'the approval call');
   await settle(window);

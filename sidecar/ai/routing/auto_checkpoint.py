@@ -31,12 +31,12 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Mapping
-from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
 from sidecar.ai.error_codes import CMP_TOOL_DISABLED
 from sidecar.ai.host_policy import host_policy_is_enforced
+from sidecar.ai.memory.datetime_utils import utc_now_iso_ms as _utc_now
 from sidecar.ai.routing.mutation_change_set_lifecycle import (
     _CURRENT_RUN,
     SCRIPTED_MUTATION_TOOLS,
@@ -122,10 +122,6 @@ def _request_checkpoint(loop_run: Any) -> Any | None:
         cancel_handle=getattr(runtime, "cancel_handle", None),
     )
     return execute_electron_tool(request)
-
-
-def _utc_now() -> str:
-    return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def _none(reason: str) -> dict[str, str]:

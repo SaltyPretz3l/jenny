@@ -1,0 +1,51 @@
+/* styles/ide-location.css - row 224 slice D4: the Workspace IDE's location item (This PC or the
+ * dev container) and its menu. The menu reuses the chip popover and its options
+ * (ide-statusbar-quickpick.css); this file adds the item's layout, a greyed option that keeps its
+ * label and puts the reason on a second line, and the build log. Loaded via @import in styles.css. */
+
+/* The status item: an optional status dot, then the text. */
+.ide-statusbar-location {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ide-location-menu {
+  max-inline-size: 360px;
+}
+
+/* A greyed-out entry keeps its full label and puts the reason on a second line. */
+.ide-location-menu .ide-chip-option:disabled {
+  opacity: 0.55;
+  cursor: default;
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+.ide-location-menu .ide-chip-option:disabled .ide-chip-option-label {
+  flex: 1 1 auto;
+}
+
+.ide-location-menu .ide-chip-option:disabled .ide-chip-option-desc {
+  flex: 0 0 100%;
+  padding-inline-start: 16px;
+  white-space: normal;
+}
+
+/* The container tool's output while the container is being made: bounded, scrolling. */
+.ide-location-log {
+  padding: 5px 9px;
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+}
+
+.ide-location-log-text {
+  margin: 4px 0 0;
+  max-block-size: 8em;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font-family-mono, ui-monospace, Consolas, monospace);
+  font-size: var(--font-size-caption);
+  color: var(--text-secondary, var(--text-primary));
+}

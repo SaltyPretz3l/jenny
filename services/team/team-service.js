@@ -69,10 +69,12 @@ const {
 const { createPoolView } = require('./node/pool-view');
 const { MAX_TEAMS, createTeamChats } = require('./team-chat');
 const { createJoin } = require('./join-flow');
+const { createPairJoin } = require('./pair-join');
 const { applyTeamReconnectCode } = require('./reconnect-apply');
 const { JOIN_RATE_LIMIT_MS, STICKY_REPAIRS, checkedOwnerPayload, cleanHalfSaved, heldRevoked, lazyBoards, lazyModels, parseTeamId,
   resourceTotals, shareCall } = require('./team-service-helpers');
 const { createTeamProjects } = require('./team-projects'), { createProjectDrafts } = require('./project-drafts');
+const { createProjectLinks } = require('./project-links'); // row 225: the folder a project was imported from, on this PC
 const { isId } = require('../../server/team/ids');
 const { isCleanText } = require('../../server/team/member-schema');
 const { failureAnswer, failureOf, invalidRequest, teamFailure } = require('./team-errors');
@@ -86,12 +88,14 @@ function createTeamService({
   createManager = createConnectionManager, // a test seam for a manager's stop
   teamEngine = null, teamSharing = null, gate = null, sendProject = () => {}, projectOptions = {}, chatAttachmentOptions = {},
   sendModel = () => {}, modelOptions = {}, sendBoard = () => {}, boardOptions = {}, refusedCooldownMs, // the host bridge's refused-key cooldown (bridge-link.js)
+  pairJoin: pairJoinOption = null, // row 218: a test seam for the pairing fetch (pair-join.js)
 }) {
   const deviceKeys = createDeviceKeyStore({ getSecureStore });
   const fingerprints = createDeviceFingerprints({ deviceKeys });
   const managers = new Map();
   const joinLimits = new Map();
   const say = (level, event, fields) => { try { log(level, event, fields); } catch { /* best effort */ } };
+  const pairJoin = pairJoinOption || createPairJoin({ spawnChild, log: say });
   const flow = createJoin({ deviceKeys, userDataPath, spawnChild, appVersion, protocolVersion, requestTimeoutMs,
     createBridge, now, log: say, refusedCooldownMs });
   let stopped = false;
@@ -116,7 +120,8 @@ function createTeamService({
   const ownRecords = new WeakMap();
   const labelTried = new WeakSet();
   const pools = createPoolView({ log: say, onChange: () => push() });
-  const projects = createTeamProjects({ log: say, isHeld, push: (payload) => { if (!stopped) sendProject(payload); }, ...projectOptions });
+  const projects = createTeamProjects({ log: say, isHeld, push: (payload) => { if (!stopped) sendProject(payload); },
+    links: createProjectLinks({ userDataPath, log: say }), ...projectOptions });
   const models = lazyModels({ userDataPath, managerOf: (teamId) => managers.get(teamId) || null, isHeld, log: say, ...modelOptions,
     push: (payload) => { if (!stopped) sendModel(payload); } });
   const boards = lazyBoards({ managerOf: (teamId) => managers.get(teamId) || null, isHeld, log: say, ...boardOptions, push: (payload) => { if (!stopped) sendBoard(payload); } });
@@ -291,7 +296,9 @@ function createTeamService({
   // removes. Answers null once the team is gone. `event`: the log line that says how it went.
   async function dropRevoked(teamId, event = 'team.join.revoked_replaced') {
     const manager = managers.get(teamId);
-    if (!deviceKeys.available()) return teamFailure('DEVICE_KEY_UNAVAILABLE', 'team_device_key_unavailable');
+    if (!deviceKeys.available()) {
+      return teamFailure('DEVICE_KEY_UNAVAILABLE', deviceKeys.unavailableReason?.() ?? 'team_device_key_unavailable');
+    }
     try {
       await manager.stop();
     } catch (error) {
@@ -370,8 +377,14 @@ function createTeamService({
     }
   }
 
+  // Row 218: a join by pairing code fetches its invite first; a failed fetch answers its reason and nothing else runs.
+  async function joinByCode({ code, ...rest }) {
+    const fetched = await pairJoin.fetchInvite(code);
+    return fetched.ok === true ? runJoin({ ...rest, invite: fetched.invite }) : failureAnswer(fetched);
+  }
+
   function join(payload) {
-    return exclusive(() => runJoin(payload));
+    return exclusive(() => (payload.code === undefined ? runJoin(payload) : joinByCode(payload)));
   }
 
   // Stops the manager held for a team and releases it and its chat client. `pause` (E64) drops sharing (no write) before
@@ -389,7 +402,8 @@ function createTeamService({
     chats.detach(teamId);
   }
 
-  const forceLocal = createServiceHold({ managers, heldTeams, nameOf, stopHeld, restoreHeld, cancelDial: () => flow.cancel(),
+  const cancelDials = () => { flow.cancel(); pairJoin.abort(); }; // a dial and a pairing fetch in flight (row 218)
+  const forceLocal = createServiceHold({ managers, heldTeams, nameOf, stopHeld, restoreHeld, cancelDial: cancelDials,
     push, isStopped: () => stopped, say });
 
   // Runs `run` with `teamId` marked as being replaced.
@@ -510,6 +524,7 @@ function createTeamService({
     if ((['join', 'teamReconnectCode'].includes(method) || Object.hasOwn(POOL_OPERATIONS, method) || Object.hasOwn(PROJECT_OPERATIONS, method)
       || Object.hasOwn(HOST_OPERATIONS, method) || (method === 'shareSet' && value.on === true)) && isHeld()) return forceLocalFailure();
     if (method === 'join') return join(value);
+    if (method === 'pairPreview') return pairJoin.preview(value.code);
     if (method === 'status') { healRepairs(); recheckDeleted(); return { ok: true, ...snapshot() }; }
     if (method === 'removeTeam') return removeTeam(value.team_id);
     if (method === 'teamReconnectCode') return exclusive(() => runReconnect(value));
@@ -557,7 +572,7 @@ function createTeamService({
 
   async function stopAll() {
     stopped = true;
-    flow.abort();
+    flow.abort(); pairJoin.abort();
     // Sharing first, while the connections can still carry its unregister (at most 3 s: team-sharing.js stopAll).
     await teamSharing?.stopAll();
     pools.stopAll();
@@ -571,7 +586,7 @@ function createTeamService({
 
   return {
     handle, startExisting, stopAll, snapshot, resources: () => resourceTotals(managers), holds, ownerJoin, ownerRecover, pushState: push, retryTeam,
-    holdForceLocal: forceLocal.hold, releaseForceLocal: forceLocal.release, interruptForceLocal: () => flow.cancel(),
+    holdForceLocal: forceLocal.hold, releaseForceLocal: forceLocal.release, interruptForceLocal: cancelDials,
     // Chat clients and cached messages (team-chat.js); kept apart from `resources()`, whose shape is pinned.
     chatResources: () => chats.resources(),
     engineResources: () => teamEngine?.resources() || null, projectResources: () => projects.resources(), // team-engine.js, team-projects.js

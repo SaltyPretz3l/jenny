@@ -12,6 +12,13 @@
  *                    switch while the staged copy is read cancels it (cleanup G4)
  *   Previous / Next  move to the neighbouring change (wrapping)
  *
+ * A file not in HEAD (untracked: one all-added block) offers Stage File instead and no
+ * Revert (which would empty the new buffer). Staging either way needs a saved buffer:
+ * a dirty one is refused with a save-first notice, so unsaved text never reaches the
+ * index. The peek mounts in the stage of the editor that was clicked (the primary or a
+ * split group), anchored at the clicked line and flipped above it, or clamped, so it
+ * stays inside that stage. Clicking the same change bar again closes it.
+ *
  * The gutter module (renderer-ide-gutter-decorations.js) owns the HEAD baseline and
  * hands this module getChangeBlocks(path); every action re-reads the blocks against
  * the current buffer, so a stale peek never edits the wrong lines. A coarse block (the
@@ -21,7 +28,7 @@
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(
       require('./renderer-ide-hunk-apply-utils'),
-      require('./renderer-ide-gutter-decorations'),
+      require('./renderer-ide-gutter-diff'),
       require('../inventory/popover'),
       require('../inventory/action-button'),
       require('../shared/string-utils')
@@ -30,7 +37,7 @@
   }
   root.rendererIdeHunkPeek = factory(
     root.rendererIdeHunkApplyUtils,
-    root.rendererIdeGutterDecorations,
+    root.rendererIdeGutterDiff,
     root.inventoryPopover,
     root.inventoryActionButton,
     root.stringUtils
@@ -46,6 +53,7 @@
   const MAX_SHOWN_LINES = 200;
   const NO_NEWLINE = '\\ No newline at end of file';
   const POPOVER_ID = 'ide-hunk-peek';
+  const PLACE_MARGIN = 8; // px kept between a flipped / clamped peek and the stage edge
 
   const lf = (text) => String(text == null ? '' : text).replace(/\r\n?/g, '\n');
 
@@ -172,7 +180,7 @@
     const getRootEpoch = typeof options.getRootEpoch === 'function' ? options.getRootEpoch : () => 0;
 
     let popEl = null;
-    let current = null; // { path, line }
+    let current = null; // { path, line, index }
     let busy = false;
     let disposed = false;
 
@@ -181,14 +189,20 @@
       dataset: { 'ide-hunk-peek-action': action },
     });
 
-    function lookup(path, line) {
+    // The block under `line`; `index` (Next / Previous) picks one of several blocks whose
+    // deletion markers clamp to the same line, when it still sits there.
+    function lookup(path, line, index) {
       const memo = getChangeBlocks(path);
       const blocks = memo && Array.isArray(memo.blocks) ? memo.blocks : [];
-      const block = blockAtLine(blocks, line);
-      return block ? { blocks, block, index: blocks.indexOf(block) } : null;
+      const byIndex = Number.isInteger(index) ? blocks[index] : null;
+      const block = byIndex && line >= byIndex.anchorLine && line <= byIndex.endLine ? byIndex : blockAtLine(blocks, line);
+      return block ? { blocks, block, index: blocks.indexOf(block), untracked: memo.untracked === true } : null;
     }
 
-    function linesMarkup(block) {
+    function linesMarkup(block, untracked) {
+      if (untracked) {
+        return `<p class="ide-hunk-peek-note">${escapeHtml(jt('ide.hunkPeek.untrackedNote', 'This file is new: the last commit doesn’t have it.'))}</p>`;
+      }
       if (!block.oldLines.length) {
         return `<p class="ide-hunk-peek-note">${escapeHtml(jt('ide.hunkPeek.addedNote', 'These lines are new: the last commit has nothing here.'))}</p>`;
       }
@@ -201,16 +215,36 @@
         + `<pre class="ide-hunk-peek-lines">${shown}</pre>${more}`;
     }
 
-    function place(editor, block) {
-      const host = getDom().ideEditorStage;
+    // The stage holding the editor: a split group's own stage, else the primary stage.
+    function hostFor(editor) {
+      const node = editor?.getDomNode?.();
+      const groupStage = node && typeof node.closest === 'function' ? node.closest('.ide-group-stage') : null;
+      return groupStage || getDom().ideEditorStage || null;
+    }
+
+    // Under the anchor line when the peek fits there, else above it, else clamped to the
+    // stage (a tall hunk or a change near the bottom edge never renders off-screen).
+    function place(host, editor, line) {
       const node = editor?.getDomNode?.();
       if (!host || !node || typeof host.getBoundingClientRect !== 'function') return;
-      const visible = editor.getScrolledVisiblePosition?.({ lineNumber: block.endLine, column: 1 }) || { top: 0, height: 0 };
+      const visible = editor.getScrolledVisiblePosition?.({ lineNumber: line, column: 1 }) || { top: 0, height: 0 };
       const hostRect = host.getBoundingClientRect();
       const nodeRect = node.getBoundingClientRect();
       const layout = editor.getLayoutInfo?.() || {};
-      const top = nodeRect.top - hostRect.top + (Number(visible.top) || 0) + (Number(visible.height) || 0);
-      const start = nodeRect.left - hostRect.left + (Number(layout.decorationsLeft) || 0);
+      const lineTop = nodeRect.top - hostRect.top + (Number(visible.top) || 0);
+      const lineBottom = lineTop + (Number(visible.height) || 0);
+      const hostHeight = Number(hostRect.height) || Number(host.clientHeight) || 0;
+      const popHeight = Number(popEl.offsetHeight) || 0;
+      let top = lineBottom;
+      if (hostHeight > 0 && lineBottom + popHeight + PLACE_MARGIN > hostHeight) {
+        top = lineTop - popHeight >= PLACE_MARGIN ? lineTop - popHeight : hostHeight - popHeight - PLACE_MARGIN;
+        top = Math.min(Math.max(PLACE_MARGIN, top), Math.max(0, hostHeight - popHeight));
+      }
+      let start = nodeRect.left - hostRect.left + (Number(layout.decorationsLeft) || 0);
+      const hostWidth = Number(hostRect.width) || Number(host.clientWidth) || 0;
+      const popWidth = Number(popEl.offsetWidth) || 0;
+      // A narrow split group: slide left rather than spill past the group's edge.
+      if (hostWidth > 0 && start + popWidth + PLACE_MARGIN > hostWidth) start = hostWidth - popWidth - PLACE_MARGIN;
       popEl.style.setProperty('inset-block-start', `${Math.max(0, Math.round(top))}px`);
       popEl.style.setProperty('inset-inline-start', `${Math.max(0, Math.round(start))}px`);
     }
@@ -222,26 +256,30 @@
       const action = target.getAttribute('data-ide-hunk-peek-action');
       if (action === 'revert') revert();
       else if (action === 'stage') void stage();
+      else if (action === 'stage-file') void stageFile();
       else if (action === 'next') move(1);
       else if (action === 'previous') move(-1);
       else close();
     }
 
-    function openAt(path, line) {
+    function openAt(path, line, opts) {
       if (disposed || !editorHost) return false;
-      const found = lookup(path, line);
-      const host = getDom().ideEditorStage;
+      const found = lookup(path, line, opts?.index);
+      const editor = editorHost.editorFor?.(path) || null;
+      const host = hostFor(editor);
       if (!found || !host) { close(); return false; }
       close();
-      const { block, blocks, index } = found;
+      const { block, blocks, index, untracked } = found;
       const title = jt('ide.hunkPeek.title', 'Change {index} of {total}', { index: index + 1, total: blocks.length });
+      const actions = untracked
+        ? button('stage-file', jt('ide.hunkPeek.stageFile', 'Stage File'), 'primary')
+        : `${button('revert', jt('ide.hunkPeek.revert', 'Revert Change'))}${button('stage', jt('ide.hunkPeek.stage', 'Stage Change'), 'primary')}`;
       const body = `<div class="ide-hunk-peek-head"><span class="ide-hunk-peek-title">${escapeHtml(title)}</span>`
-        + `<span class="ide-hunk-peek-actions">${button('revert', jt('ide.hunkPeek.revert', 'Revert Change'))}`
-        + `${button('stage', jt('ide.hunkPeek.stage', 'Stage Change'), 'primary')}`
+        + `<span class="ide-hunk-peek-actions">${actions}`
         + `${button('previous', jt('ide.hunkPeek.previous', 'Previous Change'))}${button('next', jt('ide.hunkPeek.next', 'Next Change'))}`
         + `${button('close', jt('ide.hunkPeek.close', 'Close'))}</span></div>`
         + (block.coarse ? `<p class="ide-hunk-peek-note ide-hunk-peek-coarse">${escapeHtml(jt('ide.hunkPeek.coarseNote', 'This change covers a large region; Revert and Stage act on all of it.'))}</p>` : '')
-        + linesMarkup(block);
+        + linesMarkup(block, untracked);
       host.insertAdjacentHTML('beforeend', popover({ id: POPOVER_ID, className: 'ide-hunk-peek', ariaLabel: title, trustedHtml: body }));
       popEl = host.querySelector(`[data-inv-popover="${POPOVER_ID}"]`);
       if (!popEl) return false;
@@ -251,12 +289,13 @@
       popEl.addEventListener('inv-popover-toggle', (event) => {
         if (event.detail && event.detail.open === false && popEl) teardown(popEl.contains(popEl.ownerDocument.activeElement));
       });
-      current = { path, line: block.anchorLine };
-      const editor = editorHost.editorFor?.(path) || null;
-      place(editor, block);
+      current = { path, line: block.anchorLine, index };
       // The editor is the "trigger": clicks inside it (the gutter bar that opened the
       // peek) are not click-aways; edits and scrolls close the peek instead.
       popover.open(popEl, { trigger: editor?.getDomNode?.() || null, focus: false });
+      // Placed once shown, so its height is measurable; anchored at the clicked line.
+      const anchor = Math.min(Math.max(Math.floor(Number(line)) || block.anchorLine, block.anchorLine), block.endLine);
+      place(host, editor, anchor);
       // Focus after Monaco finishes its own mousedown (which refocuses the editor).
       const opened = popEl;
       setTimeout(() => { if (popEl === opened) opened.querySelector('[data-ide-hunk-peek-action]')?.focus?.(); }, 0);
@@ -265,30 +304,49 @@
 
     function teardown(refocus) {
       const el = popEl;
+      const path = current?.path;
       popEl = null;
       current = null;
       if (el) el.remove();
-      if (refocus) editorHost?.editorFor?.(editorHost.getActivePath?.())?.focus?.();
+      if (refocus && path) editorHost?.editorFor?.(path)?.focus?.();
     }
 
     function close() {
       teardown(false);
     }
 
+    // A click on a change bar: closes the peek when it already shows that change.
+    function toggleAt(path, line) {
+      if (current && current.path === path) {
+        const found = lookup(path, line);
+        if (found && found.index === current.index) { close(); return false; }
+      }
+      return openAt(path, line);
+    }
+
     function move(direction) {
       if (!current) return;
-      const found = lookup(current.path, current.line);
+      const found = lookup(current.path, current.line, current.index);
       if (!found) { close(); return; }
       const { blocks, index } = found;
-      const next = blocks[(index + direction + blocks.length) % blocks.length];
+      const nextIndex = (index + direction + blocks.length) % blocks.length;
+      const next = blocks[nextIndex];
       const path = current.path;
       editorHost.revealPosition?.(path, next.anchorLine, 1);
-      openAt(path, next.anchorLine);
+      openAt(path, next.anchorLine, { index: nextIndex });
+    }
+
+    // Staging takes the file as saved: a dirty buffer would put unsaved text in the index.
+    function refuseDirty(path) {
+      if (editorHost.isDirty?.(path) !== true) return false;
+      toast(jt('ide.hunkPeek.saveFirst', 'Save this file before staging changes.'));
+      return true;
     }
 
     function revert() {
       if (!current) return false;
-      const found = lookup(current.path, current.line);
+      const found = lookup(current.path, current.line, current.index);
+      if (found?.untracked) return false;
       const model = editorHost.getModel?.(current.path) || null;
       if (!found || !model || typeof model.pushEditOperations !== 'function') { close(); return false; }
       const { block } = found;
@@ -303,9 +361,11 @@
 
     async function stage() {
       if (!current || busy || !gitClient) return false;
-      const { path, line } = current;
-      const found = lookup(path, line);
+      const { path, line, index: blockIndex } = current;
+      const found = lookup(path, line, blockIndex);
       if (!found) { close(); return false; }
+      if (found.untracked) return stageFile();
+      if (refuseDirty(path)) return false;
       busy = true;
       // The buffer and the root this stage was asked for; checked again after the read.
       const model = editorHost.getModel?.(path) || null;
@@ -325,7 +385,7 @@
             : jt('ide.hunkPeek.notTracked', 'This file isn’t tracked yet. Stage the whole file from Source Control.'));
           return false;
         }
-        const fresh = lookup(path, line);
+        const fresh = lookup(path, line, blockIndex);
         if (!fresh) { close(); return false; }
         const built = buildStagePatch(path, index.content, editorHost.getValue(path), fresh.block.newStart0, fresh.block.newCount);
         if (!built.patch) { toast(jt('ide.hunkPeek.alreadyStaged', 'This change is already staged.')); return false; }
@@ -345,11 +405,36 @@
       }
     }
 
+    // An untracked file's peek: stage the whole (saved) file, as Source Control would.
+    async function stageFile() {
+      if (!current || busy || !gitClient || typeof gitClient.stage !== 'function') return false;
+      const { path } = current;
+      if (refuseDirty(path)) return false;
+      busy = true;
+      try {
+        const res = await Promise.resolve(gitClient.stage({ paths: [path] })).catch(() => null);
+        if (disposed) return false;
+        if (!res || res.ok !== true) {
+          appendClientLog('WARN', 'ide.hunk_stage_file_failed', { reason: String(res?.reason || res?.code || '') });
+          toast(jt('ide.hunkPeek.stageFileFailed', 'Couldn’t stage this file. Try again from Source Control.'));
+          return false;
+        }
+        toast(jt('ide.hunkPeek.fileStaged', 'File staged.'));
+        close();
+        await refreshGit();
+        return true;
+      } finally {
+        busy = false;
+      }
+    }
+
     return {
       openAt,
+      toggleAt,
       close,
       revert,
       stage,
+      stageFile,
       next: () => move(1),
       previous: () => move(-1),
       isOpen: () => Boolean(popEl),

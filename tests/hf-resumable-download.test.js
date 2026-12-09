@@ -354,3 +354,61 @@ test('the caller\'s last folder check runs once the reply starts, before the par
     { ok: false, reason: 'partial_rejected' });
   assert.equal((await run(ctx, fetch, { beforeOpen: () => {} })).ok, true);
 });
+
+function readCounter() {
+  const reads = [];
+  return { reads, fsImpl: { ...fs, createReadStream: (file, options) => { reads.push(options || {}); return fs.createReadStream(file, options); } } };
+}
+
+test('a fresh download is verified from the bytes as they were written, with no read of the file afterwards', async (t) => {
+  const ctx = setup(t);
+  const counter = readCounter();
+  const result = await run(ctx, fakeFetch(), { fsImpl: counter.fsImpl });
+  assert.deepEqual(result, { ok: true, partialPath: ctx.partialPath, resumed: false });
+  assert.deepEqual(counter.reads, []);
+  assert.ok(fs.readFileSync(ctx.partialPath).equals(BYTES));
+});
+
+test('a resumed download reads the bytes already on disk once, then verifies without another read', async (t) => {
+  const ctx = setup(t);
+  fs.writeFileSync(ctx.partialPath, BYTES.subarray(0, CHUNK * 3));
+  const counter = readCounter();
+  const fetch = fakeFetch();
+  const result = await run(ctx, fetch, { fsImpl: counter.fsImpl });
+  assert.deepEqual(result, { ok: true, partialPath: ctx.partialPath, resumed: true });
+  assert.equal(fetch.gets()[0].headers.Range, `bytes=${CHUNK * 3}-`);
+  assert.equal(counter.reads.length, 1);
+  assert.deepEqual([counter.reads[0].start, counter.reads[0].end], [0, CHUNK * 3 - 1]);
+  assert.ok(fs.readFileSync(ctx.partialPath).equals(BYTES));
+});
+
+test('a server that ignores the Range restarts the hash with the file, so the result is still right', async (t) => {
+  const ctx = setup(t);
+  fs.writeFileSync(ctx.partialPath, crypto.randomBytes(5000));
+  const counter = readCounter();
+  const result = await run(ctx, fakeFetch({ rangeMode: 'ignore' }), { fsImpl: counter.fsImpl });
+  assert.equal(result.ok, true);
+  assert.equal(result.resumed, false);
+  assert.equal(counter.reads.length, 1, 'only the prefix read before the request; nothing after the last byte');
+});
+
+test('a resumed download with a wrong digest, or a damaged prefix, deletes the partial', async (t) => {
+  const ctx = setup(t);
+  fs.writeFileSync(ctx.partialPath, BYTES.subarray(0, CHUNK * 3));
+  assertFailed(await run(ctx, fakeFetch(), { sha256: sha256(Buffer.from('other')) }), 'sha256_mismatch');
+  assert.equal(fs.existsSync(ctx.partialPath), false);
+  const damaged = Buffer.from(BYTES.subarray(0, CHUNK * 3));
+  damaged[10] ^= 0xff;
+  fs.writeFileSync(ctx.partialPath, damaged);
+  assertFailed(await run(ctx, fakeFetch()), 'sha256_mismatch');
+  assert.equal(fs.existsSync(ctx.partialPath), false);
+});
+
+test('a cancel during the prefix read keeps the partial', async (t) => {
+  const ctx = setup(t);
+  fs.writeFileSync(ctx.partialPath, BYTES.subarray(0, CHUNK * 3));
+  const controller = new AbortController();
+  const fsImpl = { ...fs, createReadStream: (file, options) => { controller.abort(); return fs.createReadStream(file, options); } };
+  assertFailed(await run(ctx, fakeFetch(), { fsImpl, signal: controller.signal }), 'cancelled');
+  assert.equal(sizeOf(ctx.partialPath), CHUNK * 3);
+});

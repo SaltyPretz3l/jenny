@@ -21,6 +21,8 @@ const {
 const DEFAULT_FEATURE_FLAGS = Object.freeze({
   session_runtime: true, multiplexer: true, chat_cancel: true,
   canonical_turn_events: false, canonical_bridge: false, phase_events: true,
+  // A command-line run has nowhere to answer a stored approval request: its cards time out as before.
+  deferred_approvals: false,
 });
 const SIDECAR_EXIT_TIMEOUT_MS = 10_000;
 const SIDECAR_EXIT_POLL_MS = 50;

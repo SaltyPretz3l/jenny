@@ -275,9 +275,9 @@ test('normalizeManagedToolPreferences leaves all tools available for true legacy
   assert.deepEqual(normalizeManagedToolPreferences({ file_tools: true }), { disabled_tools: ['browser', 'computer'] });
 });
 
-test('normalizeManagedToolPreferences maps Bash false to all six shell tools', () => {
+test('normalizeManagedToolPreferences maps Bash false to all six shell tools and the build target list', () => {
   assert.deepEqual(normalizeManagedToolPreferences({ Bash: false }), {
-    disabled_tools: ['browser', 'check_background_job', 'check_monitor', 'computer', 'monitor',
+    disabled_tools: ['browser', 'check_background_job', 'check_monitor', 'computer', 'list_build_targets', 'monitor',
       'run_command', 'run_temp_script', 'stop_background_job'],
   });
 });

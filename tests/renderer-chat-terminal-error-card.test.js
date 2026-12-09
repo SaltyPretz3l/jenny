@@ -257,12 +257,16 @@ test('approved-tool turn keeps its error card after a terminal error (owner repr
     toolName: 'write_file',
     input: { path: 'notes/demo.md' },
   }));
-  await waitForUiState(window, () => doc.getElementById('chatTimeline').querySelector('.tool-approve-btn'), {
-    timeoutMs: 5000, message: 'Timeline approval block never offered an Allow button.',
+  // Row 206 C11: the card is drawn in the pane's dock above the message box.
+  await waitForUiState(window, () => doc.querySelector('.approval-dock .tool-approve-btn'), {
+    timeoutMs: 5000, message: 'Docked approval card never offered an Allow button.',
   });
 
-  const allowBtn = doc.getElementById('chatTimeline').querySelector('.tool-approve-btn');
-  assert.ok(allowBtn, 'timeline approval block must offer an Allow button');
+  const allowBtn = doc.querySelector('.approval-dock .tool-approve-btn');
+  assert.ok(allowBtn, 'docked approval card must offer an Allow button');
+  // Row 206 C15: a click within PLACE_GUARD_MS of the card taking the place answers nothing.
+  allowBtn.closest('[data-approval-shown-at]')?.setAttribute('data-approval-shown-at',
+    String(Date.now() - window.rendererApprovalDock.PLACE_GUARD_MS - 1));
   allowBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
   await waitForUiState(window, () => rig.approvals.length === 1, {
     timeoutMs: 5000, message: 'Allow click never reached tools.approve.',
@@ -310,8 +314,8 @@ test('active turn deck settles instead of freezing on the live tool state', asyn
   });
   await waitForUi(window, 500);
   // This approval carries no exact presentation (a rehydrated approval's shape): Deny only.
-  assert.equal(doc.getElementById('chatTimeline').querySelector('.tool-approve-btn'), null);
-  assert.ok(doc.getElementById('chatTimeline').querySelector('[data-approval-exact-unavailable="missing"]'));
+  assert.equal(doc.querySelector('.tool-approve-btn'), null);
+  assert.ok(doc.querySelector('.approval-dock [data-approval-exact-unavailable="missing"]'));
   await emit(TERMINAL_ERROR);
   await waitForUi(window, 700);
 
@@ -372,6 +376,10 @@ function paintedEnding(doc) {
   return { rows, cards: cards.length, calm: cards.every((card) => card.classList.contains('chat-error-card--calm')) };
 }
 
+// Row 206: the steady line (now_line) is the last row of a running turn and leaves when the turn
+// ends; every other live row stays where it was.
+const withoutSteadyLine = (rows) => rows.filter((kind) => kind !== 'now_line');
+
 async function compareEndingAcrossBuilds(t, sessionId, playEnding) {
   const { window, doc, emit, streamId } = await bootStreamedTurn(t, sessionId);
   await playEnding(emit, streamId, window);
@@ -412,7 +420,7 @@ test('a stopped tool turn paints one row order live, at the terminal and after r
     timeoutMs: 5000, message: 'Stop card never rendered.',
   });
   const terminal = paintedEnding(doc);
-  assert.deepEqual(terminal.rows, [...live.rows, 'system_notice'], 'the terminal keeps the live rows in order and adds its card row');
+  assert.deepEqual(terminal.rows, [...withoutSteadyLine(live.rows), 'system_notice'], 'the terminal keeps the live rows in order and adds its card row');
   assert.deepEqual([terminal.cards, terminal.calm], [1, true], 'one calm stop card');
   const reopened = await reopenEnding(t, sessionId, window);
   assert.deepEqual(reopened.rows, terminal.rows, 'the reopened chat keeps the terminal rows in order');
@@ -432,7 +440,7 @@ test('a denied tool turn paints one row order live, at the terminal and after re
     timeoutMs: 5000, message: 'Denied card never rendered.',
   });
   const terminal = paintedEnding(doc);
-  assert.deepEqual(terminal.rows, [...live.rows, 'system_notice'], 'the terminal keeps the live rows in order and adds its card row');
+  assert.deepEqual(terminal.rows, [...withoutSteadyLine(live.rows), 'system_notice'], 'the terminal keeps the live rows in order and adds its card row');
   assert.equal(terminal.cards, 1, 'one denied card');
   const reopened = await reopenEnding(t, sessionId, window);
   assert.deepEqual(reopened.rows, terminal.rows, 'the reopened chat keeps the terminal rows in order');

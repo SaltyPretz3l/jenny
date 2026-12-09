@@ -66,6 +66,7 @@
   --tl-throbber-scale: min(calc(0.55 + var(--font-scale, 1.2) * 0.5), 1.2);
   --tl-activity-dot-size: calc(var(--tl-dot-size) * var(--tl-throbber-scale));
   --tl-detail-indent: 22px;
+  --tl-indent: 16px;         /* one level of the turn record (rows under an open heading or run) */
   --tl-detail-gap: var(--space-4);
   --tl-detail-clamp-lines: 14;
 }

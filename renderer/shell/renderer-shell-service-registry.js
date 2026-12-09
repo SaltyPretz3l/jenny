@@ -758,6 +758,8 @@
     const refreshPendingMemoriesSafe = memorySafe((...args) => refreshPendingMemories(...args));
     const refreshMemoryStatusSafe = memorySafe((...args) => refreshMemoryStatus(...args));
     const renderApprovedMemoryManagerSafe = memorySafe((...args) => renderApprovedMemoryManager(...args));
+    // Row 206 C35: the Chat Memory dialog's Edit opens Settings › Memory on that memory (renderer-chat-dialogs.js reads this hook).
+    windowRef.rendererMemoryInSettings = memorySafe((memory) => memoryController?.openMemoryHub?.({ approvedTarget: { id: memory?.id } }));
 
     // A construction throw declines (false) so callers fall back instead of re-entering the IDE.
     function openIdeAfterLoad(method) {

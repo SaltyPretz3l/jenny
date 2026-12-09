@@ -66,3 +66,13 @@ test('reduced motion stills every row-throbber dot', () => {
     assert.ok(reduced.includes(selector.trim()), `reduced motion should list ${selector.trim()}`);
   }
 });
+
+test('under the steps heading neither the heading nor a run line has a dot to breathe', () => {
+  const steps = [{ tool: 'run_command', status: 'completed' }, { tool: 'run_command', status: 'running', label: 'Running a script', startedAtMs: 1000 }];
+  const dom = new JSDOM(`<!doctype html><body><div class="tool-run-row work-ledger"><div class="tool-run-toggle">${
+    toolCallUtils.buildWorkLedgerToggleInner(toolCallUtils.summarizeWorkLedger(steps, { live: true, startedAtMs: 1000 }))}</div></div>`
+    + `<div class="tool-run-row" data-tool-run-state="live"><div class="tool-run-toggle">${
+      toolCallUtils.buildToolRunToggleInner(toolCallUtils.summarizeToolRun(steps), { scope: 'ledger' })}</div></div></body>`);
+  assert.equal(dom.window.document.querySelectorAll('.status-dot').length, 0);
+  assert.equal(dom.window.document.querySelectorAll('.shimmer-active').length, 0, 'the sentence does not shimmer when a step runs');
+});

@@ -1,6 +1,6 @@
 /* Team tab: a project page's Activity section, for the project's admins (row 123, slice 3-10; picks_3-10.md
  * "Project page" 4, E31). The project audit only (`projectAudit`): approvals answered and expired, files uploaded,
- * downloaded and copied in, and the always-allow rules. It holds counts and ids, never a file or folder name and
+ * downloaded and copied in, files put back or edited in Files, chats resolved or reopened, and the always-allow rules. It holds counts and ids, never a file or folder name and
  * no membership change, so each kind gets one sentence from what an entry carries.
  *
  * The host reads the audit backwards (`before_seq`: the newest page below it, oldest first, at most 100 a page; its
@@ -79,6 +79,12 @@
       case 'rule_request_changed': return jt('team.activity.ruleChanged', '{actor} agreed to always allow {tool}, narrowed', { actor, tool });
       case 'rule_request_declined': return jt('team.activity.ruleDeclined', '{actor} said no to always allowing {tool}', { actor, tool });
       case 'rule_removed': return jt('team.activity.ruleRemoved', '{actor} stopped always allowing {tool}', { actor, tool });
+      case 'brain_brief_changed': return jt('team.activity.brainBrief', '{actor} changed the brief', { actor });
+      case 'brain_decision_added': return jt('team.activity.brainAdded', '{actor} added a decision', { actor });
+      case 'brain_decision_changed': return jt('team.activity.brainChanged', '{actor} edited a decision', { actor });
+      case 'brain_decision_archived': return jt('team.activity.brainArchived', '{actor} archived a decision', { actor });
+      case 'brain_decision_restored': return jt('team.activity.brainRestored', '{actor} restored a decision', { actor });
+      case 'brain_decision_deleted': return jt('team.activity.brainDeleted', '{actor} deleted a decision', { actor });
       case 'board_deleted': return jt('team.activity.boardDeleted', '{actor} deleted a board', { actor });
       case 'board_restored': return jt('team.activity.boardRestored', '{actor} restored a board', { actor });
       case 'board_batch_reverted': return jt('team.activity.boardReverted', '{actor} took back a change on a board', { actor });
@@ -89,6 +95,12 @@
       case 'board_proposal_rejected':
         return d.change === 0 ? jtn('team.activity.boardRejected', d.count || 0, { actor, prompter, n: number(d.count) }, '{actor} rejected {n} board change that {prompter} asked Jenny for', '{actor} rejected {n} board changes that {prompter} asked Jenny for')
           : jt('team.activity.boardRejectedOne', '{actor} rejected a board change that {prompter} asked Jenny for', { actor, prompter });
+      case 'file_reverted': return jt('team.activity.fileReverted', '{actor} put a file back to an earlier copy.', { actor });
+      case 'file_edited_inline': return jt('team.activity.fileEdited', '{actor} edited a file in Files.', { actor });
+      case 'conversation_resolved':
+        return title ? jt('team.activity.chatResolved', '{actor} resolved “{conversation}”.', params) : jt('team.activity.chatResolvedHere', '{actor} resolved a chat.', params);
+      case 'conversation_reopened':
+        return title ? jt('team.activity.chatReopened', '{actor} reopened “{conversation}”.', params) : jt('team.activity.chatReopenedHere', '{actor} reopened a chat.', params);
       default: return jt('team.activity.other', 'Something changed in this project');
     }
   }

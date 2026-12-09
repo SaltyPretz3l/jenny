@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const {
+  LIVE_FOLLOW_USER_OVERRIDE_PX,
   createViewportLiveFollowUtils,
   isLiveReasoningTailIn,
 } = require('../renderer/shell/renderer-viewport-live-follow-utils');
@@ -68,7 +69,7 @@ test('content-height shrink clamps the follow baseline instead of simulating scr
   assert.equal(liveFollow.liveFollowRuntime.active, false, 'settles at the shrunken bottom');
 });
 
-test('explicit user intent beyond the 24 px tolerance releases live follow within one frame', () => {
+test('explicit user intent beyond the tolerance releases live follow within one frame', () => {
   const frames = [];
   const scrollContainer = {
     scrollTop: 400,
@@ -87,11 +88,39 @@ test('explicit user intent beyond the 24 px tolerance releases live follow withi
   liveFollow.startLiveStreamingFollow();
   const baseline = liveFollow.liveFollowRuntime.lastProgrammaticScrollTop;
   liveFollow.noteUserScrollIntent();
-  scrollContainer.scrollTop = baseline - 25;
+  scrollContainer.scrollTop = baseline - LIVE_FOLLOW_USER_OVERRIDE_PX - 1;
   frames.shift()(32);
 
   assert.equal(state.ui.followLatest, false);
   assert.equal(liveFollow.liveFollowRuntime.active, false);
+});
+
+test('a nudge that stays inside the 48 px near-bottom band holds follow (owner, 2026-12-06)', () => {
+  // At 24 px a 36 px wheel nudge released follow and showed the return button
+  // while the reader still sat at the bottom.
+  const frames = [];
+  const scrollContainer = {
+    scrollTop: 600,
+    scrollHeight: 1000,
+    clientHeight: 400,
+    querySelector() { return null; },
+  };
+  const state = { ui: { followLatest: true } };
+  const liveFollow = createViewportLiveFollowUtils({
+    state,
+    chatThreadScroll: scrollContainer,
+    requestViewportFrame(callback) { frames.push(callback); return frames.length; },
+    cancelViewportFrame() {},
+  });
+
+  liveFollow.startLiveStreamingFollow();
+  liveFollow.noteUserScrollIntent();
+  scrollContainer.scrollTop = 564;
+  scrollContainer.scrollHeight = 1040;
+  liveFollow.startLiveStreamingFollow();
+
+  assert.equal(state.ui.followLatest, true, 'a 36 px nudge is not a scroll-away');
+  assert.equal(liveFollow.liveFollowRuntime.active, true);
 });
 
 test('user scroll-away after a settled follow is rejected before reactivation', () => {
@@ -113,13 +142,13 @@ test('user scroll-away after a settled follow is rejected before reactivation', 
   liveFollow.startLiveStreamingFollow();
   assert.equal(liveFollow.liveFollowRuntime.active, false, 'an at-bottom follow settles immediately');
   liveFollow.noteUserScrollIntent();
-  scrollContainer.scrollTop = 560;
+  scrollContainer.scrollTop = 540;
   liveFollow.startLiveStreamingFollow();
 
   assert.equal(state.ui.followLatest, false);
   assert.equal(liveFollow.liveFollowRuntime.active, false);
   assert.equal(frames.length, 0);
-  assert.equal(scrollContainer.scrollTop, 560, 'the inactive restart does not tug the viewport downward');
+  assert.equal(scrollContainer.scrollTop, 540, 'the inactive restart does not tug the viewport downward');
 });
 
 test('growing content settles to within one pixel of the latest position', () => {

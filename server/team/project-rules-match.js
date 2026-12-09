@@ -21,6 +21,12 @@
 // Hidden folders (owner, 2026-11-13): a path with any segment that starts with a dot (`.git`, `.github`, `.env`, a
 // dot-file at any depth) is no target, whatever the rule; a rule's folder may not name one either.
 //
+// Short names (row 222): a segment holding `~` is no target, on every platform. On Windows `GIT~1` may be the 8.3
+// alias of `.git`; the sidecar resolves the alias to the long name before its confined walk sees it, so the walk's own
+// alias refusal does not catch it and the hidden-folder rule above would be passed. A file whose name really holds `~`
+// is asked of a person. A stored rule's folder is not judged by this (the rules file keeps loading): a folder that
+// holds `~` simply covers no target.
+//
 // Comparison is exact, code unit for code unit, on every platform: no case folding and no Unicode normalization.
 // On a case-insensitive volume (Windows, macOS) or a normalizing one, a spelling that differs from the rule's folder
 // may reach the same folder; it is not matched, so a person is asked. A match therefore never names a place the
@@ -42,6 +48,7 @@ const UNSAFE_CHARACTERS = /[\u0080-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069\
 
 const folderInvalid = () => ({ ok: false, reason: 'team_rule_folder_invalid' });
 const hidden = (segment) => segment.startsWith('.');
+const aliasLike = (segment) => segment.includes('~');
 const unsafeText = (value) => !value.isWellFormed() || UNSAFE_CHARACTERS.test(value);
 
 // A rule's folder as an admin typed it: null for "anywhere in this project", else a relative path of 1 to 8
@@ -79,19 +86,25 @@ function targetSegments(value, { root = null, platform = process.platform } = {}
   const segments = rest.split('/').filter((segment) => segment !== '.');
   if (segments.length === 0) return null;
   for (const segment of segments) {
-    if (!validateSegment(segment).ok || hidden(segment)) return null;
+    if (!validateSegment(segment).ok || hidden(segment) || aliasLike(segment)) return null;
   }
   return segments;
 }
 
 // The target of a ruled tool call: the segments of its one path, or null. A call naming both `path` and `file_path`
 // is a target only when they are the same text.
-function ruleTarget(toolName, input, options = {}) {
-  if (!isRuleTool(toolName) || !input || typeof input !== 'object' || Array.isArray(input)) return null;
+// The one path value a write call names (every path key it carries must agree), or undefined: no input, no path key,
+// or two that differ. The value is whatever the model sent, not yet checked to be a string.
+function writePath(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
   const values = PATH_FIELDS.filter((field) => Object.hasOwn(input, field) && input[field] !== undefined)
     .map((field) => input[field]);
-  if (values.length === 0 || values.some((value) => value !== values[0])) return null;
-  return targetSegments(values[0], options);
+  return values.length === 0 || values.some((value) => value !== values[0]) ? undefined : values[0];
+}
+
+function ruleTarget(toolName, input, options = {}) {
+  const value = isRuleTool(toolName) ? writePath(input) : undefined;
+  return value === undefined ? null : targetSegments(value, options);
 }
 
 // True when a rule's folder (null: anywhere) holds the target: every folder segment equals the target's at the same
@@ -103,4 +116,4 @@ function folderCovers(folder, segments) {
   return segments.length > parts.length && parts.every((part, index) => segments[index] === part);
 }
 
-module.exports = { RULE_TOOL_NAMES, folderCovers, isRuleTool, ruleTarget, targetSegments, validateFolder };
+module.exports = { RULE_TOOL_NAMES, folderCovers, isRuleTool, ruleTarget, targetSegments, validateFolder, writePath };

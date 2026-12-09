@@ -139,6 +139,33 @@ test('captured selection stays bound while config and credential changes fail re
   );
 });
 
+test('a managed model load recording its boot target does not invalidate the turn that loaded it', () => {
+  const routeService = service('openai-compatible');
+  const local = routeService._testState.localEngines.openaiCompatible;
+  local.acceleration = { mode: 'off', draftNMax: 0 };
+  local.managed = {
+    enabled: true, profileId: '', lastUsedTag: '', lastPickDir: '',
+    libraryRoots: [], runtimeRoots: [], perModel: {},
+  };
+  const route = captureSessionRuntimeProviderRoute(routeService);
+  // What backend-model-load.js writes after a successful llama-server load,
+  // plus the launch options Tune can change while a turn waits.
+  local.managed = {
+    ...local.managed,
+    lastUsedTag: 'qwen4-35b-a3b-ud-q4-k-xl',
+    perModel: { 'qwen4-35b-a3b-ud-q4-k-xl': { engine: 'llama-server', tag: 'qwen4-35b-a3b-ud-q4_k_xl' } },
+    lastPickDir: 'C:\\models',
+  };
+  local.acceleration = { mode: 'mtp', draftNMax: 3 };
+  assert.equal(assertSessionRuntimeProviderRouteCurrent(routeService, route), route);
+
+  local.managed = { ...local.managed, enabled: false };
+  assert.throws(
+    () => assertSessionRuntimeProviderRouteCurrent(routeService, route),
+    error => error.code === 'runtime_provider_configuration_changed'
+  );
+});
+
 test('Codex CLI route detects nonsecret credential generation changes', () => {
   let credentialEpoch = 2;
   const routeService = service('codex-cli', {

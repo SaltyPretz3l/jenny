@@ -14,6 +14,7 @@ const { normalizeHandoffPreparation } = require('./session-handoff-context');
 const grants = require('./read-only-command-grant');
 const { normalizeKnowledgeRoots } = require('./execution-config-snapshot');
 const { HelperWorktreeAuthority } = require('./helper-worktree-authority');
+const { grantedOperation } = require('./command-overlay');
 
 const EXECUTION_CONTEXT_SCHEMA_VERSION = 1;
 const SIDECAR_API_VERSION = '2026-10-15';
@@ -228,7 +229,7 @@ class SessionExecutionAuthority {
     resolveSessionDisabledTools = null,
     resolveExternalToolDescriptor = null,
     isReadOnlyCommandsEnabled = null,
-    resolveWorktreeService = null, logger = null,
+    resolveWorktreeService = null, logger = null, resolveCommandOverlay = null,
     randomUUID: createUUID = randomUUID,
   } = {}) {
     if (!projectAuthority || typeof projectAuthority.captureSession !== 'function'
@@ -257,6 +258,7 @@ class SessionExecutionAuthority {
       ? resolveExternalToolDescriptor : null;
     this._readOnlyCommandsEnabled = typeof isReadOnlyCommandsEnabled === 'function' ? isReadOnlyCommandsEnabled : () => false;
     this._sessionBindings = new Map();
+    this._resolveCommandOverlay = resolveCommandOverlay; // row 224: the project environment for a command
     this._helperWorktrees = new HelperWorktreeAuthority({ resolveWorktreeService: resolveWorktreeService || undefined, logger });
   }
 
@@ -563,11 +565,8 @@ class SessionExecutionAuthority {
     }
     // Record each grant-admitted call (a saved auto rule too): the lease re-check carries no grant.
     if (roGrant) state.readOnlyCommandGrants.set(validation.operationId, signature);
-    return {
-      schema_version: EXECUTION_CONTEXT_SCHEMA_VERSION,
-      status: 'granted',
-      operation_id: validation.operationId,
-    };
+    return grantedOperation({ schemaVersion: EXECUTION_CONTEXT_SCHEMA_VERSION, operationId: validation.operationId,
+      toolName: validation.toolName, rootPath: state.authority.root_path, resolveOverlay: this._resolveCommandOverlay });
   }
 
   close(binding) {

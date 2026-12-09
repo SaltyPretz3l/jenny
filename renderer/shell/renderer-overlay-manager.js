@@ -133,8 +133,9 @@
     function getFocusable(rootEl) {
       if (!rootEl || typeof rootEl.querySelectorAll !== 'function') return [];
       return Array.prototype.slice.call(rootEl.querySelectorAll(FOCUSABLE_SELECTOR))
-        // offsetParent is null for position:fixed elements; client rects are not.
-        .filter((el) => el && (el.offsetParent !== null || el.getClientRects?.().length > 0));
+        // offsetParent is null for position:fixed elements; client rects are not. A button taken out of the Tab
+        // order (the unselected option of a radio group) is not a stop.
+        .filter((el) => el && el.getAttribute?.('tabindex') !== '-1' && (el.offsetParent !== null || el.getClientRects?.().length > 0));
     }
 
     function handleTabKey(event, entry) {

@@ -92,3 +92,47 @@ test('dispose disconnects watchers still waiting', async (t) => {
   await settle();
   assert.equal(doc.activeElement, doc.body, 'no focus move after dispose');
 });
+
+// Row 206 C11: a docked card's row in the chat holds nothing to focus, and a card opening in the dock
+// leaves the keyboard where it was.
+test('a docked card\'s row in the chat is never the fallback', (t) => {
+  const docked = '<div class="approval-gap-row" data-tool-call-id="c2" data-approval-status="docked" data-approval-docked-card="x"></div>';
+  const { doc, restore, rows } = setup(t, row('c1') + docked);
+  assert.equal(restore.resolveApprovalFocusFallback(rows()[0]), doc.getElementById('chatInput'));
+});
+
+test('a card opening in the dock leaves focus in the message box, in either pane; Enter there answers nothing', async (t) => {
+  const approvalDock = require('../renderer/chat/renderer-approval-dock');
+  const identity = (id) => ` data-tool-call-id="${id}" data-call-id="${id}" data-approval-id="${id}"`;
+  const card = (id) => `<div class="approval-gap-row"${identity(id)} data-approval-status="pending"><div class="tool-approval-block">`
+    + `<button class="tool-approve-btn" type="button"${identity(id)}>Allow once</button><button class="tool-deny-btn" type="button"${identity(id)}>Deny</button></div></div>`;
+  const pane = (id) => `<div class="chat-pane" data-pane-id="${id}"><div class="chat-thread-stage"><div class="chat-timeline"></div></div>`
+    + '<div class="composer-wrap"><textarea></textarea></div></div>';
+  const dom = new JSDOM(`<!DOCTYPE html><html><body>${pane(0)}${pane(1)}</body></html>`, { pretendToBeVisual: true });
+  const doc = dom.window.document;
+  const docks = [];
+  t.after(() => { docks.forEach((dock) => dock.dispose()); dom.window.close(); });
+  for (const paneNode of doc.querySelectorAll('.chat-pane')) {
+    const chatTimeline = paneNode.querySelector('.chat-timeline');
+    const box = paneNode.querySelector('textarea');
+    const dock = approvalDock.createApprovalDock({ chatTimeline, doc, composerWrap: paneNode.querySelector('.composer-wrap') });
+    docks.push(dock);
+    let answered = 0;
+    dock.element.addEventListener('click', () => { answered += 1; });
+    box.focus();
+    for (const id of ['f1', 'f2']) {
+      chatTimeline.insertAdjacentHTML('beforeend', approvalDock.dockedRowMarkup(identity(id), card(id)));
+      dock.sync();
+      assert.equal(doc.activeElement, box, `the box keeps the focus when card ${id} opens`);
+    }
+    assert.equal(dock.element.hidden, false);
+    assert.equal(box.disabled, false);
+    box.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    box.dispatchEvent(new dom.window.KeyboardEvent('keyup', { key: 'Enter', bubbles: true, cancelable: true }));
+    await settle();
+    assert.equal(answered, 0, 'Enter in the message box reaches no button of the card');
+    // Shift+Tab from the box reaches the dock: it is the element directly before the box, and its buttons take the keyboard.
+    assert.equal(paneNode.querySelector('.composer-wrap').previousElementSibling, dock.element);
+    assert.ok([...dock.element.querySelectorAll('.approval-gap-row:not([hidden]) button')].every((button) => button.tabIndex === 0));
+  }
+});

@@ -10,10 +10,10 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from sidecar.ai.error_codes import CMP_STREAM_INCOMPLETE
+from sidecar.ai.routing import tool_loop_finalize_phases as _phases
 from sidecar.ai.routing.thinking_checkpoint import (
     CHECKPOINT_CARRY_CHARS,
     CHECKPOINT_CONTINUATION_BUDGET_SCALE,
@@ -100,6 +100,18 @@ class _FinalResponseMixin:
         """A sub-agent budget finalization reports as ``budget_exhausted``."""
         return "budget_exhausted" if self.sub_agent_budget_finalization_requested else reason
 
+    @staticmethod
+    def _sub_agent_report_text(result: Any) -> str:
+        """A child's report under the helper-report ceiling (row 184 W5), not the 16,000-character
+        tool-output cap: the delegate settlement bounds and flags the parent's copy."""
+
+        import sidecar.ai.routing.tool_loop as _tl_hub
+        from sidecar.ai.routing.subagent_finalization import MAX_CHILD_REPORT_CHARS
+
+        return _tl_hub.sanitize_assistant_output(
+            str(result.content or ""), max_chars=MAX_CHILD_REPORT_CHARS
+        )
+
     def _sub_agent_report_disposition(
         self,
         result: Any,
@@ -117,10 +129,7 @@ class _FinalResponseMixin:
 
         if not is_sub_agent_request_context(self.request_context):
             return "not_applicable"
-        response_text = _tl_hub.sanitize_assistant_output(
-            str(result.content or ""),
-            max_chars=_tl_hub.MAX_RESPONSE_CHARS,
-        )
+        response_text = self._sub_agent_report_text(result)
         if valid_response(self.request_context, response_text):
             return "valid"
         if already_finalizing or iteration >= self.iteration_total:
@@ -158,10 +167,7 @@ class _FinalResponseMixin:
 
         import sidecar.ai.routing.tool_loop as _tl_hub
 
-        response_text = _tl_hub.sanitize_assistant_output(
-            str(result.content or ""),
-            max_chars=_tl_hub.MAX_RESPONSE_CHARS,
-        )
+        response_text = self._sub_agent_report_text(result)
         _tl_hub.log_event(
             logger,
             logging.WARNING,
@@ -187,10 +193,7 @@ class _FinalResponseMixin:
 
         import sidecar.ai.routing.tool_loop as _tl_hub
 
-        response_text = _tl_hub.sanitize_assistant_output(
-            str(result.content or ""),
-            max_chars=_tl_hub.MAX_RESPONSE_CHARS,
-        )
+        response_text = self._sub_agent_report_text(result)
         reasoning_text = str(result.thinking_text or "").strip()
         self.runtime.audit(
             _tl_hub.KIND_TURN_COMPLETED,
@@ -402,68 +405,40 @@ class _FinalResponseMixin:
             context_window=context_window,
         )
 
-    def _handle_final_response(  # noqa: C901, PLR0911, PLR0912, PLR0915
+    def _handle_final_response(
         self,
         result: Any,
         _iteration: int,
     ) -> Any | None:
         import sidecar.ai.routing.tool_loop as _tl_hub
 
-        # An empty post-tool completion winds down before normal finalization.
-        recovery = _tl_hub.tool_loop_recovery
-        if tool_cap_result := recovery.maybe_wind_down_tool_cap_final(self, result):
-            return tool_cap_result
-        if (
-            self.outcomes and not str(result.content or "").strip()
-            and not self._defers_empty_final(result)
-            and not self.post_tool_continuation_attempted
-            and _iteration < self.iteration_total
-        ):
-            # Open todo items: spend the one-shot continuation, tools kept.
-            if _tl_hub.pending_todos.continue_pending_todos(self, _iteration):
-                return None
-            return recovery.empty_final_wind_down(self)
-
-        runtime = self.runtime
-        kernel = self.kernel
-        request_id = self.request_id
-        session_id = self.session_id
+        decided = _phases.wind_down_empty_post_tool(self, result, _iteration)
+        if decided is not _phases.PROCEED:
+            return decided
 
         # -- No tool calls: process final response text -------------------
         raw_content = str(result.content or "")
         response_text = _tl_hub.finalize_visible_reply(
-            raw_content, request_id=request_id, session_id=session_id
+            raw_content, request_id=self.request_id, session_id=self.session_id
         )
-        if result.inband_tool_call_parse_failed:
-            from sidecar.ai.routing import tool_call_retry as _reflexive
+        decided = _phases.retry_unparsed_tool_call(self, result)
+        if decided is not _phases.PROCEED:
+            return decided
+        decided = _phases.settle_budget_stops(self, result, response_text, _iteration)
+        if decided is not _phases.PROCEED:
+            return decided
+        decided = _phases.reject_unfinal_reply(
+            self, result, raw_content, response_text, _iteration
+        )
+        if decided is not _phases.PROCEED:
+            return decided
+        gated_text = _phases.apply_verification_gate(self, response_text, _iteration)
+        if gated_text is None:
+            return None
+        return _phases.finish_reply(self, result, gated_text)
 
-            _did_retry, self.pending_retry_response_format = _reflexive.run_reflexive_retry(
-                kernel=kernel,
-                inband_tool_call_parse_failed=True,
-                surviving_calls=(), validation_errors=(),
-                tool_payload=self.tool_payload, working_messages=self.working_messages,
-                retries_used=self.reflexive_retries_used, request_id=request_id,
-                session_id=session_id,
-                parse_diagnostics=getattr(result, "tool_call_parse_diagnostics", None))
-            if _did_retry:
-                _tl_hub.loop_event_emit.emit_stream_reset_for_retry(
-                    runtime, self.streamed_event_types, reason="reflexive_retry")
-                return None
-            outcome = self._finish_empty_generation(result)
-            if outcome is not None:
-                return outcome
-        context_window = resolve_checkpoint_context_window(
-            self.kernel._engine,
-            self.kernel._config,
-        )
-        if is_context_window_exhausted(result, context_window=context_window):
-            return _tl_hub.tool_loop_compaction.recover_context_window_exhaustion(
-                self,
-                result,
-                iteration=_iteration,
-                num_tools=_tl_hub.count_full_tool_schemas(self.tool_payload),
-                wind_down=_tl_hub.tool_loop_recovery.budget_exhausted_wind_down,
-            )
+    def _final_maybe_checkpoint_thinking_budget(self, result: Any, iteration: int) -> Any:
+        """Continue a thinking-budget checkpoint, or wind down a stalled or spent ladder."""
         limit = 0
         checkpoint_shape = self._is_continuable_checkpoint(result)
         if checkpoint_shape:
@@ -479,101 +454,11 @@ class _FinalResponseMixin:
             carry = text[-CHECKPOINT_CARRY_CHARS:]
             previous_carry = self.last_checkpoint_carry
             if checkpoint_stalled(self, previous_carry, carry, result):
-                similarity = checkpoint_carry_similarity(previous_carry, carry)
+                self._final_log_stalled_checkpoint(previous_carry, carry)
                 exhausted_reason = "no_progress"
-                _tl_hub.log_event(
-                    logger,
-                    logging.WARNING,
-                    component="ai.router",
-                    event="ai.router.thinking_budget_checkpoint_stalled",
-                    message="Stopped thinking-budget continuation after no progress.",
-                    status="stalled",
-                    data={
-                        "cycle": self.thinking_budget_checkpoints + 1,
-                        "similarity": similarity,
-                        "reason": "repeat" if carry.strip() else "empty_carry",
-                    },
-                    request_id=request_id,
-                    session_id=session_id,
-                )
             else:
                 self.last_checkpoint_carry = carry
-                summarize: Callable[[str], str] | None = None
-                builder = getattr(self.kernel, "_build_compaction_generate_fn", None)
-                if callable(builder):
-
-                    def summarize(elided: str) -> str:
-                        generate_fn = builder(
-                            request_id=self.request_id,
-                            max_tokens=1024,
-                            prompt_cache_enabled=getattr(
-                                self, "prompt_cache_enabled", False
-                            ),
-                            runtime=self.runtime,
-                            purpose="reasoning_summary",
-                        )
-                        return generate_fn(build_reasoning_summary_messages(elided))
-
-                self.thinking_budget_checkpoints += 1
-                self.working_messages.extend(
-                    build_checkpoint_messages(
-                        text,
-                        summarize=summarize,
-                        tool_call_truncated=(
-                            getattr(result, "tool_call_truncated", False) is True
-                        ),
-                        tool_call_rejected_reason=str(
-                            getattr(result, "tool_call_rejected_reason", "") or ""
-                        ),
-                        # TR-015: "write your draft now" only in an approved-plan
-                        # build with write tools; never in Plan Mode or a review.
-                        allow_write_draft=_tl_hub.write_progress.nudge_applies(self),
-                        write_tools_available=_tl_hub.write_progress.write_tools_available(self),
-                    )
-                )
-                terminal = _tl_hub.tool_loop_compaction.check_checkpoint_context(
-                    self,
-                    result,
-                    iteration=_iteration,
-                    num_tools=_tl_hub.count_full_tool_schemas(self.tool_payload),
-                    wind_down=_tl_hub.tool_loop_recovery.budget_exhausted_wind_down,
-                )
-                if terminal is not None:
-                    return terminal
-                # A continuation resumes the SAME step's reasoning; it is not an
-                # agent step, so it must not spend the turn's iteration budget
-                # (TR-005: slow thinkers lost a step per checkpoint and hit the
-                # cap early). Widening both counters, like the verification
-                # gate's carve-out, keeps every capacity check consistent; the
-                # checkpoint ladder limit bounds the extension.
-                self.max_iterations += 1
-                self.iteration_total += 1
-                # The next provider call is the continuation, not a fresh
-                # answer: tag it so the turn diagnostics keep the calls apart.
-                set_next_provider_call_purpose(
-                    getattr(self.kernel, "_engine", None), "checkpoint_continuation"
-                )
-                runtime.next_reasoning_phase_summary = checkpoint_phase_summary(
-                    self.thinking_budget_checkpoints
-                )
-                runtime.next_thinking_budget_scale = CHECKPOINT_CONTINUATION_BUDGET_SCALE
-                _tl_hub.log_event(
-                    logger,
-                    logging.INFO,
-                    component="ai.router",
-                    event="ai.router.thinking_budget_checkpoint",
-                    message="Continued the tool loop after a thinking-budget checkpoint.",
-                    status="recovered",
-                    data={
-                        "cycle": self.thinking_budget_checkpoints,
-                        "limit": limit,
-                        "iteration": _iteration,
-                        "finish_reason": str(getattr(result, "finish_reason", "") or ""),
-                    },
-                    request_id=request_id,
-                    session_id=session_id,
-                )
-                return None
+                return self._final_continue_after_checkpoint(result, text, limit, iteration)
         elif checkpoint_shape and self.thinking_budget_checkpoints >= limit:
             # Spent ladder. Running out of *iterations* instead keeps the
             # existing retryable CMP-STREAM-INCOMPLETE terminal below: the turn
@@ -583,336 +468,118 @@ class _FinalResponseMixin:
             return thinking_budget_exhausted_wind_down(
                 self, result, reason=exhausted_reason
             )
-        cut_off = self._finish_stream_cut_off(result, response_text, _iteration)
-        if cut_off is not None:
-            return cut_off
-        response_looks_like_fake_tool_use = kernel._should_nudge_tool_use(
-            response_text,
-            raw_content,
-            self.tool_payload,
-            tool_statuses=self.tool_statuses,
+        return _phases.PROCEED
+
+    def _final_log_stalled_checkpoint(self, previous_carry: str | None, carry: str) -> None:
+        """Log that a checkpoint made no progress over the previous carry."""
+        import sidecar.ai.routing.tool_loop as _tl_hub
+
+        similarity = checkpoint_carry_similarity(previous_carry, carry)
+        _tl_hub.log_event(
+            logger,
+            logging.WARNING,
+            component="ai.router",
+            event="ai.router.thinking_budget_checkpoint_stalled",
+            message="Stopped thinking-budget continuation after no progress.",
+            status="stalled",
+            data={
+                "cycle": self.thinking_budget_checkpoints + 1,
+                "similarity": similarity,
+                "reason": "repeat" if carry.strip() else "empty_carry",
+            },
+            request_id=self.request_id,
+            session_id=self.session_id,
         )
-        explicitly_requested_tools = kernel._explicitly_requested_tool_payload(
-            self.latest_user_content,
-            self.tool_payload,
-        )
-        current_info_unavailable_response = _tl_hub._current_info_unavailability_response(
-            latest_user_content=self.latest_user_content,
-            tool_statuses=self.tool_statuses,
-        )
 
-        # -- Current-info unavailability fallback (web search disabled) ----
-        fire = _tl_hub.heuristic_fires.emit_heuristic_fire
-        if (
-            not self.outcomes
-            and current_info_unavailable_response is not None
-            and response_looks_like_fake_tool_use
-        ):
-            _tl_hub.log_event(
-                logger,
-                logging.WARNING,
-                component="ai.router",
-                event="ai.router.current_info_unavailable_fallback",
-                message=(
-                    "Current-info request could not execute a live web lookup; "
-                    "returning exact unavailability reason instead of pseudo-search text."
-                ),
-                status="degraded",
-                data={"iteration": _iteration},
-                request_id=request_id,
-            )
-            fire(runtime, "current_info_canned_reply")
-            _tl_hub.loop_event_emit.emit_stream_reset_for_retry(
-                runtime,
-                self.streamed_event_types,
-                reason="deterministic_replacement",
-            )
-            return self._finish_text(
-                current_info_unavailable_response,
-                status="Live web lookup unavailable for this request.",
-                completion_source="deterministic_tool_fallback",
-                reason="current_info_unavailable",
-            )
-
-        if _tl_hub._should_issue_tool_nudge(
-            kernel=kernel,
-            mode_policy=self.mode_policy,
-            outcomes=self.outcomes,
-            response_looks_like_fake_tool_use=(
-                response_looks_like_fake_tool_use or bool(explicitly_requested_tools)
-            ),
-        ):
-            if not self.tool_nudge_attempted and _iteration < self.iteration_total:
-                self.tool_nudge_attempted = True
-                fire(
-                    runtime, "tool_use_nudge", action="retry",
-                    trigger=(
-                        "explicit_tool_request" if explicitly_requested_tools else "fake_tool_use"
-                    ),
-                )
-                _tl_hub.loop_event_emit.emit_stream_reset_for_retry(
-                    runtime,
-                    self.streamed_event_types,
-                    reason="nudge_retry",
-                )
-                _tl_hub.log_event(
-                    logger,
-                    logging.WARNING,
-                    component="ai.router",
-                    event="ai.router.tool_nudge_issued",
-                    message=(
-                        "Model did not emit a required structured tool call; "
-                        "retrying once with an explicit tool nudge."
-                    ),
-                    status="retry",
-                    data={
-                        "iteration": _iteration,
-                        "trigger": (
-                            "explicit_tool_request"
-                            if explicitly_requested_tools
-                            else "fake_tool_use"
-                        ),
-                        "requested_tools": [
-                            str((tool.get("function") or tool).get("name") or "")
-                            for tool in explicitly_requested_tools
-                        ],
-                    },
-                    request_id=request_id,
-                )
-                # Point a fake_tool_use nudge at the tools the model actually
-                # narrated. Without this the nudge advertises the whole payload
-                # and demonstrates tool_payload[0] -- alphabetically
-                # ``apply_patch`` -- which a local 27B model copied back as a
-                # real patch call carrying the placeholder arguments.
-                from sidecar.ai.routing import engine_messages as _engine_messages
-
-                narrated_tools = (
-                    []
-                    if explicitly_requested_tools
-                    else _engine_messages.nudge_trigger_tool_names(
-                        response_text,
-                        self.tool_payload,
-                        tool_statuses=self.tool_statuses,
-                    )
-                )
-                narrated_payload = [
-                    tool
-                    for tool in self.tool_payload
-                    if str((tool.get("function") or tool).get("name") or "").strip().lower()
-                    in narrated_tools
-                ]
-                nudge_payload = explicitly_requested_tools or narrated_payload or self.tool_payload
-                self.working_messages.append(
-                    {
-                        "role": "user",
-                        "content": (
-                            kernel._build_explicit_tool_use_nudge(nudge_payload)
-                            if explicitly_requested_tools
-                            else kernel._build_tool_use_nudge(
-                                nudge_payload,
-                                trigger_tool_names=narrated_tools,
-                            )
-                        ),
-                    }
-                )
-                return None
-
-            no_retry_capacity = not self.tool_nudge_attempted
-            fire(
-                runtime, "tool_use_nudge", action="fallback",
-                trigger="explicit_tool_request" if explicitly_requested_tools else "fake_tool_use",
-            )
-            _tl_hub.log_event(
-                logger,
-                logging.WARNING,
-                component="ai.router",
-                event=(
-                    "ai.router.tool_nudge_skipped_no_capacity"
-                    if no_retry_capacity
-                    else "ai.router.tool_nudge_fallback"
-                ),
-                message=(
-                    "No tool-capable iteration remained for the required tool retry; "
-                    "returning a safe fallback."
-                    if no_retry_capacity
-                    else (
-                        "Model still did not emit the required structured tool call "
-                        "after the explicit retry nudge; returning a safe fallback."
-                    )
-                ),
-                status="degraded",
-                data={"iteration": _iteration},
-                request_id=request_id,
-            )
-            _tl_hub.loop_event_emit.emit_stream_reset_for_retry(
-                runtime,
-                self.streamed_event_types,
-                reason=("deterministic_replacement" if no_retry_capacity else "nudge_retry"),
-            )
-            return self._finish_text(
-                _tl_hub.TOOL_NUDGE_FALLBACK_RESPONSE,
-                status="Tool call retry failed; returning a safe fallback.",
-                completion_source="deterministic_tool_fallback",
-                reason=(
-                    "tool_nudge_no_capacity" if no_retry_capacity else "tool_nudge_fallback"
-                ),
-            )
-
-        successful_outcome_count = sum(
-            1 for outcome in self.outcomes if getattr(outcome, "success", False)
-        )
-        post_tool_invalid_reason = _tl_hub._post_tool_invalid_response_reason(
-            response_text=response_text,
-        )
-        post_tool_response_invalid = (
-            self.outcomes
-            and successful_outcome_count > 0
-            and bool(post_tool_invalid_reason)
-        )
-        # -- Unified post-tool recovery ------------------------------------
-        # Three triggers share one continuation retry and one deterministic
-        # fallback: an invalid restart after successful tools (greeting /
-        # empty chat menu / bad harness inventory answer), no visible
-        # assistant text after tools, and a response that denies the failed
-        # tool-result context it was given. The retry budget
-        # (``post_tool_continuation_attempted``) is shared across triggers
-        # and requires a spare iteration; the fallback is deterministic text
-        # built from this turn's tool outcomes.
-        recovery_trigger = ""
-        recovery_nudge = _tl_hub._POST_TOOL_CONTINUATION_NUDGE
-        fallback_text: str = ""
-        if post_tool_response_invalid:
-            recovery_trigger = f"invalid_restart:{post_tool_invalid_reason}"
-            fallback_text = _tl_hub._successful_tool_context_response(self.outcomes) or ""
-        elif self.outcomes and not response_text:
-            fallback_text = _tl_hub._empty_post_tool_context_response(self.outcomes) or ""
-            if fallback_text:
-                recovery_trigger = "empty_after_tools"
-        elif response_text:
-            fallback_text = (
-                _tl_hub._failed_tool_context_response(self.outcomes, response_text) or ""
-            )
-            if fallback_text:
-                recovery_trigger = "ignored_failure_context"
-                recovery_nudge = _tl_hub._TOOL_FAILURE_CONTEXT_NUDGE
-
-        if recovery_trigger:
-            recovery_log_data = _tl_hub._post_tool_invalid_log_data(
-                iteration=_iteration,
-                response_text=response_text,
-                invalid_reason=post_tool_invalid_reason,
-                successful_outcome_count=successful_outcome_count,
-                outcome_count=len(self.outcomes),
-            )
-            recovery_log_data["trigger"] = recovery_trigger
-            if (
-                not self.post_tool_continuation_attempted
-                and _iteration < self.iteration_total
-            ):
-                _tl_hub.pending_todos.queue_post_tool_retry(
-                    self, trigger=recovery_trigger, nudge=recovery_nudge,
-                    log_data=recovery_log_data,
-                )
-                return None
-            if fallback_text:
-                fire(runtime, "post_tool_recovery", trigger=recovery_trigger, action="fallback")
-                _tl_hub.loop_event_emit.emit_stream_reset_for_retry(
-                    runtime,
-                    self.streamed_event_types,
-                    reason="deterministic_replacement",
-                )
-                _tl_hub._emit_deterministic_response_tokens(
-                    runtime=runtime,
-                    streamed_event_types=self.streamed_event_types,
-                    response_text=fallback_text,
-                )
-                _tl_hub.log_event(
-                    logger,
-                    logging.WARNING,
-                    component="ai.router",
-                    event="ai.router.post_tool_recovery_fallback",
-                    message=(
-                        "Post-tool response still needs recovery after the "
-                        f"continuation retry ({recovery_trigger}); returning "
-                        "a deterministic tool-context summary."
-                    ),
-                    status="degraded",
-                    data=recovery_log_data,
-                    request_id=request_id,
-                )
-                return self._finish_text(
-                    fallback_text,
-                    status="Using deterministic tool result context.",
-                    completion_source="deterministic_tool_fallback",
-                    reason=f"post_tool_recovery_fallback:{recovery_trigger}",
-                )
-
-        if not self.outcomes and not response_text.strip():
-            # Content that sanitizes to nothing (whitespace, control tokens) is
-            # an empty generation, not a reply. The loop re-asks once (a sampled
-            # model may recover); a second one ends the turn instead of re-running
-            # the identical history up to the iteration cap (tool review C3 #1).
-            self.empty_sanitized_generations += 1
-            if self.empty_sanitized_generations > 1:
-                empty = self._finish_empty_generation(replace(result, content=""))
-                if empty is not None:
-                    return empty
-
-        # -- Verification gate (P8b) ---------------------------------------
-        # The last thing before the turn settles: the model is about to claim it
-        # finished, so this is the moment to check. A retry loops back with the
-        # failing verdict on a carve-out iteration; anything else appends one
-        # honest sentence and lets the turn complete exactly as it would have.
-        gate_decision = self._run_verification_gate(_iteration)
-        if gate_decision.retry:
-            _tl_hub.loop_event_emit.emit_stream_reset_for_retry(
-                runtime,
-                self.streamed_event_types,
-                reason="verification_gate_retry",
-            )
-            self.working_messages.append(
-                {"role": "user", "content": gate_decision.feedback}
-            )
+    def _final_checkpoint_summarizer(self) -> Callable[[str], str] | None:
+        """The reasoning-summary generator for a checkpoint, when the kernel offers one."""
+        builder = getattr(self.kernel, "_build_compaction_generate_fn", None)
+        if not callable(builder):
             return None
-        if gate_decision.note and response_text:
-            response_text = f"{response_text}{gate_decision.note}"
-            # The model's answer has already streamed, and chat_decision_render
-            # only emits tokens when "chat.token" is absent -- so without a reset
-            # the note would land in the persisted turn but never on screen. The
-            # reset discards the streamed preview and the full text, note
-            # included, is re-emitted; same contract the post-tool deterministic
-            # replacement uses.
-            _tl_hub.loop_event_emit.emit_stream_reset_for_retry(
-                runtime,
-                self.streamed_event_types,
-                reason="deterministic_replacement",
-            )
 
-        if response_text:
-            completion_source = (
-                "model_winddown" if self.cycle_hint_attempted else "model"
-            )
-            kernel._log_missing_current_info_tool_use(
-                request_id=request_id,
-                latest_user_content=self.latest_user_content,
-                tool_statuses=self.tool_statuses,
-                tool_results=self.outcomes,
-            )
-            runtime.audit(
-                _tl_hub.KIND_TURN_COMPLETED,
-                summary=(
-                    f"turn_completed chars={len(response_text)} "
-                    f"outcomes={len(self.outcomes)}"
+        def summarize(elided: str) -> str:
+            generate_fn = builder(
+                request_id=self.request_id,
+                max_tokens=1024,
+                prompt_cache_enabled=getattr(
+                    self, "prompt_cache_enabled", False
                 ),
+                runtime=self.runtime,
+                purpose="reasoning_summary",
             )
-            with_reasoning = bool(str(result.thinking_text or "").strip())
-            return self._finish_text(
-                response_text,
-                reasoning=result.thinking_text,
-                completion_source=completion_source,
-                reason=self._final_reason(
-                    "final_response_with_reasoning" if with_reasoning else "final_response"
-                ),
-            )
+            return generate_fn(build_reasoning_summary_messages(elided))
 
+        return summarize
+
+    def _final_continue_after_checkpoint(
+        self,
+        result: Any,
+        text: str,
+        limit: int,
+        iteration: int,
+    ) -> Any | None:
+        """Carry the cut reasoning forward and re-enter the loop (None), or end if full."""
+        import sidecar.ai.routing.tool_loop as _tl_hub
+
+        summarize = self._final_checkpoint_summarizer()
+        self.thinking_budget_checkpoints += 1
+        self.working_messages.extend(
+            build_checkpoint_messages(
+                text,
+                summarize=summarize,
+                tool_call_truncated=(
+                    getattr(result, "tool_call_truncated", False) is True
+                ),
+                tool_call_rejected_reason=str(
+                    getattr(result, "tool_call_rejected_reason", "") or ""
+                ),
+                # TR-015: "write your draft now" only in an approved-plan
+                # build with write tools; never in Plan Mode or a review.
+                allow_write_draft=_tl_hub.write_progress.nudge_applies(self),
+                write_tools_available=_tl_hub.write_progress.write_tools_available(self),
+            )
+        )
+        terminal = _tl_hub.tool_loop_compaction.check_checkpoint_context(
+            self,
+            result,
+            iteration=iteration,
+            num_tools=_tl_hub.count_full_tool_schemas(self.tool_payload),
+            wind_down=_tl_hub.tool_loop_recovery.budget_exhausted_wind_down,
+        )
+        if terminal is not None:
+            return terminal
+        # A continuation resumes the SAME step's reasoning; it is not an
+        # agent step, so it must not spend the turn's iteration budget
+        # (TR-005: slow thinkers lost a step per checkpoint and hit the
+        # cap early). Widening both counters, like the verification
+        # gate's carve-out, keeps every capacity check consistent; the
+        # checkpoint ladder limit bounds the extension.
+        self.max_iterations += 1
+        self.iteration_total += 1
+        # The next provider call is the continuation, not a fresh
+        # answer: tag it so the turn diagnostics keep the calls apart.
+        set_next_provider_call_purpose(
+            getattr(self.kernel, "_engine", None), "checkpoint_continuation"
+        )
+        runtime = self.runtime
+        runtime.next_reasoning_phase_summary = checkpoint_phase_summary(
+            self.thinking_budget_checkpoints
+        )
+        runtime.next_thinking_budget_scale = CHECKPOINT_CONTINUATION_BUDGET_SCALE
+        _tl_hub.log_event(
+            logger,
+            logging.INFO,
+            component="ai.router",
+            event="ai.router.thinking_budget_checkpoint",
+            message="Continued the tool loop after a thinking-budget checkpoint.",
+            status="recovered",
+            data={
+                "cycle": self.thinking_budget_checkpoints,
+                "limit": limit,
+                "iteration": iteration,
+                "finish_reason": str(getattr(result, "finish_reason", "") or ""),
+            },
+            request_id=self.request_id,
+            session_id=self.session_id,
+        )
         return None

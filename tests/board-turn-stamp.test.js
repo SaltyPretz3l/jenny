@@ -55,7 +55,7 @@ test('normalization keeps the stamp on a user row only and drops every other sha
 });
 
 test('schema 29: the step removes a stamp that is not valid and leaves every other message as it was', () => {
-  assert.equal(STORE_SCHEMA_VERSION, 29);
+  assert.ok(STORE_SCHEMA_VERSION >= 29, 'the v29 step is part of the chain');
   const keep = { id: 'u1', role: 'user', content: 'a', board_id: B };
   const plain = { id: 'u2', role: 'user', content: 'b' };
   const session = { id: 's', linked_session_ids: [], messages: [keep, plain,
@@ -69,7 +69,7 @@ test('schema 29: the step removes a stamp that is not valid and leaves every oth
   const before = JSON.stringify(payload);
   const migrated = migrateStorePayload(payload);
   assert.equal(JSON.stringify(payload), before, 'the input is not mutated');
-  assert.equal(migrated.schema_version, 29);
+  assert.equal(migrated.schema_version, STORE_SCHEMA_VERSION);
   assert.deepEqual(migrated.sessions.s.messages.map((row) => row.board_id ?? null), [B, null, null, null]);
 });
 

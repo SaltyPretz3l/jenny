@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import threading
 from typing import TYPE_CHECKING, Any
 
@@ -205,11 +206,7 @@ class MCPClient(client_prompts.ClientPromptsMixin, ClientReconnectMixin):
                 ):
                     current_tool_name = descriptor.name
                     continue
-                raise MCPError(
-                    code=CMP_MCP_SERVER_FAILED,
-                    message=f"tool server '{descriptor.server_name}' is unavailable",
-                    retryable=False,
-                )
+                raise self._server_unavailable_error(descriptor.server_name)
             _raise_if_replay_unsafe(pending_replay_error, descriptor, arguments)
             pending_replay_error = None
             server_tool_name = descriptor.server_tool_name or descriptor.name
@@ -258,6 +255,20 @@ class MCPClient(client_prompts.ClientPromptsMixin, ClientReconnectMixin):
                 tool_name=descriptor.name,
                 **extracted,
             )
+
+    def _server_unavailable_error(self, server_name: str) -> MCPError:
+        # A failed restart holds the server for a short cooldown, and the first call
+        # after it respawns the server. Say so: a bare "unavailable" reads as final and
+        # the model stops using the server for the rest of the reply.
+        cooldown = self._cooldowns.status(MCP_COOLDOWN_NAMESPACE, server_name)
+        message = f"tool server '{server_name}' is unavailable"
+        if cooldown.active:
+            wait_seconds = max(1, math.ceil(cooldown.remaining_seconds))
+            message += (
+                f": it failed to restart. A call made after {wait_seconds} s starts it again."
+            )
+        return MCPError(code=CMP_MCP_SERVER_FAILED, message=message, retryable=cooldown.active)
+
     def _register_transport(self, transport: transport_base.MCPTransport) -> None:
         config = self._server_configs.get(transport.server_name)
         expected_digest = getattr(config, "approved_tools_digest", None)

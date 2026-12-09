@@ -8,6 +8,7 @@ import pytest
 from sidecar.ai.engines import local_server_props
 from sidecar.ai.engines.local_server_props import (
     context_length_from_props,
+    modality_from_props,
     probe_server_modalities,
     props_base_url,
     vision_from_props,
@@ -42,6 +43,34 @@ def test_props_base_url(base_url: str, expected: str) -> None:
 )
 def test_vision_from_props(props: object, expected: bool | None) -> None:
     assert vision_from_props(props) is expected  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("name", ["vision", "audio", "video"])
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(True, True), (False, False), ("yes", None), (1, None), (None, None)],
+)
+def test_modality_from_props_returns_only_bool_answers(
+    name: str, value: object, expected: bool | None
+) -> None:
+    assert modality_from_props({"modalities": {name: value}}, name) is expected
+
+
+@pytest.mark.parametrize(
+    "props",
+    [
+        {"modalities": {"vision": True}},
+        {"modalities": {}},
+        {"modalities": "audio"},
+        {"modalities": ["audio"]},
+        {},
+        None,
+        [],
+    ],
+)
+def test_modality_from_props_none_without_an_answer(props: object) -> None:
+    assert modality_from_props(props, "audio") is None  # type: ignore[arg-type]
+    assert modality_from_props(props, "video") is None  # type: ignore[arg-type]
 
 
 # Nested n_ctx is per-slot; top-level n_ctx is the total across slots.

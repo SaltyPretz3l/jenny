@@ -20,8 +20,16 @@
     return pendingKey ? { key: pendingKey, target: { sessionId, fingerprint } } : { key: '', target: null };
   }
 
+  // `approvedTarget: { id }` opens Settings › Memory on one approved memory (the Chat Memory dialog's Edit).
+  function resolveApprovedFocusTarget(options) {
+    const target = options?.approvedTarget;
+    const id = normalizeEditingMemoryId(target?.id);
+    return id ? { id, listFresh: false, applied: false, focused: false } : null;
+  }
+
   return {
     normalizeEditingMemoryId,
     resolvePendingFocusTarget,
+    resolveApprovedFocusTarget,
   };
 });

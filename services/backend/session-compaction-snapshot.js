@@ -142,7 +142,19 @@ function normalizeCompactionSnapshot(value) {
     replacement_tokens: estimateMessagesTokens(messages),
     boundary_message_id: boundaryMessageId,
     boundary_message_count: boundaryMessageCount,
+    ...compactionOutcomeFields(source),
     messages,
+  };
+}
+
+// Row 230 audit M2: what the divider says about a compaction beyond its counts (display spec C9),
+// kept only when it says something: the window was too small to land, or the summariser
+// left messages out of its input.
+function compactionOutcomeFields(source) {
+  const dropped = normalizeNonNegativeInt(source?.summary_source_dropped_messages) ?? 0;
+  return {
+    ...(source?.target_met === false ? { target_met: false } : {}),
+    ...(dropped > 0 ? { summary_source_dropped_messages: dropped } : {}),
   };
 }
 
@@ -163,7 +175,16 @@ function summarizeCompactionSnapshot(value) {
     replacement_tokens: snapshot.replacement_tokens,
     boundary_message_id: snapshot.boundary_message_id,
     boundary_message_count: snapshot.boundary_message_count,
+    ...compactionOutcomeFields(snapshot),
   };
+}
+
+// The saved summary's text for the divider's tray (display spec C8), at most 8,000 characters.
+// Never part of the session summary above, which crosses to the renderer with every session.
+function compactionSummaryExcerpt(value) {
+  const snapshot = normalizeCompactionSnapshot(value);
+  const summary = snapshot?.messages.find(isCompactionSummaryMessage);
+  return summary ? String(summary.content || '').trim().slice(0, 8000) : '';
 }
 
 // Where a full result's verbatim tail starts in canonical history, and the
@@ -204,6 +225,8 @@ function buildCompactionSnapshotFromResult(result, {
     tokens_after: result.tokens_after,
     boundary_message_id: boundaryMessageId,
     boundary_message_count: boundaryMessageCount,
+    target_met: result.target_met,
+    summary_source_dropped_messages: result.summary_source_dropped_messages,
     messages: result.messages,
   };
   // A full summary is followed by the latest round copied verbatim; the
@@ -399,6 +422,7 @@ module.exports = {
   fingerprintCompactionPrefix,
   isCompactionSnapshotEnabled,
   isCompactionSummaryMessage,
+  compactionSummaryExcerpt,
   normalizeCompactionSnapshot,
   retainCompactionSnapshotForMessages,
   summarizeCompactionSnapshot,

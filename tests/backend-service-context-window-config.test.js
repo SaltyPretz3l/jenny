@@ -90,3 +90,29 @@ test('the chat-stream fan-out of a full desktop or team host does not trip the m
   }
   assert.deepEqual(warnings, []);
 });
+
+test('managed config sends the per-model compaction token point, or null when none is set', () => {
+  const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-shell-compact-tokens-'));
+  trackDirectory(userDataPath);
+  const configService = new ShellConfigService({ userDataPath });
+  const service = createService(userDataPath, configService);
+
+  assert.equal(buildManagedSidecarConfig(service).token_budget_auto_compact_tokens_by_model, null);
+
+  configService.setCompactionTuning({ modelId: 'claude-x', compactTokens: 400000 });
+  assert.deepEqual(
+    buildManagedSidecarConfig(service).token_budget_auto_compact_tokens_by_model,
+    { 'claude-x': 400000 },
+  );
+
+  // Invalid values are dropped, not clamped; a ratio entry is left alone; null removes the entry.
+  for (const compactTokens of [16384, 65535, 10000001, 250000.5, '300000']) {
+    configService.setCompactionTuning({ modelId: 'bad-model', compactTokens });
+  }
+  configService.setCompactionTuning({ modelId: 'claude-x', ratio: 0.8 });
+  const tuning = new ShellConfigService({ userDataPath }).getCompactionTuning();
+  assert.deepEqual(tuning.compactTokensByModel, { 'claude-x': 400000 });
+  assert.deepEqual(tuning.ratioByModel, { 'claude-x': 0.8 });
+  configService.setCompactionTuning({ modelId: 'claude-x', compactTokens: null });
+  assert.equal(buildManagedSidecarConfig(service).token_budget_auto_compact_tokens_by_model, null);
+});

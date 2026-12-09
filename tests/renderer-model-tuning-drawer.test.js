@@ -52,6 +52,57 @@ test('drawer scopes updates to one model and reports runtime acknowledgement', a
   controller.dispose();
 });
 
+// Open WebUI 0.13.4 review (2026-12-07): main drops a decimal or out-of-range value, so Apply
+// would have saved the model default instead of the typed one.
+test('a decimal in a whole-number field or an out-of-range value blocks Apply and says why', async () => {
+  const dom = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost/' });
+  const calls = [];
+  dom.window.jennyShell = { modelTuning: {
+    async getState() { return createState(); },
+    async update(payload) { calls.push(payload); return { status: 'applied', state: createState() }; },
+  } };
+  const controller = createModelTuningDrawerController({
+    state: { modelList: { data: [{ id: 'gemma3:latest', engine_type: 'ollama' }] } },
+    windowRef: dom.window, documentRef: dom.window.document, drawerFactory,
+    inventory: { selectField, textField, actionButton },
+  });
+  await controller.open('gemma3:latest');
+  const host = dom.window.document.getElementById('modelTuningDrawer');
+  const apply = host.querySelector('[data-action="save-model-tuning"]');
+  const type = (field, value) => {
+    const input = host.querySelector(`[data-model-tuning-field="${field}"]`);
+    input.value = value;
+    input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    return input;
+  };
+  const note = (field) => host.querySelector(`[data-model-tuning-row="${field}"] [data-model-tuning-note]`);
+
+  const maxTokens = type('maxOutputTokens', '256.5');
+  assert.equal(apply.disabled, true);
+  assert.equal(maxTokens.getAttribute('aria-invalid'), 'true');
+  assert.equal(note('maxOutputTokens').dataset.invalid, 'true');
+  assert.match(note('maxOutputTokens').textContent, /whole number from 1 to 200,000/);
+
+  type('maxOutputTokens', '256');
+  assert.equal(apply.disabled, false);
+  assert.equal(maxTokens.hasAttribute('aria-invalid'), false);
+  assert.equal(note('maxOutputTokens').textContent, '');
+
+  type('temperature', '5');
+  assert.equal(apply.disabled, true);
+  assert.match(note('temperature').textContent, /number from 0 to 2/);
+  apply.click();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(calls.length, 0);
+
+  type('temperature', '0.4');
+  apply.click();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].generationProfile.maxOutputTokens, 256);
+  controller.dispose();
+});
+
 test('drawer warns when an applied native context has unverified hardware fit', async () => {
   const dom = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost/' });
   dom.window.jennyShell = { modelTuning: {
@@ -242,8 +293,7 @@ test('ratio-changed save includes ratio without unchanged context length', async
   await new Promise((resolve) => setTimeout(resolve, 10));
 
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].ratio, 0.7);
-  assert.equal(Object.hasOwn(calls[0], 'contextLength'), false);
+  assert.deepEqual(calls[0], { modelId: 'gemma3:latest', ratio: 0.7 }, 'the ratio alone: no profile, so it is set live (row 206 C26)');
   controller.dispose();
 });
 

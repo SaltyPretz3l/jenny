@@ -1,4 +1,5 @@
 'use strict';
+const { isRecord } = require('../value-utils');
 
 // The `schedule_change` approval card's trusted fields (row 85 D8). The model names a check only by
 // reminder id and proposes text and a cadence; the card shows what the schedule port computes from the
@@ -11,7 +12,6 @@ const TOOL_NAME = 'schedule_change';
 const SCHEDULE_CHANGE_SCOPE = 'Scheduled checks';
 const REFUSAL_REASONS = new Set(['invalid_input', 'not_found', 'not_a_check', 'limit_reached', 'denied', 'disabled']);
 const ACTIONS = new Set(['create', 'update', 'enable', 'disable', 'cancel']);
-const isRecord = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
 function cardSide(side) {
   if (!isRecord(side)) return null;

@@ -89,11 +89,11 @@ function buildHarness(t) {
   vm.runInNewContext(source, context, { filename: 'renderer-chat-event-utils.js' });
 
   const load = deferred();
-  const calls = { snapshots: 0, memories: 0, renders: 0, toolInventory: 0 };
+  const calls = { snapshots: 0, memories: 0, renders: 0, toolInventory: 0, sessions: 0 };
   const element = dom.window.document.createElement('div');
   const callbackDefaults = new Proxy({
     setActivityChangeListener() {},
-    loadSessions: () => load.promise,
+    loadSessions: () => { calls.sessions += 1; return load.promise; },
     refreshSnapshots: async () => { calls.snapshots += 1; },
     refreshApprovedMemories: async () => { calls.memories += 1; },
     refreshComposerToolToggles: async () => { calls.toolInventory += 1; },
@@ -182,3 +182,75 @@ test('a ready backend status re-reads the composer tool inventory', async (t) =>
   await harness.listeners.backend({ phase: 'ready' });
   assert.equal(harness.calls.toolInventory, 2, 'a later ready (re-initialize) reads it again');
 });
+
+// Startup review 2026-11-29 (C1): a second ready status that arrived while the
+// first was still loading sessions superseded it before refreshSnapshots() and
+// then skipped the load itself on the dedupe guard, so status and the model
+// list stayed empty until an unrelated refresh.
+test('a second ready status during the session load still refreshes the snapshots once', async (t) => {
+  const harness = buildHarness(t);
+
+  const first = harness.listeners.backend({ phase: 'ready' });
+  await new Promise(setImmediate);
+  const second = harness.listeners.backend({ phase: 'ready' });
+  await new Promise(setImmediate);
+  harness.load.resolve();
+  await Promise.all([first, second]);
+
+  assert.equal(harness.calls.snapshots, 1, 'the load the first ready began runs to its snapshot refresh');
+  assert.equal(harness.calls.memories, 1, 'only the current ready carries on past the load');
+  assert.equal(harness.calls.renders, 1);
+});
+
+test('a status that leaves ready during the session load drops the rest of that load', async (t) => {
+  const harness = buildHarness(t);
+
+  const first = harness.listeners.backend({ phase: 'ready' });
+  await new Promise(setImmediate);
+  await harness.listeners.backend({ phase: 'retrying' });
+  harness.load.resolve();
+  await first;
+
+  assert.equal(harness.calls.snapshots, 0);
+  assert.equal(harness.state.backendReadyLoadHandled, false, 'the next ready loads again');
+});
+
+// P3/D7: a model switch (or a settings refresh, or an unload) is not a new boot:
+// the session list and the approved memories did not change, so a ready push
+// stamped with a non-boot transition_kind must not reload them once they are loaded.
+for (const kind of ['model_change', 'config_refresh', 'unload', '']) {
+  test(`a ${kind || 'kindless'} ready push after the boot one skips the session and memory reload`, async (t) => {
+    const harness = buildHarness(t);
+    harness.load.resolve();
+    await harness.listeners.backend({ phase: 'ready', transition_kind: 'boot' });
+    await harness.listeners.backend(kind ? { phase: 'ready', transition_kind: kind } : { phase: 'ready' });
+    assert.equal(harness.calls.sessions, 1, 'only the boot ready loaded the sessions');
+    assert.equal(harness.calls.memories, 1, 'only the boot ready loaded the memories');
+    assert.equal(harness.calls.renders, 2, 'the status still renders');
+  });
+}
+
+// The boot ready can be replaced by a model change before it is pushed: the first ready loads the
+// lists whatever its kind.
+test('a model_change ready push that is the first ready loads sessions and memories', async (t) => {
+  const harness = buildHarness(t);
+  harness.load.resolve();
+  await harness.listeners.backend({ phase: 'ready', transition_kind: 'model_change' });
+  assert.equal(harness.calls.sessions, 1);
+  assert.equal(harness.calls.memories, 1);
+});
+
+for (const payload of [
+  { phase: 'ready', transition_kind: 'boot' },
+  { phase: 'ready', transition_kind: 'reconnect' },
+  { phase: 'ready' },
+]) {
+  test(`a ready push (${payload.transition_kind || 'no transition_kind'}) reloads sessions and memories`, async (t) => {
+    const harness = buildHarness(t);
+    harness.load.resolve();
+    await harness.listeners.backend(payload);
+    assert.equal(harness.calls.sessions, 1);
+    assert.equal(harness.calls.snapshots, 1);
+    assert.equal(harness.calls.memories, 1);
+  });
+}

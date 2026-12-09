@@ -49,7 +49,7 @@
       refreshPhasePercentiles: (...a) => refreshPhasePercentiles(...a),
       refreshPersonalityWorkspace: (...a) => refreshPersonalityWorkspaceSafe(...a), toErrorMessage: (...a) => toErrorMessage(...a),
       initializeComposerHolo: (...a) => ctx.initializeComposerHolo(...a), initializeComposerLayoutObserver: (...a) => initializeComposerLayoutObserver(...a),
-      warmCodeHighlighting: () => ctx.codeHighlight.warmCodeHighlighting?.({ monacoUtils: ctx.monacoEditorUtils, root: ctx.document, log: appendClientLog }),
+      warmCodeHighlighting: () => ctx.codeHighlight.armCodeHighlighting?.({ monacoUtils: ctx.monacoEditorUtils, root: ctx.document, log: appendClientLog }),
       disposeCodeHighlighting: () => ctx.codeHighlight.disposeCodeHighlighting?.(),
       applySidebarLayout: (...a) => ctx._applySidebarLayout(...a), updateComposerSafeOffset: (...a) => updateComposerSafeOffset(...a),
       applyViewChrome: (...a) => (topNavShellController ? topNavShellController.applyViewChrome(...a) : ctx._applySidebarLayout(...a)),
@@ -382,6 +382,7 @@
     chatWorkbench = win.rendererAppChatWorkbenchComposition?.composeChatWorkbench?.({
       state: ctx.state, windowRef: win, documentRef: ctx.document, getArtifactBridge: () => shellArtifactBridge,
       applyViewChrome: () => topNavShellController?.applyViewChrome?.(), appendClientLog: (...a) => appendClientLog(...a), registerCleanup: ctx.registerRendererCleanup,
+      getProjectSwitcher: () => getProjectSwitcher(), openSettingsSection: (section) => ctx.openSettingsSection(section), // row 204: the Session hub's seams
     }) || null;
   })().catch((error) => appendClientLog('ERROR', 'chat_workbench.load_failed', { message: String(error?.message || error) }));
   ctx.window.rendererChatWorkspaceDetail?.configure?.({ openActivity: () => contextPanelController?.openActivity?.(), openInGit: async () => { setActiveView('ide'); return openIdeGitViewSafe(); } }); // session rail rows (row 59 cp2)

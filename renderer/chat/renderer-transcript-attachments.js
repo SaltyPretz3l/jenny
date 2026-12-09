@@ -172,7 +172,9 @@
                 ? jt('chat.attachments.voiceTranscriptReady', 'voice attachment - transcript ready')
                 : attachment.transcriptStatus === 'error'
                   ? jt('chat.attachments.voiceTranscriptFailed', 'voice attachment - transcript failed')
-                  : jt('chat.attachments.voiceAttachment', 'voice attachment')
+                  : attachment.sourceKind === 'file'
+                    ? jt('chat.attachments.audioFileAttachment', 'audio attachment')
+                    : jt('chat.attachments.voiceAttachment', 'voice attachment')
             )}</div>
           </div>
         `;

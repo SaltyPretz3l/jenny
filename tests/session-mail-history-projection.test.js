@@ -32,7 +32,7 @@ const receipt = (n) => E.buildDiscardReceiptRow(F.makeEnvelope(n, { body: `disca
 const user = (id, content = id) => ({ id, role: 'user', content });
 const assistant = (id, content = id) => ({ id, role: 'assistant', content });
 const contents = (rows) => rows.map((r) => r.content);
-const SESSION = { history_scope: 'session' };
+const SESSION = {};
 
 test('negotiated context rows reach the history unchanged; the envelope rides along', () => {
   const row = ctx(1);
@@ -62,24 +62,24 @@ test('discard receipts and malformed rows never reach the wire', () => {
   assert.ok(wire.every((m) => m.role === 'context'), 'never downgraded to user or assistant text');
 });
 
-test('history scope: the current turn trailing context rows are pinned under every scope', () => {
+test('frame-budget fallback: the current turn trailing context rows are pinned under every narrowing', () => {
   const messages = [];
   for (let i = 1; i <= 8; i += 1) messages.push(user(`u${i}`, `Question ${i}`), assistant(`a${i}`, `Answer ${i}`));
   messages.push(ctx(1, 'turn_9'), ctx(2, 'turn_9'));
-  for (const scope of ['session', 'recent', 'fresh']) {
-    const selected = selectContextHistoryMessages(messages, { history_scope: scope });
+  for (const scope of [null, 'recent', 'fresh']) {
+    const selected = selectContextHistoryMessages(messages, scope);
     assert.deepEqual(selected.slice(-2).map((m) => m.id), [`ctx_${F.uuid(1)}`, `ctx_${F.uuid(2)}`], scope);
   }
-  assert.deepEqual(selectContextHistoryMessages(messages, { history_scope: 'fresh' }).map((m) => m.id), [`ctx_${F.uuid(1)}`, `ctx_${F.uuid(2)}`]);
-  const recent = selectContextHistoryMessages(messages, { history_scope: 'recent' });
+  assert.deepEqual(selectContextHistoryMessages(messages, 'fresh').map((m) => m.id), [`ctx_${F.uuid(1)}`, `ctx_${F.uuid(2)}`]);
+  const recent = selectContextHistoryMessages(messages, 'recent');
   assert.equal(recent[0].content, 'Question 3');
   assert.equal(recent.length, 6 * 2 + 2);
   // Through the real builder, fresh keeps only the pinned mail plus the new prompt.
-  const prepared = buildPreparedMessages(messages, 'next', { contextPreferences: { history_scope: 'fresh' }, sessionMessages: true });
+  const prepared = buildPreparedMessages(messages, 'next', { historyScopeFallback: 'fresh', sessionMessages: true });
   assert.deepEqual(prepared.map((m) => m.role), ['context', 'context', 'user']);
 });
 
-test('recent scope: mail travels with the FOLLOWING turn group, not the previous one', () => {
+test('recent fallback: mail travels with the FOLLOWING turn group, not the previous one', () => {
   const messages = [];
   for (let i = 1; i <= 7; i += 1) {
     messages.push(ctx(i, `turn_${i}`, `mail for turn ${i}`), user(`u${i}`, `Question ${i}`), assistant(`a${i}`, `Answer ${i}`));
@@ -90,12 +90,12 @@ test('recent scope: mail travels with the FOLLOWING turn group, not the previous
   assert.ok(!contents(recent).includes('mail for turn 1'));
   assert.equal(recent.length, 6 * 3);
   // An already-answered turn's mail is not re-pinned as "current": only the contiguous tail is.
-  assert.equal(selectContextHistoryMessages(messages, { history_scope: 'fresh' }).length, 0);
+  assert.equal(selectContextHistoryMessages(messages, 'fresh').length, 0);
 });
 
 test('a discard receipt in the tail is filtered but does not hide the current mail', () => {
   const history = [user('u0'), assistant('a0'), receipt(9), ctx(1)];
-  const fresh = buildPreparedContextHistory(history, { history_scope: 'fresh' }, { sessionMessages: true });
+  const fresh = buildPreparedContextHistory(history, null, { historyScopeFallback: 'fresh', sessionMessages: true });
   assert.deepEqual(contents(fresh), ['handoff 1']);
 });
 
@@ -237,7 +237,7 @@ test('mid-turn mail (row 70 W2a): a context row between the anchor and the assis
   const recent = selectRecentTurnGroups(messages, 6);
   assert.deepEqual(contents(recent).slice(-5), ['Question 8', '', 'ok', 'mid-turn mail', 'Answer 8']);
   assert.equal(recent[0].content, 'Question 3');
-  const wire = buildPreparedContextHistory(messages, { history_scope: 'recent' }, { sessionMessages: true });
+  const wire = buildPreparedContextHistory(messages, null, { historyScopeFallback: 'recent', sessionMessages: true });
   assert.deepEqual(wire.slice(-5).map((m) => m.role), ['user', 'assistant', 'tool', 'context', 'assistant']);
   assert.deepEqual(wire.at(-2), { role: 'context', kind: 'session_message', content: 'mid-turn mail', session_message: messages.at(-2).session_message });
 });

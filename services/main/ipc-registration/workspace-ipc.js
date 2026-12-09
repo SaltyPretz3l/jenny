@@ -12,6 +12,18 @@ const { WorkspacePtyService } = require('../../workspace-pty-service');
 const { cleanTerminalStartFolder, createTerminalStartFolder } = require('../../terminal-start-folder');
 const { WorkspaceRunTaskService } = require('../../workspace-run-task-service');
 const { createWorkspaceTestRunnerWiring } = require('../workspace-test-runner-wiring');
+const { createWorkspaceToolchain } = require('../workspace-toolchain-composition');
+const { registerWorkspaceEnvironmentIpc } = require('./workspace-environment-ipc');
+const { registerWorkspaceLspIpc } = require('./workspace-lsp-ipc');
+const { registerWorkspaceDebugIpc } = require('./workspace-debug-ipc');
+const { registerWorkspaceDevcontainerIpc } = require('./workspace-devcontainer-ipc');
+const { registerWorkspaceSetupIpc } = require('./workspace-setup-ipc');
+const { sandboxEnabled } = require('../../execution/command-bridge');
+const { rootKey } = require('../../workspace-project-environment');
+const { chooseLanguageServerProgram } = require('./workspace-lsp-program-picker');
+const { overridesFromPreferences } = require('../../workspace-lsp-servers');
+const { overridesFromPreferences: debugAdapterOverrides } = require('../../workspace-dap-adapters');
+const { registerWorkspaceTargetsIpc } = require('./workspace-targets-ipc');
 const { getWorkspaceRootStatePayload } = require('../../workspace-root-ipc');
 const { prepareProjectTarget } = require('../../projects/workspace-project-switch');
 const { createWorkspaceRootRuntime } = require('../../workspace-root-runtime');
@@ -164,6 +176,70 @@ function registerWorkspaceServicesIpcHandlers(ipcMain, {
   // workspaceTestRunner.* namespace, gated by the default-on workspace_test_runner
   // flag read live off the backend service's resolved feature flags. Per-workspace
   // -root config + history live in userData and follow the active root.
+  // Row 224: the one execution context the terminal, Run tasks and the test runner ask
+  // (project_env flag; nothing is read or started until a root has a setting).
+  const workspaceToolchain = createWorkspaceToolchain({
+    userDataDir: () => app?.getPath?.('userData') || '',
+    featureFlags: () => backendService.featureFlags,
+    logger: log,
+    lspAllowed: () => backendService.hostMode !== 'server',
+    // Row 224 C2: the programs the owner set in Settings > Editor > Language servers.
+    languageServerOverrides: () => overridesFromPreferences(shellConfigService.getState?.()?.workspaceIde?.preferences),
+    // Row 224 C5: the debug adapters the owner set (Settings arrive with the debug panel, C6).
+    debugAdapterOverrides: () => debugAdapterOverrides(shellConfigService.getState?.()?.workspaceIde?.preferences),
+    // Row 224 Track D: the owner's switch for agent commands in the open dev container. The
+    // Docker command sandbox wins: with it on, commands keep going to its own worker.
+    agentInDevcontainer: () => shellConfigService.getState?.()?.workspaceIde?.preferences?.devcontainerAgentCommands === true
+      && !sandboxEnabled(backendService),
+  });
+  backendService.workspaceToolchain = workspaceToolchain;
+  // Row 224 A4: the status-bar environment item's card (names only reach the renderer).
+  registerWorkspaceEnvironmentIpc(ipcMain, {
+    toolchain: workspaceToolchain,
+    getRoot: () => shellConfigService.getToolsWorkspaceRoot?.() || '',
+    sendEvent: sendBridgeEvent,
+    logger: log,
+  }, workspaceAuthorization);
+  // Row 224 C2/C3: the editor's language features (paths are checked against the active root).
+  registerWorkspaceLspIpc(ipcMain, {
+    toolchain: workspaceToolchain,
+    getRoot: () => shellConfigService.getToolsWorkspaceRoot?.() || '',
+    sendEvent: sendBridgeEvent,
+    logger: log,
+  }, workspaceAuthorization);
+  // Row 224 C6: the Debug tab (paths are checked against the active root).
+  registerWorkspaceDebugIpc(ipcMain, {
+    toolchain: workspaceToolchain,
+    getRoot: () => shellConfigService.getToolsWorkspaceRoot?.() || '',
+    sendEvent: sendBridgeEvent,
+    logger: log,
+  }, workspaceAuthorization);
+  // Row 224 D3: a container that opened or closed moves the project's language servers and ends
+  // its debug session; each server starts again where the project now runs, documents kept.
+  const containerRoots = new Set();
+  workspaceToolchain.devcontainer.onChange(({ root, state }) => {
+    const key = rootKey(root);
+    if (state === 'open' ? containerRoots.has(key) : state !== 'closed' || !containerRoots.delete(key)) return;
+    if (state === 'open') containerRoots.add(key);
+    for (const session of workspaceToolchain.lsp.listSessions()) {
+      if (rootKey(session.root) === rootKey(root)) void workspaceToolchain.restartServer(session.root, session.language).catch(() => {});
+    }
+    void workspaceToolchain.dap.keepRoot('').catch(() => {});
+  });
+  // Row 224 Track D: the location item (This PC or the project's dev container).
+  registerWorkspaceDevcontainerIpc(ipcMain, {
+    toolchain: workspaceToolchain,
+    getRoot: () => shellConfigService.getToolsWorkspaceRoot?.() || '',
+    sendEvent: sendBridgeEvent,
+    logger: log,
+  }, workspaceAuthorization);
+  // Row 224 setup check: Settings > "Tools on this PC" (read-only; runs only when asked).
+  registerWorkspaceSetupIpc(ipcMain, {
+    toolchain: workspaceToolchain,
+    getRoot: () => shellConfigService.getToolsWorkspaceRoot?.() || '',
+    isEnabled: () => backendService.featureFlags?.ide_setup_check !== false,
+    logger: log,
+  }, workspaceAuthorization);
   const activityWiring = require('../activity-monitor-wiring');
   const workspaceTestRunnerService = createWorkspaceTestRunnerWiring({
     activityScopeProvider: () => activityWiring.captureWorkspaceActivityScope(backendService, shellConfigService),
@@ -186,6 +262,7 @@ function registerWorkspaceServicesIpcHandlers(ipcMain, {
       };
     },
     featureFlagProvider: () => backendService.featureFlags,
+    execContext: workspaceToolchain.execContext,
     // S13: live run-state push to the Home widget (workspaceTestRunner.onStateChanged).
     sendBridgeEvent,
     log,
@@ -209,12 +286,14 @@ function registerWorkspaceServicesIpcHandlers(ipcMain, {
     configService: shellConfigService,
     sendBridgeEvent,
     logger: log,
+    execContext: workspaceToolchain.execContext,
     startFolder: createTerminalStartFolder({ config: () => shellConfigService, downloadsDir: () => app?.getPath?.('downloads') || '' }),
   });
   registerWorkspacePtyIpcHandlers(ipcMain, workspacePtyService, workspaceAuthorization);
   // Settings > Editor > Terminal "Browse...": main opens the folder picker and answers the local folder; the
   // renderer saves it through workspaceIde.updateSettings, and main re-checks it on every use.
   registerIpcInvokeHandlers(ipcMain, {
+    'workspaceIde.chooseLanguageServerProgram': () => chooseLanguageServerProgram({ dialog, getOwnerWindow: getMainWindow }),
     'workspaceIde.chooseTerminalStartFolder': async () => {
       if (typeof dialog?.showOpenDialog !== 'function') return { ok: false, picked: false, reason: 'unavailable' };
       const result = await dialog.showOpenDialog(getMainWindow?.() || undefined, { properties: ['openDirectory'] });
@@ -226,10 +305,19 @@ function registerWorkspaceServicesIpcHandlers(ipcMain, {
     },
   }, workspaceAuthorization);
   // workspaceRunTask.* namespace: UIUX-014 main-owned run-task identity/exit.
-  const workspaceRunTaskService = new WorkspaceRunTaskService({ configService: shellConfigService, sendBridgeEvent, logger: log });
+  const workspaceRunTaskService = new WorkspaceRunTaskService({
+    configService: shellConfigService, sendBridgeEvent, logger: log, execContext: workspaceToolchain.execContext,
+  });
   registerIpcInvokeHandlers(ipcMain, {
     'workspaceRunTask.start': (_, payload) => workspaceRunTaskService.start(payload),
     'workspaceRunTask.kill': (_, payload) => workspaceRunTaskService.kill(payload),
+  }, workspaceAuthorization);
+  // Row 224 B5: the target picker; the renderer sends a target id, main resolves the rest.
+  registerWorkspaceTargetsIpc(ipcMain, {
+    toolchain: workspaceToolchain,
+    getRoot: () => shellConfigService.getToolsWorkspaceRoot?.() || '',
+    runTaskService: workspaceRunTaskService,
+    logger: log,
   }, workspaceAuthorization);
   const workspaceRootRuntime = createWorkspaceRootRuntime({
     configService: shellConfigService,
@@ -240,9 +328,17 @@ function registerWorkspaceServicesIpcHandlers(ipcMain, {
     ptyService: workspacePtyService,
     testRunnerService: workspaceTestRunnerService,
     runTaskService: workspaceRunTaskService,
+    onRootActive: (rootPath) => {
+      void workspaceToolchain.refresh(rootPath);
+      void workspaceToolchain.dap.keepRoot(rootPath);
+      void workspaceToolchain.devcontainer.keepRoot(rootPath).catch(() => {});
+      void workspaceToolchain.keepLspRoot(rootPath).catch(() => {});
+    },
     logger: log,
   });
   workspaceRootCoordinator = workspaceRootRuntime.coordinator;
+  // The root already open at launch, after this registration returns.
+  setImmediate(() => { void workspaceToolchain.refresh(shellConfigService.getToolsWorkspaceRoot?.() || ''); });
   backendService.workspaceRootCoordinator = workspaceRootCoordinator;
   const workspaceRootExternalTransitionBroker = new WorkspaceRootExternalTransitionBroker({
     sendRequest: (payload) => {
@@ -264,11 +360,13 @@ function registerWorkspaceServicesIpcHandlers(ipcMain, {
     mainLifecycle.registerShutdownTask(() => modelTuningService.dispose());
     mainLifecycle.registerShutdownTask(() => engineTuningService.dispose());
     mainLifecycle.registerShutdownTask(() => workspaceRootExternalTransitionBroker.dispose());
+    mainLifecycle.registerShutdownTask(() => workspaceToolchain.dispose());
   } else if (typeof app?.once === 'function') {
     app.once('will-quit', () => {
       activityMonitor.dispose(); modelTuningService.dispose();
       engineTuningService.dispose();
       void workspaceRootExternalTransitionBroker.dispose();
+      void workspaceToolchain.dispose();
     });
   }
   versionedWorkspaceFileService = new VersionedWorkspaceFileService({

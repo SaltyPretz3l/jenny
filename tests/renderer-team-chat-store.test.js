@@ -490,3 +490,43 @@ test('C9.1: a reset that lands while the channel is being opened is the window; 
   assert.deepEqual(seqs(h), [11, 12]);
   assert.equal(h.chat.timeline(TEAM, CHAN).loaded, true, 'the reset window is a loaded one');
 });
+
+// ------------------------------------------------------------------ Jenny's live frames (row 223 Phase 3)
+
+const frame = (state, over = {}) => ({ team_id: TEAM, type: 'jenny_stream', channel_id: CHAN, root_id: 'msg_root', ask_id: 'ask_1', state, text: null, position: null,
+  served_by: null, reason: null, message_id: null, ...over });
+const frameOf = (h, root = 'msg_root') => h.chat.jennyFrame(TEAM, CHAN, root);
+
+test('jenny_stream: the latest frame per thread is kept, done drops it, failed stays until a new ask or the thread closes, and the count is bounded', async (t) => {
+  const h = open();
+  t.after(h.restore);
+  h.chat.sync([snapshot()]);
+  await flush();
+  const told = [];
+  h.chat.subscribe((change) => { if (change && change.type === 'jenny') told.push(change); });
+  assert.equal(frameOf(h), null, 'nothing before a frame');
+  push(h, frame('waiting', { position: 2 }));
+  assert.equal(frameOf(h).position, 2);
+  push(h, frame('writing', { text: 'Hel' }));
+  assert.deepEqual([frameOf(h).state, frameOf(h).text], ['writing', 'Hel'], 'the newest frame replaces the older');
+  assert.deepEqual(told.at(-1), { team_id: TEAM, type: 'jenny', channel_id: CHAN, root_id: 'msg_root' });
+  push(h, frame('done', { message_id: 'msg_reply' }));
+  assert.equal(frameOf(h), null, 'a done frame is dropped');
+  push(h, frame('failed', { reason: 'team_jenny_failed' }));
+  assert.equal(frameOf(h).state, 'failed', 'a failed frame stays');
+  push(h, frame('waiting', { ask_id: 'ask_2' }));
+  assert.equal(frameOf(h).ask_id, 'ask_2', 'a new ask in the thread replaces it');
+  push(h, frame('done', { ask_id: 'ask_1' }));
+  assert.equal(frameOf(h).ask_id, 'ask_2', 'a done of an older ask drops nothing');
+  push(h, frame('failed', { ask_id: 'ask_2' }));
+  h.chat.watchThread(TEAM, CHAN, 'msg_root')();
+  assert.equal(frameOf(h), null, 'closing the thread forgets a failed frame');
+  const count = told.length;
+  push(h, frame('exploding'));
+  push(h, frame('waiting', { root_id: 7 }));
+  assert.equal(told.length, count, 'a malformed frame changes nothing and tells no one');
+  for (let i = 0; i < 40; i += 1) push(h, frame('waiting', { root_id: 'msg_' + i }));
+  assert.deepEqual([frameOf(h, 'msg_0'), frameOf(h, 'msg_7')], [null, null], 'the oldest frames go past 32');
+  assert.equal(frameOf(h, 'msg_8').state, 'waiting');
+  assert.equal(frameOf(h, 'msg_39').state, 'waiting');
+});

@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What I learned moving a bakery's orders from a spreadsheet to a tiny web app | Slow Kettle Studio</title>
+<meta name="description" content="Six weekends, one database file and a rule about allergen notes: a bakery's move off its order spreadsheet.">
+<meta name="author" content="Wren Castellan">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<link rel="canonical" href="https://slowkettle.example.test/blog/bakery-orders-web-app/">
+<link rel="stylesheet" href="/assets/css/site.min.css?v=8841">
+<meta property="og:site_name" content="Slow Kettle Studio">
+<meta property="og:type" content="article">
+<meta property="og:title" content="What I learned moving a bakery's orders from a spreadsheet to a tiny web app">
+<meta property="og:description" content="Six weekends, one database file and a rule about allergen notes: a bakery's move off its order spreadsheet.">
+<meta property="og:url" content="https://slowkettle.example.test/blog/bakery-orders-web-app/">
+<meta property="article:published_time" content="2026-11-12T09:00:00+00:00">
+<meta property="article:author" content="Wren Castellan">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"What I learned moving a bakery's orders from a spreadsheet to a tiny web app","author":{"@type":"Person","name":"Wren Castellan"},"datePublished":"2026-11-12T09:00:00+00:00","publisher":{"@type":"Organization","name":"Slow Kettle Studio"}}</script>
+<script>
+window.dataLayer = window.dataLayer || [];
+function gtag(){dataLayer.push(arguments);}
+gtag('js', new Date());
+gtag('config', 'G-TEST000000', { anonymize_ip: true });
+window.__SITE_STATE__ = {"experiments":{"hero":"b","paywall":"off"},"consent":null,"build":"2026.11.3-4471"};
+</script>
+<style>
+body{margin:0;font:16px/1.55 Georgia,serif;color:#222;background:#fff}
+a{color:#0b5cad;text-decoration:none}
+.cookie-banner,.cookie-consent,.cookie-notice{position:fixed;bottom:0;left:0;right:0;background:#222;color:#fff;padding:12px}
+.site-header,.masthead{border-bottom:1px solid #ddd}
+.sidebar,.widget-area{float:right;width:300px}
+.share-bar a,.share-buttons a{display:inline-block;margin-right:8px}
+.offcanvas{transform:translateX(-100%)}
+
+</style>
+<noscript><style>.js-only{display:none}</style><img height="1" width="1" alt="" src="https://stats.example.test/pixel.gif?id=T-1"></noscript>
+</head>
+<body class="single single-post">
+<div id="page" class="hfeed site">
+<div class="cookie-banner" id="cookie-banner"><span>This site uses cookies to remember your settings and to count visitors anonymously.</span> <a href="/cookie-policy/">Read the cookie policy</a> <a class="btn" href="javascript:void(0)" data-consent-accept>Okay, got it</a></div>
+<div class="site-header" id="masthead">
+<div class="site-branding"><a class="site-logo" href="/"><img src="/assets/img/kettle.png" alt="Slow Kettle Studio" width="64" height="64"></a><div class="site-title"><a href="/">Slow Kettle Studio</a></div><div class="site-description">Small software for small shops</div></div>
+<div class="main-menu" id="site-navigation">
+<ul class="menu">
+<li><a href="/home/">Home</a></li>
+<li><a href="/blog/">Blog</a></li>
+<li><a href="/start-here/">Start here</a></li>
+<li><a href="/about-wren/">About Wren</a></li>
+<li><a href="/bakery-notes/">Bakery notes</a></li>
+<li><a href="/small-business/">Small business</a></li>
+<li><a href="/software-for-shops/">Software for shops</a></li>
+<li><a href="/spreadsheets/">Spreadsheets</a></li>
+<li><a href="/pricing/">Pricing</a></li>
+<li><a href="/scheduling/">Scheduling</a></li>
+<li><a href="/staff-and-hiring/">Staff and hiring</a></li>
+<li><a href="/equipment/">Equipment</a></li>
+<li><a href="/sourdough/">Sourdough</a></li>
+<li><a href="/pastry/">Pastry</a></li>
+<li><a href="/recipes/">Recipes</a></li>
+<li><a href="/podcast/">Podcast</a></li>
+<li><a href="/newsletter/">Newsletter</a></li>
+<li><a href="/speaking/">Speaking</a></li>
+<li><a href="/consulting/">Consulting</a></li>
+<li><a href="/case-studies/">Case studies</a></li>
+<li><a href="/tools-i-use/">Tools I use</a></li>
+<li><a href="/reading-list/">Reading list</a></li>
+<li><a href="/archive/">Archive</a></li>
+<li><a href="/tags/">Tags</a></li>
+<li><a href="/contact/">Contact</a></li>
+</ul>
+</div>
+<div class="header-search"><form action="/search" method="get"><input type="text" name="q" placeholder="Search the blog"><button type="submit">Search</button></form></div>
+</div>
+<div class="breadcrumb-trail"><a href="/">Home</a> &raquo; <a href="/blog/">Blog</a> &raquo; <span>Software for shops</span></div>
+<div id="content" class="site-content">
+<div class="content-area" id="primary">
+<div class="post-wrap">
+<div class="post-share share-buttons"><span>Share this post:</span> <a href="https://social.example.test/s?u=bakery-orders">Share on Facebook</a> <a href="https://social.example.test/t?u=bakery-orders">Tweet this post</a> <a href="https://social.example.test/p?u=bakery-orders">Pin it for later</a></div>
+<div class="post-content entry-content">
+<div class="post-header">
+<div class="post-category"><a href="/category/small-business/">Small business</a> / <a href="/category/software-for-shops/">Software for shops</a></div>
+<h1 class="post-title">What I learned moving a bakery&rsquo;s orders from a spreadsheet to a tiny web app</h1>
+<div class="post-meta"><span class="post-author">Written by <a href="/about/">Wren Castellan</a></span> <span class="post-date">on 12 November 2026</span> <span class="read-time">9 minute read</span></div>
+</div>
+<p>For nine years the orders at Hollin Lane Bakery lived in one spreadsheet. It had fourteen tabs, a colour code only two people understood, and a formula in cell K41 that nobody was allowed to touch. Last spring I replaced it with a small web app that took me about six weekends to build. This is a long, honest account of what went well, what did not, and what I would tell another small shop thinking about the same move.</p>
+<p>I am not going to tell you to throw out your spreadsheet. Plenty of businesses run happily on one, and mine did for years. The trouble began when we added a second oven and a delivery round, because two people could now change the same order at the same time and neither of them knew.</p>
+<h2>Start with the problem, not the tool</h2>
+<p>Before I wrote a line of code I spent a week writing down every mistake we had made in the previous year. There were 61 of them. Nineteen were wrong quantities, eleven were orders that never reached the kitchen, and the rest were a long tail of mislabelled boxes, forgotten allergen notes and duplicated deliveries.</p>
+<p>Reading that list was uncomfortable but useful, because almost none of the mistakes were about arithmetic. They were about handover: a message left on a counter, a number typed into the wrong row, a phone call that was never written down. A spreadsheet does not care who changed a cell or when, and that was the real gap.</p>
+<div class="callout"><p>The question I kept asking was simple: who needs to know about this order, and how will they find out?</p></div>
+<h2>What the app actually does</h2>
+<p>The finished tool is almost embarrassingly small. It has four screens and one database file, and I wrote the whole thing in a few hundred lines. Here is what it covers:</p>
+<ul>
+<li>A single order form that staff can fill in on a phone at the counter, with the customer, the items, the pickup time and any allergen notes.</li>
+<li>A kitchen board that groups tomorrow&rsquo;s orders by oven slot and highlights anything with an allergen warning.</li>
+<li>A delivery sheet that prints on one page and lists drops in the order the van will make them.</li>
+<li>A weekly summary that shows what sold, what was wasted and which wholesale customers have gone quiet.</li>
+</ul>
+<p>Nothing here is clever. The only part I am proud of is the allergen rule: an order cannot be marked as ready until the person boxing it has ticked the allergen line, even when the line says there is nothing to declare. That one small friction has caught three real problems since April.</p>
+<h2>The numbers, before and after</h2>
+<p>I kept a tally for twelve weeks before the switch and twelve weeks after. The sample is small and the weeks are not perfectly comparable, since the second period included the spring holiday, but the direction was clear enough that I stopped arguing with myself about it.</p>
+<table class="stats-table">
+<thead><tr><th>Measure</th><th>Spreadsheet</th><th>Web app</th></tr></thead>
+<tbody>
+<tr><td>Order mistakes per week</td><td>5.1</td><td>1.3</td></tr>
+<tr><td>Minutes spent on the Friday reconciliation</td><td>140</td><td>25</td></tr>
+<tr><td>Orders that missed the kitchen board</td><td>11 in twelve weeks</td><td>none</td></tr>
+<tr><td>Staff who could add an order unaided</td><td>2 of 6</td><td>6 of 6</td></tr>
+</tbody>
+</table>
+<p>The reconciliation figure surprised me most. I had assumed the Friday session was a fixed cost of running a wholesale business, but it was mostly the time spent hunting for the order that did not match the invoice. Once every order had a number and a history, the hunting stopped.</p>
+<h2>Mistakes I made along the way</h2>
+<p>The first version was too ambitious. I wanted to track flour stock, forecast demand and send automatic texts to customers. I dropped all three by the second weekend, because the people using the app needed the order form to be dependable far more than they needed anything else.</p>
+<blockquote><p>A tool that does one thing every morning without fuss beats a tool that does ten things when everyone has time to read the manual.</p></blockquote>
+<p>I also underestimated how much the staff cared about the paper printouts. Our head baker, Odette, told me on day one that she would use the screen when she trusted it and not before. So for the first month we ran both, and the printout was generated from the app. By week five she asked me to stop printing the Tuesday sheet, and that was the moment I knew it had worked.</p>
+<p>Another lesson was about backups. I kept the database in a single file because that made it easy to reason about, and then forgot that a single file is also easy to lose. A copy now goes to an external drive every night and to a cloud folder every Sunday. I tested a restore on a quiet afternoon in June, and I recommend you do the same before you need it.</p>
+<h2>What I would do differently</h2>
+<p>If I started again I would write the allergen rule first and let everything else follow from it. I would also sit at the counter for a full Saturday before designing the order form, because the form I drew at my desk assumed customers know exactly what they want. Customers at a bakery change their minds while you are typing.</p>
+<p>I would keep the scope smaller still. Four screens was right, but the third and fourth could have waited a month. Every feature I added early was one more thing to explain to a new hire, and the staff who joined after launch learned the order form in ten minutes while the delivery sheet took a whole shift to get right.</p>
+<h2>Is it worth it for your shop?</h2>
+<p>That depends on how often your own list of mistakes comes from handover rather than arithmetic. If most of your errors are miscalculated totals, fix the formulas and be done with it. If they come from messages that never arrived, a shared place for orders is worth a few weekends of your time, whether you build it yourself or hire someone to do it.</p>
+<p>If you want to see the structure, I have written up the database layout and the printout template as plain notes. They are on the <a href="/notes/bakery-orders-schema/">schema page</a>, and you are welcome to adapt them for your own shop. Write to me if you get stuck, and tell me what your own list of mistakes looks like. I read every reply.</p>
+</div>
+<div class="related-posts" id="related-posts">
+<div class="related-heading">You might also like</div>
+<div class="related-item"><a class="related-title" href="/blog/0-the/">The spreadsheet that ran a bakery for nine years</a><div class="related-excerpt">A look back at the workbook, its fourteen tabs and the one formula nobody dared to touch.</div></div>
+<div class="related-item"><a class="related-title" href="/blog/1-why/">Why I stopped quoting wholesale prices by email</a><div class="related-excerpt">Quotes drifted, discounts were forgotten and I spent every Friday reconciling them.</div></div>
+<div class="related-item"><a class="related-title" href="/blog/2-a/">A gentle case for boring software</a><div class="related-excerpt">Most small shops need a form, a database and a printout, not a platform.</div></div>
+<div class="related-item"><a class="related-title" href="/blog/3-how/">How we label allergens without losing a morning</a><div class="related-excerpt">A short script, a laminated chart and a rule about who is allowed to change either.</div></div>
+<div class="related-item"><a class="related-title" href="/blog/4-three/">Three scheduling mistakes in a six person kitchen</a><div class="related-excerpt">Overlapping proofing windows, a single oven and an optimistic estimate of how long glazing takes.</div></div>
+</div>
+<div class="newsletter-box">
+<div class="newsletter-title">Letters from the workshop</div>
+<div class="newsletter-text">One email a month with new posts, small experiments and the occasional bread photo.</div>
+<form action="/subscribe" method="post"><input type="email" name="email" placeholder="Your email"><button type="submit">Subscribe</button></form>
+</div>
+<div class="comment-respond" id="respond"><div class="comment-reply-title">Leave a reply</div>
+<form action="/wp-comments-post" method="post"><textarea name="comment" rows="5"></textarea><input type="text" name="author" placeholder="Name"><input type="email" name="email" placeholder="Email"><button type="submit">Post comment</button></form></div>
+</div>
+</div>
+<div id="secondary" class="sidebar widget-area">
+<div class="widget widget-about"><div class="widget-title">About the author</div><p>Wren Castellan builds small tools for bakeries, florists and repair shops from a spare room in Hollin Lane.</p></div>
+<div class="widget widget-recent"><div class="widget-title">Recent posts</div><ul>
+<li><a href="/blog/why-i-stopped-quoting-wholesale-prices-by-email/">Why I stopped quoting wholesale prices by email</a></li>
+<li><a href="/blog/three-scheduling-mistakes-in-a-six-person-kitchen/">Three scheduling mistakes in a six person kitchen</a></li>
+<li><a href="/blog/notes-on-a-second-hand-proofing-cabinet/">Notes on a second hand proofing cabinet</a></li>
+<li><a href="/blog/the-spreadsheet-that-ran-a-bakery-for-nine-years/">The spreadsheet that ran a bakery for nine years</a></li>
+<li><a href="/blog/a-gentle-case-for-boring-software/">A gentle case for boring software</a></li>
+<li><a href="/blog/how-we-label-allergens-without-losing-a-morning/">How we label allergens without losing a morning</a></li>
+</ul></div>
+<div class="widget widget-archives"><div class="widget-title">Archives</div><ul>
+<li><a href="/archive/november-2026/">November 2026</a></li>
+<li><a href="/archive/october-2026/">October 2026</a></li>
+<li><a href="/archive/september-2026/">September 2026</a></li>
+<li><a href="/archive/august-2026/">August 2026</a></li>
+<li><a href="/archive/july-2026/">July 2026</a></li>
+<li><a href="/archive/june-2026/">June 2026</a></li>
+<li><a href="/archive/may-2026/">May 2026</a></li>
+<li><a href="/archive/april-2026/">April 2026</a></li>
+</ul></div>
+<div class="widget widget-tags"><div class="widget-title">Popular tags</div><div class="tagcloud">
+<a href="/tag/bakery/">bakery</a>
+<a href="/tag/forms/">forms</a>
+<a href="/tag/spreadsheets/">spreadsheets</a>
+<a href="/tag/sqlite/">sqlite</a>
+<a href="/tag/small-business/">small business</a>
+<a href="/tag/scheduling/">scheduling</a>
+<a href="/tag/pricing/">pricing</a>
+<a href="/tag/allergens/">allergens</a>
+<a href="/tag/automation/">automation</a>
+<a href="/tag/customer-service/">customer service</a>
+</div></div>
+</div>
+</div>
+<div class="site-footer" id="colophon">
+<div class="footer-widgets"><ul>
+<li><a href="/home/">Home</a></li>
+<li><a href="/about/">About</a></li>
+<li><a href="/blog-archive/">Blog archive</a></li>
+<li><a href="/start-here/">Start here</a></li>
+<li><a href="/newsletter/">Newsletter</a></li>
+<li><a href="/podcast/">Podcast</a></li>
+<li><a href="/speaking/">Speaking</a></li>
+<li><a href="/consulting/">Consulting</a></li>
+<li><a href="/case-studies/">Case studies</a></li>
+<li><a href="/tools-i-use/">Tools I use</a></li>
+<li><a href="https://partners.example.test/reading-list">Reading list</a></li>
+<li><a href="/press-kit/">Press kit</a></li>
+<li><a href="/contact/">Contact</a></li>
+<li><a href="/privacy-policy/">Privacy policy</a></li>
+<li><a href="/cookie-policy/">Cookie policy</a></li>
+<li><a href="/terms-of-use/">Terms of use</a></li>
+<li><a href="/disclosure/">Disclosure</a></li>
+<li><a href="/accessibility/">Accessibility</a></li>
+<li><a href="/sitemap/">Sitemap</a></li>
+<li><a href="/rss/">RSS</a></li>
+<li><a href="/atom-feed/">Atom feed</a></li>
+<li><a href="https://partners.example.test/mastodon">Mastodon</a></li>
+<li><a href="/bluesky/">Bluesky</a></li>
+<li><a href="/instagram/">Instagram</a></li>
+<li><a href="/youtube/">YouTube</a></li>
+<li><a href="/pinterest/">Pinterest</a></li>
+<li><a href="/github/">GitHub</a></li>
+<li><a href="/email-wren/">Email Wren</a></li>
+<li><a href="/hire-a-developer/">Hire a developer</a></li>
+<li><a href="/open-source/">Open source</a></li>
+<li><a href="/colophon/">Colophon</a></li>
+<li><a href="/credits/">Credits</a></li>
+<li><a href="https://partners.example.test/webmentions">Webmentions</a></li>
+<li><a href="/uses-page/">Uses page</a></li>
+</ul></div>
+<div class="site-info">Copyright 2026 Slow Kettle Studio. Made with a lot of tea in Hollin Lane.</div>
+</div>
+</div>
+<script src="/assets/js/vendor.min.js" defer></script>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  var btn = document.querySelector('[data-consent-accept]');
+  if (btn) { btn.addEventListener('click', function () { document.cookie = 'consent=1; max-age=31536000'; }); }
+});
+</script>
+</body>
+</html>

@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
 const parts = require('../renderer/team/renderer-team-project-conversation-parts');
+const { createApprovals } = require('../renderer/team/renderer-team-project-approvals');
 
 const dom = new JSDOM('<!doctype html><body></body>');
 
@@ -32,7 +33,7 @@ test('createCopy: two quick clicks put back the original label and icon; a missi
   assert.deepEqual(said, ['The message could not be copied.', 'The message could not be copied.']);
 });
 
-const approvalsOver = (getShot) => parts.createApprovals({ snapshot: getShot, send: async () => ({ ok: false, error: {} }), me: () => 'me', mayAnswer: () => true, youOr: (id) => id, nameOf: (id) => id,
+const approvalsOver = (getShot) => createApprovals({ snapshot: getShot, send: async () => ({ ok: false, error: {} }), me: () => 'me', mayAnswer: () => true, youOr: (id) => id, nameOf: (id) => id,
   errorText: () => 'Refused.', timeText: () => '9:00', cardHtml: (a, st) => st.note, receiptHtml: () => '', outcomeHtml: () => '', acted() {}, redraw() {}, rules: async () => null, sessionId: 's', projectName: () => 'P', offersAllow: () => true });
 
 test('a refused approval answer keeps its sentence across a snapshot that still lists the approval, and drops it when the approval is gone or changed (T7)', async () => {
@@ -40,18 +41,20 @@ test('a refused approval answer keeps its sentence across a snapshot that still 
   let shot = listed(3);
   const approvals = approvalsOver(() => shot);
   const refuse = () => approvals.decide({ dataset: { approvalId: 'a1', action: 'approve' } });
+  // The card of a waiting approval is in its dock row (row 221): the sentence is read there.
+  const said = () => /Refused\./.test(approvals.rowsHtml());
   await refuse();
-  assert.equal(approvals.cardsHtml(), 'Refused.');
+  assert.equal(said(), true);
   approvals.taken(listed(3));
-  assert.equal(approvals.cardsHtml(), 'Refused.', 'the same approval, the same revision: the sentence stays');
+  assert.equal(said(), true, 'the same approval, the same revision: the sentence stays');
   shot = listed(4);
   approvals.taken(shot);
-  assert.equal(approvals.cardsHtml(), '', 'a changed revision drops it');
+  assert.equal(said(), false, 'a changed revision drops it');
   shot = listed(4);
   await refuse();
   approvals.taken({ pending_approvals: [] });
   approvals.taken(shot);
-  assert.equal(approvals.cardsHtml(), '', 'an approval that was gone drops it for good');
+  assert.equal(said(), false, 'an approval that was gone drops it for good');
 });
 
 test('an older page that returns after a gap snapshot is dropped, not joined with a hole (T8)', async () => {
@@ -74,4 +77,25 @@ test('history.hidden() is true only when the cap cut older messages the host sti
   assert.equal(history.hidden(), false);
   history.take({ messages: many(3, 4), has_more: true, next_before_message_id: 'm3' });
   assert.equal(history.hidden(), true);
+});
+
+// Gates sweep 2026-12-08 (row 223 P5): the host parks a card that waited its grace. The live waiter is withdrawn
+// (a decision naming nobody) and the snapshot then lists the same approval as parked: the card must stay in the
+// dock, and no "Withdrawn" receipt stands beside it.
+test('a live card the host parks stays in the dock as a parked card, with no withdrawn receipt', () => {
+  let shot = { pending_approvals: [{ approval_id: 'a1', stream_id: 's1', decision_revision: 1 }] };
+  const approvals = createApprovals({ snapshot: () => shot, send: async () => ({ ok: false, error: {} }), me: () => 'me', mayAnswer: () => true,
+    youOr: (id) => id, nameOf: (id) => id, errorText: () => '', timeText: () => '9:00', cardHtml: () => 'CARD', receiptHtml: (r) => 'RECEIPT:' + r.outcome,
+    outcomeHtml: () => '', acted() {}, redraw() {}, rules: async () => null, sessionId: 's', projectName: () => 'P', offersAllow: () => true });
+  assert.match(approvals.rowsHtml(), /CARD/);
+  approvals.decided({ approval_id: 'a1' }); // the runtime withdrawal that comes with the park
+  assert.equal(approvals.pending().length, 0, 'the live card goes at once');
+  shot = { pending_approvals: [], parked_approvals: [{ approval_id: 'a1', state: 'parked', decision_revision: 1 }] };
+  approvals.taken(shot);
+  assert.match(approvals.rowsHtml(), /CARD/, 'the parked card is in the dock');
+  assert.equal(approvals.receiptsHtml(), '', 'no withdrawn receipt while the card waits parked');
+  shot = { pending_approvals: [] };
+  approvals.taken(shot);
+  assert.equal(approvals.rowsHtml(), '');
+  assert.equal(approvals.receiptsHtml(), 'RECEIPT:withdrawn', 'a withdrawal with nothing parked keeps its receipt');
 });

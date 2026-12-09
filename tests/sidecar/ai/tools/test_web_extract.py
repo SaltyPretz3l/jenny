@@ -8,6 +8,7 @@ import pytest
 
 from sidecar.ai.tools.builtins.web_extract import (
     HTML_SANITIZE_MAX_BYTES,
+    convert_html_for_fetch,
     convert_html_to_markdown,
     decode_text_body,
     is_html_content_type,
@@ -220,3 +221,163 @@ def test_decode_text_body(payload: bytes, content_type: str, expected: str) -> N
 )
 def test_sniff_untyped_body(payload: bytes, expected: str) -> None:
     assert sniff_untyped_body(payload) == expected
+
+
+_STRUCTURED_PAGE = (
+    '<div id="main" class="post body" role="main" itemprop="articleBody" hidden aria-hidden="true"'
+    ' onclick="x()" style="color:red"><a href="javascript:alert(1)" class="share">Share</a>'
+    '<p class="lead">Text</p></div>'
+)
+
+
+def test_structure_attrs_are_dropped_by_default() -> None:
+    result, _ = sanitize_html_for_markdown(_STRUCTURED_PAGE)
+    assert result == "<div><a>Share</a><p>Text</p></div>"
+
+
+def test_keep_structure_attrs_keeps_only_the_structure_attrs() -> None:
+    result, _ = sanitize_html_for_markdown(_STRUCTURED_PAGE, keep_structure_attrs=True)
+    assert result == (
+        '<div id="main" class="post body" role="main" itemprop="articleBody" hidden=""'
+        ' aria-hidden="true"><a class="share">Share</a><p class="lead">Text</p></div>'
+    )
+
+
+def test_keep_structure_attrs_caps_and_escapes_values() -> None:
+    html = f'<div class="{"a" * 500}" id="x&quot; onload=&quot;y"><p>Body</p></div>'
+    result, _ = sanitize_html_for_markdown(html, keep_structure_attrs=True)
+    assert f'class="{"a" * 200}"' in result
+    assert 'id="x&quot; onload=&quot;y"' in result
+    assert "onload=" not in result.replace("&quot; onload=&quot;", "")
+
+
+# ---- Row 185: the composed fetch conversion ----
+
+
+_LONG_ARTICLE = "<p>" + "A sentence about the subject of the page, with some detail. " * 12 + "</p>"
+_ARTICLE_PAGE = (
+    "<html><head><title>Subject</title></head><body><nav><a href='/a'>Menu entry</a></nav>"
+    f"<main><article><h1>Heading</h1>{_LONG_ARTICLE}</article></main>"
+    "<footer>Footer words</footer></body></html>"
+)
+_SHORT_PAGE = "<html><body><nav>Menu entry</nav><main><p>Tiny.</p></main></body></html>"
+
+
+@pytest.mark.parametrize("mode", ["main", "full"])
+def test_convert_for_fetch_flag_off_is_the_previous_conversion(mode: str) -> None:
+    expected = convert_html_to_markdown(_ARTICLE_PAGE)
+
+    conversion = convert_html_for_fetch(_ARTICLE_PAGE, content_mode=mode, main_content=False)
+
+    assert (conversion.markdown, conversion.truncated) == expected
+    assert conversion.extraction is None
+
+
+def test_convert_for_fetch_flag_off_keeps_the_byte_cap() -> None:
+    conversion = convert_html_for_fetch(
+        "<p>" + "x" * 500 + "</p>", content_mode="main", main_content=False, max_bytes=100
+    )
+
+    assert conversion.truncated is True
+    assert conversion.extraction is None
+
+
+def test_convert_for_fetch_falls_back_to_the_previous_conversion_on_a_converter_bug(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sidecar.ai.tools.builtins import web_main_content
+
+    def broken(_html: str) -> object:
+        raise RuntimeError("selector bug")
+
+    monkeypatch.setattr(web_main_content, "select_main_content", broken)
+    conversion = convert_html_for_fetch(_ARTICLE_PAGE, content_mode="main", main_content=True)
+
+    assert (conversion.markdown, conversion.truncated) == convert_html_to_markdown(_ARTICLE_PAGE)
+    assert conversion.extraction == {"returned": "full", "reason": "converter_error"}
+
+
+def test_convert_for_fetch_main_returns_the_whole_page_when_the_emitter_keeps_little(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sidecar.ai.tools.builtins import web_markdown
+
+    real = web_markdown.html_to_markdown
+    calls: list[str] = []
+
+    def emit(html: str, *, base_url: str = "") -> str:
+        calls.append(html)
+        return "x" if len(calls) == 1 else real(html, base_url=base_url)
+
+    monkeypatch.setattr(web_markdown, "html_to_markdown", emit)
+    conversion = convert_html_for_fetch(_ARTICLE_PAGE, content_mode="main", main_content=True)
+
+    assert conversion.extraction == {"returned": "full", "reason": "short"}
+    assert len(calls) == 2
+    assert conversion.markdown == real(calls[1])
+
+
+def test_convert_for_fetch_does_not_keep_main_text_that_sits_in_a_select() -> None:
+    options = "".join(f"<option>Size {n}, with a long description of the fit</option>" for n in range(40))
+    html = f"<html><body><main><p>Pick a size.</p><select>{options}</select></main></body></html>"
+
+    conversion = convert_html_for_fetch(html, content_mode="main", main_content=True)
+
+    assert conversion.extraction is not None and conversion.extraction["returned"] == "full"
+
+
+def test_convert_for_fetch_returns_the_whole_page_for_a_link_list() -> None:
+    links = "".join(f"<li><a href='/p/{n}'>Archived article number {n}</a></li>" for n in range(30))
+    html = f"<html><body><nav><a href='/'>Home</a></nav><main><ul>{links}</ul></main></body></html>"
+
+    conversion = convert_html_for_fetch(html, content_mode="main", main_content=True)
+
+    assert conversion.extraction == {"returned": "full", "reason": "link_list"}
+    assert "Home" in conversion.markdown and "Archived article number 29" in conversion.markdown
+
+
+# These need lanes B and C (`web_main_content.py`, `web_markdown.py`).
+def test_convert_for_fetch_main_drops_the_clutter_of_a_confident_page() -> None:
+    conversion = convert_html_for_fetch(_ARTICLE_PAGE, content_mode="main", main_content=True)
+
+    assert conversion.extraction == {"returned": "main", "reason": "landmark"}
+    assert "A sentence about the subject" in conversion.markdown
+    assert "Heading" in conversion.markdown
+    assert "Menu entry" not in conversion.markdown
+    assert "Footer words" not in conversion.markdown
+
+
+def test_convert_for_fetch_full_keeps_the_whole_page() -> None:
+    conversion = convert_html_for_fetch(_ARTICLE_PAGE, content_mode="full", main_content=True)
+
+    assert conversion.extraction == {"returned": "full", "reason": "requested"}
+    assert "Menu entry" in conversion.markdown
+    assert "Footer words" in conversion.markdown
+    assert "A sentence about the subject" in conversion.markdown
+
+
+def test_convert_for_fetch_falls_back_to_the_whole_page_when_not_confident() -> None:
+    conversion = convert_html_for_fetch(_SHORT_PAGE, content_mode="main", main_content=True)
+
+    assert conversion.extraction == {"returned": "full", "reason": "short"}
+    assert "Menu entry" in conversion.markdown
+    assert "Tiny." in conversion.markdown
+
+
+def test_convert_for_fetch_resolves_relative_links_against_the_base_url() -> None:
+    page = _ARTICLE_PAGE.replace("<h1>", '<h1><a href="/next">Next</a> ')
+
+    conversion = convert_html_for_fetch(
+        page, content_mode="full", main_content=True, base_url="https://example.com/dir/page"
+    )
+
+    assert "https://example.com/next" in conversion.markdown
+
+
+def test_convert_for_fetch_sanitizes_before_selecting() -> None:
+    page = _ARTICLE_PAGE.replace("<h1>", '<script>steal()</script><h1 onclick="x()">')
+
+    conversion = convert_html_for_fetch(page, content_mode="main", main_content=True)
+
+    assert "steal()" not in conversion.markdown
+    assert "onclick" not in conversion.markdown

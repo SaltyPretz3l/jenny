@@ -6,21 +6,19 @@ from types import SimpleNamespace
 import pytest
 
 from sidecar.ai.config_models import RuntimeConfig
-from sidecar.ai.context import preview as preview_module
 from sidecar.ai.context.builder import ContextBuilder
 from sidecar.ai.context.history_reframe import reframe_tool_history_messages
 from sidecar.ai.context.messages import compact_semantic_messages_with_report
 from sidecar.ai.context.token_budget import (
     apply_budget_check,
     estimate_messages_tokens,
-    estimate_tool_schema_tokens,
 )
 from sidecar.ai.engines.mock import MockEngine
 from sidecar.ai.mcp.client import MCPClient
 from sidecar.ai.routing.loop_events import ContextUsageEvent
 from sidecar.ai.routing.loop_runtime import LoopRuntime
 from sidecar.ai.routing.router import AgentKernel
-from sidecar.ai.routing.tool_budget_filter import count_full_tool_schemas
+from sidecar.ai.routing.turn_prompt import count_full_tool_schemas
 from sidecar.ai.tools.models import GenerationResult, GenerationUsage, ToolCallRequest
 from sidecar.protocol import API_VERSION, CONTEXT_PREVIEW_METHOD
 from sidecar.runtime import request_dispatch_context as dispatch_module
@@ -184,17 +182,18 @@ def test_tools_preferences_and_unknown_capacity(preview, monkeypatch):
 _COMPACTION_ON = {"token_budget": True, "context_compaction": True}
 
 
-def _observe_tool_payload(monkeypatch):
-    """Call through the real filter and keep the payload the request would send."""
+def _observe_tool_payload(monkeypatch, kernel):
+    """Call through the real assembler and keep the payload the request would send."""
     seen = {}
-    real = preview_module.apply_budget_aware_tool_filter
+    real = kernel._assemble_tool_contract
 
-    def observed(*args, **kwargs):
-        result = real(*args, **kwargs)
-        seen["payload"] = list(result.tool_payload)
-        return result
+    def observed(**kwargs):
+        contract = real(**kwargs)
+        if kwargs.get("include_deferred_tools") is not False:
+            seen["payload"] = list(contract.prompt_schemas)
+        return contract
 
-    monkeypatch.setattr(preview_module, "apply_budget_aware_tool_filter", observed)
+    monkeypatch.setattr(kernel, "_assemble_tool_contract", observed)
     return seen
 
 
@@ -206,7 +205,7 @@ def _turn_boundary_budget(kernel, payload):
         kernel._config,
         kernel._engine,
         num_tools=num_tools,
-        tool_schema_tokens=estimate_tool_schema_tokens(payload) if num_tools else None,
+        tool_payload=payload if num_tools else None,
     )
     return budget, num_tools
 
@@ -214,14 +213,38 @@ def _turn_boundary_budget(kernel, payload):
 def test_compaction_point_matches_turn_boundary_budget(preview, monkeypatch):
     kernel, run, root = preview
     kernel._config = replace(kernel._config, tools_enabled=True, feature_flags=_COMPACTION_ON)
-    seen = _observe_tool_payload(monkeypatch)
+    seen = _observe_tool_payload(monkeypatch, kernel)
     result = run(execution_context=_payload(root.resolve()))["result"]
     budget, num_tools = _turn_boundary_budget(kernel, seen["payload"])
     assert num_tools > 0 and result["breakdown"]["tools"] > 0
-    expected = budget.auto_compact_threshold(num_tools) + result["breakdown"]["tools"]
+    # The tick is where a NEW turn compacts (row 230 O1): 90% of the threshold, plus the tools.
+    expected = budget.new_turn_threshold(num_tools) + result["breakdown"]["tools"]
     assert result["compact_at_tokens"] == min(expected, result["capacity_tokens"])
     assert 0 < result["compact_at_tokens"] < result["capacity_tokens"]
     assert result["reserve_tokens"] == result["capacity_tokens"] - result["compact_at_tokens"]
+    assert result["compact_at_reason"] == budget.trigger_reason()
+
+
+_REASONS = {"setting", "cost_cap", "reply_reserve"}
+
+
+@pytest.mark.parametrize(
+    ("overrides", "reason"),
+    [
+        ({}, "reply_reserve"),  # window 32,768 * 0.7 = 22,937: min(20,643, 22,937 - 5,734) binds
+        ({"token_budget_auto_compact_ratio": 0.5}, "setting"),
+        ({"token_budget_auto_compact_tokens_by_model": {"mock-v1": 5_000}}, "cost_cap"),
+    ],
+)
+def test_the_compaction_point_names_the_term_that_set_it(preview, overrides, reason):
+    kernel, run, _root = preview
+    kernel._config = replace(
+        kernel._config, feature_flags=_COMPACTION_ON, **overrides
+    )
+    result = run()["result"]
+    assert result["compact_at_tokens"] is not None
+    assert result["compact_at_reason"] == reason
+    assert result["compact_at_reason"] in _REASONS
 
 
 def test_compaction_point_needs_both_flags(preview):
@@ -231,6 +254,7 @@ def test_compaction_point_needs_both_flags(preview):
         result = run()["result"]
         assert result["capacity_tokens"] == 32768
         assert result["compact_at_tokens"] is None
+        assert result["compact_at_reason"] is None
         assert result["reserve_tokens"] is None
 
 
@@ -241,6 +265,7 @@ def test_unknown_capacity_has_no_compaction_point(preview, monkeypatch):
     result = run()["result"]
     assert result["capacity_tokens"] is None
     assert result["compact_at_tokens"] is None
+    assert result["compact_at_reason"] is None
     assert result["reserve_tokens"] is None
 
 
@@ -256,6 +281,7 @@ def test_budget_failure_drops_only_the_compaction_point(preview, monkeypatch):
     assert result["status"] == "estimated"
     assert result["capacity_tokens"] == 32768
     assert result["compact_at_tokens"] is None
+    assert result["compact_at_reason"] is None
     assert result["reserve_tokens"] is None
 
 
@@ -327,7 +353,7 @@ def test_the_send_meter_reads_on_the_preview_scale(preview, monkeypatch):
 def test_compaction_point_crosses_exactly_when_the_turn_would_compact(preview, monkeypatch):
     kernel, run, root = preview
     kernel._config = replace(kernel._config, tools_enabled=True, feature_flags=_COMPACTION_ON)
-    seen = _observe_tool_payload(monkeypatch)
+    seen = _observe_tool_payload(monkeypatch, kernel)
     rooted = _payload(root.resolve())
     outcomes = set()
     for repeats in (0, 2000, 4000, 5000, 6000, 8000):
@@ -335,7 +361,7 @@ def test_compaction_point_crosses_exactly_when_the_turn_would_compact(preview, m
         result = run(execution_context=rooted, messages=history)["result"]
         budget, num_tools = _turn_boundary_budget(kernel, seen["payload"])
         prompt_without_tools = result["used_tokens"] - result["breakdown"]["tools"]
-        would_compact = prompt_without_tools >= budget.auto_compact_threshold(num_tools)
+        would_compact = prompt_without_tools >= budget.new_turn_threshold(num_tools)
         assert (result["used_tokens"] >= result["compact_at_tokens"]) is would_compact
         outcomes.add(would_compact)
     assert outcomes == {True, False}
@@ -390,3 +416,73 @@ def test_preview_fails_a_malformed_calibration_closed(preview, monkeypatch, bad)
     seen = _capture_preview_calibration(monkeypatch)
     assert run(context_calibration=bad)["result"]["status"] == "estimated"
     assert seen["calibration"] is None
+
+
+def test_nested_breakdown_adds_up_to_used_tokens_and_matches_the_flat_one(preview):
+    # Row 206 C24: one row per category, beside the unchanged flat six keys.
+    kernel, run, root = preview
+    kernel._config = replace(kernel._config, tools_enabled=True)
+    (root / "agentj.md").write_text("Project instructions: keep changes small. " * 30)
+    history = [{"role": "user", "content": "Hello world"}]
+    result = run(execution_context=_payload(root.resolve()), messages=history)["result"]
+    flat = result["breakdown"]
+    detail = result["breakdown_detail"]
+    assert detail["version"] == 1
+    keys = [category["key"] for category in detail["categories"]]
+    assert keys == [
+        "messages",
+        "system_tools",
+        "mcp_tools",
+        "system_prompt",
+        "instructions",
+        "skills",
+    ]
+    tokens = {category["key"]: category["tokens"] for category in detail["categories"]}
+    assert sum(tokens.values()) == result["used_tokens"]
+    assert tokens["messages"] == flat["messages"] > 0
+    assert tokens["system_tools"] + tokens["mcp_tools"] == flat["tools"] > 0
+    assert tokens["system_prompt"] == flat["system_prompt"] + flat["other"]
+    assert tokens["instructions"] == flat["instructions"] > 0
+    assert tokens["skills"] == flat["skills"]
+    for category in detail["categories"]:
+        if "items" in category:
+            assert sum(item["tokens"] for item in category["items"]) <= category["tokens"]
+    assert detail["not_loaded_tools"] == {"tokens": 0, "items": []}
+    assert result["auto_compact_ratio"] is None
+    assert result["auto_compact_model"] is None
+
+
+def _big_tool_history():
+    return [
+        {"role": "user", "content": "Read the file."},
+        {"role": "assistant", "content": "", "tool_calls": [
+            {"id": "call_big", "name": "read_file", "arguments": {"path": "big.py"}}]},
+        {"role": "tool", "tool_call_id": "call_big", "name": "read_file", "content": "line of code\n" * 4000},
+        {"role": "assistant", "content": "Done."},
+        {"role": "user", "content": "Thanks."},
+    ]
+
+
+def test_preview_counts_the_stored_trim_mark_like_the_send_does(preview):
+    # Row 230: tool_trim_mark is an accepted param, and the marked tool output is counted as a stub.
+    _kernel, run, _root = preview
+    history = _big_tool_history()
+    plain = run(messages=history)["result"]
+    trimmed = run(messages=history, tool_trim_mark="call_big")["result"]
+
+    assert trimmed["status"] == plain["status"] == "estimated"
+    assert trimmed["breakdown"]["messages"] < plain["breakdown"]["messages"] // 10
+    assert trimmed["used_tokens"] < plain["used_tokens"]
+    assert trimmed["used_tokens"] == sum(trimmed["breakdown"].values())
+    assert history[2]["content"] == "line of code\n" * 4000  # the request's rows are never edited
+
+
+def test_preview_never_moves_the_mark_and_ignores_an_unknown_one(preview):
+    _kernel, run, _root = preview
+    history = _big_tool_history()
+    plain = run(messages=history)["result"]
+
+    # An unnamed or compacted-away mark counts the full history; idle time is not a preview param.
+    assert run(messages=history, tool_trim_mark="compacted-away")["result"]["used_tokens"] == plain["used_tokens"]
+    assert run(messages=history, tool_trim_mark=None)["result"]["used_tokens"] == plain["used_tokens"]
+    assert "error" in run(messages=history, tool_trim_mark="call_big", idle_seconds=99_999)

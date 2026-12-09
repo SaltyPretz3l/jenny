@@ -124,7 +124,7 @@ test('C9.3: two conversations with their Tools panel, model popover, rename fiel
   const doc = m.window.document;
   for (const view of [m, other]) {
     click(m, view.q('[data-project-action="rename"]'));
-    click(m, view.q('.team-turn-chip'));
+    click(m, view.q('.team-steps__more'));
     click(m, view.q('.composer-model-pill'));
     click(m, view.q('.composer-tools-chip'));
   }
@@ -143,14 +143,14 @@ test('C9.3: two conversations with their Tools panel, model popover, rename fiel
   }
 });
 
-test('T4: Earlier turn and Later turn in the turn popover leave the focus on the pressed button; the chip still moves it into the popover', async (t) => {
+test('T4: Earlier turn and Later turn in the turn popover leave the focus on the pressed button; Details still moves it into the panel', async (t) => {
   const turn = (n) => [message('u' + n, 'user', 'Question ' + n, { author: { kind: 'member', member_id: DOT }, turn_id: 'turn_' + n }), message('a' + n, 'assistant', 'Answer ' + n, { turn_id: 'turn_' + n })];
   const m = mount(t, { open: { ok: true, snapshot: snapshot({ messages: [...turn(1), ...turn(2), ...turn(3)] }) } });
   await flush();
   const popEl = () => m.q('[id$="teamTurnPop"]');
-  const chip = (n) => m.q('.team-turn-chip[data-turn-id="turn_' + n + '"]');
-  click(m, chip(3));
-  assert.equal(m.window.document.activeElement, popEl().querySelector('.team-turn-pop__scroll'), 'the chip click moves the focus into the popover');
+  const details = (n) => m.q('.team-steps__more[data-turn-id="turn_' + n + '"]');
+  click(m, details(3));
+  assert.equal(m.window.document.activeElement, popEl().querySelector('.team-turn-pop__scroll'), 'the Details click moves the focus into the panel');
   for (const [kind, shown] of [['prev', 'turn_2'], ['next', 'turn_3']]) {
     const button = popEl().querySelector('[data-pop-action="' + kind + '"]');
     button.focus();
@@ -158,6 +158,23 @@ test('T4: Earlier turn and Later turn in the turn popover leave the focus on the
     assert.equal(popEl().dataset.turnId, shown);
     assert.equal(m.window.document.activeElement, popEl().querySelector('[data-pop-action="' + kind + '"]'), kind + ' keeps the focus');
   }
+});
+
+test('row 206: "Why Jenny asks" on a Team card opens and closes its sentence, and answers nothing', async (t) => {
+  t.after(() => { delete globalThis.rendererApprovalCardLayout; });
+  globalThis.rendererApprovalCardLayout = require('../renderer/chat/renderer-approval-card-layout');
+  const reason = `${globalThis.rendererApprovalCardLayout.STOCK_REASON_PREFIX}side-effecting tool defaults to ask`;
+  const m = mount(t, { role: 'writer', open: { ok: true, snapshot: snapshot({ pending_approvals: [approval({ reason })] }) } });
+  await flush();
+  const why = m.q('.tool-approval-block [data-approval-why]');
+  const sentence = m.q('.tool-approval-block [data-approval-why-text]');
+  assert.equal(sentence.hidden, true);
+  click(m, why);
+  assert.deepEqual([why.getAttribute('aria-expanded'), sentence.hidden], ['true', false]);
+  click(m, why);
+  assert.deepEqual([why.getAttribute('aria-expanded'), sentence.hidden], ['false', true]);
+  assert.deepEqual(m.sent('conversationDecide'), [], 'the button answers nothing');
+  m.restore();
 });
 
 test('D1: the caret opens the menu with the one always item and its note; Escape closes it and the focus returns to the caret; picking it sends the always answer', async (t) => {
@@ -189,4 +206,22 @@ test('D1: the caret opens the menu with the one always item and its note; Escape
     assert.equal(m.sent('conversationDecide').at(-1).approved, true);
     m.restore();
   }
+});
+
+test('row 221: the heading folds and opens a turn\'s step lines; a step opens the work panel and Escape returns the focus to Details', async (t) => {
+  const call = { call_id: 'call_t1', tool_name: 'read_file', input_json: JSON.stringify({ path: 'src/app.js' }), status: 'complete' };
+  const m = mount(t, { open: { ok: true, snapshot: snapshot({ messages: [message('u1', 'user', 'Check it', { author: { kind: 'member', member_id: DOT }, turn_id: 'turn_1' }),
+    message('t1', 'assistant', 'read_file', { kind: 'tool_use', turn_id: 'turn_1', tool_call: call }),
+    message('r1', 'tool', '', { kind: 'tool_result', turn_id: 'turn_1', tool_result: { call_id: 'call_t1', tool_name: 'read_file', output_text: 'ok', is_error: false } }),
+    message('a1', 'assistant', 'Done.', { kind: undefined, turn_id: 'turn_1' })] }) } });
+  await flush();
+  const head = m.q('.team-steps__head');
+  assert.deepEqual([head.getAttribute('aria-expanded'), m.q('.team-step'), m.q('.team-steps__body').hidden, m.q('.team-steps__more').textContent], ['false', null, true, 'Details'], 'a settled turn is folded');
+  click(m, head);
+  assert.deepEqual([m.q('.team-steps__head').getAttribute('aria-expanded'), m.q('.team-steps__body').hidden, m.q('.team-step__path').textContent], ['true', false, 'src/app.js']);
+  click(m, m.q('.team-step [data-project-action="turn-step"]'));
+  const panel = m.q('[id$="teamTurnPop"]');
+  assert.deepEqual([panel.dataset.turnId, m.q('.team-steps__more').getAttribute('aria-expanded'), m.q('.team-steps__more').textContent], ['turn_1', 'true', 'Hide details'], 'the step opens the panel');
+  key(m, m.q('.team-turn-pop__scroll'), 'Escape');
+  assert.deepEqual([m.q('[id$="teamTurnPop"]'), m.window.document.activeElement === m.q('.team-steps__more')], [null, true], 'Escape returns the focus to Details');
 });

@@ -8,7 +8,9 @@ const {
   LLAMA_SERVER_PROFILE_SCHEMA_VERSION,
   LLAMA_SERVER_PROFILE_SCHEMA_VERSIONS,
   loadLlamaServerProfile,
+  managedBootTargetMissing,
   resolveLlamaServerSettings,
+  startupIdleLabel,
   validateExtraArgs,
 } = require('../services/backend/backend-config');
 
@@ -417,4 +419,14 @@ test('llama-server profile loader rejects unsupported schema versions', () => {
   });
   assert.equal(result.error, 'profile_schema_unsupported');
   assert.equal(result.profile, null);
+});
+
+test('a managed llama-server with no boot target starts nothing unless env forces a launch', () => {
+  const engines = { openaiCompatible: { managed: { enabled: true, lastUsedTag: '' } } };
+  assert.equal(managedBootTargetMissing(engines, {}), true);
+  assert.equal(resolveLlamaServerSettings({ env: {}, managed: engines.openaiCompatible.managed }).autostart, false);
+  assert.equal(managedBootTargetMissing(engines, { JENNY_LLAMA_SERVER_AUTOSTART: '1' }), false);
+  assert.equal(managedBootTargetMissing(null, {}), false);
+  assert.equal(startupIdleLabel({ startupModelLoad: false }), 'startup_model_load_off');
+  assert.equal(startupIdleLabel(engines), 'no_boot_target');
 });

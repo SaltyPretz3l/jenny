@@ -10,6 +10,12 @@ const assert = require('node:assert/strict');
 
 const { loadModel, unloadModel } = require('../services/backend/backend-runtime');
 
+// Every initialize carries the load's AbortSignal (a newer request cancels it); the call log keeps the rest.
+function withoutSignal({ signal, ...rest }) {
+  assert.ok(signal instanceof AbortSignal, 'the initialize call carries the load signal');
+  return rest;
+}
+
 const ARTIFACT = { id: 'qwen3.8-27b-nvfp4', model_id: 'qwen3.8-27b-nvfp4', display_name: 'Qwen3.8 27B' };
 
 function makeService({
@@ -47,7 +53,7 @@ function makeService({
     },
     _buildManagedStatusSnapshot: (overrides = {}) => ({ model: '', model_loaded: false, ...overrides }),
     _emitServiceLog(level, event, details) { logs.push({ level, event, details }); },
-    async _initializeManagedSidecar(options) { calls.push(['initialize', options]); service._lastEngineFallback = fallbackAfterInit; },
+    async _initializeManagedSidecar(options) { calls.push(['initialize', withoutSignal(options)]); service._lastEngineFallback = fallbackAfterInit; },
     async refreshStatusSnapshot() { return null; },
   };
   return service;
@@ -145,4 +151,70 @@ test('Unload stops a live NInfer before the sidecar unload', async () => {
   assert.deepEqual(result, { status: 'ok', model: '' });
   assert.deepEqual(service.calls.map(([name]) => name), ['ninfer.stop', 'modelsUnload']);
   assert.ok(service.logs.some(({ event }) => event === 'backend.model_unload_stopped_ninfer'));
+});
+
+// A real switch from a running llama-server to NInfer through the real
+// runtime-shutdown controller and both real managers (fake lifecycles): the
+// sidecar initializes once, after NInfer is up; neither server re-brokers.
+test('a llama-server to NInfer switch runs one sidecar initialize and no key re-broker', async () => {
+  const { createRuntimeShutdownController } = require('../services/main/runtime-shutdown');
+  const llamaLifecycle = require('../services/llama-server-lifecycle');
+  const artifact = { ...ARTIFACT, supports_mtp: true, context_windows: [65536], default_context_window: 65536 };
+  const service = makeService();
+  const { calls } = service;
+  Object.assign(service, {
+    refreshes: [], _modelLifecycle: { state: 'unloaded' }, emit() {},
+    ninferRuntime: {
+      install: { resolveExecutable: () => ({ ok: true, path: 'G:/engines/ninfer-serve.exe', version: '0.9.1' }) },
+      artifacts: { artifacts: [artifact], async resolveArtifactPath() { return { ok: true, path: 'G:/engines/models/q.ninfer', artifact }; } },
+      eligibility: async () => ({ eligible: true, reason: '', device: { index: 0 }, probed: true }),
+    },
+    async refreshManagedConfig(reason) { service.refreshes.push(reason); },
+  });
+  const managed = service.configService.getLocalEngines().openaiCompatible.managed;
+  managed.profileId = '';
+  const settings = () => ({
+    ...service.configService.getLocalEngines(),
+    strata: { lastUsed: false, slots: 4, kv: 'k8v8', vision: true, drafting: 'off' },
+  });
+  const controller = createRuntimeShutdownController({
+    app: { getPath: () => 'C:/jenny-user-data' },
+    processRef: { env: {}, resourcesPath: '' },
+    rootDir: 'C:/jenny-repo',
+    getShellConfigService: () => ({ getLocalEngines: settings, getState: () => ({ featureOverrides: {}, preferredEngineType: 'openai-compatible' }) }),
+    getBackendService: () => service,
+    llamaServerLifecycleImpl: {
+      ...llamaLifecycle,
+      sweepStaleApiKeyFiles() {},
+      async startLlamaServer(options) {
+        calls.push(['llama.launch', options.modelTag]);
+        return { pid: 4321, reused: false, apiKey: 'key', baseUrl: `http://127.0.0.1:${options.port}/v1`, async stop() { return { confirmed: true }; }, stopSync() {} };
+      },
+    },
+    ninferLifecycleImpl: {
+      DEFAULT_NINFER_PORT: 8034,
+      NINFER_PID_FILENAME: 'ninfer-serve.pid',
+      async startNinferServer(options) {
+        calls.push(['ninfer.launch', options.modelId]);
+        return { pid: 777, port: 8034, baseUrl: 'http://127.0.0.1:8034/v1', apiKey: 'nkey', modelId: options.modelId, contextSize: options.contextSize, mtp: options.mtp, hostKvMib: 0, async stop() { return { confirmed: true }; }, stopSync() {} };
+      },
+    },
+    createNinferWatchdogImpl: () => ({ start() {}, stop() {}, tick: async () => ({}), isRunning: () => false, settle: async () => {} }),
+    resolveLaunchAccelerationImpl: () => ({ mode: 'off', reason: 'flag_off', extraArgs: [], drafter: '', vramHeadroomMb: 0 }),
+  });
+  service.options = {
+    getLlamaServerManager: () => controller.getLlamaServerManager(),
+    getNinferManager: () => controller.getNinferManager(),
+  };
+  assert.equal((await controller.getLlamaServerManager().ensureRunning({ modelTag: 'ornith:9b', modelPath: 'G:/models/ornith.gguf', profileId: '' })).state, 'ready');
+  service.refreshes.length = 0;
+  calls.length = 0;
+  await loadModel(service, { model: 'qwen3.8-27b-nvfp4', engine_type: 'openai-compatible' });
+  assert.deepEqual(calls.filter(([name]) => name.endsWith('.launch')).map(([name, detail]) => `${name} ${detail}`), ['ninfer.launch qwen3.8-27b-nvfp4']);
+  assert.equal(calls.filter(([name]) => name === 'initialize').length, 1);
+  assert.equal(controller.getLlamaServerManager().getStatus().state, 'stopped');
+  assert.equal(controller.getLlamaServerManager().getStatus().stoppedBy, 'engine_switch');
+  assert.deepEqual(service.refreshes, []);
+  assert.equal(service._modelLifecycle.requested_model, 'qwen3.8-27b-nvfp4');
+  assert.equal(service._modelTransitionDepth, 0);
 });

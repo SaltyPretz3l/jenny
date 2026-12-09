@@ -22,6 +22,7 @@ const { isCleanText } = require('../../server/team/member-schema');
 const { safeLogger } = require('../../server/team/safe-logger');
 const { assertSafeFile } = require('./path-guard');
 const { createTeamChatCommands, publishPruned } = require('./team-chat-commands');
+const { createRefAccess } = require('../../server/team/ref-access');
 const { TeamChatStore } = require('./team-chat-store');
 const { createTeamPresence } = require('./team-presence');
 
@@ -48,14 +49,22 @@ function chatRoster(memberStore) {
 // from the reconcile. The channel's name goes in the entry's name snapshot when it is clean text, else null; the
 // detail is `channel_id=<id>`.
 function chatAudit(memberStore) {
+  const write = chatAuditWriter(memberStore);
+  return ({ kind, actor_member_id: actorMemberId, channel_id: channelId, name }) => write({ kind, actor_member_id: actorMemberId,
+    detail: `channel_id=${channelId}`, name: isCleanText(name) ? name : null });
+}
+
+// The same entry with a caller's kind and detail (row 226, the daily channel brief: server/team/channel-briefs.js),
+// `{ kind, actor_member_id, detail, name? }` => { ok } or a host failure, under the same store-revision guard. The audit
+// log refuses a kind or a detail it does not know (audit-log.js), which answers unavailable here: nothing is written.
+function chatAuditWriter(memberStore) {
   const unavailable = () => hostFailure('unavailable', 'team_unavailable');
-  return ({ kind, actor_member_id: actorMemberId, channel_id: channelId, name }) => {
+  return ({ kind, actor_member_id: actorMemberId, detail, name = null }) => {
     try {
       const rev = memberStore.rev();
       const highest = memberStore.audit.highestStoreRev();
       if (!Number.isSafeInteger(rev) || !Number.isSafeInteger(highest) || highest > rev) return unavailable();
-      const written = memberStore.audit.append([{ kind, actor_member_id: actorMemberId,
-        name: isCleanText(name) ? name : null, detail: `channel_id=${channelId}`, store_rev: rev }]);
+      const written = memberStore.audit.append([{ kind, actor_member_id: actorMemberId, name, detail, store_rev: rev }]);
       return written.ok ? { ok: true } : written;
     } catch (_error) {
       return unavailable();
@@ -68,7 +77,7 @@ function createTeamChatHost({
   maxResponseBytes = DEFAULT_RESOURCE_LIMITS.maxResponseBytes, publish = null, storeLimits,
   retentionIntervalMs = RETENTION_INTERVAL_MS, timers: timerOptions = {}, roster = null, searchOptions = {},
   storeYield, startRetryDelaysMs = START_RETRY_DELAYS_MS, uploadSweepIntervalMs = UPLOAD_SWEEP_INTERVAL_MS,
-  audit = null,
+  audit = null, jenny = () => null, roleOf = () => null, authorize = null,
 } = {}) {
   const timers = { ...DEFAULT_TIMERS, ...timerOptions };
   if (!directory || typeof directory.liveActor !== 'function' || typeof directory.activeMemberIds !== 'function') {
@@ -100,7 +109,8 @@ function createTeamChatHost({
   const presence = createTeamPresence({ activeMemberIds: () => directory.activeMemberIds(), publish: emit, clock,
     timers: { setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout } });
   const commands = createTeamChatCommands({ store, directory, audience: channelAudience, logger, clock,
-    limits: { maxResponseBytes }, presence, roster, search: searchOptions, audit,
+    limits: { maxResponseBytes }, presence, roster, search: searchOptions, audit, jenny, roleOf, hostPublish: emit,
+    refAccess: authorize ? createRefAccess({ authorize }) : null, // row 223 Phase 7: a post's links are the poster's to read
     unavailable: () => (disposed ? hostFailure('unavailable', 'team_unavailable', '', true) : failure) });
 
   async function sweep() {
@@ -231,4 +241,4 @@ function createTeamChatHost({
   });
 }
 
-module.exports = { chatAudit, chatRoster, createTeamChatHost };
+module.exports = { chatAudit, chatAuditWriter, chatRoster, createTeamChatHost };

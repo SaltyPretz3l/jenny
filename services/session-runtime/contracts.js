@@ -2,6 +2,7 @@
 
 const crypto = require('node:crypto');
 const { isTerminalTombstone, validTerminalTombstone } = require('./terminal-retention-contract');
+const { isRecord } = require('../value-utils');
 
 const RUNTIME_STORE_SCHEMA_VERSION = 1;
 const MAX_PENDING_HOST = 256;
@@ -51,10 +52,6 @@ const PENDING_KEYS = Object.freeze([
 const JOURNAL_KEYS = Object.freeze([
   'at', 'index_revision', 'record', 'schema_version', 'summary', 'transaction_id', 'work_id',
 ].sort());
-
-function isRecord(value) {
-  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
-}
 
 function hasExactKeys(value, keys) {
   return isRecord(value) && Object.keys(value).sort().join('\0') === keys.join('\0');

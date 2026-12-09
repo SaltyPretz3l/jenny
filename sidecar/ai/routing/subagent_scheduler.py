@@ -14,7 +14,6 @@ from sidecar.ai.routing.delegate_contracts import DelegateRequest, DelegateTask
 from sidecar.ai.routing.iteration_limits import (
     AGENT_SURFACE_SUB_AGENT,
     effective_max_loop_wall_seconds,
-    local_sub_agent_iteration_budget,
     loop_profile_name,
     max_iterations_for_agent_surface,
 )
@@ -411,7 +410,6 @@ def _invoke_task(  # noqa: PLR0913
             task=task, identity=identity, route=route, invoke=task_invoker(
                 router=router, parent_context=parent_context, runtime=runtime,
                 task=task, route=route, invoke=invoke_sub_agent),
-            local_step_budget=local_sub_agent_iteration_budget(getattr(router, "_config", None)),
             on_task_started=on_task_started, on_task_event=on_task_event,
             invocation_kwargs={
                 "messages": [{"role": "user", "content": str(task.prompt or "")}],

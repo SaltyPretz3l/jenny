@@ -29,6 +29,8 @@
     return String(value ?? '').replace(/[&<>"']/gu, (char) => `&#${char.charCodeAt(0)};`);
   }
 
+  const cueNote = () => jt('browserUse.more.actionCuesNote', "Shows Jenny's cursor and step highlights on the page.");
+
   const adNote = (on) => (on
     ? jt('browserUse.more.blockAdsOnNote', 'Also presses Skip on video ads. If a site breaks, turn this off.')
     : jt('browserUse.more.blockAdsOffNote', 'Off for this chat. The page reloaded.'));
@@ -126,12 +128,16 @@
     // The More popover stays open, so its row follows the page in place (a re-render would drop focus).
     function syncAdRow(page) {
       const menu = bar.ownerDocument.querySelector('.bu-pop-more');
-      const track = menu?.querySelector('.bu-menu-switch [role="switch"]');
-      if (!track) return;
-      const on = page?.ad_block !== false;
-      toggleModule?.setChecked?.(track, on);
-      const note = menu.querySelector('.bu-menu-note');
-      if (note) note.textContent = adNote(on);
+      const trackOf = (action) => menu?.querySelector(`.bu-menu-switch[data-browser-use-action="${action}"] [role="switch"]`);
+      const ads = trackOf('toggle-ads');
+      if (ads) {
+        const on = page?.ad_block !== false;
+        toggleModule?.setChecked?.(ads, on);
+        const note = menu.querySelector('.bu-ad-note');
+        if (note) note.textContent = adNote(on);
+      }
+      const cues = trackOf('toggle-cues');
+      if (cues) toggleModule?.setChecked?.(cues, page?.action_cues !== false);
     }
 
     function startEditing() {
@@ -155,11 +161,14 @@
     const renderSwitch = toggleModule?.toggleSwitch;
     const adsOn = page?.ad_block !== false;
     const ads = renderSwitch
-      ? `<div class="bu-menu-switch" data-browser-use-action="toggle-ads"><span id="buAdLabel">${escapeText(jt('browserUse.more.blockAds', 'Block ads'))}</span>${renderSwitch({ bare: true, checked: adsOn, labelledBy: 'buAdLabel' })}</div><p class="bu-menu-note">${escapeText(adNote(adsOn))}</p>`
+      ? `<div class="bu-menu-switch" data-browser-use-action="toggle-ads"><span id="buAdLabel">${escapeText(jt('browserUse.more.blockAds', 'Block ads'))}</span>${renderSwitch({ bare: true, checked: adsOn, labelledBy: 'buAdLabel' })}</div><p class="bu-menu-note bu-ad-note">${escapeText(adNote(adsOn))}</p>`
+      : '';
+    const cues = renderSwitch
+      ? `<div class="bu-menu-switch" data-browser-use-action="toggle-cues"><span id="buCueLabel">${escapeText(jt('browserUse.more.actionCues', 'Show action cues'))}</span>${renderSwitch({ bare: true, checked: page?.action_cues !== false, labelledBy: 'buCueLabel' })}</div><p class="bu-menu-note bu-cue-note">${escapeText(cueNote())}</p>`
       : '';
     return `${button('open-find', `<span>${escapeText(jt('browserUse.more.find', 'Find in page'))}</span><kbd>${escapeText(jt('browserUse.more.findKey', 'Ctrl F'))}</kbd>`, 'bu-menu-item')}`
       + `<div class="bu-menu-zoom"><span>${escapeText(jt('browserUse.more.zoom', 'Zoom'))}</span><span class="bu-zoom-controls">${button('zoom-out', '−', 'bu-zoom-step', jt('browserUse.more.zoomOut', 'Zoom out'))}<span class="bu-zoom-value">${zoom}%</span>${button('zoom-in', '+', 'bu-zoom-step', jt('browserUse.more.zoomIn', 'Zoom in'))}</span></div>`
-      + `${ads}<hr class="bu-menu-rule">${button('forget', `<span>${escapeText(jt('browserUse.closeForget', 'Close this page and forget it'))}</span>`, 'bu-menu-forget')}`;
+      + `${ads}${cues}<hr class="bu-menu-rule">${button('forget', `<span>${escapeText(jt('browserUse.closeForget', 'Close this page and forget it'))}</span>`, 'bu-menu-forget')}`;
   }
 
   function siteHtml({ page, sites, button }) {
@@ -301,6 +310,10 @@
       void actOnPage('setAdBlock', getSession(), { enabled: getPage()?.ad_block === false });
     }
 
+    function toggleCues() {
+      void actOnPage('setActionCues', getSession(), { enabled: getPage()?.action_cues === false });
+    }
+
     function removeSite(site) {
       void actOnPage('removeSite', getSession(), { site }).then(() => {
         closePopovers();
@@ -320,6 +333,7 @@
       'edit-address': () => bar.startEditing(),
       'site-info': () => void openSiteInfo(),
       'toggle-ads': toggleAds,
+      'toggle-cues': toggleCues,
       more: openMore,
       'open-find': openFind,
       'find-next': () => runFind(true),

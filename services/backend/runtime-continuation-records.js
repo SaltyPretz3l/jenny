@@ -2,7 +2,7 @@
 
 const { createHash } = require('node:crypto');
 const { isDeepStrictEqual, TextDecoder } = require('node:util');
-const { isContinuationEvent, isContinuationTextProjection } = require('../session-runtime/continuation-events');
+const { MAX_CONTINUATION_TURN_EVENTS, isContinuationEvent, isContinuationTextProjection } = require('../session-runtime/continuation-events');
 const { normalizeDecision, normalizeMutationRef } = require('../session-runtime/continuation-contracts');
 const { approvedPendingDecision, contextForBody, decisionProjection, validateDecisionMaterial, validateNoPendingBatchEffects } = require('./runtime-continuation-effects');
 const { normalizeCompactionSnapshot } = require('./session-compaction-snapshot');
@@ -34,6 +34,7 @@ const CONTEXT_KEYS = new Set(['session_id', 'authority_revision', 'project_id', 
 const CANDIDATES = new WeakSet();
 const { normalizeApprovalInputs } = require('./runtime-approval-inputs');
 const { normalizeQuotaEntry, prepareQuotaEntry } = require('./runtime-continuation-quota');
+const { isRecord } = require('../value-utils');
 
 class RuntimeContinuationRecordError extends Error {
   constructor(code) {
@@ -44,10 +45,6 @@ class RuntimeContinuationRecordError extends Error {
 }
 
 function fail(code) { throw new RuntimeContinuationRecordError(code); }
-
-function isRecord(value) {
-  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
-}
 
 function exact(value, keys, name) {
   if (!isRecord(value) || Object.keys(value).sort().join(',') !== [...keys].sort().join(',')) {
@@ -379,7 +376,7 @@ function normalizeEntry(value) {
   if (!Array.isArray(messageIds) || !messageIds.length || messageIds.length > 1024
     || messageIds.some(id => typeof id !== 'string' || !CANONICAL_ID.test(id))
     || new Set(messageIds).size !== messageIds.length
-    || !Array.isArray(eventIds) || eventIds.length > 4096
+    || !Array.isArray(eventIds) || eventIds.length > MAX_CONTINUATION_TURN_EVENTS
     || eventIds.some(id => typeof id !== 'string' || !CANONICAL_ID.test(id))
     || new Set(eventIds).size !== eventIds.length
     || !Number.isSafeInteger(turnSelector.through_seq) || turnSelector.through_seq < 0) {
@@ -496,7 +493,7 @@ function prepareRuntimeContinuation({ session, epochs, proposal, work, now = () 
     fail('canonical_turn_attempt_ambiguous');
   }
   const projectionIds = new Set(proposal.projection_event_ids || []);
-  if (projectionIds.size > 4096 || [...projectionIds].some(id => !attemptEvents.some(event =>
+  if (projectionIds.size > MAX_CONTINUATION_TURN_EVENTS || [...projectionIds].some(id => !attemptEvents.some(event =>
     event.event_id === id && eventBelongsToStream(event, attempt.stream_id) && (isContinuationTextProjection(event) || decisionProjection(event, decisionContext))))) fail('canonical_projection_unavailable');
   const selectedEvents = attemptEvents.filter(event => (
     inheritedEventIds.has(String(event?.event_id || ''))

@@ -3,7 +3,10 @@
  * reply, Allow (once / always / for linked chats) and Deny, with the busy
  * pair, Resume's re-offered approval id, the refused-outcome fold, the
  * post-answer reconciliation, the batch Allow-all / Deny-all controller and
- * the focus hand-off when an answered row leaves. Loaded before
+ * the focus hand-off when an answered row leaves. It also owns the pane's
+ * permission dock (row 206 C11): the dock's module loads with the Chat
+ * workbench list, so the dock is made the first time a card is drawn after
+ * that; until then a card is drawn in the chat as before. Loaded before
  * renderer-chat-event-transcript-bindings.js, which creates it per pane. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
@@ -22,6 +25,19 @@
   approvalFocusRestoreModule
 ) {
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
+  const canRequire = typeof require === 'function';
+  const dockModule = () => globalThis.rendererApprovalDock || (canRequire ? require('./renderer-approval-dock') : null);
+  const cardLayout = () => globalThis.rendererApprovalCardLayout || (canRequire ? require('./renderer-approval-card-layout') : null);
+  const dockMakers = new WeakMap(); // pane timeline -> the bindings' ensureDock
+
+  // The message box of the pane a timeline belongs to: the nearest one beside one of its ancestors.
+  function findComposerWrap(chatTimeline) {
+    for (let node = chatTimeline; node && node.parentElement; node = node.parentElement) {
+      const wrap = Array.from(node.parentElement.children).find((child) => child !== node && child.classList?.contains('composer-wrap'));
+      if (wrap) return wrap;
+    }
+    return null;
+  }
 
   function createApprovalCardBindings(deps) {
     const {
@@ -100,22 +116,44 @@
     }) || { start() {}, dispose() {} };
     // CTR-006/007: one batch controller per pane timeline, sharing the per-approval in-flight claims with the card handlers below.
     const approvalClaims = approvalBatchUtils.approvalClaims || { claim: () => true, release() {} };
-    const approvalBatch = approvalBatchUtils.bindApprovalBatchUx?.({
-      scopeRoot: chatTimeline, document: doc, callbacks: {
-        approveOne: (id, options) => window.jennyShell.tools.approve(id, options || {}), denyOne: (id) => window.jennyShell.tools.deny(id),
-        setRowBusy: setApprovalBlockBusy,
-        onError: (action, callId, error) => {
-          const deny = action === 'deny-all';
-          appendClientLog('ERROR', deny ? 'tool.deny_failed' : 'tool.approve_failed', { callId, batch_action: action, message: error?.message || String(error) });
-          showComposerActionError(error, deny ? jt('app.controller.denyFailedTitle', 'Deny Failed') : jt('app.controller.approvalFailedTitle', 'Approval Failed'));
-        },
+    const batchCallbacks = {
+      approveOne: (id, options) => window.jennyShell.tools.approve(id, options || {}), denyOne: (id) => window.jennyShell.tools.deny(id),
+      setRowBusy: setApprovalBlockBusy,
+      onError: (action, callId, error) => {
+        const deny = action === 'deny-all';
+        appendClientLog('ERROR', deny ? 'tool.deny_failed' : 'tool.approve_failed', { callId, batch_action: action, message: error?.message || String(error) });
+        showComposerActionError(error, deny ? jt('app.controller.denyFailedTitle', 'Deny Failed') : jt('app.controller.approvalFailedTitle', 'Approval Failed'));
       },
-    });
+    };
+    const approvalBatch = approvalBatchUtils.bindApprovalBatchUx?.({ scopeRoot: chatTimeline, document: doc, callbacks: batchCallbacks });
 
     // Focus hand-off when a resolved approval row leaves the DOM (renderer-approval-focus-restore.js).
-    const { resolveApprovalFocusFallback, watchApprovalRowRemoval, dispose: disposeApprovalFocusRestore } =
+    const { resolveApprovalFocusFallback: resolveChatFocusFallback, watchApprovalRowRemoval, dispose: disposeApprovalFocusRestore } =
       approvalFocusRestoreModule.createApprovalFocusRestore?.({ chatTimeline, doc })
       || { resolveApprovalFocusFallback: () => null, watchApprovalRowRemoval() {}, dispose() {} };
+
+    // Row 206 C11: the pane's permission dock, with its own batch bar and click listener. The rules
+    // are the chat's: the same claims, the same batch controller, the same card handlers.
+    let dock = null;
+    let dockBatch = null;
+    let disposed = false;
+    const onDockClick = (event) => { if (!dock.handleClick(event)) handleApprovalClick(event); };
+    function ensureDock() {
+      if (dock || disposed) return Boolean(dock);
+      const composerWrap = chatTimeline ? findComposerWrap(chatTimeline) : null;
+      dock = (composerWrap && dockModule()?.createApprovalDock?.({ chatTimeline, doc, composerWrap })) || null;
+      if (!dock) return false;
+      dock.element.addEventListener('click', onDockClick);
+      dockBatch = approvalBatchUtils.bindApprovalBatchUx?.({
+        scopeRoot: dock.element, document: doc, callbacks: batchCallbacks, turn: dock.batchTurn,
+        decorateBanner: dock.decorateBanner, canApproveAll: (rows) => dock.unseenCount(rows) === 0,
+      }) || null;
+      dock.setShownChangeListener(() => dockBatch?.sync());
+      return true;
+    }
+    if (chatTimeline) dockMakers.set(chatTimeline, ensureDock);
+    // A card in the dock hands the keyboard to the card that takes its place, else to the pane's message box.
+    const resolveApprovalFocusFallback = (row) => (dock && dock.contains(row) ? dock.focusFallback(row) : resolveChatFocusFallback(row));
 
     // CTL-009: a resolved `false` from tools.approve/deny is a REFUSAL, not a
     // success — the approval reference is no longer pending (the approval
@@ -136,16 +174,66 @@
       if (!(state.inactiveApprovalCallIds instanceof Set)) state.inactiveApprovalCallIds = new Set();
       state.inactiveApprovalCallIds.add(String(callId || ''));
       renderAll();
-      showComposerActionError(
-        new Error('This approval request was already resolved or is no longer active.'),
-        title
-      );
+      showRefusedNotice(title);
       return true;
+    }
+
+    function showRefusedNotice(title) {
+      showComposerActionError(new Error('This approval request was already resolved or is no longer active.'), title);
+    }
+
+    // Row 186: Allow once / Deny on a card that waited for the owner. The waiting request's own id is the only
+    // handle; the live approve/deny bridge is never called for it.
+    function answerParkedCard(button) {
+      const tools = windowRef?.jennyShell?.tools;
+      if (!tools || typeof tools.answerParked !== 'function') return;
+      if (button.disabled || button.getAttribute('aria-busy') === 'true') return;
+      const parkedId = String(button.dataset.parkedId || '').trim();
+      if (!parkedId || !approvalClaims.claim(parkedId)) return;
+      const deny = button.getAttribute('data-action') === 'deny-parked';
+      const decision = deny ? 'deny' : 'approve';
+      const block = resolveApprovalBlockContainer(button);
+      const callId = String(state.parkedToolApprovals?.get?.(parkedId)?.call_id || block?.dataset?.callId || '').trim();
+      const title = deny ? jt('chat.transcript.denyFailedTitle', 'Deny Failed') : jt('chat.transcript.approvalFailedTitle', 'Approval Failed');
+      // The inbox controller loads the waiting requests, so it is there whenever a waiting card is.
+      const refreshList = () => state.attentionInboxController?.refreshParkedApprovals?.();
+      setApprovalBlockBusy(block, true);
+      let request;
+      try { request = Promise.resolve(tools.answerParked({ parked_id: parkedId, decision })); } catch (error) { request = Promise.reject(error); }
+      request.then((result) => {
+        if (!result || result.ok !== true) {
+          setApprovalBlockBusy(block, false);
+          appendClientLog('WARN', 'tool.parked_answer_refused', { parkedId, decision, reason: result?.reason || '' });
+          showRefusedNotice(title);
+          refreshList();
+          return;
+        }
+        // Deny folds the card; Allow leaves it, answered, until the turn picks the answer up. The controller
+        // updates what is held, repaints the chat and asks for the list again.
+        state.attentionInboxController?.dropParked?.({ parkedId, callId }, decision);
+      }).catch((error) => {
+        setApprovalBlockBusy(block, false);
+        appendClientLog('ERROR', 'tool.parked_answer_failed', { parkedId, message: error?.message || String(error) });
+        showComposerActionError(error, title);
+        refreshList();
+      }).finally(() => approvalClaims.release(parkedId));
     }
 
     // The transcript click delegate's approval branches, in its order; true
     // when the click belonged to an approval card.
     function handleApprovalClick(event) {
+      // "Why Jenny asks" opens its sentence; it answers nothing.
+      if (cardLayout()?.toggleWhy?.(event.target)) {
+        event.preventDefault();
+        return true;
+      }
+      const parkedAnswer = event.target.closest('[data-action="approve-parked"], [data-action="deny-parked"]');
+      if (parkedAnswer) {
+        event.preventDefault();
+        answerParkedCard(parkedAnswer);
+        return true;
+      }
+
       // A4: a paused reply's card resumes that reply, like the queue strip.
       const resumeApproval = event.target.closest('[data-action="resume-paused-approval"]');
       if (resumeApproval) {
@@ -163,8 +251,9 @@
         event.preventDefault();
         // A2 double-click guard: the block is already busy (either button
         // mid-request) — ignore the re-click rather than firing a second
-        // tools.approve for the same call.
-        if (toolApproveBtn.disabled || toolApproveBtn.getAttribute('aria-busy') === 'true') {
+        // tools.approve for the same call. Row 206 C15: nor a click that lands
+        // just after a docked card took the place, which was aimed at the last one.
+        if (toolApproveBtn.disabled || toolApproveBtn.getAttribute('aria-busy') === 'true' || dockModule()?.tookPlaceJustNow?.(toolApproveBtn)) {
           return true;
         }
         const callId = resolveToolCallId(toolApproveBtn);
@@ -216,7 +305,7 @@
       const toolDenyBtn = event.target.closest('.tool-deny-btn');
       if (toolDenyBtn) {
         event.preventDefault();
-        if (toolDenyBtn.disabled || toolDenyBtn.getAttribute('aria-busy') === 'true') {
+        if (toolDenyBtn.disabled || toolDenyBtn.getAttribute('aria-busy') === 'true' || dockModule()?.tookPlaceJustNow?.(toolDenyBtn)) {
           return true;
         }
         const callId = resolveToolCallId(toolDenyBtn);
@@ -256,12 +345,22 @@
       handleApprovalClick,
       resolveApprovalFocusFallback,
       watchApprovalRowRemoval,
+      ensureDock,
       dispose() {
+        disposed = true;
         disposeApprovalFocusRestore();
         approvalReconciliation.dispose(); approvalBatch?.dispose();
+        if (chatTimeline) dockMakers.delete(chatTimeline);
+        dockBatch?.dispose();
+        dock?.element.removeEventListener('click', onDockClick);
+        dock?.dispose();
+        dock = null;
       },
     };
   }
 
-  return { createApprovalCardBindings };
+  /** True when this pane's approvals are drawn in its dock (made here on first need). */
+  const ensureDockFor = (chatTimeline) => Boolean(chatTimeline && dockMakers.get(chatTimeline)?.());
+
+  return { createApprovalCardBindings, ensureDockFor };
 });

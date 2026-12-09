@@ -1,4 +1,5 @@
 'use strict';
+const { isRecord } = require('../value-utils');
 
 // Row 96: a `tool.output_chunk` batch may carry an optional `test_progress`
 // object (snake_case, sidecar-produced). This is the trust boundary: re-bound
@@ -13,10 +14,6 @@ const MAX_FAILURES = 50;
 const MAX_GRID_CELLS = 2500;
 const MAX_LABEL_CHARS = 160;
 const GRID_STATE_CHARS = /[^-rpsf]/g;
-
-function isRecord(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 function toInt(value) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 0;

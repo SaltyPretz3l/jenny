@@ -4,7 +4,8 @@
  * a scheduled check would run on, and whether it may.
  *
  * Resolution order: the "Scheduled checks run on" model (primaryChat.checkModel), Jenny's model pin (primaryChat.model),
- * the Jenny chat's own preferred_model, the Model Library default a Default chat runs on, then the loaded model. The
+ * the Jenny chat's own preferred_model, the model a Default chat runs on (the loaded local model, else the Model
+ * Library default), then the loaded model. The
  * answer is one of:
  *   fit          run on `model` (the caller pins it on the request, so the gate and the run use the same model)
  *   too_small    under the floor, or of unknown size (owner decision D2)

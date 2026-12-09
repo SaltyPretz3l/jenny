@@ -55,6 +55,7 @@
     'CMP-CLOUD-1002': 'transport', /* cloud network error */
     'CMP-CLOUD-1003': 'transport', /* cloud HTTP error */
     'CMP-CLOUD-1004': 'transport', /* cloud response parse */
+    'CMP-CLOUD-1005': 'credit_balance_low', /* cloud account out of credit */
     'CMP-CHAT-0002': 'transport', /* stream failed */
   };
 
@@ -81,16 +82,12 @@
   function classifyError(errorCode) {
     var code = String(errorCode || '').trim().toUpperCase();
     if (!code) return 'unknown';
-
-    /* Exact match first. */
+    /* Exact match first, then the prefix groups. */
     if (PREFIX_CLASS_MAP[code]) return PREFIX_CLASS_MAP[code];
-
-    /* Prefix group match. */
     var prefixes = Object.keys(PREFIX_GROUP_MAP);
     for (var i = 0; i < prefixes.length; i++) {
       if (code.startsWith(prefixes[i])) return PREFIX_GROUP_MAP[prefixes[i]];
     }
-
     return 'unknown';
   }
 
@@ -156,7 +153,8 @@
     var m = message && typeof message === 'object' ? message : {};
     var recoveryClass = normalizeToken(m.recoveryClass || m.recovery_class);
     if (recoveryClass === 'cancelled' || recoveryClass === 'denied'
-      || recoveryClass === 'run_mode_changed' || recoveryClass === 'app_restart' || recoveryClass === 'app_restart_rerun'
+      || recoveryClass === 'run_mode_changed' || recoveryClass === 'input_changed'
+      || recoveryClass === 'app_restart' || recoveryClass === 'app_restart_rerun'
       || CALM_RUNTIME_WAIT_CLASSES[recoveryClass] === true) return 'calm';
     var status = normalizeToken(m.terminalStatus || m.terminal_status || m.status);
     if (status === 'cancelled' || status === 'aborted' || status === 'denied') return 'calm';
@@ -184,6 +182,7 @@
     start_new_session: { icon: 'skip', label: jt('chat.errorRecovery.startNewSession', 'Start new session') },
     resume_paused_reply: { icon: 'retry', label: jt('chat.errorRecovery.resumeReply', 'Resume') },
     rerun_interrupted_reply: { icon: 'retry', label: jt('chat.errorRecovery.rerunReply', 'Run again') },
+    open_console: { icon: '', label: jt('chat.errorRecovery.openConsole', 'Open Console') },
   };
 
   /* Secondary navigations that demote to a muted/tertiary style when they
@@ -207,6 +206,7 @@
     retryable: 'transport',
     runtime: 'loop',
     run_mode_changed: 'loop',
+    input_changed: 'loop',
     /* Runtime waits derive their buttons from the loop taxonomy, matching the
      * classId renderer-runtime-refusals.js reports for the same reasons. */
     session_busy: 'loop',
@@ -215,6 +215,7 @@
     downstream_capacity: 'loop',
     provider: 'provider',
     provider_rate_limited: 'provider',
+    credit_balance_low: 'credit_balance_low',
     tool: 'tool',
     context: 'context',
     setup: 'setup',
@@ -230,6 +231,7 @@
   var LOCAL_TITLES = {
     transport: jt('chat.errorRecovery.connectionIssueTitle', 'Connection issue'),
     provider: jt('chat.errorRecovery.providerIssueTitle', 'Provider issue'),
+    credit_balance_low: jt('chat.errorRecovery.creditLowTitle', 'Out of API credit'),
     tool: jt('chat.errorRecovery.toolFailedTitle', 'Tool failed'),
     context: jt('chat.errorRecovery.contextLimitTitle', 'Context limit reached'),
     setup: jt('chat.errorRecovery.setupRequiredTitle', 'Setup required'),
@@ -237,11 +239,16 @@
     unknown: jt('chat.errorRecovery.turnFailedTitle', 'Turn failed'),
   };
 
+  /* Out of credit (CMP-CLOUD-1005): fixed copy, never the provider's own text. */
+  var CREDIT_LOW_MESSAGE = jt('chat.errorRecovery.creditLowMessage', "Anthropic refused this message because the account's credit has run out. Nothing was sent to another model.");
+  var CREDIT_LOW_HINT = jt('chat.errorRecovery.creditLowHint', "Add credit on the Console's billing page, then retry.");
+
   /**
    * Build descriptive recovery guidance per error class.
    */
   function getRecoveryHint(errorClass, errorMessage) {
     switch (errorClass) {
+      case 'credit_balance_low': return CREDIT_LOW_HINT;
       case 'transport':
         return jt('chat.errorRecovery.connectionRetryHint', 'Connection issue — the request may succeed on retry.');
       case 'provider':
@@ -495,6 +502,7 @@
     if (isLockdownRefusal) {
       message = LOCKDOWN_REFUSAL_MESSAGE;
     }
+    if (errorClass === 'credit_balance_low') message = CREDIT_LOW_MESSAGE;
     var serverHint = normalizeActionText(o.recoveryHint) || normalizeActionText(o.recovery_hint);
     var hint = severity === 'calm'
       ? serverHint
@@ -511,6 +519,8 @@
       message = '';
       hint = '';
     }
+    /* The changed stop's message is the sidecar's reason token; the title and hint say it in words. */
+    if (backendRecoveryClass === 'input_changed') message = '';
     var nextActionLabel = normalizeActionText(o.nextActionLabel) || normalizeActionText(o.next_action_label);
     var nextAction = normalizeActionText(o.nextAction) || normalizeActionText(o.next_action);
     /* Retryability follows the SAME source as errorClass: a backend-classified
@@ -602,6 +612,11 @@
     /* Local action synthesis only applies to danger cards — calm cards
      * render backend-supplied actions verbatim (W4 adds Regenerate). */
     if (severity === 'danger' && !isLockdownRefusal && !superseded && !retryUnavailable) {
+      /* Out of credit is fixed on the Console, not by re-sending: Open Console leads. */
+      if (!actions.length && errorClass === 'credit_balance_low') {
+        actions.push(buildActionButton({ id: 'open_console', label: applyPrimaryLabel(BACKEND_ACTIONS.open_console.label) }, { errorClass: errorClass, primary: true }));
+        actionIds.push('open_console');
+      }
       if (!actions.length && (errorClass === 'transport' || errorClass === 'loop' || retryable)) {
         actions.push(buildActionButton({ id: 'retry', label: applyPrimaryLabel('Retry'), icon: 'retry', title: jt('chat.errorRecovery.retryRequest', 'Retry this request') }, {
           callId: callId,
@@ -664,7 +679,7 @@
     var hasRetryLikeAction = actionIds.some(function isRetryLike(id) {
       return id === 'retry' || id === 'retry_turn' || id === 'retry-tool';
     });
-    if (messageId && !hasRetryLikeAction && !superseded && !retryUnavailable && (retryable || errorClass === 'provider')) {
+    if (messageId && !hasRetryLikeAction && !superseded && !retryUnavailable && (retryable || errorClass === 'provider' || errorClass === 'credit_balance_low')) {
       var universalRetry = buildActionButton({
         id: 'retry',
         label: severity === 'calm' ? jt('chat.errorRecovery.regenerateResponse', 'Regenerate response') : jt('common.retry', 'Retry'),
@@ -678,7 +693,7 @@
         primary: severity === 'danger',
       });
       if (universalRetry) {
-        if (severity === 'calm') {
+        if (severity === 'calm' || errorClass === 'credit_balance_low') {
           actions.push(universalRetry);
         } else {
           actions.unshift(universalRetry);
@@ -859,18 +874,10 @@
     });
   }
 
-  /**
-   * Render an assistant failure notice as the unified error card.
-   * Kept as the compatibility export for the transcript-thinking
-   * adapter; requires a non-empty stream_error like the original.
-   * @param {Object} message - Message object with stream_error, error_code, etc.
-   * @returns {string} HTML string
-   */
+  /* Compatibility export for the transcript-thinking adapter: the unified card, only for a non-empty stream_error. */
   function renderEnhancedFailureNotice(message) {
     var m = message && typeof message === 'object' ? message : {};
-    var errorText = normalizeActionText(m.stream_error) || normalizeActionText(m.streamError);
-    if (!errorText) return '';
-    return renderTimelineErrorCard(m, {});
+    return normalizeActionText(m.stream_error) || normalizeActionText(m.streamError) ? renderTimelineErrorCard(m, {}) : '';
   }
 
   return {

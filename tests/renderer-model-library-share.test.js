@@ -214,6 +214,9 @@ test('incoming rows in every state, the two lines only while something is incomi
     [incoming({ state: 'ended', transfer: take({ state: 'failed', reason: 'model_not_gguf' }) }), 'This is not a model file Jenny can use, so it was not added. Nothing was kept.', ['Dismiss']],
     [incoming({ state: 'ended', transfer: take({ state: 'failed', reason: 'cancelled_by_sender' }) }), 'Arjun stopped sending. Dismiss removes what had arrived.', ['Dismiss']],
     [incoming({ state: 'ended', transfer: take({ state: 'failed', reason: 'withdrawn' }) }), 'Arjun stopped sending. Dismiss removes what had arrived.', ['Dismiss']],
+    [incoming({ state: 'ended', transfer: take({ state: 'failed', reason: 'model_offer_ended' }) }), 'The offer from Arjun ended before this finished. Dismiss removes what had arrived.', ['Dismiss']],
+    // A take that failed on its own keeps its line when its offer then ends, without Try again.
+    [incoming({ state: 'ended', transfer: take({ state: 'failed', reason: 'model_staging_failed', offer_gone: true }) }), 'Jenny could not write to that folder. Check the folder, then try again.', ['Dismiss']],
     [incoming({ state: 'ended', transfer: take({ state: 'failed', reason: 'expired' }) }), 'The offer from Arjun ran out before this finished. Dismiss removes what had arrived.', ['Dismiss']],
     [incoming({ state: 'ended', transfer: take({ state: 'failed', reason: 'member_gone' }) }), 'Arjun is no longer in the team, so this stopped. Dismiss removes what had arrived.', ['Dismiss']],
     [incoming({ state: 'ended', transfer: take({ state: 'failed', reason: 'host_stopping' }) }), 'The team’s server stopped, so the offer ended. Dismiss removes what had arrived.', ['Dismiss']],

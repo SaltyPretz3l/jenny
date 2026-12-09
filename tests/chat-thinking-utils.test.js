@@ -496,3 +496,38 @@ test('prettify memo retains a 200-row render pass and separates message scopes',
     else delete globalThis.reasoningPrettifyUtils;
   }
 });
+
+// Row 206 C4: in the Thinking view the live status label is the steady line's, under its hold.
+test('the live status label goes to the steady line in the Thinking view and to the reasoning row elsewhere', (t) => {
+  const { JSDOM } = require('jsdom');
+  const { syncLiveReasoningStatusLabel } = require('../renderer/chat/chat-thinking-utils');
+  const { createSteadyLine } = require('../renderer/chat/renderer-steady-line');
+  const { createTurnWordsClock } = require('../renderer/chat/renderer-turn-words-clock');
+  const dom = new JSDOM('<!doctype html><body><div class="chat-timeline" id="tl"></div></body>');
+  let nowMs = 0; // a second passes between any two reads: no hold in this case
+  const steady = createSteadyLine({ clock: createTurnWordsClock({ now: () => (nowMs += 1000) }), documentRef: dom.window.document, schedule() {} });
+  const previous = globalThis.rendererSteadyLine;
+  globalThis.rendererSteadyLine = steady;
+  t.after(() => { globalThis.rendererSteadyLine = previous; steady.dispose(); dom.window.close(); });
+  const thought = '<div class="chat-row" data-row-id="turn-z:reasoning:r1" data-row-kind="reasoning"><div class="reasoning-row-block" data-reasoning-status="streaming"'
+    + ' data-reasoning-live-tail="true" data-thinking-id="t1"><button class="reasoning-row-header"><span class="reasoning-row-main">Before</span></button></div></div>';
+  const host = {
+    normalizeId: (value) => String(value || '').trim(),
+    escapeHtml: (value) => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'),
+    readMarkupAttribute: (markup, name) => (new RegExp(`\\b${name}="([^"]*)"`).exec(markup) || [])[1] || '',
+    readToolEntry: () => null,
+  };
+  const row = steady.buildRow([{ row: { kind: 'reasoning', turn_id: 'turn-z', payload: { thinking_id: 't1', entries: [{ text: 'Hmm' }] } }, markup: thought }],
+    { transcriptView: 'thinking', sessionId: 's-z', turnId: 'turn-z' }, host);
+  const timeline = dom.window.document.getElementById('tl');
+  timeline.setAttribute('data-transcript-view', 'thinking');
+  timeline.innerHTML = `<div class="turn-row-list" data-turn-live="true">${thought}${row.markup}</div>`;
+  syncLiveReasoningStatusLabel(timeline, { thinkingText: '**Checking** the cache', thinkingId: 't1' });
+  assert.equal(timeline.querySelector('[data-steady-line] .turn-activity-label').textContent, 'Checking the cache');
+  assert.equal(timeline.querySelector('.reasoning-row-main').textContent, 'Before', 'the hidden thought row is not written');
+
+  timeline.setAttribute('data-transcript-view', 'everything');
+  timeline.innerHTML = `<div class="turn-row-list" data-turn-live="true">${thought}</div>`;
+  syncLiveReasoningStatusLabel(timeline, { thinkingText: '**Checking** the cache', thinkingId: 't1' });
+  assert.equal(timeline.querySelector('.reasoning-row-main').textContent, 'Checking the cache', 'Everything: the reasoning row');
+});

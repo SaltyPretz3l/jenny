@@ -5,13 +5,10 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const semver = require('semver');
-const { Transform } = require('stream');
 const { t } = require('./i18n-main');
 const { UPDATER_ERROR_CODES } = require('./backend/error-codes');
 const {
   createGitHubReleaseClient,
-  GITHUB_UPDATE_HOSTS,
-  MAX_BODY_BYTES,
   MAX_NOTES_LENGTH,
   RELEASES_URL,
   stableVersion,
@@ -19,7 +16,17 @@ const {
 } = require('./github-release-client');
 
 const { FileJsonStore } = require('./backend/file-json-store');
-const { resolveLinuxPackageKind } = require('./linux-package-kind');
+const { appImagePath } = require('./linux-package-kind');
+const { createCancellationToken, createGuardedElectronHttpExecutor, updateError } = require('./update-http-guard');
+
+// electron-updater's HTTP layer sets its idle timeout from the request's
+// 'socket' event, which Electron net requests never emit: a stalled download
+// would otherwise sit at "Downloading" until restart.
+const DOWNLOAD_STALL_MS = 120_000;
+
+const EMPTY_RELEASE = Object.freeze({
+  latestVersion: '', releaseName: '', releaseDate: '', releaseNotesMarkdown: '', packageAvailable: false,
+});
 
 const UPDATE_STORE_DEFAULT = {
   skippedVersion: '',
@@ -37,68 +44,15 @@ function loadAutoUpdater() {
   }
 }
 
-function updateError(code, details = {}) {
-  return Object.assign(new Error(code), { code, ...details });
-}
-
-function createBoundedMetadataResponse(response) {
-  let receivedBytes = 0;
-  const bounded = new Transform({
-    transform(chunk, encoding, callback) {
-      receivedBytes += Buffer.isBuffer(chunk) ? chunk.length : Buffer.byteLength(chunk, encoding);
-      if (receivedBytes > MAX_BODY_BYTES) {
-        callback(updateError('update-metadata-too-large'));
-        return;
-      }
-      callback(null, chunk);
-    },
-  });
-  bounded.statusCode = response.statusCode;
-  bounded.statusMessage = response.statusMessage;
-  bounded.headers = response.headers;
-  response.on('error', (error) => bounded.destroy(error));
-  return bounded;
-}
-
-function createGuardedElectronHttpExecutor(delegate) {
-  const { ElectronHttpExecutor } = require('electron-updater/out/electronHttpExecutor');
-  return new class GuardedElectronHttpExecutor extends ElectronHttpExecutor {
-    constructor() {
-      super();
-      this._delegate = delegate && typeof delegate.createRequest === 'function' ? delegate : null;
-      this._metadataRequests = new WeakSet();
-      if (Number.isSafeInteger(delegate?.maxRedirects)) this.maxRedirects = delegate.maxRedirects;
-    }
-
-    doApiRequest(options, cancellationToken, requestProcessor, redirectCount = 0) {
-      this._metadataRequests.add(options);
-      return super.doApiRequest(options, cancellationToken, requestProcessor, redirectCount);
-    }
-
-    createRequest(options, callback) {
-      const protocol = String(options?.protocol || '').toLowerCase();
-      const hosts = [options?.headers?.Host, options?.host, options?.hostname]
-        .filter(Boolean).map((value) => String(value).toLowerCase());
-      const host = hosts.find((value) => !GITHUB_UPDATE_HOSTS.includes(value)) || hosts[0] || '';
-      if (protocol !== 'https:' || !hosts.length || hosts.some((value) => !GITHUB_UPDATE_HOSTS.includes(value))) {
-        throw updateError('update-destination-refused', { host, protocol });
-      }
-      let request;
-      const responseCallback = this._metadataRequests.has(options) ? (response) => {
-        const bounded = createBoundedMetadataResponse(response);
-        callback(bounded);
-        bounded.once('error', () => {
-          response.destroy?.();
-          request?.abort?.();
-        });
-        response.pipe(bounded);
-      } : callback;
-      request = this._delegate
-        ? this._delegate.createRequest(options, responseCallback)
-        : super.createRequest(options, responseCallback);
-      return request;
-    }
-  }();
+// AppImageUpdater unlinks the running AppImage and moves the new one into its
+// folder, so a read-only location can only fail after the whole download.
+function isWritableDirectory(directory) {
+  try {
+    fs.accessSync(directory, fs.constants.W_OK);
+    return true;
+  } catch (_error) {
+    return false;
+  }
 }
 
 function cloneState(state) {
@@ -177,7 +131,12 @@ class UpdateService extends EventEmitter {
     env = process.env, execPath = process.execPath, now = () => new Date(),
     releaseClient = createGitHubReleaseClient(),
     updateConfigPath = process.resourcesPath ? path.join(process.resourcesPath, 'app-update.yml') : '',
-    macUpdatesSigned = /^(1|true|yes|on)$/i.test(String(process.env.JENNY_MAC_SIGNED || '').trim()),
+    // Mac self-update stays off until signed artifacts and the native upgrade
+    // path are qualified together (docs/BUILDING.md). Never read from the
+    // launch environment: that would let any launcher switch it on.
+    macUpdatesSigned = false,
+    isWritableDir = isWritableDirectory,
+    downloadStallMs = DOWNLOAD_STALL_MS,
   } = {}) {
     super();
     this.app = app || null;
@@ -189,6 +148,8 @@ class UpdateService extends EventEmitter {
     this.env = env || {};
     this.execPath = execPath;
     this.macUpdatesSigned = Boolean(macUpdatesSigned);
+    this.isWritableDir = isWritableDir;
+    this.downloadStallMs = downloadStallMs;
     this.updateConfigPath = String(updateConfigPath || '');
     this.now = now;
     this.logger = typeof logger === 'function' ? logger : null;
@@ -211,8 +172,7 @@ class UpdateService extends EventEmitter {
     this.revokeQuitAuthorization = () => {};
     this.state = {
       status: 'unchecked', reason: '', currentVersion: this._currentVersion(),
-      latestVersion: '', releaseName: '', releaseDate: '', releaseNotesMarkdown: '',
-      releaseUrl: RELEASES_URL, packageAvailable: false,
+      ...EMPTY_RELEASE, releaseUrl: RELEASES_URL,
       downloadProgress: normalizeProgress(), skippedVersion: this.persisted.skippedVersion,
       failureCount: this.persisted.failureCount, lastError: '', errorCode: '', errorStage: '',
       lastFailedAt: this.persisted.lastFailedAt, lastCheckedAt: this.persisted.lastCheckedAt,
@@ -304,7 +264,8 @@ class UpdateService extends EventEmitter {
 
   async _checkForUpdates() {
     this._availableInfo = null;
-    this._setState({ status: 'checking', downloadProgress: normalizeProgress() });
+    // A failed re-check must not show the previous release's version and notes.
+    this._setState({ status: 'checking', downloadProgress: normalizeProgress(), ...EMPTY_RELEASE });
     if (this.disabledReason || !this._resolveAutoUpdater()) {
       await this._checkManualRelease();
     } else {
@@ -345,8 +306,7 @@ class UpdateService extends EventEmitter {
     const release = await this.releaseClient({ platform: this.platform, arch: this.arch, signal: this._abort.signal });
     if (this._disposed) return;
     if (!release) {
-      this._setState({ status: 'no-release', latestVersion: '', packageAvailable: false,
-        releaseName: '', releaseNotesMarkdown: '', releaseDate: '' });
+      this._setState({ status: 'no-release', ...EMPTY_RELEASE });
       return;
     }
     const comparison = this._compareVersion(release.latestVersion);
@@ -377,11 +337,25 @@ class UpdateService extends EventEmitter {
   async _downloadUpdate() {
     if (!this._availableInfo) throw Object.assign(new Error('download-not-ready'), { code: 'download-not-ready' });
     const version = normalizeVersion(this._availableInfo.version);
+    const operation = this._operation;
     this._downloadedArtifact = null;
     this._setState({ status: 'downloading', downloadProgress: normalizeProgress() });
-    const files = await this.autoUpdater.downloadUpdate();
-    if (this._disposed || this._operation.failed) return;
-    if (this._operation.eventError) throw this._operation.eventError;
+    const token = createCancellationToken();
+    operation.cancellationToken = token;
+    const stalled = new Promise((_, reject) => { operation.rejectStall = reject; });
+    this._armDownloadWatchdog(operation);
+    let files;
+    try {
+      // A stall rejects `stalled` before anything is cancelled, so it wins the race.
+      files = await Promise.race([
+        token ? this.autoUpdater.downloadUpdate(token) : this.autoUpdater.downloadUpdate(),
+        stalled,
+      ]);
+    } finally {
+      this._disarmDownloadWatchdog(operation);
+    }
+    if (this._disposed || operation.failed) return;
+    if (operation.eventError) throw operation.eventError;
     if (!Array.isArray(files) || !files.length) throw new Error('download-incomplete');
     if (!this._downloadedArtifact || this._downloadedArtifact.version !== version) {
       throw new Error('download-incomplete');
@@ -389,6 +363,34 @@ class UpdateService extends EventEmitter {
     this._downloadedVersion = version;
     this._setState({ status: 'downloaded', latestVersion: version,
       downloadProgress: { ...this.state.downloadProgress, percent: 100 } });
+  }
+
+  // Re-armed by every progress event; fires only when the transfer goes quiet.
+  _armDownloadWatchdog(operation) {
+    clearTimeout(operation.stallTimer);
+    operation.stallTimer = null;
+    if (this._disposed) return;
+    operation.stallTimer = setTimeout(() => {
+      operation.stallTimer = null;
+      if (this._operation !== operation || operation.failed || operation.stallError) return;
+      operation.stallError = updateError('update-download-stalled', { errorStage: 'download' });
+      operation.rejectStall(operation.stallError);
+      this._cancelDownload(operation);
+      // Ends the requests so electron-updater's cached download settles and a retry starts fresh.
+      this._httpExecutor?.abortLiveRequests?.(operation.stallError);
+    }, this.downloadStallMs);
+    operation.stallTimer.unref?.();
+  }
+
+  _disarmDownloadWatchdog(operation) {
+    clearTimeout(operation?.stallTimer);
+    if (operation) operation.stallTimer = null;
+  }
+
+  _cancelDownload(operation) {
+    if (!operation) return;
+    this._disarmDownloadWatchdog(operation);
+    try { operation.cancellationToken?.cancel?.(); } catch (_error) { /* already settled */ }
   }
 
   async skip(version = '') {
@@ -404,6 +406,7 @@ class UpdateService extends EventEmitter {
   dispose() {
     this._disposed = true;
     this._abort.abort();
+    this._cancelDownload(this._operation);
     for (const [event, listener] of this._listeners || []) this.autoUpdater.removeListener(event, listener);
     this._listeners = [];
   }
@@ -421,12 +424,12 @@ class UpdateService extends EventEmitter {
         }
         // Signed mac build: fall through to the electron-updater availability check.
       } else if (this.platform === 'linux') {
-        if (resolveLinuxPackageKind({
-          platform: this.platform,
-          env: this.env,
-          execPath: this.execPath,
-        }) !== 'appimage') {
+        const image = appImagePath({ platform: this.platform, env: this.env, execPath: this.execPath });
+        if (!image) {
           return 'Automatic updates are unavailable for this Linux package; download the latest .deb or AppImage from the releases page.';
+        }
+        if (!this.isWritableDir(path.dirname(image))) {
+          return 'Automatic updates need a writable AppImage folder; download the latest AppImage from the releases page.';
         }
         // AppImage build: fall through to the electron-updater availability check.
       } else {
@@ -462,7 +465,8 @@ class UpdateService extends EventEmitter {
         this.autoUpdater.allowPrerelease = false;
         this.autoUpdater.allowDowngrade = false;
         this.autoUpdater.requestHeaders = { 'x-user-staging-id': 'manual' };
-        this.autoUpdater.httpExecutor = createGuardedElectronHttpExecutor(this.autoUpdater.httpExecutor);
+        this._httpExecutor = createGuardedElectronHttpExecutor(this.autoUpdater.httpExecutor);
+        this.autoUpdater.httpExecutor = this._httpExecutor;
         // Never pipe provider response bodies, paths or identifiers into diagnostics.
         this.autoUpdater.logger = { info() {}, warn() {}, error() {}, debug() {} };
         if (this.autoUpdater.autoDownload !== false || this.autoUpdater.autoInstallOnAppQuit !== false) {
@@ -481,8 +485,13 @@ class UpdateService extends EventEmitter {
   _bindUpdaterEvents() {
     this._listeners = [
       ['download-progress', (progress) => {
-        if (this._operation?.stage !== 'download' || this._operation.failed) return;
-        this._setState({ status: 'downloading', downloadProgress: normalizeProgress(progress) });
+        const operation = this._operation;
+        if (operation?.stage !== 'download' || operation.failed || operation.stallError) return;
+        const downloadProgress = normalizeProgress(progress);
+        // Past 100% only local verification remains; it reports no progress.
+        if (downloadProgress.percent >= 100) this._disarmDownloadWatchdog(operation);
+        else this._armDownloadWatchdog(operation);
+        this._setState({ status: 'downloading', downloadProgress });
       }],
       ['update-available', () => {}],
       ['update-downloaded', (event = {}) => {

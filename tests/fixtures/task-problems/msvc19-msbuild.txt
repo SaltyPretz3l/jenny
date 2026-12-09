@@ -1,0 +1,8 @@
+  main.cpp
+3>C:\ws\src\main.cpp(12,5): error C2065: 'x': undeclared identifier [C:\ws\build\app.vcxproj]
+C:\ws\src\main.cpp(20,1): warning C4244: 'argument': conversion from 'double' to 'int', possible loss of data [C:\ws\build\app.vcxproj]
+12>C:\ws\src\lib.cpp(4): error C2143: syntax error [C:\ws\build\lib.vcxproj]
+C:\ws\src\keep.cpp(9): warning C4101: 'i': unreferenced local variable [not a project]
+C:\Program Files (x86)\Windows Kits\10\Include\um\x.h(5): warning C4005: macro redefinition [C:\ws\build\app.vcxproj]
+  C:\ws\build\app.vcxproj(120,5): error MSB3073: the command exited with code 1.
+C:\ws\app.sln.metaproj : error MSB4126: no line number here [C:\ws\app.sln]

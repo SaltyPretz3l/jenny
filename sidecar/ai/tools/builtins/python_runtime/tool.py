@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import subprocess
 import sys
 import time
@@ -39,6 +40,55 @@ from sidecar.runtime.diagnostics import log_event
 
 _PYTHON_RUNTIME_CONFIG: Any = {}
 logger = logging.getLogger(__name__)
+
+
+SANDBOX_NOTE_KEY = "sandbox_note"
+# One allocation larger than what is left fails at once with the peak far below
+# the cap, so the output's own words count too.
+_ALLOCATION_FAILED = re.compile(r"\bMemoryError\b|memory allocation of \d+ bytes failed")
+
+
+def attach_sandbox_note(
+    payload: dict[str, Any], sandbox_result: Any, *, memory_limit_mb: int
+) -> None:
+    """Tell the model what the sandbox did to the programs this code started.
+
+    Every call runs in a Windows Job Object capped at ``memory_limit_mb`` for the
+    code and everything it starts, and closing the job when the call returns ends
+    what is still running. Without this note a model reads "launched" and blames
+    the program, or reads an allocation failure as the computer running out of
+    memory (2026-12-06: a game started from python_execute). Told only "the cap",
+    the model then ran ``taskkill /F /IM python.exe`` and ended Jenny's own
+    sidecar, so the cap line names the way out and says ending processes frees
+    nothing.
+    """
+    launch_elsewhere = (
+        "use the computer tool's open for a desktop program, or terminal_run where "
+        "this chat has it, or ask the owner to start it."
+    )
+    lines: list[str] = []
+    ended = int(getattr(sandbox_result, "ended_processes", 0) or 0)
+    if ended > 0:
+        lines.append(
+            f"{ended} program(s) this code started were still running when the call "
+            "ended, and Jenny's Python sandbox ended them. python_execute cannot leave "
+            f"a program running (an app, game or server): {launch_elsewhere}"
+        )
+    output_text = " ".join(str(payload.get(key) or "") for key in ("stdout", "stderr", "error"))
+    if getattr(sandbox_result, "memory_limit_reached", False) is True or (
+        _ALLOCATION_FAILED.search(output_text) is not None
+    ):
+        way_out = "start it as said above." if ended > 0 else launch_elsewhere
+        lines.append(
+            f"This call reached the Python sandbox's memory cap ({memory_limit_mb} MB, "
+            "shared by this code and every program it starts). A MemoryError or a "
+            "'memory allocation ... failed' crash here comes from that cap, not from "
+            "the computer running out of memory. Ending other processes frees none of "
+            "it, and ending python.exe stops Jenny itself. For a program that needs "
+            f"more memory than the cap: {way_out}"
+        )
+    if lines:
+        payload[SANDBOX_NOTE_KEY] = " ".join(lines)
 
 
 def configure_python_runtime(config: Any) -> None:
@@ -162,6 +212,9 @@ def python_execute_tool(
             attach_new_image_note(
                 payload, code=code, workspace_root=authority_root, started_at=call_started_at
             )
+        attach_sandbox_note(
+            payload, sandbox_result, memory_limit_mb=configured_memory_limit_mb(config)
+        )
         success = payload.get("error") is None and sandbox_result.returncode == 0
         return ToolHandlerResult(
             output=json.dumps(payload, ensure_ascii=False, indent=2),

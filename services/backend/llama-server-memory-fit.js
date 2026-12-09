@@ -54,8 +54,25 @@ const ESTIMATE_FLAGS = new Set([
   '-np', '--parallel', '-b', '--batch-size', '-ub', '--ubatch-size',
 ]);
 
+// What llama.cpp prints when the card cannot hold the plan before the build
+// exits (CUDA, Vulkan and the generic buffer-allocation failures). The lifecycle
+// labels such a startup `out_of_memory`; a launch on a remembered plan then
+// drops that plan and retries live (services/main/llama-server-launch-plan.js).
+const OUT_OF_MEMORY_LINE_PATTERNS = [
+  /cudaMalloc failed: out of memory/i,
+  /CUDA error: out of memory/i,
+  /ErrorOutOfDeviceMemory/,
+  /(?:failed|unable) to allocate (?:\w+ )?buffers?/i,
+];
+
+function isOutOfMemoryLine(line) {
+  const text = String(line || '');
+  return OUT_OF_MEMORY_LINE_PATTERNS.some((pattern) => pattern.test(text));
+}
+
+// llama-server reads '_' in an option name as '-'.
 function flagName(arg) {
-  return String(arg).split('=', 1)[0];
+  return String(arg).split('=', 1)[0].replace(/_/g, '-');
 }
 
 function isFlagToken(token) {
@@ -79,6 +96,11 @@ function scanProfile(extraArgs) {
     }
   }
   return { names, estimate };
+}
+
+// True when the launch options place layers themselves, so no memory plan runs.
+function ownsPlacement(extraArgs) {
+  return [...scanProfile(extraArgs).names].some((name) => PLACEMENT_FLAGS.has(name));
 }
 
 function memoryDefaultArgs(profileExtraArgs) {
@@ -182,8 +204,8 @@ async function planLaunchMemory({
     ...extra,
   });
   try {
-    const { names, estimate } = scanProfile(profileExtraArgs);
-    if ([...names].some((name) => PLACEMENT_FLAGS.has(name))) {
+    const { estimate } = scanProfile(profileExtraArgs);
+    if (ownsPlacement(profileExtraArgs)) {
       return keep('profile_owns_placement');
     }
     const tool = fitToolPath(binaryPath, { platform, fsImpl });
@@ -234,7 +256,9 @@ module.exports = {
   FLOOR_CONTEXT,
   KV_CACHE_TYPE,
   fitToolPath,
+  isOutOfMemoryLine,
   memoryDefaultArgs,
+  ownsPlacement,
   parseFitOutput,
   planLaunchMemory,
 };

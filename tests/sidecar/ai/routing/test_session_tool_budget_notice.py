@@ -1,6 +1,6 @@
 """TR-008 (owner 2026-09-28): the per-chat tool budget.
 
-The local default matches the cloud one (2000), and when the budget blocks a
+The local default matches the cloud one (10000), and when the budget blocks a
 tool call the user is told once per turn: the first blocked result of the turn
 carries ``session_budget_notice`` so the timeline shows the notice on that row,
 and the model is asked to tell the user a new chat resets the budget.
@@ -36,15 +36,19 @@ def test_local_per_chat_tool_budget_defaults_to_the_cloud_budget() -> None:
     local = parse_runtime_config({"engine_type": "llama-server"})
     cloud = parse_runtime_config({"engine_type": "chatgpt"})
 
-    assert local.max_tool_calls_per_session == 2_000
-    assert effective_max_tool_calls_per_session(local) == 2_000
-    assert effective_max_tool_calls_per_session(cloud) == 2_000
-    assert policy_from_config(local).max_tool_calls_per_session == 2_000
-    # Still user-lowerable; values above the shared ceiling fail open to it.
+    assert local.max_tool_calls_per_session == 10_000
+    assert effective_max_tool_calls_per_session(local) == 10_000
+    assert effective_max_tool_calls_per_session(cloud) == 10_000
+    assert policy_from_config(local).max_tool_calls_per_session == 10_000
+    # User-adjustable up to the shared ceiling; values above it fail open to the default.
     assert parse_runtime_config({"max_tool_calls_per_session": 150}).max_tool_calls_per_session == 150
     assert (
-        parse_runtime_config({"max_tool_calls_per_session": 2_500}).max_tool_calls_per_session
-        == 2_000
+        parse_runtime_config({"max_tool_calls_per_session": 100_000}).max_tool_calls_per_session
+        == 100_000
+    )
+    assert (
+        parse_runtime_config({"max_tool_calls_per_session": 100_001}).max_tool_calls_per_session
+        == 10_000
     )
 
 

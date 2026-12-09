@@ -71,8 +71,9 @@
           disabled: m.canAdd !== true, dataset: { 'ct-add': '' }, trustedHtml: GLYPH.add });
     }
     const icon = (data, label, glyph, extra) => button({ plain: true, className: 'chat-terminal-icon', ariaLabel: label, title: label, dataset: { [data]: '' }, trustedHtml: glyph, ...extra });
-    const actions = m.actions ? icon('ct-more', jt('chatTerminal.more', 'Terminal menu'), GLYPH.more, { ariaHaspopup: 'menu' })
-      + icon('ct-workspace', jt('chatTerminal.showInWorkspace', 'Show in Workspace'), GLYPH.workspace) : '';
+    // Show in Workspace, then the one More (row 204, spec section 5): the row ends with the menu.
+    const actions = m.actions ? icon('ct-workspace', jt('chatTerminal.showInWorkspace', 'Show in Workspace'), GLYPH.workspace)
+      + icon('ct-more', jt('chatTerminal.more', 'Terminal menu'), GLYPH.more, { ariaHaspopup: 'menu' }) : '';
     return `<div class="chat-terminal-head"><div class="chat-terminal-tabs" role="tablist" aria-label="${escapeHtml(jt('chatTerminal.tabs', 'Terminals'))}">${strip}</div>`
       + `<div class="chat-terminal-actions">${actions}</div></div>`;
   }
@@ -80,7 +81,12 @@
   const state = (kind, inner) => `<div class="chat-terminal-panel chat-terminal-state" data-ct-kind="${kind}">${inner}</div>`;
 
   /* One sentence and one action, no box. */
-  function emptyHtml({ name, error }) {
+  function emptyHtml({ name, error, closed }) {
+    if (closed) { // the user closed the last terminal: say so, offer one action
+      const problem = error ? `<p role="status">${escapeHtml(error)}</p>` : '';
+      return state('empty', `<div class="chat-terminal-empty"><p>${escapeHtml(jt('chatTerminal.empty.closed', 'No terminal is open.'))}</p>${problem}`
+        + `${button({ className: 'chat-terminal-action', label: jt('chatTerminal.empty.start', 'Start terminal'), dataset: { 'ct-start': '' } })}</div>`);
+    }
     const title = name ? jt('chatTerminal.empty.title', 'Start a terminal in {name}', { name }) : jt('chatTerminal.empty.titleNoProject', 'Start a terminal');
     const folder = name ? '' : `<p>${escapeHtml(jt('chatTerminal.empty.startFolder', 'It opens in your terminal start folder.'))}</p>`;
     const problem = error ? `<p role="status">${escapeHtml(error)}</p>` : '';

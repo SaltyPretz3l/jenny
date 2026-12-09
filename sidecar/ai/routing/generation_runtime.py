@@ -15,7 +15,7 @@ from sidecar.ai import error_codes as _error_codes
 from sidecar.ai.engines import admitted as _admitted
 from sidecar.ai.engines import inference_budget as _inference_budget
 from sidecar.ai.engines import provider_http as _provider_http
-from sidecar.ai.routing import generation_diagnostics as _generation_diagnostics
+from sidecar.ai.routing import generation_runtime_step as _step
 from sidecar.ai.routing import generation_runtime_stream as _grs
 from sidecar.ai.routing import generation_support as _generation_support
 from sidecar.ai.routing import loop_events as _loop_events
@@ -49,8 +49,8 @@ resolve_effective_max_tokens = _generation_support.resolve_effective_max_tokens
 strip_thinking_from_all_messages = _generation_support.strip_thinking_from_all_messages
 # Re-export the moved streamed-generation entrypoint so
 # ``generation_runtime.stream_generate_with_tools`` stays a hub global that
-# router.py imports, ``generate_step`` calls by bare name, and the test suite
-# monkeypatches.
+# router.py imports, this module and ``generation_runtime_step`` call through it,
+# and the test suite monkeypatches.
 stream_generate_with_tools = _grs.stream_generate_with_tools
 
 _FALLBACK_ELIGIBLE_CLASSIFICATIONS = frozenset(
@@ -69,6 +69,33 @@ def _vision_context(runtime: Any) -> tuple[Any, str]:
     )
 
 
+def _skip_fallback_without_media(
+    runtime: Any, images: Any, fallback_engine: Any, fallback_label: str
+) -> bool:
+    """True (and logged) when the turn carries images or audio the fallback cannot take."""
+
+    audio = getattr(getattr(runtime, "request_context", None), "audio_clips", ())
+    previews = images or getattr(runtime, "preview_images", {})
+    for needed, supported, kind, event in (
+        (previews, _vision_turn.engine_supports_vision, "vision",
+         "ai.router.vision_fallback_skipped"),
+        (audio, _vision_turn.engine_supports_audio, "audio",
+         "ai.router.audio_fallback_skipped"),
+    ):
+        if needed and not supported(fallback_engine):
+            log_event(
+                logger,
+                logging.WARNING,
+                component="ai.router",
+                event=event,
+                message=f"Skipped fallback engine without {kind} support.",
+                status="skipped",
+                data={"fallback_model": fallback_label},
+            )
+            return True
+    return False
+
+
 def _log_vision_anchor_lost(iteration: int, image_count: int) -> None:
     log_event(
         logger, logging.WARNING, component="ai.router", event="ai.router.vision_anchor_lost",
@@ -85,12 +112,18 @@ def build_compaction_generate_fn(
     prompt_cache_enabled: bool,
     runtime: Any | None = None,
     purpose: str = "compaction_summary",
+    shared_prompt: tuple[Any, list[dict[str, Any]]] | None = None,
 ) -> Any:
     """Build a deadline-aware compaction generator on the canonical stream path.
 
     ``purpose`` tags each provider call this generator makes in the turn
     diagnostics (``provider_calls``), so an internal summary is never read as
     the user-visible answer.
+
+    ``shared_prompt`` is the live request's ``(system prompt, tool schemas)``. When the
+    engine opted in (``shared_prefix_summary``), the generator carries a second one as
+    ``.shared_prefix`` that sends them unchanged and converts its rows as the live step
+    does, so the summary request starts with the cached prefix (row 230 O2).
     """
 
     compaction_runtime = LoopRuntime(
@@ -119,19 +152,28 @@ def build_compaction_generate_fn(
         ),
     )
 
-    def generate_fn(messages: list[Any]) -> str:
+    def generate_fn(messages: list[Any], *, shared: bool = False) -> str:
+        system_prompt: Any = ""
+        tool_schemas: list[dict[str, Any]] = []
+        prompt_messages: Any = messages
+        if shared and shared_prompt is not None:
+            system_prompt, tool_schemas = shared_prompt[0], list(shared_prompt[1] or [])
+            prompt_messages = kernel._engine_messages(
+                messages, primary_system_text=str(system_prompt)
+            )
+
         def _operation(context: Any) -> Any:
             # Re-tagged per attempt: the engine consumes the purpose once.
             # An attempt that dies before the engine records the request
             # must not leave the tag for the turn's real answer to inherit.
             engine = getattr(kernel, "_engine", None)
-            set_next_provider_call_purpose(engine, purpose)
+            set_next_provider_call_purpose(engine, f"{purpose}_shared" if shared else purpose)
             try:
                 return stream_generate_with_tools(
                     kernel,
                     runtime=compaction_runtime,
                     latest_user_content="",
-                    prompt_messages=messages,
+                    prompt_messages=prompt_messages,
                     max_tokens=context.max_tokens,
                     # Thinking off: a thinking summarizer fixes on side details.
                     # Codex CLI forwards the effort verbatim, and its OpenAI
@@ -140,8 +182,8 @@ def build_compaction_generate_fn(
                         "low" if kernel._config.engine_type == "codex-cli" else "none"
                     ),
                     prompt_cache_enabled=prompt_cache_enabled,
-                    system_prompt="",
-                    tool_schemas=[],
+                    system_prompt=system_prompt,
+                    tool_schemas=tool_schemas,
                 )[0]
             finally:
                 consume_provider_call_purpose(engine)
@@ -165,6 +207,10 @@ def build_compaction_generate_fn(
         )
         return _generation_support.compaction_reply_text(result, kernel._config.feature_flags)
 
+    if shared_prompt is not None and getattr(
+        getattr(kernel, "_engine", None), "shared_prefix_summary", False
+    ) is True:
+        generate_fn.shared_prefix = partial(generate_fn, shared=True)  # type: ignore[attr-defined]
     return generate_fn
 
 
@@ -317,239 +363,46 @@ def generate_step(
     runtime: Any | None = None,
     response_format: Any | None = None,
 ) -> tuple[GenerationResult, set[str]]:
-    images, anchor = _vision_context(runtime)
-    prompt_messages = _vision_turn.engine_messages_with_vision_degradation(
-        kernel._engine_messages,
-        working_messages,
-        primary_system_text=str(system_prompt),
-        vision_images=images, vision_anchor_text=anchor, runtime=runtime,
-        on_anchor_lost=_log_vision_anchor_lost,
-    )
-    max_tokens = resolve_effective_max_tokens(
-        kernel._config.max_tokens,
-        kernel._engine.get_model_max_output_tokens(),
-        user_override=getattr(kernel._config, "resolved_user_max_output_tokens", None),
-    )
-    # Preview helpers load on use to preserve the server startup budget.
-    from sidecar.ai.routing import preview_vision as _preview_vision
-
-    prompt_messages, max_tokens = _preview_vision.prepare_preview_messages(
-        kernel, runtime, prompt_messages,
-        system=str(system_prompt), tools=tool_schemas, max_tokens=max_tokens,
-        anchor_text=latest_user_content,
-    )
-    if cache_break_detector is not None:
-        cache_break_detector.record_prompt_state(
-            source_key,
-            system_prompt,
-            tool_schemas,
-        )
-    request_id = getattr(runtime, "request_id", "") if runtime is not None else ""
-    _generation_diagnostics.record_request_fingerprint_if_available(
-        kernel,
-        request_id=request_id,
-        system_prompt=system_prompt,
-        tool_schemas=tool_schemas,
-    )
-    prefix_observation = _generation_diagnostics.observe_prefix(
+    call = _step._StepCall(
+        kernel=kernel,
+        latest_user_content=latest_user_content,
+        working_messages=working_messages,
+        reasoning_effort=reasoning_effort,
+        prompt_cache_enabled=prompt_cache_enabled,
         source_key=source_key,
         system_prompt=system_prompt,
         tool_schemas=tool_schemas,
-        prompt_messages=prompt_messages,
+        cache_break_detector=cache_break_detector,
+        runtime=runtime,
+        response_format=response_format,
     )
+    prompt_messages, max_tokens = _step._prepare_prompt(call)
+    prefix_observation = _step._record_request_diagnostics(call, prompt_messages)
     attempt_stream_event_types: set[str] = set()
     retry_stream_event_types: set[str] = set()
-
-    def _before_retry(_context: Any, _error: ProviderHttpError) -> None:
-        if runtime is None or not runtime.streaming:
-            return
-        _reset_stream_before_provider_retry(
-            runtime,
-            attempt_stream_event_types,
-            retry_stream_event_types,
-        )
     try:
-        generated, streamed_event_types = execute_with_provider_retry(
-            operation=(
-                lambda context: (
-                    stream_generate_with_tools(
-                        kernel,
-                        runtime=runtime,
-                        latest_user_content=latest_user_content,
-                        prompt_messages=prompt_messages,
-                        max_tokens=context.max_tokens,
-                        reasoning_effort=reasoning_effort,
-                        prompt_cache_enabled=prompt_cache_enabled,
-                        system_prompt=system_prompt,
-                        tool_schemas=tool_schemas,
-                        response_format=response_format,
-                        event_types_sink=attempt_stream_event_types,
-                    )
-                    if runtime is not None and runtime.streaming
-                    else (
-                        kernel._engine.generate_with_tools(
-                            prompt=latest_user_content,
-                            tools=tool_schemas,
-                            max_tokens=context.max_tokens,
-                            temperature=kernel._config.temperature,
-                            reasoning_effort=(
-                                reasoning_effort or kernel._config.reasoning_effort or None
-                            ),
-                            prompt_cache_enabled=prompt_cache_enabled,
-                            system=kernel._system_prompt_for_engine(system_prompt),
-                            messages=prompt_messages,
-                            response_format=response_format,
-                        ),
-                        set(),
-                    )
-                )
-            ),
-            logger=logger,
-            component="ai.router",
-            event_prefix="ai.router.retry",
-            request_source=QUERY_SOURCE_CHAT_SEND,
-            provider=kernel._config.engine_type,
-            model=kernel._config.model,
-            initial_max_tokens=max_tokens,
-            feature_flags=kernel._config.feature_flags,
-            cancel_handle=runtime.cancel_handle if runtime is not None else None,
-            runtime=runtime,
-            inference_token_ceilings=_inference_budget.inference_budget_ceilings(
-                kernel._engine, max_tokens, getattr(runtime, "inference_admission", None)),
-            before_retry=(
-                _before_retry if runtime is not None and runtime.streaming else None
-            ),
+        generated, streamed_event_types = _step._generate_with_provider_retry(
+            call, prompt_messages, max_tokens,
+            attempt_stream_event_types, retry_stream_event_types,
         )
     except ProviderHttpError as error:
-        log_event(
-            logger,
-            logging.ERROR,
-            component="ai.router",
-            event="ai.router.generation_failed",
-            message=f"model generation failed: {error}",
-            status="failure",
-            data={
-                "error_type": type(error).__name__,
-                "classification": error.classification,
-                "status_code": error.status_code,
-                "code": CMP_LOOP_GENERATION_FAILED,
-                "provider_code": error.code,
-                "retryable": error.retryable,
-            },
-        )
-        fallback_result = _try_fallback(
-            kernel,
-            error,
-            latest_user_content=latest_user_content,
-            working_messages=working_messages,
-            reasoning_effort=reasoning_effort,
-            prompt_cache_enabled=prompt_cache_enabled,
-            system_prompt=system_prompt,
-            tool_schemas=tool_schemas,
-            runtime=runtime,
-            attempt_event_types=attempt_stream_event_types,
-        )
+        _step._log_provider_error(error)
+        fallback_result = _step._try_fallback_model(call, error, attempt_stream_event_types)
         if fallback_result is not None:
             return fallback_result
-        raise ToolExecutionFailure(
-            code=CMP_LOOP_GENERATION_FAILED,
-            message=f"model generation failed: {error}",
-            retryable=error.retryable,
-            error_details={
-                "category": "provider",
-                # provider_code alone cannot identify a 401: CMP-CLOUD-1003 also covers
-                # 5xx and context_overflow. Electron's one-shot auth retry keys on this.
-                "classification": error.classification,
-                "error_type": type(error).__name__,
-                "provider_code": error.code,
-                "error_message": str(error),
-            },
-        ) from error
+        raise _step._provider_failure(error) from error
     except (TerminalChatStateError, ToolExecutionFailure):
         raise
     except Exception as error:
-        retryable = _is_retryable_generation_error(error)
-        failure_metadata = _generation_failure_metadata(error)
-        log_event(
-            logger,
-            logging.ERROR,
-            component="ai.router",
-            event="ai.router.generation_failed",
-            message=f"model generation failed: {error}",
-            status="failure",
-            data={
-                "error_type": type(error).__name__,
-                "code": CMP_LOOP_GENERATION_FAILED,
-                "provider_code": failure_metadata["provider_code"],
-                "category": failure_metadata["category"],
-                "retryable": retryable,
-            },
-        )
-        fallback_result = _try_fallback(
-            kernel,
-            error,
-            latest_user_content=latest_user_content,
-            working_messages=working_messages,
-            reasoning_effort=reasoning_effort,
-            prompt_cache_enabled=prompt_cache_enabled,
-            system_prompt=system_prompt,
-            tool_schemas=tool_schemas,
-            runtime=runtime,
-            attempt_event_types=attempt_stream_event_types,
-        )
+        retryable, failure_metadata = _step._log_generation_error(error)
+        fallback_result = _step._try_fallback_model(call, error, attempt_stream_event_types)
         if fallback_result is not None:
             return fallback_result
-        raise ToolExecutionFailure(
-            code=CMP_LOOP_GENERATION_FAILED,
-            message=f"model generation failed: {error}",
-            retryable=retryable,
-            error_details=failure_metadata,
-        ) from error
+        raise _step._generation_failure(error, retryable, failure_metadata) from error
     streamed_event_types.update(retry_stream_event_types)
     result = _to_generation_result(generated)
-    raw_usage = result.usage.raw_usage if result.usage is not None else {}
-    if cache_break_detector is not None and isinstance(raw_usage, dict) and raw_usage:
-        cache_read_tokens = kernel._cache_usage_tokens(
-            raw_usage,
-            "cache_read_input_tokens",
-            "cache_read_tokens",
-        )
-        cache_creation_tokens = kernel._cache_usage_tokens(
-            raw_usage,
-            "cache_creation_input_tokens",
-            "cache_write_tokens",
-        )
-        cache_break = cache_break_detector.check_response_for_cache_break(
-            source_key,
-            cache_read_tokens,
-        )
-        if cache_break.detected:
-            log_event(
-                logger,
-                logging.WARNING,
-                component="ai.router",
-                event="ai.router.prompt_cache_break_detected",
-                message="Prompt cache break detected",
-                status="degraded",
-                data={
-                    "code": CMP_CACHE_BREAK_DETECTED,
-                    "cache_read_tokens": cache_read_tokens,
-                    "cache_creation_tokens": cache_creation_tokens,
-                    "reason": cache_break.reason,
-                    "changed_categories": list(cache_break.changed_categories),
-                },
-                request_id=source_key,
-            )
-    _generation_diagnostics.record_prefix_reuse(
-        current_diagnostics_store(kernel._engine),
-        _generation_diagnostics.PrefixReuseRecord(
-            request_id=request_id,
-            observation=prefix_observation,
-            engine_type=kernel._config.engine_type,
-            model=kernel._config.model,
-            iteration=getattr(runtime, "current_iteration", None),
-        ),
-    )
+    _step._check_cache_break(call, result)
+    _step._record_prefix_reuse(call, prefix_observation)
     return result, streamed_event_types
 
 
@@ -614,18 +467,7 @@ def attempt_fallback_generation(
                 continue
 
             images, anchor = _vision_context(runtime)
-            if (images or getattr(runtime, "preview_images", {})) and not (
-                _vision_turn.engine_supports_vision(fallback_engine)
-            ):
-                log_event(
-                    logger,
-                    logging.WARNING,
-                    component="ai.router",
-                    event="ai.router.vision_fallback_skipped",
-                    message="Skipped fallback engine without vision support.",
-                    status="skipped",
-                    data={"fallback_model": fallback_label},
-                )
+            if _skip_fallback_without_media(runtime, images, fallback_engine, fallback_label):
                 continue
             fallback_messages = strip_thinking_from_all_messages(working_messages)
             prompt_messages = _vision_turn.engine_messages_with_vision_degradation(

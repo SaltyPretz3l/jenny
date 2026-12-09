@@ -3,16 +3,24 @@
     module.exports = factory(
       require('../shared/string-utils'),
       require('../inventory/action-button'),
-      require('../inventory/badge')
+      require('../inventory/badge'),
+      require('./renderer-health-pill-facts'),
+      require('./renderer-health-pill-popover-patch'),
+      require('../inventory/toggle-switch'),
+      require('../inventory/spinner')
     );
     return;
   }
   root.rendererHealthPillMarkupUtils = factory(
     root.stringUtils,
     root.inventoryActionButton,
-    root.inventoryBadge
+    root.inventoryBadge,
+    root.rendererHealthPillFacts,
+    root.rendererHealthPillPopoverPatch,
+    root.inventoryToggleSwitch,
+    root.inventorySpinner
   );
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (stringUtils, injectedActionButton, injectedBadge) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (stringUtils, injectedActionButton, injectedBadge, facts, patch, injectedToggle, injectedSpinner) {
   'use strict';
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, params); };
@@ -22,22 +30,10 @@
 
   const escapeHtml = stringUtils.escapeHtml;
   const normString = stringUtils.normalizeString;
-  const PROVIDER_ENGINE_RESIDENCY = Object.freeze({ chatgpt: 'remote', 'codex-cli': 'cli' });
+  // The fact formatters live in renderer-health-pill-facts.js (row 210); these names stay importable from here.
+  const { buildPopoverRow, formatManagedServer, formatLoadClock } = facts;
 
-  function pickPositiveNumber(value) {
-    const n = Number(value);
-    return Number.isFinite(n) && n >= 0 ? n : null;
-  }
-
-  function arrayLength(value) {
-    return Array.isArray(value) ? value.length : 0;
-  }
-
-  function runModeText(pauseState) {
-    if (pauseState === 'requested') return jt('healthPill.runMode.pauseRequested', 'Auto · Pause requested');
-    if (pauseState === 'paused') return jt('healthPill.runMode.paused', 'Auto · Paused');
-    return jt('healthPill.runMode.autoChip', 'Auto');
-  }
+  const runModeText = (pauseState) => facts.pauseText(pauseState) || jt('healthPill.runMode.autoChip', 'Auto');
 
   /* The health dot, plus (only while Auto run is on) the run-mode chip as its
    * own button beside it: it opens the run-mode setting, not this dialog. The
@@ -96,214 +92,11 @@
       + modeChip;
   }
 
-  function buildPopoverRow(label, valueHtml, valueClass) {
-    const cls = ['workbench-health-popover-row-value'];
-    if (valueClass) cls.push('workbench-health-popover-row-value-' + valueClass);
-    return ''
-      + '<div class="workbench-health-popover-row">'
-      + '<span class="workbench-health-popover-row-label">' + escapeHtml(label) + '</span>'
-      + '<span class="' + cls.join(' ') + '">' + valueHtml + '</span>'
-      + '</div>';
-  }
-
-  function formatLifecycleDetail(lifecycle) {
-    if (!lifecycle || lifecycle.available !== true) {
-      return { html: escapeHtml(jt('healthPill.lifecycleUnavailable', 'lifecycle facet unavailable')), valueClass: 'muted' };
-    }
-    const parts = [];
-    const phase = normString(lifecycle.phase);
-    if (phase && phase !== 'unknown') parts.push('phase ' + phase);
-    if (Number.isFinite(lifecycle.pid) && lifecycle.pid > 0) parts.push('pid ' + lifecycle.pid);
-    const startupMs = pickPositiveNumber(lifecycle.startup_ms);
-    if (startupMs != null) {
-      const seconds = startupMs >= 1000 ? (startupMs / 1000).toFixed(2) + 's' : startupMs + 'ms';
-      parts.push(jt('healthPill.launchedIn', 'launched in {duration}', { duration: seconds }));
-    }
-    const detail = normString(lifecycle.detail);
-    if (detail) parts.push(detail);
-    if (parts.length === 0) {
-      return { html: escapeHtml('idle'), valueClass: 'muted' };
-    }
-    return { html: escapeHtml(parts.join(' · ')), valueClass: '' };
-  }
-
-  /* The managed NInfer or Strata server when it is what serves runtime.model, so the
-   * engine reads NInfer or Strata, not the raw openai-compatible it speaks through
-   * (gate 2026-10-14 F19). llama-server stays byte-identical. */
-  function managedServerForModel(runtime) {
-    const facet = runtime && runtime.managed_server;
-    if (!facet || typeof facet !== 'object' || (facet.kind !== 'ninfer' && facet.kind !== 'strata')) return null;
-    if (normString(runtime.engine) !== 'openai-compatible') return null;
-    const key = (value) => normString(value).toLowerCase().replace(/:latest$/, '');
-    const alias = key(facet.alias);
-    return alias && alias === key(runtime.model) ? { state: normString(facet.state).toLowerCase(), kind: facet.kind } : null;
-  }
-
-  function engineLabelForRuntime(runtime) {
-    const managed = managedServerForModel(runtime);
-    return managed ? { ninfer: 'NInfer', strata: 'Strata' }[managed.kind] : normString(runtime && runtime.engine);
-  }
-
-  function formatEngineModel(snapshot) {
-    const runtime = snapshot && snapshot.runtime ? snapshot.runtime : null;
-    const ninfer = managedServerForModel(runtime);
-    const engine = engineLabelForRuntime(runtime) || jt('healthPill.noEngine', 'no engine');
-    const model = normString(runtime && runtime.model) || jt('healthPill.noModel', 'no model');
-    // A crashed or stopped NInfer no longer holds the model, whatever the last status said.
-    const loaded = runtime && runtime.model_loaded === true
-      && !(ninfer && (ninfer.state === 'crashed' || ninfer.state === 'stopped'));
-    const runtimeModel = runtime && runtime.local_runtime && runtime.local_runtime.model;
-    // The sidecar's residency wins; before its first status arrives, only the provider engines are named.
-    const residency = normString(runtimeModel && runtimeModel.residency)
-      || PROVIDER_ENGINE_RESIDENCY[normString(runtime && runtime.engine)] || 'local';
-    const providerConfigured = runtimeModel && typeof runtimeModel.configured === 'boolean'
-      ? runtimeModel.configured : !!normString(runtime && runtime.model);
-    const isProvider = residency === 'remote' || residency === 'cli';
-    const tag = isProvider
-      ? (providerConfigured
-        ? (residency === 'remote' ? jt('healthPill.configuredCloud', 'Configured (cloud)') : jt('healthPill.configuredCli', 'Configured (CLI)'))
-        : jt('healthPill.notConfigured', 'Not configured'))
-      : (loaded ? 'loaded' : 'unloaded');
-    const valueClass = (isProvider ? providerConfigured : loaded) ? 'success' : 'muted';
-    return {
-      html: escapeHtml(engine + ' · ' + model + ' · ') + '<em>' + escapeHtml(tag) + '</em>',
-      valueClass,
-    };
-  }
-
-  /* The managed server facet: runtime.managed_server (llama-server or NInfer,
-   * row 54), else runtime.llama_server from a snapshot that predates it. Only
-   * a server that is running, coming up, crashed, or failed to (re)start
-   * carries information; a clean 'stopped' (the normal state while Ollama is
-   * the engine) renders nothing. */
-  function formatManagedServer(snapshot) {
-    const runtime = snapshot && snapshot.runtime;
-    const managed = runtime && runtime.managed_server;
-    const facet = managed && typeof managed === 'object' ? managed : runtime && runtime.llama_server;
-    if (!facet || typeof facet !== 'object' || Array.isArray(facet)) return null;
-    const kind = facet === managed && (facet.kind === 'ninfer' || facet.kind === 'strata') ? facet.kind : 'llama-server';
-    const state = normString(facet.state).toLowerCase();
-    const lastError = normString(facet.last_error);
-    if (!state || state === 'unknown' || (state === 'stopped' && !lastError)) return null;
-    const alias = normString(facet.alias);
-    const port = Number(facet.port);
-    const mode = normString(facet.acceleration_mode).toLowerCase();
-    let detail = state;
-    let valueClass = 'muted';
-    if (state === 'ready') {
-      // A custom build names itself ('build 10683', 1-9 digits, no leading zero);
-      // bundled, env, custom and unknown add nothing.
-      const build = /^build ([1-9]\d{0,8})$/.exec(typeof facet.runtime_label === 'string' ? facet.runtime_label : '');
-      detail = 'serving' + (alias ? ' ' + alias : '') + (port > 0 ? ' on :' + port : '')
-        + (mode && mode !== 'off' && mode !== 'unknown' ? ' · ' + mode : '')
-        + (build ? jt('models.library.buildSuffix', ' · build {build}', { build: build[1] }) : '');
-      valueClass = 'success';
-    } else if (state === 'crashed' && (kind === 'ninfer' || kind === 'strata') && facet.stopped_by === 'watchdog') {
-      detail = jt('healthPill.serverWatchdogStopped', 'stopped by the power watchdog ({watts} W)', { watts: Number(facet.watchdog_watts) || 0 });
-      valueClass = 'danger';
-    } else if (state === 'crashed') {
-      detail = jt('healthPill.serverStoppedUnexpectedly', 'stopped unexpectedly{alias}', { alias: alias ? ' (' + alias + ')' : '' });
-      valueClass = 'danger';
-    } else if (state === 'stopped') {
-      detail = jt('healthPill.serverFailedToStart', 'failed to start{alias}: {error}', { alias: alias ? ' (' + alias + ')' : '', error: lastError });
-      valueClass = 'danger';
-    }
-    return {
-      html: escapeHtml({ ninfer: 'NInfer · ', strata: 'Strata · ' }[kind] || 'llama-server · ') + '<em>' + escapeHtml(detail) + '</em>',
-      valueClass,
-      kind,
-      needsRestart: state === 'crashed' || state === 'stopped',
-    };
-  }
-
-  // Decimal units, as the model sources report sizes: one download, one GB
-  // total.
-  const BYTE_UNIT_BASE = 1000;
-  function formatByteCount(value) {
-    const bytes = pickPositiveNumber(value);
-    if (bytes == null || bytes === 0) return '';
-    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-    let scaled = bytes;
-    let unit = 0;
-    while (scaled >= BYTE_UNIT_BASE && unit < units.length - 1) {
-      scaled /= BYTE_UNIT_BASE;
-      unit += 1;
-    }
-    return (scaled >= 10 || unit === 0 ? scaled.toFixed(0) : scaled.toFixed(1)) + ' ' + units[unit];
-  }
-
-  function formatModelAcquisition(snapshot) {
-    const lifecycle = snapshot && snapshot.runtime && snapshot.runtime.lifecycle;
-    const acquisition = lifecycle && lifecycle.model_acquisition;
-    if (!acquisition || typeof acquisition !== 'object') {
-      return { html: escapeHtml(jt('healthPill.noAcquisition', 'no acquisition in progress')), valueClass: 'muted' };
-    }
-    const requestedModel = normString(acquisition.requested_model) || jt('healthPill.noModelRequested', 'no model requested');
-    const stage = normString(acquisition.stage) || 'unloaded';
-    const percent = Math.max(0, Math.min(100, Number(acquisition.percent) || 0));
-    const completed = formatByteCount(acquisition.completed_bytes);
-    const total = formatByteCount(acquisition.total_bytes);
-    const separator = ' \u00b7 ';
-    const bytes = completed ? separator + completed + (total ? ' / ' + total : '') : '';
-    const percentText = stage === 'acquiring' ? separator + Math.round(percent) + '%' : '';
-    return {
-      html: escapeHtml(requestedModel + separator + stage + percentText + bytes),
-      valueClass: stage === 'unavailable' ? 'danger' : stage === 'ready' ? 'success' : 'muted',
-    };
-  }
-
-  // m:ss, the one clock for the pill's live load label and the popover.
-  function formatLoadClock(ms) {
-    const seconds = Math.max(0, Math.floor(Number(ms) / 1000) || 0);
-    return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
-  }
-
-  /* While a model loads, what the same model took last time (the backend's
-   * bounded per-model memory, model_acquisition.last_load_ms). Nothing when
-   * no earlier load is known or nothing is loading. */
-  function buildLastLoadFact(lifecycleFacet) {
-    const acquisition = lifecycleFacet && lifecycleFacet.model_acquisition;
-    if (!acquisition || typeof acquisition !== 'object') return '';
-    const stage = normString(acquisition.stage).toLowerCase();
-    const lastMs = Number(acquisition.last_load_ms);
-    if ((stage !== 'loading' && stage !== 'model_loading') || !Number.isFinite(lastMs) || lastMs <= 0) return '';
-    return '<div class="workbench-health-popover-fact" data-health-fact="last-load">'
-      + escapeHtml(jt('healthPill.popover.lastLoad', 'Last time: {duration}', { duration: formatLoadClock(lastMs) }))
-      + '</div>';
-  }
-
-  function formatRecentIssues(snapshot) {
-    const logs = snapshot && snapshot.logs ? snapshot.logs : null;
-    const slowOps = snapshot && snapshot.slow_operations ? snapshot.slow_operations : null;
-    const issueCount = logs && logs.available === true ? arrayLength(logs.recent_issues) : 0;
-    const slowCount = slowOps && slowOps.available === true ? arrayLength(slowOps.items) : 0;
-    if (issueCount === 0 && slowCount === 0) {
-      return { html: escapeHtml(jt('healthPill.noRecentIssues', 'no warnings or slow operations')), valueClass: 'success', none: true };
-    }
-    const parts = [];
-    if (issueCount > 0) parts.push(jtn('healthPill.recentIssueCount', issueCount, { count: issueCount }, '{count} recent issue', '{count} recent issues'));
-    if (slowCount > 0) parts.push(jtn('healthPill.slowOperationCount', slowCount, { count: slowCount }, '{count} slow op', '{count} slow ops'));
-    const valueClass = issueCount > 0 ? 'warning' : 'muted';
-    return { html: escapeHtml(parts.join(' · ')), valueClass };
-  }
-
-  function resolveActionButtonPrimitive() {
-    if (typeof globalThis !== 'undefined') {
-      const inv = globalThis.inventory;
-      if (inv && typeof inv.actionButton === 'function') return inv.actionButton;
-      if (typeof globalThis.inventoryActionButton === 'function') return globalThis.inventoryActionButton;
-    }
-    return typeof injectedActionButton === 'function' ? injectedActionButton : null;
-  }
-
-  function resolveBadgePrimitive() {
-    if (typeof globalThis !== 'undefined') {
-      const inv = globalThis.inventory;
-      if (inv && typeof inv.badge === 'function') return inv.badge;
-      if (typeof globalThis.inventoryBadge === 'function') return globalThis.inventoryBadge;
-    }
-    return typeof injectedBadge === 'function' ? injectedBadge : null;
-  }
+  const resolvePrimitive = facts.resolvePrimitive;
+  const resolveActionButtonPrimitive = () => resolvePrimitive('actionButton', 'inventoryActionButton', injectedActionButton);
+  const resolveBadgePrimitive = () => resolvePrimitive('badge', 'inventoryBadge', injectedBadge);
+  const resolveToggleSwitchPrimitive = () => resolvePrimitive('toggleSwitch', 'inventoryToggleSwitch', injectedToggle);
+  const resolveSpinnerPrimitive = () => resolvePrimitive('spinner', 'inventorySpinner', injectedSpinner);
 
   function formatRelativeTime(at, nowMs) {
     const then = Number(at) || 0;
@@ -324,6 +117,7 @@
     const recentErrors = extras && Array.isArray(extras.recentErrors) ? extras.recentErrors : [];
     if (!recentErrors.length) return '';
     const badge = resolveBadgePrimitive();
+    const makeButton = resolveActionButtonPrimitive();
     const nowMs = extras && Number(extras.nowMs) > 0 ? Number(extras.nowMs) : Date.now();
     const rows = recentErrors.slice(0, 5).map(function buildErrorRow(entry) {
       const source = entry && typeof entry === 'object' ? entry : {};
@@ -342,194 +136,192 @@
       + '<div class="workbench-health-popover-errors">'
       + '<div class="workbench-health-popover-errors-head">'
       + '<span class="workbench-health-popover-errors-title">' + escapeHtml(jt('healthPill.popover.recentErrors', 'Recent errors')) + '</span>'
+      + (makeButton ? makeButton({ label: jt('healthPill.popover.clearErrors', 'Clear errors'), plain: true, className: 'workbench-health-popover-action', dataset: { 'health-pill-action': 'clear-errors' } }) : '')
       + '</div>'
       + '<div class="workbench-health-popover-rows">' + rows + '</div>'
       + '</div>';
   }
 
-  function buildPopoverAction(label, action) {
-    const actionButton = resolveActionButtonPrimitive();
-    return actionButton ? actionButton({
-      label,
-      plain: true,
-      className: 'workbench-health-popover-action',
-      dataset: { 'health-pill-action': action },
+  const statusHead = (label) => '<div class="workbench-health-popover-status">'
+    + '<span class="workbench-health-pill-dot" aria-hidden="true"></span><span>' + escapeHtml(label) + '</span></div>';
+  const emptyHint = (label) => '<div class="workbench-health-popover-empty">' + escapeHtml(label) + '</div>';
+  const hintLine = (text) => (text ? '<p class="workbench-health-popover-hint">' + escapeHtml(text) + '</p>' : '');
+  const summaryLine = (text) => (text ? '<div class="workbench-health-popover-summary">' + escapeHtml(text) + '</div>' : '');
+
+  // The engine action in flight (D4 A): the word the badge shows and the label the button shows.
+  function busyWords(action) {
+    switch (action) {
+      case 'unload-model': return { word: jt('healthPill.engine.busyUnloading', 'Unloading'), label: jt('healthPill.engine.unloadingLabel', 'Unloading…') };
+      case 'load-default': return { word: jt('healthPill.engine.busyStarting', 'Starting'), label: jt('healthPill.engine.startingLabel', 'Starting…') };
+      case 'retry-model': return { word: jt('healthPill.engine.busyRetrying', 'Retrying'), label: jt('healthPill.engine.retryingLabel', 'Retrying…') };
+      default: return /^restart-/.test(action)
+        ? { word: jt('healthPill.engine.busyRestarting', 'Restarting'), label: jt('healthPill.engine.restartingLabel', 'Restarting…') } : null;
+    }
+  }
+
+  // The managed server's restart action, when it crashed or failed to start.
+  function restartActions(snapshot) {
+    const managed = formatManagedServer(snapshot);
+    if (!managed || !managed.needsRestart) return [];
+    if (managed.kind === 'ninfer') return [{ label: jt('healthPill.popover.restartNinfer', 'Restart NInfer'), action: 'restart-ninfer' }];
+    if (managed.kind === 'strata') return [{ label: jt('healthPill.popover.restartStrata', 'Restart Strata'), action: 'restart-strata' }];
+    return [{ label: jt('healthPill.popover.restartLlamaServer', 'Restart llama-server'), action: 'restart-llama-server' }];
+  }
+
+  /* The small pill buttons under the header. While one runs (extras.busy names it) it keeps its place with a spinner
+     and its busy label, and every other button in the row is disabled. Returns the markup and the busy words. */
+  function buildActionsRegion(actions, busy) {
+    const makeButton = resolveActionButtonPrimitive();
+    if (!actions.length || !makeButton) return { html: '', busy: null };
+    const active = actions.find((entry) => entry.action === busy) || null;
+    const words = active ? busyWords(active.action) : null; // every engine action has its busy words
+    const makeSpinner = resolveSpinnerPrimitive();
+    const html = '<div class="workbench-health-popover-model-actions">' + actions.map((entry) => {
+      const running = entry === active;
+      return makeButton({
+        label: entry.label,
+        size: 'sm',
+        variant: entry.primary ? 'primary' : undefined,
+        title: entry.title,
+        disabled: Boolean(active) && !running,
+        ariaBusy: running,
+        trustedHtml: running ? (makeSpinner ? '<span aria-hidden="true">' + makeSpinner({ size: 'sm', label: words.label }) + '</span>' : '') + escapeHtml(words.label) : undefined,
+        dataset: { 'health-pill-action': entry.action },
+      });
+    }).join('') + '</div>';
+    return { html, busy: words };
+  }
+
+  /* The links under the body: Models, Diagnostics, Logs, and the count of recent log issues ("25+" at the limit). */
+  function buildNavRegion(snapshot, extras) {
+    const makeButton = resolveActionButtonPrimitive();
+    if (!makeButton) return '';
+    const makeBadge = resolveBadgePrimitive();
+    const link = (label, action) => makeButton({ label, plain: true, className: 'workbench-health-popover-link', dataset: { 'health-pill-action': action } });
+    const logs = snapshot && snapshot.logs;
+    const issues = logs && logs.available === true ? facts.arrayLength(logs.recent_issues) : 0;
+    const limit = Number(extras && extras.recentLogLimit) || 0;
+    const count = issues > 0 && makeBadge
+      ? makeBadge({ tone: 'warning', size: 'sm', text: limit > 0 && issues >= limit ? limit + '+' : String(issues), className: 'workbench-health-popover-issues-count' })
+      : '';
+    return '<nav class="workbench-health-popover-nav" aria-label="' + escapeHtml(jt('healthPill.popover.navLabel', 'Open')) + '">'
+      + link(jt('healthPill.popover.models', 'Models'), 'open-models')
+      + link(jt('healthPill.popover.diagnostics', 'Diagnostics'), 'open-runtime-health')
+      + link(jt('healthPill.popover.logs', 'Logs'), 'open-logs')
+      + count + '</nav>';
+  }
+
+  function buildPrefRegion(extras) {
+    const makeSwitch = resolveToggleSwitchPrimitive();
+    return makeSwitch ? makeSwitch({
+      id: 'health-titlebar-load',
+      label: jt('healthPill.popover.showLoad', 'Show load in title bar'),
+      checked: Boolean(extras && extras.titlebarLoad === true),
+      className: 'workbench-health-popover-pref',
     }) : '';
   }
 
-  function formatLoadPercent(value) {
-    const n = value === null || value === undefined || value === '' ? NaN : Number(value);
-    return Number.isFinite(n) ? Math.round(n) + '%' : '';
+  // The engine header: dot, the model (or "No model loaded"), the state badge, one caption line.
+  function buildEngineHead(engine, badge) {
+    const makeBadge = resolveBadgePrimitive();
+    return '<div class="workbench-health-popover-head">'
+      + '<span class="workbench-health-pill-dot" aria-hidden="true"></span>'
+      + '<div class="workbench-health-popover-head-text"><div class="workbench-health-popover-title-row">'
+      + '<span class="workbench-health-popover-name' + (engine.idle ? ' workbench-health-popover-name--idle' : '') + '" title="' + escapeHtml(engine.name) + '">' + escapeHtml(engine.name) + '</span>'
+      + (makeBadge ? makeBadge({ tone: badge.tone, size: 'sm', text: badge.text, className: 'workbench-health-popover-badge' }) : '')
+      + '</div>'
+      + (engine.meta ? '<div class="workbench-health-popover-meta" title="' + escapeHtml(engine.meta) + '">' + escapeHtml(engine.meta) + '</div>' : '')
+      + '</div></div>';
   }
 
-  /* Machine load as one flat fact: CPU, then GPU utilization and VRAM when the
-   * sampler has them (never on Windows ARM), RAM without a VRAM sample. No
-   * stats yet renders nothing rather than invented zeros. */
-  function buildLoadFact(stats) {
-    if (!stats || typeof stats !== 'object') return '';
-    const arch = normString(stats.arch).toLowerCase();
-    const blocked = (arch === 'arm' || arch === 'arm64') && normString(stats.platform) !== 'darwin';
-    const gpu = !blocked && stats.gpuMemory && typeof stats.gpuMemory === 'object' ? stats.gpuMemory : null;
-    const parts = [];
-    const cpu = formatLoadPercent(stats.cpuPercent);
-    if (cpu) parts.push(jt('titlebar.metrics.cpu', 'CPU') + ' ' + cpu);
-    const gpuUtil = gpu && gpu.utilAvailable === true ? formatLoadPercent(gpu.utilPercent) : '';
-    if (gpuUtil) parts.push(jt('titlebar.metrics.gpu', 'GPU') + ' ' + gpuUtil);
-    const usedMb = Number(gpu && gpu.usedMb);
-    const totalMb = Number(gpu && gpu.totalMb);
-    if (gpu && gpu.available === true && Number.isFinite(usedMb) && Number.isFinite(totalMb) && totalMb > 0) {
-      parts.push(jt('titlebar.metrics.vram', 'VRAM') + ' ' + (usedMb / 1024).toFixed(1) + ' / ' + (totalMb / 1024).toFixed(1) + ' GB');
-    } else {
-      const ram = formatLoadPercent(stats.ramPercent);
-      if (ram) parts.push(jt('titlebar.metrics.ram', 'RAM') + ' ' + ram);
+  // Graphics memory: title, "Live", the card and its size, the bar and legend (or the one unknown line).
+  function buildMemoryRegion(memory) {
+    if (!memory) return '';
+    const title = jt('healthPill.engine.cardTitleNone', 'Graphics memory');
+    return '<section class="workbench-health-popover-memory" aria-label="' + escapeHtml(title) + '" data-engine-gpu>'
+      + '<div class="workbench-health-popover-memory-head">'
+      + '<span class="workbench-health-popover-memory-title">' + escapeHtml(title)
+      + '<span class="workbench-health-popover-live" title="' + escapeHtml(jt('healthPill.engine.liveTitle', 'Updates every 2 seconds')) + '">'
+      + escapeHtml(jt('healthPill.engine.live', 'Live')) + '</span></span>'
+      + (memory.card ? '<span class="workbench-health-popover-memory-card" title="' + escapeHtml(memory.cardTitle) + '">' + escapeHtml(memory.card) + '</span>' : '')
+      + '</div>'
+      + (memory.barHtml
+        ? memory.barHtml + '<div class="mm-legend">' + memory.legendHtml + '</div>'
+        : '<div class="workbench-health-popover-gpu-state">' + escapeHtml(memory.unknown) + '</div>')
+      + '</section>';
+  }
+
+  /* The popover as named regions (spec section 3): the view buildPopoverShell() renders and the controller patches in
+     place. extras: recentErrors, runMode, pauseState, systemStats, titlebarLoad, gpuSection, engine (describeEngine's
+     view model or null), busy (the engine action in flight), recentLogLimit. */
+  function buildPopoverRegions(state, snapshot, extras) {
+    const ex = extras || {};
+    const ariaLabel = jt('healthPill.popover.ariaLabel', 'Runtime health');
+    if (state.error) {
+      return { className: 'workbench-health-popover', tone: 'danger', ariaLabel, regions: { head: statusHead(jt('healthPill.error', 'Error')), hint: emptyHint(state.error) } };
     }
-    return parts.length
-      ? '<div class="workbench-health-popover-fact" data-health-fact="load">' + escapeHtml(parts.join(' · ')) + '</div>'
-      : '';
+    if (!snapshot) {
+      return { className: 'workbench-health-popover', tone: 'pending', ariaLabel, regions: { head: statusHead(jt('healthPill.popover.loadingStatus', 'Loading status…')), hint: emptyHint(jt('healthPill.popover.loading', 'Loading')) } };
+    }
+    const engine = ex.engine || null;
+    const shared = { warning: ex.gpuSection || '', errors: buildRecentErrorsSection(ex), nav: buildNavRegion(snapshot, ex), pref: buildPrefRegion(ex) };
+    if (engine) {
+      const row = buildActionsRegion([...engine.actions, ...restartActions(snapshot)], ex.busy);
+      const tech = facts.buildTechGrid(snapshot, { runMode: ex.runMode, pauseState: ex.pauseState, systemStats: ex.systemStats, recentLogLimit: ex.recentLogLimit, loadClock: engine.clock });
+      return {
+        className: 'workbench-health-popover workbench-health-popover--engine',
+        tone: row.busy ? 'pending' : (state.toneLabel.tone || 'muted'),
+        ariaLabel: jt('healthPill.engine.ariaLabel', 'Engine and graphics memory'),
+        regions: {
+          head: buildEngineHead(engine, row.busy ? { tone: 'pending', text: row.busy.word } : engine.badge),
+          hint: hintLine(engine.hint),
+          actions: row.html,
+          memory: buildMemoryRegion(engine.memory),
+          facts: facts.buildRemoteRegion(), // row 229 C7: the one Phones line, visible without opening Technical details
+          ...shared,
+          tech: '<details class="workbench-health-popover-tech"><summary>' + escapeHtml(jt('healthPill.engine.tech', 'Technical details')) + '</summary>' + tech + '</details>',
+        },
+      };
+    }
+    const summary = normString(state.toneLabel && state.toneLabel.summary);
+    const lifecycle = snapshot.runtime && snapshot.runtime.lifecycle;
+    const row = buildActionsRegion([
+      ...(lifecycle && lifecycle.model_state === 'unavailable' ? [{ label: jt('healthPill.popover.retry', 'Retry'), action: 'retry-model' }] : []),
+      ...restartActions(snapshot),
+    ], ex.busy);
+    return {
+      className: 'workbench-health-popover',
+      tone: state.toneLabel.tone || 'muted',
+      ariaLabel,
+      regions: {
+        head: statusHead(state.toneLabel.label),
+        hint: summaryLine(summary),
+        actions: row.html,
+        facts: facts.buildFactsBody(snapshot, ex),
+        ...shared,
+      },
+    };
   }
 
   function buildPopoverMarkup(state, snapshot, extras) {
-    if (state.error) {
-      return ''
-        + '<div class="workbench-health-popover" id="' + ID_POPOVER + '" role="dialog"'
-        + ' tabindex="-1" aria-label="' + escapeHtml(jt('healthPill.popover.ariaLabel', 'Runtime health')) + '" data-health-tone="danger">'
-        + '<div class="workbench-health-popover-status">'
-        + '<span class="workbench-health-pill-dot" aria-hidden="true"></span>'
-        + '<span>' + escapeHtml(jt('healthPill.error', 'Error')) + '</span>'
-        + '</div>'
-        + '<div class="workbench-health-popover-empty">' + escapeHtml(state.error) + '</div>'
-        + '</div>';
-    }
-
-    if (!snapshot) {
-      return ''
-        + '<div class="workbench-health-popover" id="' + ID_POPOVER + '" role="dialog"'
-        + ' tabindex="-1" aria-label="' + escapeHtml(jt('healthPill.popover.ariaLabel', 'Runtime health')) + '" data-health-tone="pending">'
-        + '<div class="workbench-health-popover-status">'
-        + '<span class="workbench-health-pill-dot" aria-hidden="true"></span>'
-        + '<span>' + escapeHtml(jt('healthPill.popover.loadingStatus', 'Loading status…')) + '</span>'
-        + '</div>'
-        + '<div class="workbench-health-popover-empty">' + escapeHtml(jt('healthPill.popover.loading', 'Loading')) + '</div>'
-        + '</div>';
-    }
-
-    const lifecycleFacet = snapshot.runtime && snapshot.runtime.lifecycle;
-    const lifecycle = formatLifecycleDetail(lifecycleFacet);
-    const engine = formatEngineModel(snapshot);
-    const issues = formatRecentIssues(snapshot);
-    const acquisition = formatModelAcquisition(snapshot);
-    const managedServer = formatManagedServer(snapshot);
-    const modelUnavailable = lifecycleFacet?.model_state === 'unavailable';
-    const summary = normString(state.toneLabel && state.toneLabel.summary);
-    const tone = escapeHtml(state.toneLabel.tone || 'muted');
-    const recentErrors = extras && Array.isArray(extras.recentErrors) ? extras.recentErrors : [];
-    const runMode = extras && extras.runMode === 'auto' ? 'auto' : 'ask';
-    const pauseState = extras && ['requested', 'paused'].includes(extras.pauseState)
-      ? extras.pauseState
-      : 'none';
-    const pauseSummary = pauseState === 'requested'
-      ? jt('healthPill.runMode.pauseRequested', 'Auto · Pause requested')
-      : (pauseState === 'paused'
-        ? jt('healthPill.runMode.paused', 'Auto · Paused')
-        : '');
-    const runModeSummary = jt('healthPill.runMode.autoSummary', 'Auto — tools run without asking')
-      + (pauseSummary ? ' · ' + pauseSummary : '');
-    const hasLifecycle = lifecycleFacet && lifecycleFacet.available === true
-      && lifecycle.html !== escapeHtml('idle');
-    /* The composer always emits a model_acquisition object (idle stages mirror
-     * lifecycle state), so presence alone would render a permanent filler row —
-     * only an in-flight or failed acquisition carries information. */
-    const acquisitionStage = normString(
-      lifecycleFacet && lifecycleFacet.model_acquisition && lifecycleFacet.model_acquisition.stage
-    ).toLowerCase();
-    const hasAcquisition = acquisitionStage === 'acquiring' || acquisitionStage === 'unavailable';
-    const hasIssues = issues.none !== true;
-    // The engine block (row 194): plain words and the card first, today's fact lines in a closed fold.
-    const engineView = extras && extras.engine;
-
-    const factsHtml = '<div class="workbench-health-popover-facts">'
-      + (runMode === 'auto'
-        ? buildPopoverRow(
-          jt('healthPill.runMode.rowLabel', 'Run mode'),
-          escapeHtml(runModeSummary),
-          pauseState === 'paused' ? 'danger' : (pauseState === 'requested' ? 'warning' : '')
-        )
-        : '')
-      + '<div class="workbench-health-popover-fact workbench-health-popover-row-value-'
-      + engine.valueClass + '">' + engine.html + '</div>'
-      + (hasLifecycle
-        ? '<div class="workbench-health-popover-fact">' + lifecycle.html + '</div>'
-        : '')
-      + buildLastLoadFact(lifecycleFacet)
-      + (hasAcquisition
-        ? '<div class="workbench-health-popover-fact workbench-health-popover-row-value-'
-          + acquisition.valueClass + '">' + acquisition.html + '</div>'
-        : '')
-      + (managedServer
-        ? '<div class="workbench-health-popover-fact workbench-health-popover-row-value-'
-          + managedServer.valueClass + '">' + managedServer.html + '</div>'
-        : '')
-      + (hasIssues
-        ? '<div class="workbench-health-popover-fact workbench-health-popover-row-value-warning">'
-          + issues.html + '</div>'
-        : '')
-      + buildLoadFact(extras && extras.systemStats)
-      + '</div>';
-    const actionsHtml = '<div class="workbench-health-popover-actions">'
-      + (engineView ? engineView.actionsHtml : '')
-      + (managedServer && managedServer.needsRestart
-        ? (managedServer.kind === 'ninfer'
-          ? buildPopoverAction(jt('healthPill.popover.restartNinfer', 'Restart NInfer'), 'restart-ninfer')
-          : managedServer.kind === 'strata'
-            ? buildPopoverAction(jt('healthPill.popover.restartStrata', 'Restart Strata'), 'restart-strata')
-            : buildPopoverAction(jt('healthPill.popover.restartLlamaServer', 'Restart llama-server'), 'restart-llama-server'))
-        : '')
-      + (engineView
-        ? buildPopoverAction(jt('healthPill.popover.models', 'Models'), 'open-models')
-        : modelUnavailable
-          ? buildPopoverAction(jt('healthPill.popover.retry', 'Retry'), 'retry-model')
-            + buildPopoverAction(jt('healthPill.popover.models', 'Models'), 'open-models')
-          : '')
-      + buildPopoverAction(jt('healthPill.popover.diagnostics', 'Diagnostics'), 'open-runtime-health')
-      + buildPopoverAction(jt('healthPill.popover.logs', 'Logs'), 'open-logs')
-      + buildPopoverAction(extras && extras.titlebarLoad === true
-        ? jt('healthPill.popover.hideLoad', 'Hide load from title bar')
-        : jt('healthPill.popover.showLoad', 'Show load in title bar'), 'toggle-titlebar-load')
-      + (recentErrors.length ? buildPopoverAction(jt('healthPill.popover.clearErrors', 'Clear errors'), 'clear-errors') : '')
-      + '</div>';
-
-    return ''
-      + '<div class="workbench-health-popover' + (engineView ? ' workbench-health-popover--engine' : '') + '" id="' + ID_POPOVER + '" role="dialog"'
-      + ' tabindex="-1" aria-label="' + escapeHtml(engineView ? jt('healthPill.engine.ariaLabel', 'Engine and graphics memory') : jt('healthPill.popover.ariaLabel', 'Runtime health')) + '" data-health-tone="' + tone + '">'
-      + '<div class="workbench-health-popover-status">'
-      + '<span class="workbench-health-pill-dot" aria-hidden="true"></span>'
-      + '<span>' + escapeHtml(engineView ? engineView.heading : state.toneLabel.label) + '</span>'
-      + '</div>'
-      + (engineView || summary ? '<div class="workbench-health-popover-summary">'
-        + escapeHtml(engineView ? engineView.summary : summary) + '</div>' : '')
-      + (engineView ? engineView.gpuHtml : factsHtml)
-      + buildRecentErrorsSection(extras)
-      + (extras && extras.gpuSection ? extras.gpuSection : '')
-      + actionsHtml
-      + (engineView
-        ? '<details class="workbench-health-popover-tech"><summary>' + escapeHtml(jt('healthPill.engine.tech', 'Technical details')) + '</summary>' + factsHtml + '</details>'
-        : '')
-      + '</div>';
+    return patch.buildPopoverShell(buildPopoverRegions(state, snapshot, extras));
   }
 
   function positionPopover(button, popover) {
     if (!button || !popover) return;
     const rect = button.getBoundingClientRect();
-    const popHeight = popover.offsetHeight || 200;
-    const viewportH = (typeof window !== 'undefined' && window.innerHeight) || 800;
-    const viewportW = (typeof window !== 'undefined' && window.innerWidth) || 1200;
-    const showBelow = rect.bottom + popHeight + 16 < viewportH;
-    const top = showBelow ? Math.round(rect.bottom + 8) : Math.round(rect.top - popHeight - 8);
+    const view = (popover.ownerDocument && popover.ownerDocument.defaultView) || {};
+    const viewportH = view.innerHeight || 800;
+    const viewportW = view.innerWidth || 1200;
+    // Always below the pill (and the title bar): a tall popover scrolls inside its own height instead of flipping above.
+    const bar = typeof button.closest === 'function' ? button.closest('.titlebar') : null;
+    const top = Math.round(Math.max(rect.bottom, bar ? bar.getBoundingClientRect().bottom : 0) + 8);
     const popWidth = popover.offsetWidth || 320;
     let left = Math.round(rect.right - popWidth);
     if (left < 12) left = 12;
     if (left + popWidth > viewportW - 12) left = viewportW - popWidth - 12;
     popover.style.top = top + 'px';
+    popover.style.maxHeight = Math.max(0, viewportH - top - 16) + 'px';
     popover.style.left = left + 'px';
   }
 
@@ -540,14 +332,17 @@
     buildPillMarkup,
     buildPopoverRow,
     buildPopoverMarkup,
+    buildPopoverRegions,
     buildRecentErrorsSection,
     formatRelativeTime,
-    formatLifecycleDetail,
     formatLoadClock,
-    engineLabelForRuntime,
-    formatEngineModel,
-    formatModelAcquisition,
-    formatRecentIssues,
+    adapterUsageMb: facts.adapterUsageMb,
+    readModelResidency: facts.readModelResidency,
+    engineLabelForRuntime: facts.engineLabelForRuntime,
+    friendlyEngineName: facts.friendlyEngineName,
+    formatEngineModel: facts.formatEngineModel,
+    formatModelAcquisition: facts.formatModelAcquisition,
+    formatRecentIssues: facts.formatRecentIssues,
     positionPopover,
   };
 });

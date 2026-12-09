@@ -24,8 +24,8 @@
   display: none;
 }
 
-/* Row 138: the More menu's "Change pictures" toggle is a per-device view preference. While the root carries
-   data-change-pictures-hidden (renderer-transcript-view-utils.js), Changes shows no picture block. */
+/* Row 138: "Change pictures" is a per-device view preference; row 204 moved its toggle to the Changes header. While
+   the root carries data-change-pictures-hidden (renderer-code-review-rail.js), Changes shows no picture block. */
 :root[data-change-pictures-hidden] .artifact-review-panel .cp-slot {
   display: none;
 }

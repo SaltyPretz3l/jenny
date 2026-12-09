@@ -3,6 +3,7 @@
 const { LOOP_PROTOCOL_ERROR_CODES } = require('./error-codes');
 const { buildToolResultMessageId } = require('./tool-message-id');
 const { normalizeId } = require('../shared/normalize');
+const { isRecord } = require('../value-utils');
 
 const TOOL_INTERRUPTED_OUTPUT = 'System error: tool execution interrupted. Retry if needed.';
 // A user Stop is not a system error: say who stopped the call (F3).
@@ -10,10 +11,6 @@ const TOOL_STOPPED_OUTPUT = 'Tool execution stopped by the user before it finish
 const TERMINAL_TOOL_STATUSES = new Set([
   'cancelled', 'complete', 'denied', 'error', 'interrupted',
 ]);
-
-function isRecord(value) {
-  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
-}
 
 function normalizeToolStatus(value) {
   const normalized = normalizeId(value)

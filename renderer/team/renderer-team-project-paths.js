@@ -4,9 +4,11 @@
  *   only while the host serves files; any other path stays text. Click, Enter or Space opens it in the explorer; right-click,
  *   Shift+F10, Menu or the hover "⋯" give Open preview, Copy path, Copy name. No IDE or Reveal: the file is on the host.
  * - The head's Files button, the box's "@" button, and "@" in the box: a picker of the project's files (read once, kept 30 s,
- *   50 shown at most, filtered as you type) that inserts the path as text.
- * `createPaths({ root, teamId, projectId, projectName(), files(), call(method, payload), field(), shell(), off })`; `off` is the
- * Board's column (no preview column to open into). Paths are host or model text: escaped where drawn, `dir="auto"`. */
+ *   50 shown at most, filtered as you type) that inserts the path as text. Row 223 C7: #team's mention list comes first in
+ *   it, `people()` ({ id, name }: Jenny, then the project's members), filtered by the start of any word of a name; a pick
+ *   inserts "@Name " and is told to `mentioned(person)`.
+ * `createPaths({ root, teamId, projectId, projectName(), files(), call(method, payload), field(), shell(), off, people(), mentioned(person), picked(path) })`;
+ * `off` is the Board's column (no preview column to open into). Paths and names are host or model text: escaped where drawn, `dir="auto"`. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory();
@@ -63,6 +65,8 @@
     let menuEl = null;
     let disposed = false;
     const enabled = () => !disposed && !o.off && o.files() === true;
+    const peopleOf = () => (!disposed && !o.off && typeof o.people === 'function' ? o.people() || [] : []);
+    const pickable = () => enabled() || peopleOf().length > 0;
     const field = () => o.field();
 
     function stamp(el, path) {
@@ -124,21 +128,24 @@
       menuEl = shell.ownerDocument.createElement('div');
       Object.assign(menuEl, { className: 'team-menu team-menu--mention team-menu--files', id: 'teamFilePick-' + o.projectId, hidden: true });
       menuEl.setAttribute('role', 'listbox');
-      menuEl.setAttribute('aria-label', jt('team.paths.pickLabel', 'Project files'));
+      menuEl.setAttribute('aria-label', typeof o.people === 'function' ? jt('team.paths.pickPeople', 'People and project files') : jt('team.paths.pickLabel', 'Project files'));
       shell.appendChild(menuEl);
       return menuEl;
     }
 
-    // Names that start with `query` first, then names that hold it, then paths that do.
+    // The people whose name has a word starting with `query`, then the files: names that start with it first, then names that
+    // hold it, then paths that do. Each entry is { person } or { path }.
     function matches(query) {
       const q = query.toLowerCase();
+      const people = peopleOf().filter((p) => !q || String(p.name).toLowerCase().split(/\s+/).some((word) => word.startsWith(q))).map((person) => ({ person }));
+      if (!enabled()) return people.slice(0, MAX.shown);
       const ranked = [];
       for (const { path } of data.list || []) {
         const low = path.toLowerCase();
         const rank = !q || nameOf(low).startsWith(q) ? 0 : nameOf(low).includes(q) ? 1 : low.includes(q) ? 2 : -1;
         if (rank >= 0) ranked.push({ path, rank });
       }
-      return ranked.sort((a, b) => a.rank - b.rank).slice(0, MAX.shown).map((entry) => entry.path);
+      return people.concat(ranked.sort((a, b) => a.rank - b.rank).map((entry) => ({ path: entry.path }))).slice(0, MAX.shown);
     }
     const noteText = () => (data.status === 'failed' ? jt('team.paths.pickFailed', 'Could not read the list of files.')
       : data.list === null ? jt('team.paths.pickLoading', 'Reading the list of files…') : jt('team.paths.pickNone', 'No file matches.'));
@@ -155,8 +162,9 @@
       pick.shown = matches(pick.token.query);
       pick.index = Math.min(pick.index, Math.max(0, pick.shown.length - 1));
       const text = (cls, value) => '<span class="' + cls + '" dir="auto">' + escapeHtml(value) + '</span>';
-      el.innerHTML = pick.shown.map((path, i) => '<div class="team-row team-row--link" role="option" id="' + el.id + '-' + i + '" aria-selected="' + (i === pick.index) + '" data-team-pick="' + i + '">'
-        + text('team-row__name', nameOf(path)) + (dirOf(path) ? text('team-row__note', dirOf(path)) : '') + '</div>').join('')
+      const label = (entry) => (entry.person ? text('team-row__name', '@' + entry.person.name) : text('team-row__name', nameOf(entry.path)) + (dirOf(entry.path) ? text('team-row__note', dirOf(entry.path)) : ''));
+      el.innerHTML = pick.shown.map((entry, i) => '<div class="team-row team-row--link" role="option" id="' + el.id + '-' + i + '" aria-selected="' + (i === pick.index) + '" data-team-pick="' + i + '">'
+        + label(entry) + '</div>').join('')
         + (pick.shown.length ? '' : '<div class="team-menu__note" role="status" dir="auto">' + escapeHtml(noteText()) + '</div>');
       input.setAttribute('aria-autocomplete', 'list');
       input.setAttribute('aria-controls', el.id);
@@ -203,21 +211,24 @@
     }
     function onInput() {
       const input = field();
-      const token = input && enabled() && !input.closest('[hidden]') ? tokenAt(input) : null;
-      if (!token) { close(); return; }
+      const token = input && pickable() && !input.closest('[hidden]') ? tokenAt(input) : null;
+      // With no files to offer, a name that matches nobody closes the list (#team's mention list does the same).
+      if (!token || (!enabled() && !matches(token.query).length)) { close(); return; }
       if (!pick.open || pick.token.query !== token.query) pick.index = 0;
       Object.assign(pick, { open: true, token });
       render();
-      void read();
+      if (enabled()) void read();
     }
-    function choose(path) {
+    function choose(entry) {
       const input = field();
-      if (!input || !pick.token || !path) return;
+      if (!input || !pick.token || !entry) return;
       const token = tokenAt(input) || pick.token;
-      input.setRangeText(path + ' ', token.start, token.end, 'end');
+      input.setRangeText((entry.person ? '@' + entry.person.name : entry.path) + ' ', token.start, token.end, 'end');
+      if (entry.person && typeof o.mentioned === 'function') o.mentioned(entry.person);
       pick.open = false;
       render();
       typed(input);
+      if (entry.path && typeof o.picked === 'function') o.picked(entry.path); // row 223 Phase 7: the path also becomes a File chip
     }
     // The field took text from here: its own input event follows (the draft is kept, the picker looks again).
     function typed(input) {
@@ -226,7 +237,7 @@
     }
     function openFromButton() {
       const input = field();
-      if (!input || !enabled() || input.closest('[hidden]')) return;
+      if (!input || !pickable() || input.closest('[hidden]')) return;
       const from = input.selectionStart ?? input.value.length;
       const lead = from > 0 && !/\s/.test(input.value[from - 1]) ? ' ' : '';
       input.setRangeText(lead + '@', from, input.selectionEnd ?? from, 'end');
@@ -261,7 +272,7 @@
         return;
       }
       const option = near(event, '[data-team-pick]');
-      if (within(option)) { stop(event); choose(pick.shown[Number(option.dataset.teamPick)]); return; }
+      if (option && menuEl && menuEl.contains(option)) { stop(event); choose(pick.shown[Number(option.dataset.teamPick)]); return; } // only the list's own options
       const more = near(event, '.chat-path-more');
       const chip = more ? more.previousElementSibling : near(event, '[data-team-path]');
       if (!within(chip) || !chip.dataset || !chip.dataset.teamPath) return;
@@ -301,13 +312,13 @@
       mark,
       enabled,
       /** Files switched on or off. */
-      refresh() { for (const box of marked) mark(box); if (!enabled()) close(); },
-      /** The head's Files button ('' on the Board); greyed with its reason while the host serves no files. */
-      headButton() {
-        if (o.off) return '';
+      refresh() { for (const box of marked) mark(box); if (!pickable()) close(); },
+      /** The head's actions ('' on the Board): `lead` (Catch me up) first, then the Files button, greyed with its reason while the host serves no files. */
+      headButton(lead = '') {
+        if (o.off) return lead ? '<div class="team-head__actions">' + lead + '</div>' : '';
         const on = enabled();
         const title = on ? jt('team.paths.filesTitle', 'Files in this project') : jt('team.paths.filesOff', 'This team’s host cannot give Jenny access to files yet');
-        return '<div class="team-head__actions">' + actionButton({ plain: true, className: 'team-icon-btn', disabled: !on, title, dataset: { 'project-action': 'files-open' },
+        return '<div class="team-head__actions">' + lead + actionButton({ plain: true, className: 'team-icon-btn', disabled: !on, title, dataset: { 'project-action': 'files-open' },
           trustedHtml: FOLDER + '<span>' + escapeHtml(jt('team.paths.files', 'Files')) + '</span>' }) + '</div>';
       },
       dispose() {

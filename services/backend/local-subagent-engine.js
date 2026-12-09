@@ -19,6 +19,7 @@ const { registerExactSecret } = require('./exact-secret-redaction');
 const {
   findNinferArtifactForModel, ninferServerStops, stopManagedServerOrAbort,
 } = require('./ninfer-load-path');
+const { isRecord: isPlainObject } = require('../value-utils');
 
 const ENGINES = Object.freeze(['ninfer', 'llama-server']);
 const DEFAULT_SETTING = Object.freeze({ engine: '', model: '' });
@@ -29,10 +30,6 @@ const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost']);
 // stopManagedServerOrAbort labels (its log events and copy).
 const STOP_LABELS = Object.freeze({ ninfer: 'ninfer', 'llama-server': 'llama_server' });
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 function validModel(value) {
   return typeof value === 'string' && value.length > 0 && value.length <= MAX_MODEL_CHARS
@@ -306,6 +303,16 @@ function localSubagentEngineOwnsManager(service, kind) {
   return pickedSetting(service).engine === kind;
 }
 
+// The same answer for a caller that must never fail on a half-built service (a status
+// observer, the re-broker, an engine action).
+function ownsHelper(service, kind) {
+  try {
+    return localSubagentEngineOwnsManager(service, kind) === true;
+  } catch (_error) {
+    return false;
+  }
+}
+
 // GPU handoff under a cloud primary: a ready, owned helper to park, or whether
 // a managed server is resident at all (then the GPU is not free by design).
 // With no helper picked, the handoff is exactly what it was before row 179.
@@ -335,6 +342,7 @@ module.exports = {
   localSubagentEngineLoadPlan,
   localSubagentEngineOwnsManager,
   normalizeLocalSubagentEngine,
+  ownsHelper,
   residentLocalSubagentEngine,
   startLocalSubagentEngine,
   syncLocalSubagentEngine,

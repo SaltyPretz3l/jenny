@@ -460,3 +460,25 @@ test('Strata settings backfill, bound every field, and deep-merge the watchdog a
   assert.equal(service.updateStrataSettings({ context: null }).context, null, 'back to largest that fits');
   assert.equal(new ShellConfigService({ userDataPath, env: {} }).getLocalEngines().strata.lastUsed, true);
 });
+
+// Row 216 phase 2: storage.modelsFolder is written only by main-side tools (the storage move tool).
+test('storage.modelsFolder survives load and unrelated writes, drops bad shapes, and no managed patch sets it', () => {
+  const modelsFolder = path.join(os.tmpdir(), 'jenny-storage-root-row216');
+  assert.deepEqual(normalizeState({}).storage, { modelsFolder: '' });
+  assert.equal(normalizeState({ storage: { modelsFolder } }).storage.modelsFolder, modelsFolder);
+  for (const bad of ['relative\\models', '\\\\server\\share\\models', 42, null, `${modelsFolder}\nx`]) {
+    assert.equal(normalizeState({ storage: { modelsFolder: bad } }).storage.modelsFolder, '', String(bad));
+  }
+
+  const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-storage-setting-'));
+  trackDirectory(userDataPath);
+  fs.writeFileSync(path.join(userDataPath, 'shell-config.json'), JSON.stringify({ version: CONFIG_VERSION, storage: { modelsFolder } }));
+  const service = new ShellConfigService({ userDataPath, env: {} });
+  assert.equal(service.getState().storage.modelsFolder, modelsFolder);
+  service.updateStartupModelLoad(false);
+  service.updateManagedLlamaServer({ storage: { modelsFolder: 'D:\\elsewhere' }, modelsFolder: 'D:\\elsewhere' });
+  assert.equal(service.getState().storage.modelsFolder, modelsFolder);
+  const persisted = JSON.parse(fs.readFileSync(service.store.filePath, 'utf8'));
+  assert.deepEqual(persisted.storage, { modelsFolder });
+  assert.equal(JSON.stringify(persisted.localEngines).includes('elsewhere'), false);
+});

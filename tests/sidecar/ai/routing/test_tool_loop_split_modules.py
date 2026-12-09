@@ -105,3 +105,44 @@ def test_engine_stall_settles_rows_and_raises_the_coded_failure(
     assert phrase in raised.value.message
     assert "240s" in raised.value.message
     assert host.settled == ["engine_stalled"]
+
+
+def test_split_phase_mixins_compose_into_the_runner() -> None:
+    from sidecar.ai.routing import tool_loop_calls, tool_loop_calls_phases, tool_loop_run_steps
+
+    runner = tool_loop_run._ToolLoopRun
+    assert issubclass(runner, tool_loop_run_steps._RunStepsMixin)
+    assert issubclass(tool_loop_calls._ToolCallPhasesMixin, tool_loop_calls_phases._ToolCallRoundMixin)
+    assert {step.name for step in tool_loop_run_steps._Step} == {"PROCEED", "CONTINUE"}
+
+
+def test_verification_gate_retries_appends_its_note_or_passes_the_reply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sidecar.ai.routing import tool_loop_finalize_phases as phases
+
+    resets: list[str] = []
+    monkeypatch.setattr(
+        tool_loop.loop_event_emit,
+        "emit_stream_reset_for_retry",
+        lambda _runtime, _types, *, reason: resets.append(reason),
+    )
+    retried: list[Any] = []
+    monkeypatch.setattr(phases, "retry_for_verification_gate", lambda _loop, fb: retried.append(fb))
+
+    def loop_with(decision: Any) -> Any:
+        return SimpleNamespace(
+            runtime=None, streamed_event_types=set(), _run_verification_gate=lambda _i: decision
+        )
+
+    retry = SimpleNamespace(retry=True, feedback="run the tests", note="")
+    assert phases.apply_verification_gate(loop_with(retry), "done", 3) is None
+    assert retried == ["run the tests"]
+
+    noted = SimpleNamespace(retry=False, feedback=None, note=" (unverified)")
+    assert phases.apply_verification_gate(loop_with(noted), "done", 3) == "done (unverified)"
+    assert resets == ["deterministic_replacement"]
+
+    plain = SimpleNamespace(retry=False, feedback=None, note="")
+    assert phases.apply_verification_gate(loop_with(plain), "done", 3) == "done"
+    assert phases.apply_verification_gate(loop_with(noted), "", 3) == ""

@@ -91,6 +91,12 @@ Application and worker images must be the same build: schema version remains 1,
 and differing submit key sets fail closed (`request_keys_not_exact` or
 `worker_request_keys_invalid`). Old persisted admissions without `input_root`
 are accepted only for interrupted recovery and are never replayed.
+`submit` may carry one optional key, `env`: at most 64 variables, 4 KiB a value
+and 32 KiB in all, for that one job. Only the desktop sandbox sends it, with the
+project's `.env` variables (row 224 slice 0.2b); a hosted or Team host never
+does. The worker keeps it in memory for the run, never in the persisted
+admission, and its fixed `PATH`, `HOME`, `LANG` and `LC_ALL` and the shell and
+loader names (`ENV`, `BASH_ENV`, `IFS`, `LD_*` and the like) cannot come from it.
 The request envelope is bounded to 128 KiB, the response to 3 MiB, and socket
 transport waits are limited to five seconds. Submit retries match the complete
 live admission exactly. A stale incarnation, mismatched job, malformed state,

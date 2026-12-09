@@ -29,6 +29,7 @@
     'renderTestOutput',
     'renderActivity',
     'renderOutline', // row 82 O1: an optional view, self-gated like the rest
+    'renderDebug', // row 224 C6: the Debug tab
   ]);
 
   function createIdeLayout(deps) {

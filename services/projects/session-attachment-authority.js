@@ -11,6 +11,26 @@ const MAX_DRAFT_IMAGE_RECEIPTS = 4096;
 const MAX_ATTACHMENT_ID_CHARS = 256;
 const MAX_ASSET_PATH_CHARS = 4096;
 const importScopes = new WeakMap();
+// Managed asset kinds that carry a receipt (row 143 S2 adds audio beside images).
+const ASSET_KINDS = new Set(['image', 'audio']);
+
+function assetKind(entry) {
+  return String(entry?.kind || '').trim().toLowerCase();
+}
+
+// Per-kind refusals; the image sentences are the historical ones and stay as they were.
+function kindError(kind, name) {
+  if (kind === 'audio') {
+    if (name === 'identityInvalid') return new Error(t('main.attachments.audioIdentityInvalid', 'Audio attachment identity is invalid.'));
+    if (name === 'managedStoreRequired') return new Error(t('main.attachments.audioManagedStoreRequired', 'Audio attachments must come from the app-managed local asset store.'));
+    if (name === 'notAuthorizedForNewSession') return new Error(t('main.attachments.audioNotAuthorizedForNewSession', 'Audio attachment is not authorized for this new session.'));
+    return new Error(t('main.attachments.audioNotAuthorizedForSession', 'Audio attachment is not authorized for this session.'));
+  }
+  if (name === 'identityInvalid') return new Error(t('main.attachments.imageIdentityInvalid', 'Image attachment identity is invalid.'));
+  if (name === 'managedStoreRequired') return new Error(t('main.attachments.managedStoreRequired', 'Image attachments must come from the app-managed local asset store.'));
+  if (name === 'notAuthorizedForNewSession') return new Error(t('main.attachments.notAuthorizedForNewSession', 'Image attachment is not authorized for this new session.'));
+  return new Error(t('main.attachments.notAuthorizedForSession', 'Image attachment is not authorized for this session.'));
+}
 
 function boundedToken(value, maxChars) {
   const token = typeof value === 'string' ? value.trim() : '';
@@ -93,11 +113,11 @@ function fileSha256(filePath) {
   return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
 }
 
-function canonicalImageReferences(record) {
+function canonicalAssetReferences(record) {
   const references = [];
   for (const message of Array.isArray(record?.messages) ? record.messages : []) {
     for (const attachment of Array.isArray(message?.attachments) ? message.attachments : []) {
-      if (String(attachment?.kind || '').trim().toLowerCase() === 'image') {
+      if (ASSET_KINDS.has(assetKind(attachment))) {
         references.push({
           id: String(attachment.id || '').trim(),
           assetPath: String(attachment.assetPath || '').trim(),
@@ -146,7 +166,13 @@ class SessionAttachmentAuthority {
     return scope;
   }
 
+  // Kept for callers that import images only.
   registerImportedImages(scope, attachments) {
+    return this.registerImportedAssets(scope, (Array.isArray(attachments) ? attachments : [])
+      .filter((entry) => assetKind(entry) === 'image'));
+  }
+
+  registerImportedAssets(scope, attachments) {
     const captured = importScopes.get(scope);
     if (!captured || captured.owner !== this) {
       throw new Error(t('main.attachments.importScopeInvalid', 'Attachment import scope is invalid.'));
@@ -166,12 +192,13 @@ class SessionAttachmentAuthority {
     }
     this._settleReceipts();
     const images = (Array.isArray(attachments) ? attachments : [])
-      .filter((entry) => String(entry?.kind || '').trim().toLowerCase() === 'image')
-      .map((entry) => this._normalizeImage(entry));
+      .filter((entry) => ASSET_KINDS.has(assetKind(entry)))
+      .map((entry) => this._normalizeAsset(entry));
     const incoming = new Map();
     for (const image of images) {
       const existingIncoming = incoming.get(image.id);
-      if (existingIncoming && existingIncoming.assetPath !== image.assetPath) {
+      if (existingIncoming && (existingIncoming.assetPath !== image.assetPath
+        || existingIncoming.kind !== image.kind)) {
         throw new Error(t('main.attachments.importImageConflict', 'Attachment import contains a conflicting image identity.'));
       }
       incoming.set(image.id, image);
@@ -185,6 +212,7 @@ class SessionAttachmentAuthority {
       }
       if (existing.assetPath !== image.assetPath
         || existing.sha256 !== image.sha256
+        || existing.kind !== image.kind
         || !sameOptionalSessionIdentity(existing.identity, captured.identity)) {
         throw new Error(t('main.attachments.importReceiptConflict', 'Attachment import conflicts with an existing receipt.'));
       }
@@ -196,6 +224,7 @@ class SessionAttachmentAuthority {
       if (!this._receipts.has(image.id)) {
         this._receipts.set(image.id, {
           id: image.id,
+          kind: image.kind,
           assetPath: image.assetPath,
           sha256: image.sha256,
           authority: captured.authority,
@@ -224,46 +253,48 @@ class SessionAttachmentAuthority {
       throw new Error(t('main.attachments.newSessionIdentityInUse', 'New-session image attachment identity is already in use.'));
     }
     const normalized = (Array.isArray(attachments) ? attachments : [])
-      .map((entry) => ({ entry, image: this._normalizeImage(entry) }));
+      .map((entry) => ({ entry, image: this._normalizeAsset(entry) }));
     const toReserve = [];
     const unresolved = [];
     for (const { image } of normalized) {
       const receipt = this._receipts.get(image.id);
       if (!receipt) {
         if (invalidatedReceiptIds.has(image.id)) {
-          throw new Error(t('main.attachments.notAuthorizedForSession', 'Image attachment is not authorized for this session.'));
+          throw kindError(image.kind, 'notAuthorizedForSession');
         }
         unresolved.push(image);
         continue;
       }
-      if (receipt.assetPath !== image.assetPath || receipt.sha256 !== image.sha256) {
-        throw new Error(t('main.attachments.notAuthorizedForSession', 'Image attachment is not authorized for this session.'));
+      if (receipt.assetPath !== image.assetPath || receipt.sha256 !== image.sha256
+        || (receipt.kind || 'image') !== image.kind) {
+        throw kindError(image.kind, 'notAuthorizedForSession');
       }
       if (requested) {
         if (!sameSessionIdentity(receipt.identity, identity)
           || !this._projectAuthorityCurrent(requested, identity, receipt.authority)) {
-          throw new Error(t('main.attachments.notAuthorizedForSession', 'Image attachment is not authorized for this session.'));
+          throw kindError(image.kind, 'notAuthorizedForSession');
         }
       } else {
         if (receipt.identity || (receipt.reservedSessionId
           && receipt.reservedSessionId !== resolved)) {
-          throw new Error(t('main.attachments.notAuthorizedForNewSession', 'Image attachment is not authorized for this new session.'));
+          throw kindError(image.kind, 'notAuthorizedForNewSession');
         }
         toReserve.push(receipt);
       }
     }
     if (unresolved.length) {
       if (!requested) {
-        throw new Error(t('main.attachments.notAuthorizedForNewSession', 'Image attachment is not authorized for this new session.'));
+        throw kindError(unresolved[0].kind, 'notAuthorizedForNewSession');
       }
       const sessionRecord = readSessionRecord(this._sessionStore, requested);
-      const canonical = new Set(canonicalImageReferences(sessionRecord).map((entry) => (
+      const canonical = new Set(canonicalAssetReferences(sessionRecord).map((entry) => (
         `${entry.id}\0${normalizedPathKey(entry.assetPath)}`
       )));
-      if (unresolved.some((image) => !canonical.has(
+      const refused = unresolved.find((image) => !canonical.has(
         `${image.id}\0${normalizedPathKey(image.assetPath)}`
-      ))) {
-        throw new Error(t('main.attachments.notAuthorizedForSession', 'Image attachment is not authorized for this session.'));
+      ));
+      if (refused) {
+        throw kindError(refused.kind, 'notAuthorizedForSession');
       }
     }
     for (const receipt of toReserve) receipt.reservedSessionId = resolved;
@@ -316,7 +347,7 @@ class SessionAttachmentAuthority {
     const identity = sessionIdentity(readSessionSummary(this._sessionStore, id));
     const record = identity ? readSessionRecord(this._sessionStore, id) : null;
     if (!identity || !record) return 0;
-    const canonical = new Set(canonicalImageReferences(record).map((entry) => (
+    const canonical = new Set(canonicalAssetReferences(record).map((entry) => (
       `${entry.id}\0${normalizedPathKey(entry.assetPath)}`
     )));
     let deletedCount = 0;
@@ -344,18 +375,24 @@ class SessionAttachmentAuthority {
   }
 
   _normalizeImage(entry) {
+    return this._normalizeAsset(entry, 'image');
+  }
+
+  // An entry without a known asset kind is judged as an image, as before audio existed.
+  _normalizeAsset(entry, forcedKind = '') {
+    const declared = forcedKind || assetKind(entry);
+    const kind = ASSET_KINDS.has(declared) ? declared : 'image';
     const id = boundedToken(entry?.id, MAX_ATTACHMENT_ID_CHARS);
     const suppliedPath = String(entry?.assetPath || '').trim();
     if (!id || !suppliedPath || suppliedPath.length > MAX_ASSET_PATH_CHARS) {
-      throw new Error(t('main.attachments.imageIdentityInvalid', 'Image attachment identity is invalid.'));
+      throw kindError(kind, 'identityInvalid');
     }
-    const assetPath = this._assetStore.resolveManagedAssetRealPath(suppliedPath, {
-      kind: 'image',
-    });
+    // Each kind resolves against its own store folder: an image path never passes as audio.
+    const assetPath = this._assetStore.resolveManagedAssetRealPath(suppliedPath, { kind });
     if (!assetPath || assetPath.length > MAX_ASSET_PATH_CHARS) {
-      throw new Error(t('main.attachments.managedStoreRequired', 'Image attachments must come from the app-managed local asset store.'));
+      throw kindError(kind, 'managedStoreRequired');
     }
-    return { id, assetPath, sha256: fileSha256(assetPath) };
+    return { id, kind, assetPath, sha256: fileSha256(assetPath) };
   }
 
   _captureProjectAuthority(sessionId, identity) {

@@ -238,7 +238,7 @@ test('normalizeWorkspaceIde applies defaults and clamps', () => {
     trimTrailingWhitespace: false,
     insertFinalNewline: false,
     rulers: [],
-    workbenchLayout: null,
+    workbenchLayout: null, lspProgramCpp: '', lspProgramPython: '', lspProgramTypescript: '', lspProgramRust: '', debugAdapterPython: '', debugAdapterLldb: '', debugAdapterGdb: '', devcontainerAgentCommands: false,
   });
   // terminal scrollback: integer, clamped to 500..25000 (D1); non-numeric -> 1000.
   assert.equal(normalizeWorkspaceIde({ terminalScrollback: 5000.9 }).terminalScrollback, 5000);
@@ -980,7 +980,7 @@ test('v36 migration adds the generated-directory preference and preserves explic
 });
 
 test('explorer sort mode round-trips as an additive global preference', () => {
-  assert.equal(CONFIG_VERSION, 60);
+  assert.equal(CONFIG_VERSION, 61);
   const state = normalizeState({
     version: CONFIG_VERSION,
     toolsWorkspaceRoot: TEST_WORKSPACE_ROOT,

@@ -141,21 +141,12 @@ def test_default_mcp_servers_forward_pre_change_snapshot_root(tmp_path: Path) ->
     assert unconfigured_args[unconfigured_args.index(flag) + 1] == ""
 
 
-def test_default_mcp_servers_forward_lsp_configuration(tmp_path: Path) -> None:
-    config = RuntimeConfig(
-        tools_lsp_enabled=True,
-        tools_lsp_command_typescript="typescript-language-server",
-        tools_lsp_command_python="pyright-langserver",
-    )
-
-    servers = _default_mcp_servers(config, tmp_path)
+def test_default_mcp_servers_forward_no_lsp_arguments(tmp_path: Path) -> None:
+    """Row 224 C8c: the builtin server runs no language server, so it is told nothing about them."""
+    servers = _default_mcp_servers(RuntimeConfig(tools_lsp_enabled=True), tmp_path)
 
     assert len(servers) == 1
-    args = list(servers[0].args)
-    assert "--lsp-enabled" in args
-    assert args[args.index("--lsp-enabled") + 1] == "1"
-    assert args[args.index("--lsp-command-typescript") + 1] == "typescript-language-server"
-    assert args[args.index("--lsp-command-python") + 1] == "pyright-langserver"
+    assert not [arg for arg in servers[0].args if str(arg).startswith("--lsp-")]
 
 
 def test_default_mcp_servers_forward_knowledge_configuration(tmp_path: Path) -> None:
@@ -214,6 +205,8 @@ def test_default_mcp_servers_forward_shell_security_and_git_tracking_flags(
         "edit_match_fallbacks",
         "test_progress",
         "background_live_output",
+        "fetch_main_content",
+        "grep_grouped_output",
     ],
 )
 def test_default_mcp_servers_forward_row60_default_on_flags(tmp_path: Path, flag: str) -> None:
@@ -516,7 +509,7 @@ def test_brain_container_closes_remaining_resources_when_a_resource_close_fails(
 
     monkeypatch.setattr(container_mod, "create_engine", _create_engine)
     monkeypatch.setattr(
-        container_mod, "resolve_memory_db_path", lambda _cfg: tmp_path / "memory.db"
+        container_mod, "resolve_memory_db_path", lambda cfg: tmp_path / (cfg.memory_db_path or "m.db")
     )
     # Keep MonitorManager off the live runtime root: its constructor prunes (i.e.
     # DELETES) terminal status records over the cap, and configure() then calls
@@ -526,7 +519,7 @@ def test_brain_container_closes_remaining_resources_when_a_resource_close_fails(
     monkeypatch.setattr(
         container_mod,
         "resolve_background_runtime_root",
-        lambda _cfg: tmp_path / "runtime",
+        lambda cfg: tmp_path / (cfg.background_runtime_root or "runtime"),
     )
     monkeypatch.setattr(container_mod, "MemoryStore", _memory_store)
     monkeypatch.setattr(container_mod, "ContextBuilder", lambda *args, **kwargs: MagicMock())
@@ -549,7 +542,7 @@ def test_brain_container_closes_remaining_resources_when_a_resource_close_fails(
     first_engine = engines[0]
 
     with container.stack_lease() as leased_stack:
-        second_stack = container.configure({})
+        second_stack = container.configure({"memory_db_path": "b.db", "background_runtime_root": "r2", "tools_workspace_root": "ws"})
         assert leased_stack is first_stack
         assert container.stack is first_stack
         first_mcp.close.assert_not_called()
@@ -606,7 +599,7 @@ def test_failed_reconfigure_closes_candidate_resources_and_preserves_old_stack(
 
     monkeypatch.setattr(container_mod, "create_engine", _create_engine)
     monkeypatch.setattr(
-        container_mod, "resolve_memory_db_path", lambda _cfg: tmp_path / "memory.db"
+        container_mod, "resolve_memory_db_path", lambda cfg: tmp_path / (cfg.memory_db_path or "m.db")
     )
     # Keep MonitorManager off the live runtime root: its constructor prunes (i.e.
     # DELETES) terminal status records over the cap, and configure() then calls
@@ -616,7 +609,7 @@ def test_failed_reconfigure_closes_candidate_resources_and_preserves_old_stack(
     monkeypatch.setattr(
         container_mod,
         "resolve_background_runtime_root",
-        lambda _cfg: tmp_path / "runtime",
+        lambda cfg: tmp_path / (cfg.background_runtime_root or "runtime"),
     )
     monkeypatch.setattr(container_mod, "MemoryStore", _memory_store)
     monkeypatch.setattr(container_mod, "MonitorManager", _monitor_manager)
@@ -631,7 +624,7 @@ def test_failed_reconfigure_closes_candidate_resources_and_preserves_old_stack(
     old_stack = container.configure({})
 
     try:
-        container.configure({})
+        container.configure({"memory_db_path": "b.db", "background_runtime_root": "r2", "tools_workspace_root": "ws"})
     except RuntimeError as error:
         assert "injected harness" in str(error)
     else:  # pragma: no cover - assertion clarity

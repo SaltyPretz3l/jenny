@@ -67,11 +67,11 @@
       'running', 'executing', 'requested', 'approved', 'awaiting_approval',
     ]);
 
-    // Only a call still waiting on the user opens itself. Finished rows — including
-    // failures — stay collapsed like every other tool row; the status label and
-    // severity tint already flag them, and a self-opening failure reflows the
-    // transcript under the reader.
-    const TOOL_AUTO_EXPAND_STATUSES = new Set(['awaiting_approval']);
+    // No row opens itself. A call waiting on the user is in the permission dock and on the steady
+    // line (row 206 C11); finished rows, failures included, stay collapsed like every other tool
+    // row: the status label and severity tint already flag them, and a self-opening row reflows
+    // the transcript under the reader.
+    const TOOL_AUTO_EXPAND_STATUSES = new Set();
 
     const TOOL_STATUS_SEVERITY = Object.freeze({
       errored: 'danger',

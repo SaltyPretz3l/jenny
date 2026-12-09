@@ -62,7 +62,6 @@
       var model = String(runtimeDraft.preferredModel || status.model || 'unknown');
       var reasoningEffort = String(runtimeDraft.reasoningEffort || status.reasoning_effort || 'default');
       var contextLimit = Math.max(Number(status.effective_context_length || 0), 0);
-      var historyScope = String(preferences.historyScope || 'session');
       var autoCompactEnabled = featureFlags.token_budget === true
         && featureFlags.context_compaction === true;
       var overheadTokens = Math.max(Number(state.ui && state.ui.contextOverheadTokens || 0), 0);
@@ -70,7 +69,6 @@
       var fallbackOptions = {
         contextLimit: contextLimit,
         model: model,
-        historyScope: historyScope,
         overheadTokens: overheadTokens,
         compactionContext: sessionSummary && sessionSummary.compaction_context || null,
         attachments: Array.isArray(state.attachments && state.attachments.queued)
@@ -124,7 +122,6 @@
       lines.push('  ' + dotRow(jt('composer.slash.context.cachedOverhead', 'Cached overhead'), formatTokenCount(overheadTokens, true)));
       lines.push('  ' + dotRow('Model', model));
       lines.push('  ' + dotRow('Effort', reasoningEffort));
-      lines.push('  ' + dotRow('History', historyScope));
       lines.push('  ' + dotRow(jt('composer.slash.context.personalityAndNotes', 'Personality and notes'), preferences.includePersonality === false ? 'off' : 'on'));
       lines.push('  ' + dotRow('Memory', preferences.includeMemory === false ? 'off' : 'on'));
 

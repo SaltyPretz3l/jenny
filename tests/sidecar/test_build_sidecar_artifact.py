@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import subprocess
 import sys
@@ -113,3 +114,72 @@ def test_clean_removes_only_its_own_outputs_and_keeps_native_binaries(
     assert [path.name for path in native if not path.exists()] == []
     assert not temp_dir.exists()
     module._clean_previous_outputs()  # nothing left to remove is not an error
+
+
+def layout_name() -> str:
+    return _load_layout().RUNTIME_DIR_NAME
+
+
+def _load_layout() -> ModuleType:
+    _load_module()  # puts scripts/packaging on sys.path
+    return importlib.import_module("sidecar_layout")
+
+
+def test_one_dir_is_the_windows_default_and_other_platforms_keep_one_file() -> None:
+    module = _load_layout()
+    assert module.default_layout("win32") == module.LAYOUT_ONEDIR
+    assert module.default_layout("darwin") == module.LAYOUT_ONEFILE
+    assert module.default_layout("linux") == module.LAYOUT_ONEFILE
+
+
+def test_runtime_tree_digest_covers_every_file_path_size_and_content(tmp_path: Path) -> None:
+    module = _load_layout()
+    runtime = tmp_path / layout_name()
+    (runtime / "pkg").mkdir(parents=True)
+    (runtime / "base_library.zip").write_bytes(b"zip")
+    (runtime / "pkg" / "mod.pyd").write_bytes(b"binary")
+    count, digest = module.runtime_tree_digest(runtime)
+    assert count == 2
+    expected = hashlib.sha256()
+    for relative, payload in (("base_library.zip", b"zip"), ("pkg/mod.pyd", b"binary")):
+        line = "\t".join((relative, str(len(payload)), hashlib.sha256(payload).hexdigest()))
+        expected.update((line + "\n").encode("utf-8"))
+    assert digest == expected.hexdigest()
+    (runtime / "pkg" / "mod.pyd").write_bytes(b"BINARY")
+    assert module.runtime_tree_digest(runtime)[1] != digest
+    (runtime / "pkg" / "mod.pyd").write_bytes(b"binary")
+    (runtime / "pkg" / "mod.pyd").rename(runtime / "pkg" / "other.pyd")
+    assert module.runtime_tree_digest(runtime)[1] != digest
+
+
+def test_one_dir_publish_moves_the_launcher_and_runtime_beside_the_native_binaries(
+    monkeypatch, tmp_path: Path
+) -> None:
+    module = _load_module()
+    layout = _load_layout()
+    artifact_dir = tmp_path / "build" / "sidecar"
+    artifact_dir.mkdir(parents=True)
+    monkeypatch.setattr(module, "ARTIFACT_DIR", artifact_dir)
+    monkeypatch.setattr(module, "TEMP_BUILD_DIR", tmp_path / "build" / ".sidecar-packaging")
+    (artifact_dir / "jenny-launch.exe").write_bytes(b"native")
+    (artifact_dir / layout_name()).mkdir()
+    (artifact_dir / layout_name() / "stale.pyd").write_bytes(b"old")
+    built = tmp_path / "dist" / "sidecar"
+    launcher_name = module._artifact_name_for_platform(sys.platform)
+    assert layout.publish_onedir(built, artifact_dir, launcher_name) is False
+    (built / layout_name()).mkdir(parents=True)
+    (built / layout_name() / "python.dll").write_bytes(b"runtime")
+    assert layout.publish_onedir(built, artifact_dir, launcher_name) is False, "no launcher"
+    (built / launcher_name).write_bytes(b"launcher")
+    assert layout.publish_onedir(built, artifact_dir, launcher_name) is True
+    fields = layout.manifest_fields(artifact_dir, layout.LAYOUT_ONEDIR)
+    assert fields["runtime_files"] == 1 and fields["runtime_dir"] == layout.RUNTIME_DIR_NAME
+    assert layout.manifest_fields(artifact_dir, layout.LAYOUT_ONEFILE) == {"layout": "onefile"}
+    assert (artifact_dir / launcher_name).read_bytes() == b"launcher"
+    runtime_files = sorted(p.name for p in (artifact_dir / layout_name()).iterdir())
+    assert runtime_files == ["python.dll"]
+    assert (artifact_dir / "jenny-launch.exe").read_bytes() == b"native"
+    module._clean_previous_outputs()
+    assert not (artifact_dir / layout_name()).exists()
+    assert (artifact_dir / "jenny-launch.exe").exists()
+

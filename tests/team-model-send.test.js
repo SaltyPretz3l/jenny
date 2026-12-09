@@ -438,6 +438,11 @@ function offeringSender(t, { command, ticks = 0, onChange = () => {} }) {
   return sender;
 }
 const nextTurns = async () => { for (let n = 0; n < 20; n += 1) await new Promise((resolve) => { setImmediate(resolve); }); };
+// The offer hashes before its first command, and under a loaded parallel run that can take more than
+// a fixed number of turns: wait for the condition itself, bounded.
+const turnsUntil = async (ready) => {
+  for (let n = 0; n < 5000 && !ready(); n += 1) await new Promise((resolve) => { setImmediate(resolve); });
+};
 
 test('M6: an offer withdrawn while its first command was out is withdrawn again with the id the host answers', async (t) => {
   const commands = [];
@@ -449,7 +454,7 @@ test('M6: an offer withdrawn while its first command was out is withdrawn again 
   };
   const sender = offeringSender(t, { command });
   const { request_id: requestId } = await sender.offer({ tag: 'qwen3:8b', files: [], display_name: 'Qwen three' });
-  await nextTurns();
+  await turnsUntil(() => typeof answerOffer === 'function');
   assert.equal(commands.filter(([operation]) => operation === 'team.model.offer').length, 1, 'the first command is out');
   assert.deepEqual(await sender.withdraw(requestId), { ok: true }, 'no offer id yet: nothing to withdraw on the host');
   assert.equal(commands.some(([operation]) => operation === 'team.model.withdraw'), false);

@@ -84,6 +84,27 @@ test('model capabilities come from the member\'s own list for the current engine
   assert.equal(await readModelCapabilities(null, list), null);
 });
 
+test('the capability read starts a stopped Ollama daemon first, and leaves a host that does not own the engine alone', async () => {
+  const events = [];
+  const daemon = (extra = {}) => ({
+    currentEngineType: 'ollama', _emitServiceLog() {},
+    ollamaManager: { _host: '127.0.0.1', _port: 11434, async _isRunning() { return false; }, async start() { events.push('start'); return { started: true }; } },
+    ...extra,
+  });
+  const list = async () => { events.push('list'); return { data: [{ id: 'seer', capabilities: { vision: true } }] }; };
+
+  await readModelCapabilities(daemon(), list, '', async () => 128);
+  assert.deepEqual(events.slice(0, 2), ['start', 'list']);
+
+  events.length = 0;
+  await readModelCapabilities(daemon({ hostPorts: { posture: { ownsEngineLifecycle: false } } }), list, '', async () => 128);
+  assert.deepEqual(events, ['list']);
+
+  events.length = 0;
+  await readModelCapabilities(daemon({ currentEngineType: 'openai-compatible' }), list, '', async () => 128);
+  assert.deepEqual(events, ['list'], 'another engine never starts Ollama');
+});
+
 // OD-3 (row 201): the shared engine is the configured local engine, whatever the owner's chat runs on.
 const ready = { url: 'http://127.0.0.1:8034', kind: 'NInfer', key: 'ninfer-key' };
 

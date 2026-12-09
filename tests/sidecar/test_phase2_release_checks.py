@@ -28,7 +28,9 @@ def _write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
-def _release_workflow_yaml(*, build_preload: bool, build_bridge: bool = True) -> str:
+def _release_workflow_yaml(
+    *, build_preload: bool, build_bridge: bool = True, build_toolchain: bool = True
+) -> str:
     """A minimal two-step release job, optionally missing the preload build.
 
     ``build_preload=False`` reproduces the shipped-at-the-time defect: the job
@@ -43,6 +45,11 @@ def _release_workflow_yaml(*, build_preload: bool, build_bridge: bool = True) ->
     bridge_step = (
         "      - name: Build team bridge\n        run: python scripts/packaging/build_team_bridge.py\n"
         if build_bridge
+        else ""
+    )
+    toolchain_step = (
+        "      - name: Build toolchain helper\n        run: python scripts/packaging/build_toolchain.py\n"
+        if build_toolchain
         else ""
     )
     return (
@@ -65,19 +72,23 @@ def _release_workflow_yaml(*, build_preload: bool, build_bridge: bool = True) ->
         "        run: npm ci\n"
         f"{preload_step}"
         "      - name: Build sketch bundles\n        run: npm run build:sketch\n"
+        "      - name: Build Remote Control phone page\n        run: npm run build:remote-pwa\n"
         f"{bridge_step}"
+        f"{toolchain_step}"
         "      - name: Build & publish installer\n"
         "        run: npm exec -- electron-builder --win --publish never\n"
     )
 
 
 def _write_release_workflows(
-    root: Path, *, build_preload: bool = True, build_bridge: bool = True
+    root: Path, *, build_preload: bool = True, build_bridge: bool = True, build_toolchain: bool = True
 ) -> None:
     for name in ("release.yml", "ci-linux-package.yml"):
         _write(
             root / ".github" / "workflows" / name,
-            _release_workflow_yaml(build_preload=build_preload, build_bridge=build_bridge),
+            _release_workflow_yaml(
+                build_preload=build_preload, build_bridge=build_bridge, build_toolchain=build_toolchain
+            ),
         )
 
 
@@ -93,13 +104,14 @@ def _write_release_policy_fixture(root: Path, *, package_version: str = "0.1.0")
             '    "build:launcher": "python scripts/packaging/build_native_launcher.py",\n'
             '    "build:team-bridge": "python scripts/packaging/build_team_bridge.py",\n'
             '    "build:computer-helper": "python scripts/packaging/build_computer_helper.py",\n'
+            '    "build:toolchain": "python scripts/packaging/build_toolchain.py",\n'
             '    "build:file-access": "python scripts/packaging/build_file_access.py",\n'
             '    "build:sketch": "node scripts/build/build-sketch.js",\n'
             '    "build:sketch:force": "node scripts/build/build-sketch.js --force",\n'
-            '    "pack:dir": "npm run build:preload && npm run build:sketch && npm run check:python-runtime-bundle && npm run check:media-site && npm run build:sidecar && npm run build:launcher && npm run build:team-bridge && npm run build:computer-helper && npm run build:file-access && npm run sbom:sidecar && npm exec -- electron-builder --dir --config electron-builder.yml --publish never",\n'
-            '    "pack:release": "npm run build:preload:force && npm run build:sketch:force && npm run check:python-runtime-bundle && npm run check:media-site && npm run build:sidecar && npm run build:launcher && npm run build:team-bridge && npm run build:computer-helper && npm run build:file-access && npm run sbom:sidecar && npm exec -- electron-builder --config electron-builder.yml --publish never",\n'
-            '    "release:windows": "npm run build:preload:force && npm run build:sketch:force && npm run check:python-runtime-bundle && npm run check:media-site && npm run build:sidecar && npm run build:launcher && npm run build:team-bridge && npm run build:computer-helper && npm run build:file-access && npm run sbom:sidecar && npm exec -- electron-builder --win --config electron-builder.yml --publish never",\n'
-            '    "pack:linux": "npm run build:preload:force && npm run build:sketch:force && npm run check:python-runtime-bundle && npm run check:media-site && npm run build:sidecar && npm run build:team-bridge && npm run build:computer-helper && npm run sbom:sidecar && npm exec -- electron-builder --linux --config electron-builder.yml --publish never",\n'
+            '    "pack:dir": "npm run build:preload && npm run build:sketch && npm run check:python-runtime-bundle && npm run check:media-site && npm run build:sidecar && npm run build:launcher && npm run build:team-bridge && npm run build:computer-helper && npm run build:toolchain && npm run build:file-access && npm run sbom:sidecar && npm run build:remote-pwa && npm exec -- electron-builder --dir --config electron-builder.yml --publish never",\n'
+            '    "pack:release": "npm run build:preload:force && npm run build:sketch:force && npm run check:python-runtime-bundle && npm run check:media-site && npm run build:sidecar && npm run build:launcher && npm run build:team-bridge && npm run build:computer-helper && npm run build:toolchain && npm run build:file-access && npm run sbom:sidecar && npm run build:remote-pwa && npm exec -- electron-builder --config electron-builder.yml --publish never",\n'
+            '    "release:windows": "npm run build:preload:force && npm run build:sketch:force && npm run check:python-runtime-bundle && npm run check:media-site && npm run build:sidecar && npm run build:launcher && npm run build:team-bridge && npm run build:computer-helper && npm run build:toolchain && npm run build:file-access && npm run sbom:sidecar && npm run build:remote-pwa && npm exec -- electron-builder --win --config electron-builder.yml --publish never",\n'
+            '    "pack:linux": "npm run build:preload:force && npm run build:sketch:force && npm run check:python-runtime-bundle && npm run check:media-site && npm run build:sidecar && npm run build:team-bridge && npm run build:computer-helper && npm run build:toolchain && npm run sbom:sidecar && npm run build:remote-pwa && npm exec -- electron-builder --linux --config electron-builder.yml --publish never",\n'
             '    "release:smoke": "python scripts/packaging/smoke_packaged_flow.py"\n'
             "  },\n"
             '  "dependencies": {"electron-updater": "^6.6.2"}\n'
@@ -409,6 +421,19 @@ def test_release_workflow_missing_team_bridge_build_is_rejected(tmp_path) -> Non
     offenders = [v for v in violations if "team bridge" in v]
     assert len(offenders) == len(module.RELEASE_WORKFLOWS), violations
     assert all("build_team_bridge.py" in violation for violation in offenders)
+
+
+def test_release_workflow_missing_toolchain_build_is_rejected(tmp_path) -> None:
+    """Every job that packages the app builds jenny-toolchain first."""
+    module = _load_script_module("scripts/checks/check_release_version_policy.py")
+    _write_release_policy_fixture(tmp_path)
+    _write_release_workflows(tmp_path, build_toolchain=False)
+
+    violations = module.validate_release_version_policy(tmp_path)
+
+    offenders = [v for v in violations if "toolchain helper" in v]
+    assert len(offenders) == len(module.RELEASE_WORKFLOWS), violations
+    assert all("build_toolchain.py" in violation for violation in offenders)
 
 
 def test_release_workflow_team_bridge_build_must_precede_packaging(tmp_path) -> None:

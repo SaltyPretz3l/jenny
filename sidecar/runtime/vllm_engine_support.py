@@ -174,6 +174,54 @@ def _build_openai_compatible_tool_calls(raw_calls: Any) -> list[dict[str, Any]]:
     return tool_calls
 
 
+def _user_row_media(item: EngineMessage, role: str) -> tuple[list[Any], list[Any]]:
+    """The row's validated images and audio clips; only a user row carries either."""
+    images, audio = item.get("images"), item.get("audio")
+    vision_images = (
+        images
+        if role == "user"
+        and isinstance(images, list)
+        and images
+        and all(isinstance(image, VisionImage) for image in images)
+        else []
+    )
+    audio_clips = (
+        audio
+        if role == "user"
+        and isinstance(audio, list)
+        and (not audio or _all_audio_clips(audio))
+        else []
+    )
+    return vision_images, audio_clips
+
+
+def _all_audio_clips(audio: list[Any]) -> bool:
+    # Loads on first audio use, so server startup does not import it (startup budget).
+    from sidecar.ai.engines.media_input import AudioClip
+
+    return all(isinstance(clip, AudioClip) for clip in audio)
+
+
+def _media_content_parts(
+    content: str, has_content: bool, images: list[Any], audio_clips: list[Any]
+) -> list[dict[str, Any]]:
+    """Content parts of a user row with media: images, the text, then the audio clips."""
+    # Images before the text, the order vision chat templates are
+    # trained on (LFM-VL, Qwen-VL). With the text first, "whats
+    # this?" sat right after the trailing Turn Context row and a 2B
+    # model answered that row instead of the image.
+    parts: list[dict[str, Any]] = [
+        {"type": "image_url", "image_url": {"url": image.as_data_uri()}} for image in images
+    ]
+    if has_content:
+        parts.append({"type": "text", "text": content})
+    parts.extend(
+        {"type": "input_audio", "input_audio": {"data": clip.as_base64(), "format": "wav"}}
+        for clip in audio_clips
+    )
+    return parts
+
+
 def _build_messages(
     *,
     prompt: str,
@@ -191,15 +239,7 @@ def _build_messages(
                 continue
             content = _normalize_content(item.get("content"))
             has_content = bool(content.strip())
-            images = item.get("images")
-            vision_images = (
-                images
-                if mapped_role == "user"
-                and isinstance(images, list)
-                and images
-                and all(isinstance(image, VisionImage) for image in images)
-                else []
-            )
+            vision_images, audio_clips = _user_row_media(item, mapped_role)
             if mapped_role == "assistant":
                 tool_calls = _build_openai_compatible_tool_calls(item.get("tool_calls"))
                 if not has_content and not tool_calls:
@@ -252,21 +292,9 @@ def _build_messages(
                     }
                 )
                 continue
-            if vision_images:
-                # Images before the text, the order vision chat templates are
-                # trained on (LFM-VL, Qwen-VL). With the text first, "whats
-                # this?" sat right after the trailing Turn Context row and a 2B
-                # model answered that row instead of the image.
-                content_parts: list[dict[str, Any]] = [
-                    {
-                        "type": "image_url",
-                        "image_url": {"url": image.as_data_uri()},
-                    }
-                    for image in vision_images
-                ]
-                if has_content:
-                    content_parts.append({"type": "text", "text": content})
-                normalized.append({"role": "user", "content": content_parts})
+            if vision_images or audio_clips:
+                parts = _media_content_parts(content, has_content, vision_images, audio_clips)
+                normalized.append({"role": "user", "content": parts})
                 continue
             if not has_content:
                 continue

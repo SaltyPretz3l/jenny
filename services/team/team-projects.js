@@ -21,24 +21,32 @@
 // app's stop end every conversation and transfer of that team, with no timer left. Pushes go out on `team.onProject`.
 // Slice 3-10: the four rule methods are plain host calls; the rule events are pushed as `rules_changed`,
 // `rule_requests` and `rule_answered` (project-answers.js `checkedRuleEvent`).
+// Row 223 Phase 4: the brain methods and the catch up are plain host calls too (ipc-methods-brain.js); the brain's change
+// event is pushed as `brain_changed`. A `team_catch_up` frame is the chat client's (chat-collab.js), never this one's.
 
 const { PROJECT_OPERATIONS, hostParams } = require('./ipc-methods');
 const { checkedRuleEvent, projectAnswer } = require('./project-answers');
+const { ATTACHMENT_READ_METHODS, createProjectAttachments } = require('./project-attachments');
 const { createProjectConversations } = require('./project-conversations');
 const { createProjectList } = require('./project-list');
 const { createProjectTransfers } = require('./project-transfer');
 const { forceLocalFailure } = require('./force-local-hold');
 const { invalidRequest } = require('./team-errors');
+const { carriedKeys } = require('../../server/team/path-segments');
+const { textSaveTooLarge } = require('./transfer-single');
 
 const LIST_METHODS = new Set(['projectList', 'projectConversations']);
-const TRANSFER_METHODS = new Set(['uploadFolder', 'uploadCancel', 'downloadProject', 'downloadCancel']);
+const ATTACHMENT_READS = new Set(ATTACHMENT_READ_METHODS); // row 223 L73/L74.2: a Project Chat's attachment as a picture or text
+const TRANSFER_METHODS = new Set(['uploadFolder', 'uploadCancel', 'downloadProject', 'downloadCancel', 'projectFileUpload',
+  'importPlan', 'importStart', // row 225: a whole-folder import, previewed then sent in parts
+  'projectLink', 'projectUnlink', 'updatePlan', 'updateStart']); // wave 2: the folder it came from, and Update from my folder
 const REDO_METHODS = new Set(['projectRegenerate', 'projectEditResend']); // row 175 item 6: recorded as this member's turn
 // Calls whose success changes the list: it is marked stale, so the host's event or the next list call reads it once.
 const CHANGES_LIST = new Set(['projectCreate', 'projectRename', 'projectDelete', 'projectLeave', 'projectJoin',
   'conversationCreate', 'conversationDelete']);
 
 function createTeamProjects({
-  log = () => {}, push = () => {}, isHeld = () => false, timers, transferOptions = {},
+  log = () => {}, push = () => {}, isHeld = () => false, timers, transferOptions = {}, links = null,
 } = {}) {
   const teams = new Map(); // team id -> { manager, unsubscribe, list, conversations, transfers, online, facts }
   let stopped = false;
@@ -56,7 +64,8 @@ function createTeamProjects({
       onProjects: (rows) => entry.conversations.reconcile(rows), isViewing: (sessionId) => entry.conversations.isOpen(sessionId) });
     entry.conversations = createProjectConversations({ manager, teamId, log: say, isHeld, online: isOnline,
       push: (payload) => send(payload), projectOf: (sessionId) => entry.list.projectOf(sessionId), ...(timers ? { timers } : {}) });
-    entry.transfers = createProjectTransfers({ ...transferOptions, manager, teamId, log: say, isHeld,
+    entry.attachments = createProjectAttachments({ manager, teamId, log: say, online: isOnline });
+    entry.transfers = createProjectTransfers({ links, importCaps: () => entry.list.fileCaps(), carriedOf: (projectId) => carriedKeys(entry.list.carriedOf(projectId)), ...transferOptions, manager, teamId, log: say, isHeld,
       online: isOnline, push: (payload) => send({ team_id: teamId, ...payload }) });
     entry.unsubscribe = manager.onEvent((event) => onEvent(teamId, entry, event));
     return entry;
@@ -104,7 +113,7 @@ function createTeamProjects({
       if (!wasOnline) { entry.conversations.reconnected(); entry.transfers.reconnected(); }
     }
     // Offline: events may be missed, so the list is read again before it answers a call.
-    if (!online) { entry.online = false; entry.list.markStale(); }
+    if (!online) { entry.online = false; entry.list.markStale(); entry.list.forgetQueued(); }
   }
 
   function end(entry) {
@@ -112,6 +121,7 @@ function createTeamProjects({
     entry.conversations.stop();
     entry.list.stop();
     entry.transfers.stop();
+    entry.attachments.stop();
   }
 
   function drop(teamId) {
@@ -125,7 +135,9 @@ function createTeamProjects({
   async function hostCall(entry, method, value) {
     const operation = PROJECT_OPERATIONS[method];
     const params = hostParams(value);
-    const answer = projectAnswer(operation, await entry.manager.command(operation, params));
+    // Row 223 Phase 4: a Catch me up on a conversation names it on the envelope too, as a send does.
+    const options = method === 'projectCatchUp' || method === 'projectCatchUpCancel' ? { envelope: { session_id: value.session_id } } : undefined;
+    const answer = projectAnswer(operation, await entry.manager.command(operation, params, options), params);
     if (method === 'conversationCreate' && answer.ok !== true && answer.error.reason === 'backend_unavailable') {
       await entry.list.refresh();
       if (!entry.list.knows(value.project_id)) return { ok: false, error: { code: answer.error.code, reason: 'team_not_found' } };
@@ -138,7 +150,10 @@ function createTeamProjects({
   async function sendTurn(entry, value) {
     entry.list.sending(value.session_id);
     const answer = await entry.conversations.call('conversationSend', value);
-    if (answer?.ok === true) entry.list.sent(value.session_id, answer.turn_id); else entry.list.unsent(value.session_id);
+    // Row 223 C3: an ask that joined Next up is no turn yet; its turn starts later, as its author's, on the host. The list keeps
+    // it by its queue id (L10) so that turn is known as this member's when it starts.
+    if (answer?.ok === true && answer.queued === true) entry.list.queued(value.session_id, answer.queue_id, answer.position);
+    else if (answer?.ok === true) entry.list.sent(value.session_id, answer.turn_id); else entry.list.unsent(value.session_id);
     return answer;
   }
 
@@ -169,10 +184,18 @@ function createTeamProjects({
       if (!entry.list.knows(value.project_id)) return invalidRequest('team_not_found');
       return { ok: true, conversations: entry.list.conversationsOf(value.project_id) };
     }
+    if (ATTACHMENT_READS.has(method)) return entry.attachments.handle(method, value);
     if (method === 'conversationSend') return sendTurn(entry, value);
+    if (method === 'conversationQueueRemove') { // row 223 L10: a queued ask this member took out is forgotten
+      const answer = await entry.conversations.call(method, value);
+      if (answer?.ok === true) entry.list.queueGone(value.session_id, value.queue_id);
+      return answer;
+    }
     if (REDO_METHODS.has(method)) return redoTurn(entry, method, value);
     if (method.startsWith('conversation') && method !== 'conversationCreate') return entry.conversations.call(method, value);
     if (TRANSFER_METHODS.has(method)) return entry.transfers.call(method, value);
+    // Row 223 Phase 6: a text save whose JSON would pass the command body cap goes by the single-file route instead.
+    if (method === 'projectFileWrite' && textSaveTooLarge(hostParams(value))) return entry.transfers.call('projectFileSaveText', value);
     if (!Object.hasOwn(PROJECT_OPERATIONS, method) || LIST_METHODS.has(method)) return invalidRequest();
     return hostCall(entry, method, value);
   }

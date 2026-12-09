@@ -23,6 +23,10 @@ const CHANNELS = {
   setView: 'chat-workspace:set-view',
   listChanges: 'chat-workspace:list-changes',
   getChangeDiff: 'chat-workspace:get-change-diff',
+  getFileRange: 'chat-workspace:get-file-range',
+  getLinkedChatDetail: 'chat-workspace:get-linked-chat-detail',
+  getInstructionFile: 'chat-workspace:get-instruction-file',
+  writeInstructionFile: 'chat-workspace:write-instruction-file',
 };
 
 function register({ allow = true, service } = {}) {
@@ -35,7 +39,7 @@ function register({ allow = true, service } = {}) {
   return { handlers, backendService, invoke: (channel, payload) => handlers.get(channel)({ sender: {} }, payload) };
 }
 
-test('exactly the four descriptor-backed invoke channels are registered, and onChanged is a subscription', () => {
+test('exactly the eight descriptor-backed invoke channels are registered, and onChanged is a subscription', () => {
   const { handlers } = register({ service: {} });
   assert.deepEqual([...handlers.keys()].sort(), Object.values(CHANNELS).sort());
   for (const [method, channel] of Object.entries(CHANNELS)) {

@@ -8,6 +8,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || ((k, d, p) => p ? d.replace(/\{(\w+)\}/g, (m, n) => String(p[n] ?? m)) : d);
+  const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || ((k, count, params, one, other) => jt.call(null, k, count === 1 ? one : other, params));
   /* The activity row (renderer-stream-activity-row.js) owns the tracked entries.
      The timeline sprite reads their typed state (tool-input drafting,
      compaction, a wait) from here instead of from the row's DOM: a frozen
@@ -231,6 +232,74 @@
     return { name, copy: typed.path || composing, isPath: Boolean(typed.path) };
   }
 
+  // Name + label for a typed compaction row: what is being summarized, when known.
+  function describeCompaction(typed) {
+    const name = typed.phase === 'tool_loop'
+      ? jt('chat.streamActivity.compactingMidTask', 'Compacting context mid-task')
+      : jt('chat.streamActivity.compacting', 'Compacting context');
+    const parts = [
+      typed.messageCount > 0
+        ? jtn('chat.streamActivity.summarizingOlderMessages', typed.messageCount, { count: typed.messageCount.toLocaleString() }, 'summarizing {count} older message', 'summarizing {count} older messages')
+        : '',
+      typed.tokensBefore > 0
+        ? jt('chat.streamActivity.tokenCount', '{count} tokens', { count: typed.tokensBefore.toLocaleString() })
+        : '',
+    ].filter(Boolean);
+    return { name, copy: parts.join(' · ') || jt('chat.streamActivity.summarizingOlderContext', 'summarizing older context…') };
+  }
+
+  // The name and label of a prefill sample (the row adds its reused count and progress).
+  function prefillWords(typed, locale) {
+    const fresh = typed.total - typed.cached;
+    const done = typed.processed - typed.cached;
+    const count = value => new Intl.NumberFormat(locale).format(value);
+    const reusing = jt('chat.streamActivity.reusingTokens', 'Reusing {cached} cached tokens', { cached: count(typed.cached) });
+    return {
+      fresh, done,
+      name: fresh > 0 ? jt('chat.streamActivity.readingConversation', 'Reading the conversation') : reusing,
+      label: fresh > 0 ? jt('chat.streamActivity.prefillTokens', '{done} of {total} new tokens', { done: count(done), total: count(fresh) }) : reusing,
+    };
+  }
+
+  // Row 206 C3: the words a typed state puts on the steady line, or null.
+  // deps: { getToolDisplayName, locale }.
+  function describeTypedWords(entry, deps = {}) {
+    const typed = entry && entry.typed;
+    if (!typed) return null;
+    const anchorMs = Number(typed.startedAt) || 0;
+    // A wait keeps its own row, which has controls (Open that chat, Restart engine): the line yields its place.
+    if (typed.kind === 'waiting') return { kind: 'waiting', name: '', label: '', yields: true, anchorMs };
+    if (typed.kind === 'compaction') {
+      const words = describeCompaction(typed);
+      return { kind: 'compaction', name: words.name, label: words.copy, anchorMs };
+    }
+    if (typed.kind === 'tool_input') {
+      const words = describeToolInput(typed, deps.getToolDisplayName || ((name) => name));
+      // The checklist's label is the item being written, not the one in progress: the line says
+      // which item it is (the activity row says it in its meta, which the line does not draw).
+      const itemCount = typed.toolName === 'todo_write' ? checklistCount(typed.scanner, 'content') : 0;
+      const label = itemCount > 0 && checklistValue(typed.scanner, 'content')
+        ? jt('chat.steadyLine.checklistItem', 'item {count} · {item}', { count: itemCount, item: words.copy })
+        : words.copy;
+      return { kind: 'tool_input', name: words.name, label, anchorMs };
+    }
+    if (typed.kind === 'prefill') {
+      const words = prefillWords(typed, deps.locale);
+      return { kind: 'prefill', name: words.name, label: words.fresh > 0 ? words.label : '', anchorMs };
+    }
+    return null;
+  }
+
+  // m:ss since a typed state began (the activity row's own tick between the shared clock's syncs).
+  function formatElapsedLabel(ms) {
+    const value = Number(ms);
+    if (!Number.isFinite(value) || value < 0) return '';
+    const total = Math.floor(value / 1000);
+    const minutes = Math.floor(total / 60);
+    const seconds = total % 60;
+    return `${minutes}:${seconds < 10 ? '0' : ''}${seconds}`;
+  }
+
   // Right-hand meta for a typed row: checklist rows count items, argument
   // rows show size, compaction shows elapsed only.
   function typedElapsedText(typed, timestamp, formatElapsed) {
@@ -249,13 +318,9 @@
   }
 
   function renderPrefill(node, typed, timestamp, formatElapsed) {
-    const fresh = typed.total - typed.cached;
-    const done = typed.processed - typed.cached;
     const locale = node.ownerDocument.documentElement.lang || undefined;
-    const count = value => new Intl.NumberFormat(locale).format(value);
+    const { fresh, done, name, label: labelText } = prefillWords(typed, locale);
     const compact = value => new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 }).format(value);
-    const name = fresh > 0 ? jt('chat.streamActivity.readingConversation', 'Reading the conversation')
-      : jt('chat.streamActivity.reusingTokens', 'Reusing {cached} cached tokens', { cached: count(typed.cached) });
     node.setAttribute('data-prefill-cached', String(fresh === 0));
     node.setAttribute('aria-label', name);
     node.setAttribute('aria-live', 'polite');
@@ -266,9 +331,7 @@
     label.classList.remove('turn-activity-label--path');
     label.setAttribute('aria-live', 'off');
     label.hidden = fresh === 0;
-    label.textContent = fresh > 0
-      ? jt('chat.streamActivity.prefillTokens', '{done} of {total} new tokens', { done: count(done), total: count(fresh) })
-      : jt('chat.streamActivity.reusingTokens', 'Reusing {cached} cached tokens', { cached: count(typed.cached) });
+    label.textContent = labelText;
     let reused = node.querySelector('.turn-activity-reused');
     if (!reused) {
       reused = node.ownerDocument.createElement('span');
@@ -286,6 +349,6 @@
     node.style.setProperty('--prefill-done', String(typed.processed / typed.total));
   }
 
-  return { createTypedActivityTracker, applyPrefill, renderPrefill, describeToolInput, typedElapsedText,
+  return { createTypedActivityTracker, applyPrefill, renderPrefill, describeToolInput, describeCompaction, describeTypedWords, typedElapsedText, formatElapsedLabel,
     createChecklistScanner, scanChecklistArguments, checklistValue, checklistCount };
 });

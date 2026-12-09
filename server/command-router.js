@@ -5,7 +5,13 @@ const { createAccessCheck, createIdentityCheck } = require('./command-router-ide
 const { createControlHandlers } = require('./command-router-control');
 const { createDecisionHandlers } = require('./command-router-decisions');
 const { createRedoHandlers } = require('./command-router-redo');
-const { createSessionList } = require('./command-router-session-list');
+const { createConversationGate } = require('./team/conversation-gate');
+const { createConversationMessages } = require('./team/conversation-messages');
+const { conversationLifecycleEnabled, createConversationLifecycle } = require('./team/conversation-lifecycle');
+const { lifecycleOf } = require('../services/backend/session-team-lifecycle');
+const { createSharedTurnQueue } = require('./team/shared-turn-queue');
+const { runningTurn } = require('./team/turn-starter');
+const { createSessionCreate, createSessionList } = require('./command-router-session-list');
 const { createDecisionAdapter } = require('./decision-adapter');
 const { CancellationRegistry, SessionMutationQueue } = require('./command-router-concurrency');
 const { buildSessionSnapshot } = require('./session-snapshots');
@@ -16,6 +22,7 @@ const {
   PROJECT_LEASE_OPERATIONS, PROJECT_MUTATIONS, PROJECT_OPERATIONS,
   createProjectCommandDispatcher,
 } = require('../services/host/project-commands');
+const { isRecord } = require('../services/value-utils');
 
 const { RUNTIME_LEASE_OPERATIONS, RUNTIME_GLOBAL_MUTATIONS, RUNTIME_OPERATIONS,
   createRuntimeCommandDispatcher, submissionKey } = require('../services/host/runtime-commands');
@@ -30,10 +37,6 @@ const LEASE_OPERATIONS = new Set([
 ]);
 const MAX_SESSIONS = 10_000;
 const TERMINAL_STREAM_TYPES = new Set(['complete', 'error', 'cancelled', 'canceled', 'failed']);
-
-function isRecord(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 function text(value, limit = 500) {
   return typeof value === 'string' ? value.slice(0, limit) : '';
@@ -60,10 +63,8 @@ function safeSession(value) {
   if (Number.isSafeInteger(value.message_count) && value.message_count >= 0) {
     result.message_count = value.message_count;
   }
-  if (/^project_[A-Za-z0-9_-]{1,128}$/u.test(value.project_id || '')) {
-    result.project_id = value.project_id;
-  }
-  return result;
+  if (/^project_[A-Za-z0-9_-]{1,128}$/u.test(value.project_id || '')) result.project_id = value.project_id;
+  return Object.assign(result, lifecycleOf(value)); // row 223 Phase 7: a team chat's status and pin, when set
 }
 
 function cleanupOutcome(value) {
@@ -93,7 +94,7 @@ function receiptsReader(teamHost, approvals) {
 
 function createCommandRouter({
   backend, clients, leases, receipts, bootEpoch, eventStream, resolveAttachments, canAdmit = () => true,
-  canAdmitDeletion = () => true, authorize, teamCommands = null, approvals = null,
+  canAdmitDeletion = () => true, authorize, teamCommands = null, approvals = null, threadStore = null, teamCollab = null,
 } = {}) {
   if (!isRecord(backend)) throw new TypeError('Command router requires backend.');
   if (!isRecord(clients) || typeof clients.authorize !== 'function') {
@@ -128,7 +129,6 @@ function createCommandRouter({
   const mutationQueue = new SessionMutationQueue({ capacity: MAX_SESSIONS });
   const projectMutationQueue = new SessionMutationQueue({ capacity: 1 });
   const cancellations = new CancellationRegistry();
-  let creatingSession = false;
   const listeners = [];
   const projectDispatcher = createProjectCommandDispatcher({
     applicationService: backend.projectApplicationService,
@@ -182,6 +182,7 @@ function createCommandRouter({
     if (TERMINAL_STREAM_TYPES.has(type)) {
       cancellations.markTerminal(sessionId, streamId);
       bumpRevision(sessionId);
+      turnQueue?.settled(sessionId); // row 223 C3: the next queued ask starts once the turn has settled
     }
   }
 
@@ -207,10 +208,12 @@ function createCommandRouter({
     const authFailure = recheck ? identity(command, context) : null;
     if (authFailure) return authFailure;
     if (!LEASE_OPERATIONS.has(command.operation)) return null;
-    if (!Number.isSafeInteger(command.control_generation)) {
+    // Row 223 C4: a team host has no driver seat. Any writer acts, as the registry decides on every call; the shared
+    // queue (server/team/shared-turn-queue.js) orders the asks, so no lease and no revision fence apply there.
+    if (!teamHost && !Number.isSafeInteger(command.control_generation)) {
       return hostFailure('forbidden', 'control_generation_required', command.request_id);
     }
-    if (expectedRevision && typeof command.expected_revision !== 'string') {
+    if (!teamHost && expectedRevision && typeof command.expected_revision !== 'string') {
       return hostFailure('conflict', 'expected_revision_required', command.request_id);
     }
     const sessionId = command.session_id;
@@ -218,6 +221,7 @@ function createCommandRouter({
     if (!revisions.has(sessionId) && revisions.size >= MAX_SESSIONS) {
       return hostFailure('limit', 'revision_capacity', command.request_id);
     }
+    if (teamHost) return null;
     if (!leases.owns(sessionId, command.client_id, context.deviceId, command.control_generation)) {
       return hostFailure('forbidden', 'control_lease_required', command.request_id);
     }
@@ -299,36 +303,17 @@ function createCommandRouter({
   const prompterOf = teamHost ? (approvals?.prompterOf ?? (() => null)) : undefined;
   const teamFields = teamHost ? (session) => teamSnapshotFields(session, backend) : undefined; // row 172
 
-  async function createSession(command, context) {
-    return runReceipt(command, context, async () => {
-      const initialFailure = identity(command, context);
-      if (initialFailure) {
-        const error = new Error(initialFailure.error.reason);
-        error.routerFailure = initialFailure;
-        throw error;
-      }
-      if (creatingSession) return hostFailure('conflict', 'session_create_busy', command.request_id, true);
-      creatingSession = true;
-      try {
-      const listed = await backend.listSessions();
-      assertPostAwaitIdentity(command, context);
-      const rows = Array.isArray(listed) ? listed : listed?.data;
-      if (!Array.isArray(rows)) return hostFailure('unavailable', 'sessions_unavailable', command.request_id);
-      if (rows.length >= MAX_SESSIONS) return hostFailure('limit', 'session_capacity', command.request_id);
-      const value = await backend.createSession({ title: command.params.title, projectId: command.params.project_id });
-      assertPostAwaitIdentity(command, context);
-      const session = safeSession(unwrapData(value));
-      if (!session) return hostFailure('persistence', 'session_create_failed', command.request_id);
-      const revision = bumpRevision(session.session_id);
-      publish('session_changed', { session_id: session.session_id, revision, reason: 'created' });
-      return { ok: true, session, revision };
-      } finally { creatingSession = false; }
-    });
+  // Row 223 Phase 3: the create itself (command-router-session-list.js), also behind "Continue in Project Chat".
+  const newSession = createSessionCreate({ backend, identity, assertPostAwaitIdentity, safeSession, unwrapData, bumpRevision,
+    publish, maxSessions: MAX_SESSIONS, teamCollab: teamHost ? teamCollab : null });
+  function createSession(command, context) {
+    return runReceipt(command, context, () => newSession(command, context,
+      { title: command.params.title, projectId: command.params.project_id }));
   }
 
   async function snapshot(command, options = {}, context) {
     const value = buildSessionSnapshot({
-      backend, eventStream, decisionAdapter, sessionId: command.session_id,
+      backend, eventStream, decisionAdapter, sessionId: command.session_id, reviewOf: teamHost ? approvals?.review?.snapshotOf : undefined,
       revision: currentRevision(command.session_id),
       options: { ...options, boot_epoch: bootEpoch }, prompterOf, teamFields, receiptsOf: receiptsReader(teamHost, approvals),
     });
@@ -336,8 +321,15 @@ function createCommandRouter({
     if (value.ok === false) return hostFailure('invalid', value.reason, command.request_id);
     value.control = leases.get(command.session_id);
     decisions.noteSnapshot(command.session_id, context);
-    // Row 175 F18: a team host's snapshot names who views the conversation now (the driver is `control.member_id`).
-    if (redo) { redo.noteViewer(command.session_id, context, command.client_id); value.viewers = approvals?.viewers.membersOf(command.session_id) ?? []; }
+    // Row 175 F18: a team host's snapshot names who views the conversation now.
+    if (teamHost) {
+      value.viewers = approvals?.viewers.membersOf(command.session_id) ?? [];
+      // Row 223 C3: the shared Next up queue; a queue a restart left behind moves on once the conversation is read.
+      value.queue = turnQueue.view(command.session_id);
+      turnQueue.kick(command.session_id);
+      value.gpu_wait = backend.turnRoute?.waitOf?.(command.session_id) ?? null; // "Queued #2 on Dot's PC" (gpu-wait.js)
+      if (threads) value.threads = threads.summaries(command.session_id); // Phase 2: reply counts for the row footers
+    }
     return { ok: true, snapshot: value };
   }
 
@@ -372,10 +364,28 @@ function createCommandRouter({
   }
 
   const sessionBusy = (id) => Boolean(backend.sessionTurnActors?.hasActiveLifecycle?.(id) || backend.sessionStore?.getActiveTurn?.(id));
-  // Row 175 item 6, F13, F18: regenerate, edit and resend, branch, ask a teammate, hand the driver seat (team host only).
-  const redo = teamHost ? createRedoHandlers({ backend, leases, identity, allows, authorize, receipts, runReceipt,
-    queue: mutationQueue, approvals, teamCommands, trustedAuthor, publish, bumpRevision, chatOptions: trustedChatOptions,
+  // Row 175 item 6, F13, F18: regenerate, edit and resend, branch, ask a teammate (team host only).
+  // Row 223 Phase 2: the one conversation gate of the project-conversation operations below.
+  const conversationGate = teamHost ? createConversationGate({ identity, backend, approvals }) : null;
+  const redo = teamHost ? createRedoHandlers({ backend, conversationGate, allows, receipts, runReceipt, approvals,
+    queue: mutationQueue, teamCommands, trustedAuthor, publish, bumpRevision, chatOptions: trustedChatOptions,
     sessionBusy, canAdmit }) : null;
+  // Row 223 Phase 1: human messages and typing in a project conversation (team host only; no lease, no revision change).
+  const messages = teamHost ? createConversationMessages({ backend, conversationGate, receipts, runReceipt, queue: mutationQueue,
+    trustedAuthor, publish, currentRevision, canAdmit, allows, audienceOf: (id) => eventStream.sessionScope?.audience?.(id) }) : null;
+  const lifecycle = teamHost && conversationLifecycleEnabled() ? createConversationLifecycle({ backend, conversationGate, receipts, // Phase 7
+    runReceipt, queue: mutationQueue, trustedAuthor, publish, currentRevision, audit: (entry) => approvals?.append?.(entry) }) : null;
+  // Row 223 C3: the shared Next up queue of a project conversation (team host only).
+  const turnQueue = teamHost ? createSharedTurnQueue({ backend, authorize, allows, conversationGate, receipts, runReceipt,
+    queue: mutationQueue, resolveAttachments, publish, currentRevision, bumpRevision, sessionBusy, submitTurn, canAdmit }) : null;
+  // Row 223 Phase 2: side-threads on a project conversation's rows, off Jenny's context (team host with a thread store).
+  const threads = teamHost && threadStore ? require('./team/conversation-threads').createConversationThreads({ backend, conversationGate, receipts, runReceipt,
+    queue: mutationQueue, trustedAuthor, publish, canAdmit, threads: threadStore, resolveAttachments, audienceOf: (id) => eventStream.sessionScope?.audience?.(id),
+    approvalKnown: (sessionId, id) => backend.pendingToolApprovals?.get?.(id)?.sessionId === sessionId
+      || (approvals?.receiptsFor?.(sessionId) ?? []).some((receipt) => receipt?.approval_id === id) }) : null;
+  const promote = teamHost && teamCollab?.chat ? require('./team/channel-promote').createChannelPromote({ // row 223 Phase 3
+    chat: teamCollab.chat, hostPost: teamCollab.hostPost, speakers: teamCollab.speakers, newSession, authorize, runReceipt,
+    backend, publish, currentRevision }) : null;
   // Every conversation delete (also the team project delete, which holds no lease): null during a turn;
   // the scope is taken before the delete; `afterDelete` (the caller's post-await check) runs before the
   // revision entry is dropped and `session_changed` goes to that scope.
@@ -385,7 +395,11 @@ function createCommandRouter({
     const value = await backend.deleteSession(sessionId);
     afterDelete();
     const deleted = value === true || value?.deleted === true;
-    if (deleted) { revisions.delete(sessionId); publish('session_changed', { session_id: sessionId, state: 'deleted' }, scope); }
+    if (deleted) {
+      revisions.delete(sessionId);
+      threads?.remove(sessionId); // its side-threads go with it (a failure is left to the next start's prune)
+      publish('session_changed', { session_id: sessionId, state: 'deleted' }, scope);
+    }
     return { deleted, cleanup: cleanupOutcome(value) };
   }
 
@@ -415,6 +429,19 @@ function createCommandRouter({
     };
   }
 
+  // One turn's submission with the conversation's own options: an ask now, or a queued ask when its turn comes.
+  function submitTurn({ sessionId, prompt, attachments, boardId, author, idempotencyKey, beforeCommit }) {
+    if (!backend.runtimeApplicationService?.submit) return Promise.resolve({ ok: false });
+    const options = trustedChatOptions({ session_id: sessionId });
+    return backend.runtimeApplicationService.submit({
+      session_id: sessionId, prompt, visible_prompt: prompt, ...(boardId ? { board_id: boardId } : {}),
+      idempotency_key: idempotencyKey, attachments,
+      preferred_model: options.preferredModel, reasoning_effort: options.reasoningEffort,
+      plan_mode: options.planMode, context_preferences: options.contextPreferences,
+      tool_preferences: options.toolPreferences, approval_mode: options.approvalMode,
+    }, { beforeCommit, author });
+  }
+
   async function sendChat(command, context) {
     const failure = mutationGuard(command, context); if (failure) return failure;
     if (trustedAuthor(context) === null) return hostFailure('forbidden', 'member_author_required', command.request_id);
@@ -441,15 +468,13 @@ function createCommandRouter({
         if (board?.ok !== true) return hostFailure('forbidden', board?.error?.reason ?? 'team_board_not_found', command.request_id);
         assertMutationAuthority(command, context);
       }
-      const options = trustedChatOptions(command);
-      const saved = await backend.runtimeApplicationService.submit({
-        session_id: command.session_id, prompt: command.params.prompt, visible_prompt: command.params.prompt,
-        ...(board ? { board_id: board.boardId } : {}),
-        idempotency_key: submissionKey(context.deviceId, command.request_id), attachments,
-        preferred_model: options.preferredModel, reasoning_effort: options.reasoningEffort,
-        plan_mode: options.planMode, context_preferences: options.contextPreferences,
-        tool_preferences: options.toolPreferences, approval_mode: options.approvalMode,
-      }, { beforeCommit: () => assertMutationAuthority(command, context), author: trustedAuthor(context) });
+      // Row 223 C3: while Jenny's turn runs, or asks already wait, the ask joins the shared queue.
+      if (turnQueue?.wants(command.session_id)) {
+        return turnQueue.enqueue(command, context, { memberId: trustedAuthor(context).member_id, boardId: board?.boardId ?? null });
+      }
+      const saved = await submitTurn({ sessionId: command.session_id, prompt: command.params.prompt, attachments,
+        boardId: board?.boardId, author: trustedAuthor(context), idempotencyKey: submissionKey(context.deviceId, command.request_id),
+        beforeCommit: () => assertMutationAuthority(command, context) });
       assertPostAwaitAuthority(command, context);
       if (!saved?.ok) return hostFailure(saved?.error?.reason === 'idempotency_conflict' ? 'conflict' : 'unavailable',
         saved?.error?.reason || 'runtime_submission_refused', command.request_id);
@@ -460,6 +485,17 @@ function createCommandRouter({
     });
   }
 
+  // Row 223 C4: on a team host the running turn's prompter or a project admin may stop it (null when the caller may).
+  function stopRefusal(command, context) {
+    if (!teamHost) return null;
+    const turn = runningTurn(backend, command.session_id);
+    if (!turn) return null; // nothing runs: the stream check below answers
+    const memberId = trustedAuthor(context)?.member_id;
+    if (memberId && turn.starter === memberId) return null;
+    return allows(command, context, 'session.takeover_running', { kind: 'session', id: command.session_id }) ? null
+      : hostFailure('forbidden', 'team_stop_forbidden', command.request_id);
+  }
+
   async function cancelChat(command, context) {
     const prior = cancellations.find(command, context.deviceId);
     if (prior) {
@@ -467,7 +503,7 @@ function createCommandRouter({
       return authority || { ok: true, accepted: true, cancelled: true,
         stream_id: prior.streamId, awaiting_settlement: !prior.terminal };
     }
-    const failure = mutationGuard(command, context); if (failure) return failure;
+    const failure = mutationGuard(command, context) ?? stopRefusal(command, context); if (failure) return failure;
     return runReceipt(command, context, async () => {
       const queuedPrior = cancellations.find(command, context.deviceId);
       if (queuedPrior) {
@@ -476,6 +512,8 @@ function createCommandRouter({
           stream_id: queuedPrior.streamId, awaiting_settlement: !queuedPrior.terminal };
       }
       assertMutationAuthority(command, context);
+      const refused = stopRefusal(command, context);
+      if (refused) return refused;
       const activeTurn = backend.sessionStore?.getActiveTurn?.(command.session_id);
       if (!activeTurn || (activeTurn.stream_id || activeTurn.request_id) !== command.params.stream_id
         || !backend.activeStreams?.has(command.params.stream_id)) {
@@ -495,12 +533,6 @@ function createCommandRouter({
     });
   }
 
-  async function viewAndNote(command, context) {
-    const answer = await decisions.view(command, context);
-    if (answer?.ok === true && answer.viewing === true) redo?.noteViewer(command.session_id, context, command.client_id);
-    return answer;
-  }
-
   async function dispatch(rawCommand, context = {}) {
     const checked = validateCommand(rawCommand);
     if (!checked.ok) return hostFailure('invalid', checked.reason, rawCommand?.request_id);
@@ -508,8 +540,9 @@ function createCommandRouter({
     const authFailure = identity(command, context);
     if (authFailure) return authFailure;
     try {
-      if (redo?.handles(command.operation)) return await redo.dispatch(command, context);
-      if (teamCommands && command.operation.startsWith('team.')) {
+      const family = [redo, messages, lifecycle, threads, turnQueue, promote].find((one) => one?.handles(command.operation));
+      if (family) return await family.dispatch(command, context);
+      if (teamCommands && command.operation.startsWith('team.') && command.operation !== 'team.project.approval.resume') {
         return await teamCommands.dispatch(command, context, { runReceipt, canAdmit, publish });
       }
       // A committed exact retry returns its durable receipt even after its own
@@ -535,7 +568,7 @@ function createCommandRouter({
         case 'requests.status': return receipts.status(command.params.request_id, context.deviceId);
         case 'sessions.create': return createSession(command, context);
         case 'sessions.snapshot': return snapshot(command, command.params, context);
-        case 'session.view': return viewAndNote(command, context);
+        case 'session.view': return decisions.view(command, context);
         case 'control.acquire': return control.acquire(command, context);
         case 'control.heartbeat': return control.heartbeat(command, context);
         case 'control.release': return control.release(command, context);
@@ -546,7 +579,7 @@ function createCommandRouter({
         case 'chat.cancel': return cancelChat(command, context);
         case 'approval.resolve':
         case 'questions.answer':
-        case 'questions.decline': return decisions.decision(command, context);
+        case 'questions.decline': case 'team.project.approval.resume': return decisions.decision(command, context);
         default: return hostFailure('invalid', 'unsupported_operation', command.request_id);
       }
     } catch (_error) {
@@ -557,9 +590,11 @@ function createCommandRouter({
   function getSnapshot(sessionId, options = {}) {
     const value = buildSessionSnapshot({ backend, eventStream, decisionAdapter, sessionId,
       revision: currentRevision(sessionId), options: { ...options, boot_epoch: bootEpoch }, prompterOf, teamFields,
-      receiptsOf: receiptsReader(teamHost, approvals) });
+      receiptsOf: receiptsReader(teamHost, approvals), reviewOf: teamHost ? approvals?.review?.snapshotOf : undefined });
     if (!value) return null;
     value.control = leases.get(sessionId);
+    if (teamHost) value.queue = turnQueue.view(sessionId);
+    if (threads) value.threads = threads.summaries(sessionId);
     return value;
   }
 
@@ -572,13 +607,26 @@ function createCommandRouter({
     }
     // A browser disconnect never cancels accepted durable work.
     cancellations.clear();
+    turnQueue?.dispose();
   }
 
   // The team project delete (no lease): an index-only busy read for its pre-check, the admission
   // `sessions.delete` passes, and each delete inside that conversation's mutation queue (never queued twice).
   const projectDeletes = Object.freeze({ admit: () => Boolean(canAdmitDeletion()), remove: (id) => mutationQueue.run(id, () => removeSession(id)),
     busy: (id) => Boolean(backend.sessionTurnActors?.hasActiveLifecycle?.(id) || backend.sessionStore?.peekActiveTurn?.(id)) });
-  return Object.freeze({ dispatch, snapshot: getSnapshot, dispose, projectDeletes });
+  // Row 223 Phase 2: once at start, the thread files of conversations that no longer exist (a crash between a delete
+  // and its thread removal). Nothing is removed when the conversations cannot be listed.
+  // The sessions are listed only when a thread file is there to check; a listing that fails or comes back empty (an
+  // index not loaded yet) keeps every file.
+  function pruneThreads() {
+    if (!threadStore) return 0;
+    let ids;
+    return threadStore.prune((id) => {
+      if (ids === undefined) { let listed; try { listed = backend.sessionStore?.listSessions?.(); } catch { listed = null; } ids = Array.isArray(listed) && listed.length > 0 ? new Set(listed.map((summary) => summary?.id)) : null; }
+      return ids === null || ids.has(id);
+    });
+  }
+  return Object.freeze({ dispatch, snapshot: getSnapshot, dispose, projectDeletes, pruneThreads });
 }
 
 module.exports = { createCommandRouter };

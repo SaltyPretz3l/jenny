@@ -39,7 +39,6 @@ function makeController(overrides = {}, controllerOptions = {}) {
           reasoningEffort: summary.reasoning_effort,
           planMode: summary.plan_mode,
           contextPreferences: {
-            historyScope: summary.context_preferences.history_scope,
             includePersonality: summary.context_preferences.include_personality,
             includeMemory: summary.context_preferences.include_memory,
           },
@@ -90,12 +89,11 @@ test('persistRuntimePreferences routes through the injected setSessionPreference
     reasoning_effort: 'high',
     plan_mode: false,
     context_preferences: {
-      history_scope: 'recent',
       include_personality: true,
       include_memory: true,
       memory_opt_out: false,
     },
-  }, 'preferences are mapped to the snake_case persistence contract');
+  }, 'preferences are mapped to the snake_case persistence contract, and a stale historyScope is not persisted');
 });
 
 // Compaction is told by the inline activity row, the timeline divider and a
@@ -261,7 +259,7 @@ function twoSessionController(overrides = {}) {
     reasoning_effort: 'low',
     run_mode: 'auto',
     plan_mode: false,
-    context_preferences: { history_scope: 'session', include_personality: true, include_memory: false },
+    context_preferences: { include_personality: true, include_memory: false },
   };
   const state = { ui: { activeView: 'chat' }, runtimeDraft: {}, sessions: [{ id: 'sess-1' }, sessionB] };
   const fromSession = (session) => ({
@@ -270,7 +268,6 @@ function twoSessionController(overrides = {}) {
     runMode: session.run_mode,
     planMode: session.plan_mode === true,
     contextPreferences: {
-      historyScope: session.context_preferences.history_scope,
       includePersonality: session.context_preferences.include_personality,
       includeMemory: session.context_preferences.include_memory,
     },
@@ -288,7 +285,7 @@ test('a sessionId option binds the receipt, the persist and the previous snapsho
     reasoningEffort: 'low',
     runMode: 'auto',
     planMode: false,
-    contextPreferences: { historyScope: 'session', includePersonality: true, includeMemory: false },
+    contextPreferences: { includePersonality: true, includeMemory: false },
   }, 'the snapshot is sess-2\'s record, not the active session\'s');
 
   await controller.runRuntimePreferenceActivity({

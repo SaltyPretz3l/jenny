@@ -6,7 +6,13 @@ import json
 from typing import Any
 
 from sidecar.ai.engines.response_format import ResponseFormat
+from sidecar.ai.routing.delegation_contract import CLOUD_DELEGATE_ANSWER_CHARS
 from sidecar.ai.utils.json_text import strip_fenced_json
+
+# A child's report as its own tool loop hands it back (row 184 W5): room for the parent's copy,
+# twice the cloud answer budget, so a reply past the budget is cut and flagged by the delegate
+# settlement, not cut unflagged to the router's 16,000-character tool-output cap first.
+MAX_CHILD_REPORT_CHARS = CLOUD_DELEGATE_ANSWER_CHARS * 2
 
 SUB_AGENT_REPORT_MODE_STRUCTURED = "structured"
 SUB_AGENT_REPORT_MODE_PLAIN_TEXT = "plain_text"

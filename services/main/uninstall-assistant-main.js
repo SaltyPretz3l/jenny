@@ -18,6 +18,7 @@ const { ShellConfigService } = require('../shell-config-service');
 const { resolveUiLanguage, t } = require('../i18n-main');
 const { createRemovalPreparation, normalizeArchiveOptions } = require('./data-lifecycle-ipc-registration');
 const { createTrustedSenderAuthorizer } = require('./ipc-sender-authorization');
+const { getStorageRoot } = require('./storage-roots');
 // Owned by the boot gate so main.js can route this mode before its heavy requires.
 const { isUninstallAssistantMode } = require('./main-boot-gate');
 
@@ -40,6 +41,7 @@ function normalizeRemovalOptions(payload) {
     archive,
     removeWorkspaceData: source.removeWorkspaceData === true,
     removeSkills: source.removeSkills === true,
+    removeStorageModels: source.removeStorageModels === true,
   };
 }
 
@@ -181,12 +183,14 @@ async function runStandaloneUninstallAssistant({ app, BrowserWindow, ipcMain, di
   }
   await app.whenReady();
   const userDataPath = app.getPath('userData');
+  const storageRoot = getStorageRoot(app);
   const runtimePath = path.join(os.homedir(), '.companion');
   const sessionStore = new ElectronSessionStore(path.join(userDataPath, 'sessions.json'));
   const service = new DataLifecycleService({
     userDataPath,
     documentsPath: app.getPath('documents'),
     runtimePath,
+    storageRoot,
     appVersion: app.getVersion(),
     sessionStore,
     runtimeArchivePort: createOfflineRuntimeArchivePort({ userDataPath, sessionStore }),
@@ -197,6 +201,7 @@ async function runStandaloneUninstallAssistant({ app, BrowserWindow, ipcMain, di
       cleanupOptions: {
         userDataPath,
         runtimePath,
+        storageRoot,
       },
     }),
   });

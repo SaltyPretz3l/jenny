@@ -567,7 +567,7 @@ test('secretMask injects one style element and removes it again', () => {
   const styles = () => [...page.doc.querySelectorAll('style')].filter((s) => /text-security/.test(s.textContent));
   const marked = () => [styles().length, page.doc.querySelectorAll('[data-jenny-reader-secret]').length];
   for (let i = 0; i < 2; i += 1) {
-    assert.deepEqual(page.run('secretMask', { on: true }), { status: 'ok', count: 3 });
+    assert.deepEqual(page.run('secretMask', { on: true }), { status: 'ok', count: 3, cues: false });
     assert.deepEqual(marked(), [1, 3]);
   }
   assert.match(styles()[0].textContent, /transparent/);

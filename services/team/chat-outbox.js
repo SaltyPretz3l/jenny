@@ -67,6 +67,8 @@ function publicEntry(entry) {
     thread_root_id: entry.params.thread_root_id || null, message_id: entry.params.message_id || null,
     text: typeof entry.params.text === 'string' ? entry.params.text : null, created_at: entry.created_at,
     state: entry.failed ? 'failed' : 'queued', error: entry.failed ? { ...entry.failed } : null,
+    // Row 223 Phase 7: a waiting post shows the things it links (already checked when it was queued).
+    ...(Array.isArray(entry.params.refs) && entry.params.refs.length ? { refs: entry.params.refs.map((ref) => ({ ...ref })) } : {}),
   };
 }
 

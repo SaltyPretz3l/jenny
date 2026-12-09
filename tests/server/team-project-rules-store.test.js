@@ -28,11 +28,11 @@ function open(t, { dir = profile(t), now = { at: 1_000 }, ...extra } = {}) {
   return { store, dir, now, file: path.join(dir, PROJECT_RULES_FILE) };
 }
 const rule = (seq, overrides = {}) => ({ rule_seq: seq, tool_name: 'edit_file', folder: null, set_by: ALICE, set_at: 1,
-  from_request_seq: null, use_count: 0, last_used_at: null, last_used_by: null, ...overrides });
+  from_request_seq: null, use_count: 0, last_used_at: null, last_used_by: null, confirmed_at: 1, ...overrides });
 const request = (seq, overrides = {}) => ({ request_seq: seq, tool_name: 'write_file', asker_member_id: CARL,
   session_id: 'sess_1', asked_at: 1, state: 'open', answered_by: null, answered_at: null, outcome_tool: null,
   outcome_folder: null, reason: null, rule_seq: null, ...overrides });
-const doc = (project = {}) => ({ schema_version: 1, projects: [{ project_id: P, revision: 1, next_rule_seq: 100,
+const doc = (project = {}) => ({ schema_version: 2, projects: [{ project_id: P, revision: 1, next_rule_seq: 100,
   next_request_seq: 100, rules: [], requests: [], ...project }] });
 const addRule = (store, seq, overrides = {}) => store.commit(P, (entry) => {
   entry.rules.push(rule(seq, overrides));
@@ -68,8 +68,8 @@ test('every bound at the edge passes and one past it is refused', () => {
   // A seq at or past its next counter, and a document over 64 projects.
   assert.equal(validDocument(doc({ rules: [rule(100)] })), false);
   const many = Array.from({ length: LIMITS.MAX_PROJECTS + 1 }, (_, i) => ({ ...doc().projects[0], project_id: `project_p${i}` }));
-  assert.equal(validDocument({ schema_version: 1, projects: many }), false);
-  assert.equal(validDocument({ schema_version: 1, projects: many.slice(1) }), true);
+  assert.equal(validDocument({ schema_version: 2, projects: many }), false);
+  assert.equal(validDocument({ schema_version: 2, projects: many.slice(1) }), true);
 });
 
 test('exact keys at every level: a missing or extra key is refused', () => {
@@ -85,13 +85,13 @@ test('exact keys at every level: a missing or extra key is refused', () => {
   assert.equal(validDocument({ ...base, projects: [{ ...base.projects[0], rules: [missing] }] }), false);
   assert.equal(validDocument(base), true);
   assert.equal(upgradeDocument(base), base);
-  assert.equal(upgradeDocument({ ...base, schema_version: 2 }), null);
+  assert.equal(upgradeDocument({ ...base, schema_version: 3 }), null);
 });
 
 test('a newer version fails closed and is kept as it is; nothing answers, nothing is written', (t) => {
   const dir = profile(t);
   const file = path.join(dir, PROJECT_RULES_FILE);
-  const newer = JSON.stringify({ ...doc(), schema_version: 2 });
+  const newer = JSON.stringify({ ...doc(), schema_version: 3 });
   fs.writeFileSync(file, newer);
   const { store } = open(t, { dir });
   assert.equal(store.available(), false);
@@ -223,6 +223,26 @@ test('a failing disk costs one write attempt a minute on uses; the counts stay h
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).projects[0].rules[0].use_count, 200);
 });
 
+test('row 222: a schema 1 file is upgraded with every rule waiting for an admin; a waiting rule is held and listed but answers nothing', (t) => {
+  const dir = profile(t);
+  const { confirmed_at: _gone, ...old } = rule(1, { folder: 'posts' });
+  fs.writeFileSync(path.join(dir, PROJECT_RULES_FILE), JSON.stringify({ ...doc({ rules: [old], next_rule_seq: 2 }), schema_version: 1 }));
+  const { store } = open(t, { dir });
+  assert.equal(store.available(), true);
+  assert.deepEqual(store.project(P).rules.map((r) => [r.rule_seq, r.folder, r.confirmed_at]), [[1, 'posts', null]]);
+  assert.deepEqual(store.rulesFor(P, 'edit_file'), [], 'not confirmed: it answers nothing');
+  assert.equal(store.commit(P, (entry) => { entry.rules[0].confirmed_at = 9; return {}; }).ok, true);
+  assert.deepEqual(store.rulesFor(P, 'edit_file'), [{ rule_seq: 1, folder: 'posts' }]);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, PROJECT_RULES_FILE), 'utf8')).schema_version, 2, 'written as schema 2');
+  // The upgrade trusts nothing a schema 1 file says of confirmation, and a version that is no number is no version.
+  assert.equal(upgradeDocument({ ...doc({ rules: [rule(1, { confirmed_at: 7 })], next_rule_seq: 2 }), schema_version: 1 }).projects[0].rules[0].confirmed_at, null);
+  assert.equal(upgradeDocument({ ...doc(), schema_version: '1' }), null);
+  // A schema 1 file that is not schema 1's shape is refused, not guessed at.
+  const bad = profile(t);
+  fs.writeFileSync(path.join(bad, PROJECT_RULES_FILE), JSON.stringify({ schema_version: 1, projects: [{ project_id: P, rules: [{ tool_name: 'write_file' }] }] }));
+  assert.deepEqual(open(t, { dir: bad }).store.project(P).rules, [], 'set aside at start: a fresh document');
+});
+
 test('rulesFor answers frozen { rule_seq, folder } pairs for one tool, no copy of the entry; null while unavailable', (t) => {
   const { store } = open(t);
   assert.equal(addRule(store, 1, { folder: 'posts' }).ok, true);
@@ -232,6 +252,6 @@ test('rulesFor answers frozen { rule_seq, folder } pairs for one tool, no copy o
   assert.equal(Object.isFrozen(held) && Object.isFrozen(held[0]), true);
   assert.deepEqual(store.rulesFor('project_none', 'edit_file'), []);
   const dir = profile(t);
-  fs.writeFileSync(path.join(dir, PROJECT_RULES_FILE), JSON.stringify({ ...doc(), schema_version: 2 }));
+  fs.writeFileSync(path.join(dir, PROJECT_RULES_FILE), JSON.stringify({ ...doc(), schema_version: 3 }));
   assert.equal(open(t, { dir }).store.rulesFor(P, 'edit_file'), null);
 });

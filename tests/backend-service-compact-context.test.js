@@ -130,7 +130,8 @@ test('compactContextNow maps plain canonical messages to exact {role, content} r
     'plain messages must not leak extra canonical-store fields'
   );
   // The (large) compacted messages stay in the store, off the IPC payload; the
-  // renderer sees the outcome plus whether future turns will use the snapshot.
+  // renderer sees the outcome plus whether future turns will use the snapshot, and the saved
+  // summary's text once, for the divider tray (row 230 audit M2).
   assert.deepEqual(result, {
     status: 'ok',
     compacted: true,
@@ -138,6 +139,7 @@ test('compactContextNow maps plain canonical messages to exact {role, content} r
     tokens_before: 4000,
     tokens_after: 1100,
     snapshot_persisted: true,
+    summary_excerpt: '## Compacted Conversation Summary\nHello was exchanged.',
   });
   const session = service.sessionStore.getSession('sess-map');
   assert.ok(session.compaction_snapshot, 'a successful compaction must persist a session-owned snapshot');

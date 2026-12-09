@@ -18,7 +18,7 @@ const { createCommandRouter } = require('../server/command-router');
 const { ElectronSessionStore } = require('../services/backend/electron-session-store');
 const { ALLOWED_NODES_PREFERENCE } = require('../services/backend/session-allowed-nodes');
 const { API_VERSION } = require('../services/backend/sidecar-client');
-const { maybeGenerateSessionTitle } = require('../services/backend/session-auto-title');
+const { isTitleEligible, maybeGenerateSessionTitle } = require('../services/backend/session-auto-title');
 const { deriveSessionTitleFromMessage } = require('../renderer/shared/string-utils');
 const { BOOT, BackendHarness } = require('./helpers/command-router-fixture');
 
@@ -260,4 +260,11 @@ test('a single-owner host router installs no title hook', (t) => {
     receipts: new CommandReceipts({ filePath: path.join(root, 'receipts.json') }), eventStream: { publish() {} } });
   onDone(() => { router.dispose(); backend.dispose(); });
   assert.equal(backend.emitSessionsChanged, undefined);
+});
+
+test('row 223: teammate messages around the first ask neither count as prompts nor block naming', () => {
+  const team = (id) => ({ id, role: 'user', kind: 'team_message', content: 'morning all', author: { kind: 'member', member_id: 'member_bob' } });
+  const messages = [team('t1'), { id: 'u1', role: 'user', content: FIRST }, team('t2'), { id: 'a1', role: 'assistant', content: REPLY, status: 'complete' }];
+  assert.equal(isTitleEligible({ title: 'New Chat', messages }), true);
+  assert.equal(isTitleEligible({ title: 'New Chat', messages: [...messages, { id: 'u2', role: 'user', content: 'and?' }] }), false, 'a second ask still ends it');
 });

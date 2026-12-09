@@ -181,6 +181,8 @@ async function initializeManagedSidecar(
     void service.sessionRuntime?.recoverPausedCancellations?.().then(result => {
       if (result.requested) service._emitServiceLog('INFO', 'session_runtime.paused_cancellation_recovery', result);
     }).catch(() => service._emitServiceLog('ERROR', 'session_runtime.paused_cancellation_recovery_failed', {}));
+    // Row 186: stored approval requests are swept once a sidecar can prove a paused turn's cleanup.
+    if (service.parkedDecisions) void require('./parked-approval-service').requestParkedSweep(service);
     // A project delete whose memory archive was never answered is finished now
     // that a sidecar can answer (project-delete-operation.js).
     void Promise.resolve(service.projectApplicationService?.reconcilePendingProjectDeletes?.()).then(result => {

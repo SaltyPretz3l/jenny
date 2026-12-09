@@ -15,9 +15,8 @@ function installReaderActions(S) {
     + 'text-shadow:none !important;caret-color:transparent !important;}';
   const PAINT_CAP_MS = 120;
   const PAINT_CAP_LIMIT_MS = 1000;
-  const MARK_MS = 600;
-  const MARK_STYLE = 'all:initial;position:fixed;box-sizing:border-box;pointer-events:none;z-index:2147483647;'
-    + 'outline:2px solid #4fc3d9;outline-offset:2px;border-radius:4px;box-shadow:0 0 0 5px rgba(79,195,217,0.25);';
+  const SMOOTH_MS = 220;
+  const SMOOTH_FALLBACK_MS = SMOOTH_MS + 150;
 
   function drainMutations() {
     // Records not yet delivered to the observer callback (for example a type flip made just before this call).
@@ -36,34 +35,14 @@ function installReaderActions(S) {
     }
   }
 
-  // The ring is Jenny's own drawing, so it must not read as the page still changing.
+  // Jenny's own drawing must not read as the page still changing.
   function outOfSettle(change) {
     S.drainMutations();
     change();
     if (S.observer) S.observer.takeRecords();
   }
-  function clearMark() {
-    clearTimeout(S.markTimer);
-    const host = S.markHost;
-    S.markHost = null;
-    if (host) outOfSettle(() => host.remove());
-  }
-  // Best effort and purely visual: it must never get in the way of the action it marks.
-  function placeMark(el) {
-    try {
-      clearMark();
-      if (!S.layoutOf(el.ownerDocument)) return;
-      const r = S.topRect(el);
-      const host = document.createElement('div');
-      host.setAttribute('aria-hidden', 'true');
-      host.style.cssText = MARK_STYLE;
-      Object.assign(host.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
-      outOfSettle(() => document.documentElement.appendChild(host));
-      S.markHost = host;
-      S.markTimer = setTimeout(clearMark, MARK_MS);
-    } catch (error) {
-      S.markHost = null;
-    }
+  function cueOf(a) {
+    return a.cue && typeof a.cue === 'object' ? a.cue : null;
   }
 
   function start() {
@@ -186,7 +165,7 @@ function installReaderActions(S) {
     const by = hitTest(el);
     if (by) return { status: 'obscured', ref: a.ref, by: S.describe(by) };
     if (a.watchPress === true) watchPress(el);
-    placeMark(el);
+    if (cueOf(a) && S.cueTarget) S.cueTarget(el, a.cue, 'press');
     return { status: 'ready', rect: S.rectFacts(el) };
   }
 
@@ -217,7 +196,7 @@ function installReaderActions(S) {
     }
     // A focus handler can pass the focus on, and the text goes wherever it ends up.
     if (activeElementDeep() !== el) return { status: 'changed' };
-    placeMark(el);
+    if (cueOf(a) && S.cueTarget) S.cueTarget(el, a.cue, 'type');
     return { status: 'ready' };
   }
   function focusIs(a) {
@@ -247,7 +226,7 @@ function installReaderActions(S) {
     const checked = checkTarget(a);
     if (!checked.el) return checked;
     const answer = applySelection(checked.el, a);
-    if (answer.status === 'selected') placeMark(checked.el);
+    if (answer.status === 'selected' && cueOf(a) && S.cueTarget) S.cueTarget(checked.el, a.cue, 'select');
     return answer;
   }
   function applySelection(el, a) {
@@ -275,6 +254,75 @@ function installReaderActions(S) {
     if (typeof scroller.scrollTo === 'function') scroller.scrollTo({ top, behavior: 'instant' });
     else scroller.scrollTop = top;
   }
+  function windowScroll(el) {
+    const view = el ? el.ownerDocument.defaultView || window : window;
+    const doc = view.document;
+    return {
+      size: () => view.innerHeight || 0,
+      total: () => Math.max(doc.documentElement.scrollHeight || 0, (doc.body && doc.body.scrollHeight) || 0),
+      pos: () => view.scrollY || 0,
+      nudge: (delta) => view.scrollBy({ top: delta, behavior: 'instant' }),
+      to: (top) => {
+        if (typeof view.scrollTo === 'function') view.scrollTo({ top, behavior: 'instant' });
+        else view.scrollBy({ top: top - (view.scrollY || 0), behavior: 'instant' });
+      },
+    };
+  }
+  function scrollerScroll(scroller) {
+    return {
+      scroller,
+      size: () => scroller.clientHeight,
+      total: () => scroller.scrollHeight,
+      pos: () => scroller.scrollTop,
+      nudge: (delta) => moveScroller(scroller, scroller.scrollTop + delta),
+      to: (top) => moveScroller(scroller, top),
+    };
+  }
+  function scrolled(box, direction, before) {
+    const after = box.pos();
+    const atEnd = direction > 0 ? after + box.size() >= box.total() - 1 : after <= 0;
+    return { status: 'scrolled', moved: Math.abs(Math.round(after - before)), atEnd };
+  }
+  // Bounded: it always lands on the exact target, by its last frame or by the timer when frames stop.
+  function smoothScroll(box, direction) {
+    const before = box.pos();
+    const step = Math.round(box.size() * SCROLL_FRACTION);
+    const target = Math.max(0, Math.min(Math.max(0, box.total() - box.size()), before + direction * step));
+    return new Promise((resolve) => {
+      let done = false;
+      let timer = 0;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        try {
+          box.to(target);
+        } catch (error) {
+          // the answer below reads where it actually ended
+        }
+        resolve(scrolled(box, direction, before));
+      };
+      let start = null;
+      const frame = (stamp) => {
+        if (done) return;
+        const now = typeof stamp === 'number' ? stamp : Date.now();
+        if (start === null) start = now;
+        const t = Math.min(1, (now - start) / SMOOTH_MS);
+        if (t >= 1) {
+          finish();
+          return;
+        }
+        box.to(Math.round(before + (target - before) * (1 - (1 - t) ** 3)));
+        requestAnimationFrame(frame);
+      };
+      if (target === before) {
+        finish();
+        return;
+      }
+      timer = setTimeout(finish, SMOOTH_FALLBACK_MS);
+      requestAnimationFrame(frame);
+    });
+  }
   function scroll(a) {
     const direction = a.direction === 'up' ? -1 : 1;
     let el = null;
@@ -283,21 +331,14 @@ function installReaderActions(S) {
       if (!el) return staleOf(a);
     }
     const scroller = el ? scrollerOf(el) : null;
-    if (scroller) {
-      const before = scroller.scrollTop;
-      moveScroller(scroller, before + direction * Math.round(scroller.clientHeight * SCROLL_FRACTION));
-      const after = scroller.scrollTop;
-      const atEnd = direction > 0 ? after + scroller.clientHeight >= scroller.scrollHeight - 1 : after <= 0;
-      return { status: 'scrolled', moved: Math.abs(Math.round(after - before)), atEnd };
-    }
-    const view = el ? el.ownerDocument.defaultView || window : window;
-    const doc = view.document;
-    const before = view.scrollY || 0;
-    view.scrollBy({ top: direction * Math.round((view.innerHeight || 0) * SCROLL_FRACTION), behavior: 'instant' });
-    const after = view.scrollY || 0;
-    const total = Math.max(doc.documentElement.scrollHeight || 0, (doc.body && doc.body.scrollHeight) || 0);
-    const atEnd = direction > 0 ? after + (view.innerHeight || 0) >= total - 1 : after <= 0;
-    return { status: 'scrolled', moved: Math.abs(Math.round(after - before)), atEnd };
+    const box = scroller ? scrollerScroll(scroller) : windowScroll(el);
+    const smooth = a.smooth === true;
+    if (cueOf(a) && S.cueScroll) S.cueScroll(a.cue, scroller);
+    if (smooth && typeof requestAnimationFrame === 'function') return smoothScroll(box, direction);
+    const before = box.pos();
+    box.nudge(direction * Math.round(box.size() * SCROLL_FRACTION));
+    const answer = scrolled(box, direction, before);
+    return smooth ? Promise.resolve(answer) : answer;
   }
 
   function status() {
@@ -322,8 +363,10 @@ function installReaderActions(S) {
   }
 
   function secretMask(a) {
+    // Kept on S, so an overlay installed during the capture is built hidden too.
+    S.cueMasked = a.on === true;
+    if (S.cueHidden) S.cueHidden(S.cueMasked);
     let count = 0;
-    if (a.on === true) clearMark();
     for (const doc of S.allDocs()) {
       const old = doc.getElementById(MASK_STYLE_ID);
       if (old) old.remove();
@@ -339,10 +382,10 @@ function installReaderActions(S) {
       style.textContent = MASK_CSS;
       (doc.head || doc.documentElement).appendChild(style);
     }
-    return { status: 'ok', count };
+    return { status: 'ok', count, cues: Boolean(S.cue && S.cue.host) };
   }
 
-  Object.assign(S, { start, noteMutations, drainMutations });
+  Object.assign(S, { start, noteMutations, drainMutations, outOfSettle, bringIntoView, activeElementDeep });
   Object.assign(S.ops, { probe, probeFocused, verify, pressSeen, focusForTyping, focusIs, select, scroll, status, paints, secretMask });
 }
 

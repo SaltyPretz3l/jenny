@@ -78,7 +78,13 @@
       top = Math.max(4, vh - th - 4);
     }
 
+    /* Centred on the anchor. Near a window edge the tooltip aligns to the anchor's own edge
+     * instead of running to the window edge, so it never covers a scrollbar or a control
+     * sitting past the anchor (the right drawer's Close button beside its scrollbar). */
     var left = rect.left + (rect.width - tw) / 2;
+    var anchorRight = Number.isFinite(rect.right) ? rect.right : rect.left + rect.width;
+    if (left < 4) left = Math.min(rect.left, vw - tw - 4);
+    if (left + tw > vw - 4) left = Math.min(left, anchorRight - tw);
     if (left < 4) left = 4;
     if (left + tw > vw - 4) left = Math.max(4, vw - tw - 4);
 

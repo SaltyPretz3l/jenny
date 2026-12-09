@@ -114,14 +114,14 @@ test('checking, then the rows: first file open, the rest closed, with the scope 
   for (const path of ['tests/test_row.py', 'docs/plans/TUNING.md', 'assets/curve.png']) {
     assert.equal(h.row(path).getAttribute('data-expanded'), 'false', `${path} starts closed`);
   }
-  assert.match(h.root.querySelector('.changes-scope-branch').textContent, /main → working tree/);
-  // The summary line sits under the scope row: what the page shows, then the file and line counts.
-  assert.equal(h.root.querySelector('.changes-wt-summary-text').textContent, 'Uncommitted in this folder');
+  assert.match(h.root.querySelector('.changes-scope').textContent, /main →\s*working tree/);
+  // The one header row: what the page shows is the scope menu's hover, then the file and line counts.
+  assert.equal(h.root.querySelector('[data-changes-scope-menu]').getAttribute('title'), 'Uncommitted in this folder');
   assert.equal(h.root.querySelector('.changes-wt-summary-counts').textContent, '4 files +12 −3');
   assert.equal(h.root.querySelector('.changes-wt-scope [data-changes-summary]') !== null, true, 'under the scope row, not in the scrolling list');
-  // The switch names both pages and Working tree is the selected one.
-  const checked = h.root.querySelector('.inv-segmented-option[aria-checked="true"]');
-  assert.equal(checked.getAttribute('data-value'), 'working_tree');
+  // The scope menu names the selected page.
+  const checked = h.root.querySelector('[data-changes-scope-menu]');
+  assert.equal(checked.getAttribute('data-changes-scope-menu'), 'working_tree');
 });
 
 test('rows stack the file name over its folder, with notes and colored counts, and only the open file loads a diff', async () => {
@@ -140,8 +140,8 @@ test('rows stack the file name over its folder, with notes and colored counts, a
   // Hunks render with old/new gutters inside the file's own scrolling block.
   const body = first.querySelector('.file-diff-body');
   assert.equal(body.querySelectorAll('.diff-line').length, 4);
-  assert.equal(body.querySelector('.diff-line-add .diff-gutter').textContent, '13');
-  assert.equal(body.querySelector('.diff-line-remove .diff-gutter').textContent, '13');
+  assert.equal(body.querySelector('.diff-line-add .diff-gutter-new').textContent, '13');
+  assert.equal(body.querySelector('.diff-line-remove .diff-gutter-old').textContent, '13');
   // Every file row carries an Open in Workspace icon button.
   assert.equal(h.root.querySelectorAll('.file-diff-open[data-changes-wt-open]').length, 4);
 });
@@ -228,7 +228,7 @@ test('empty, not-a-repository and unavailable states reuse the rail words and ne
   await flush();
   assert.match(clean.root.textContent, /No uncommitted changes/);
   assert.equal(clean.rows().length, 0);
-  assert.equal(clean.root.querySelector('[data-changes-wt-filter-toggle]'), null, 'no filter tools without files');
+  assert.equal(clean.root.querySelector('[data-changes-wt-filter-toggle]').disabled, true, 'the filter tool is greyed without files');
 
   const nonGit = harness({ listChanges: async () => ({ schema_version: 1, ok: true, state: 'not_applicable', reason: 'not_a_git_repository', sampled_at: null, data: null }) });
   await flush();
@@ -264,8 +264,8 @@ test('the page is read-only: no stage, commit or discard control anywhere; Open 
   await flush();
   const labels = Array.from(h.root.querySelectorAll('button')).map((button) => `${button.textContent} ${button.getAttribute('aria-label') || ''} ${button.getAttribute('title') || ''}`);
   assert.ok(labels.length > 5);
-  for (const label of labels) assert.doesNotMatch(label, /stage|commit|discard|revert|restore|undo/i);
-  assert.match(h.root.querySelector('.changes-wt-foot').textContent, /Staging, commit and discard stay in the Workspace Git view\./);
+  for (const label of labels) assert.doesNotMatch(label, /\b(stage|commit|discard|revert|restore|undo)\b/i);
+  assert.match(h.root.querySelector('.changes-wt-foot').textContent, /Read-only here\. Staging, commit and discard stay in Workspace › Git\./);
   h.click(h.root.querySelector('[data-changes-wt-open-git]'));
   assert.equal(h.calls.git, 1);
   assert.equal(h.calls.workspace.length, 0);
@@ -393,20 +393,19 @@ test('Filter files narrows the rows; Escape clears, then closes it and keeps the
   assert.equal(third.defaultPrevented, false, 'with the filter closed Escape belongs to the panel');
 });
 
-test('the Working tree / This chat switch reports the scope and hides the page body', async () => {
+test('the Working tree / This chat menu reports the scope and hides the page body', async () => {
   const h = harness();
   await flush();
-  const thisChat = h.root.querySelector('.inv-segmented-option[data-value="this_chat"]');
-  thisChat.focus();
-  h.click(thisChat);
+  const pick = (value) => { h.click(h.root.querySelector('[data-changes-scope-menu]')); h.click(h.document.querySelector(`.inv-context-menu-item[data-value="${value}"]`)); };
+  pick('this_chat');
   assert.deepEqual(h.calls.scope, ['this_chat']);
   assert.equal(h.page.getScope(), 'this_chat');
   assert.equal(h.root.querySelector('.changes-wt-scroll').hidden, true);
   assert.equal(h.root.querySelectorAll('.diff-line').length, 0, 'the hidden page keeps no diff rows for text actions and find');
-  assert.equal(h.root.querySelector('.changes-scope-branch'), null, 'the branch line belongs to the working tree');
-  assert.equal(h.document.activeElement.getAttribute('data-value'), 'this_chat', 'focus stays on the switch');
+  assert.equal(h.root.querySelector('[data-changes-scope-menu]').textContent.trim(), 'this chat', 'the scope reads after the branch');
+  assert.equal(h.document.activeElement.getAttribute('data-changes-scope-menu'), 'this_chat', 'focus stays on the scope menu');
   const listed = h.calls.list.length;
-  h.click(h.root.querySelector('.inv-segmented-option[data-value="working_tree"]'));
+  pick('working_tree');
   await flush();
   assert.deepEqual(h.calls.scope, ['this_chat', 'working_tree']);
   assert.equal(h.root.querySelector('.changes-wt-scroll').hidden, false);
@@ -464,16 +463,16 @@ test('sanitizeFiles drops malformed entries, duplicates and enforces closed enum
   assert.equal(sanitizeFiles(many).length, 500);
 });
 
-test('the render module words every change kind and keeps the end-edge tools out of other states', () => {
+test('the render module words every change kind and greys the end-edge tools in other states', () => {
   const render = createWorkingTreeRender({});
   assert.deepEqual(render.noteWords({ change: 'deleted', binary: false }), ['deleted']);
   assert.deepEqual(render.noteWords({ change: 'conflicted', binary: true }), ['conflict', 'binary']);
   assert.deepEqual(render.noteWords({ change: 'modified', binary: false }), []);
   const checking = render.buildScopeRowHtml({ scope: 'working_tree', status: 'checking', branch: '' });
-  assert.doesNotMatch(checking, /changes-wt-filter-toggle/);
+  assert.match(checking, /aria-disabled="true"/);
   assert.match(checking, /Working tree/);
   const thisChat = render.buildScopeRowHtml({ scope: 'this_chat', status: 'ready', branch: 'main' });
-  assert.doesNotMatch(thisChat, /changes-scope-branch/);
+  assert.match(thisChat, />this chat</);
 });
 
 test('review findings: Show in diff opens the focused file and puts each finding under its line', async () => {
@@ -497,7 +496,7 @@ test('review findings: Show in diff opens the focused file and puts each finding
   const first = h.row('sidecar/ai/trailing_row.py');
   const marked = first.querySelector('.diff-line[data-review-severity]');
   assert.equal(marked.getAttribute('data-review-severity'), 'high');
-  assert.equal(marked.querySelector('.diff-gutter').textContent, '13');
+  assert.equal(marked.querySelector('.diff-gutter-new').textContent, '13');
   assert.ok(marked.nextElementSibling.classList.contains('diff-annotation'));
   assert.match(marked.nextElementSibling.textContent, /Returns the wrong value/);
   assert.ok(marked.nextElementSibling.querySelector('[data-review-finding-action="fix"]'));

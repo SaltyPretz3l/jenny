@@ -1,0 +1,230 @@
+/* Workbench health popover, the engine card (row 210, design D1 A).
+   Split from workbench-health-pill.css, which keeps the pill, the popover shell, the generic
+   runtime-health popover and the shared sections; this sheet loads after it (styles.css). */
+
+/* The engine and graphics-memory popover (design D1 A): one card, hairline
+   sections, a header, model actions, one live memory reading, a link row. */
+.workbench-health-popover--engine {
+  width: 360px;
+  padding: var(--space-6);
+  gap: var(--space-5);
+}
+
+/* Header: dot, name, status badge; one caption line under it. */
+.workbench-health-popover-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+
+/* Top-aligned with the first line, not centred on a wrapped block. */
+.workbench-health-popover-head > .workbench-health-pill-dot {
+  margin-block-start: calc((var(--font-size-body) * 1.4 - 7px) / 2);
+}
+
+.workbench-health-popover-head-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.workbench-health-popover-title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.workbench-health-popover-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-size: var(--font-size-body);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.workbench-health-popover-name--idle {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+/* The load clock never wraps or jitters. */
+.workbench-health-popover-badge {
+  flex: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.workbench-health-popover-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+  line-height: 1.45;
+}
+
+/* The one-line hint, aligned with the name. */
+.workbench-health-popover-hint {
+  margin: calc(var(--space-2) * -1) 0 0;
+  padding-inline-start: calc(7px + var(--space-4));
+  color: var(--text-secondary);
+  font-size: var(--font-size-footnote);
+  line-height: 1.45;
+}
+
+/* Model actions: real small buttons. */
+.workbench-health-popover-model-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding-inline-start: calc(7px + var(--space-4));
+}
+
+.workbench-health-popover-model-actions .btn {
+  white-space: nowrap;
+}
+
+/* Graphics memory: one live reading (the shared .mm bar at popover width). */
+.workbench-health-popover-memory {
+  display: flex;
+  flex-direction: column;
+  padding-block-start: var(--space-5);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.workbench-health-popover-memory-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.workbench-health-popover-memory-title {
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: var(--font-size-footnote);
+  font-weight: 500;
+}
+
+.workbench-health-popover-memory-card {
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.workbench-health-popover-live {
+  margin-inline-start: var(--space-4);
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+  font-weight: 400;
+}
+
+.workbench-health-popover-live::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-inline-end: var(--space-2);
+  border-radius: 50%;
+  background: var(--state-success);
+  opacity: 0.7;
+  vertical-align: 0.1em;
+}
+
+.workbench-health-popover-memory .mm-bar {
+  margin-block: var(--space-3) var(--space-2);
+}
+
+.workbench-health-popover-memory .mm-legend {
+  font-size: var(--font-size-footnote);
+}
+
+/* Navigation: one quiet row of accent text links. */
+.workbench-health-popover-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-8);
+  padding-block-start: var(--space-5);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.workbench-health-popover-link {
+  color: var(--accent);
+  font-size: var(--font-size-footnote);
+  font-weight: 500;
+}
+
+.workbench-health-popover-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* The issues count sits right after the Logs link it belongs to. */
+.workbench-health-popover-nav > .workbench-health-popover-link + .inv-badge {
+  margin-inline-start: calc(var(--space-6) * -1);
+}
+
+/* The title-bar read-out as a switch row. The switch primitive renders the
+   track before the label; row-reverse puts the label left and the switch right. */
+.workbench-health-popover-pref {
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.workbench-health-popover-pref .inv-toggle-label {
+  font-size: var(--font-size-footnote);
+}
+
+.workbench-health-popover-tech > summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: var(--font-size-footnote);
+}
+
+/* Technical details: a selectable mono key/value grid. */
+.workbench-health-popover-grid {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-2) var(--space-5);
+  margin: var(--space-4) 0 0;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-caption);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+}
+
+.workbench-health-popover-grid dt {
+  color: var(--text-muted);
+}
+
+.workbench-health-popover-grid dd {
+  margin: 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.workbench-health-popover-nowrap {
+  white-space: nowrap;
+}
+
+.workbench-health-popover-danger {
+  color: var(--text-danger-emphasis);
+}
+
+/* "25+ recent issues" opens Logs and keeps its amber. */
+.workbench-health-popover-issues {
+  color: var(--accent-amber);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

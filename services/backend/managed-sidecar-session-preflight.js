@@ -1,9 +1,9 @@
 'use strict';
 
-const { isImageAttachment, isTextAttachment } = require('../attachment-service');
+const { isAudioAttachment, isImageAttachment, isTextAttachment } = require('../attachment-service');
 const {
   createSessionWithImageAdmission,
-  validateImageAttachmentsForManagedSend,
+  validateAssetAttachmentsForManagedSend,
 } = require('./managed-sidecar-attachments');
 const { shouldApplyAutomaticSessionTitle } = require('./interactive-session-utils');
 // The renderer auto-title's rule, so a tab and the stored title agree.
@@ -25,8 +25,14 @@ function prepareManagedSession(service, {
   const transcriptPrompt = String(typeof visiblePrompt === 'string' ? visiblePrompt : prompt).trim();
   const normalizedAttachments = Array.isArray(attachments) ? attachments : [];
   const imageAttachments = normalizedAttachments.filter(entry => isImageAttachment(entry));
+  // Row 143: only a clip the audio intake made (a picked file decoded to WAV) is sent, and only with
+  // the flag on; a historical voice clip or a flag-off entry is left out, as before audio existed.
+  const audioAttachments = service.featureFlags?.media_attachments === true
+    ? normalizedAttachments.filter(entry => isAudioAttachment(entry)
+      && entry.sourceKind === 'file' && entry.mimeType === 'audio/wav')
+    : [];
   const textAttachments = normalizedAttachments.filter(entry => isTextAttachment(entry));
-  if (imageAttachments.length
+  if ((imageAttachments.length || audioAttachments.length)
     && typeof service.attachmentAssetStore?.resolveManagedAssetRealPath !== 'function') {
     throw new Error('Image attachments must come from the app-managed local asset store.');
   }
@@ -41,8 +47,8 @@ function prepareManagedSession(service, {
       ...existingSession, messages: service.sessionStore?.peekSession?.(resolvedSessionId)?.messages,
     }, automaticTitleCandidate)
     ? automaticTitleCandidate : '';
-  const imageAdmission = imageAttachments.length ? validateImageAttachmentsForManagedSend(
-    service, imageAttachments, { requestedSessionId, resolvedSessionId }
+  const imageAdmission = imageAttachments.length || audioAttachments.length ? validateAssetAttachmentsForManagedSend(
+    service, [...imageAttachments, ...audioAttachments], { requestedSessionId, resolvedSessionId }
   ) : null;
   if (!requestedSessionId) {
     const created = createSessionWithImageAdmission(imageAdmission, () => service.sessionStore.createSessionWithId(
@@ -54,7 +60,7 @@ function prepareManagedSession(service, {
     if (!created) throw new Error('Chat could not start: session storage rejected the write.');
   }
   return {
-    automaticTitleCandidate, exchangeTitle, existingSession, imageAttachments,
+    audioAttachments, automaticTitleCandidate, exchangeTitle, existingSession, imageAttachments,
     normalizedAttachments, requestedSessionId, resolvedSessionId, sessionStartDate,
     textAttachments, transcriptPrompt,
   };

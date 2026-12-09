@@ -55,15 +55,19 @@ test('tool-run-utils folds, groups and summarizes runs with the injected vocabul
   // Row 192 C6: an approved step folds under the steps heading; an Answers run still keeps it apart (no jump there).
   assert.equal(runs.isToolRunFoldable({ toolName: 'run_command', status: 'completed', approvalRequested: true, scope: 'ledger' }), true);
   assert.equal(runs.isToolRunFoldable({ toolName: 'run_command', status: 'completed', approvalRequested: true }), false);
-  // C15: while the turn runs, steps, run lines and a run's rows are eligible; thinking only after the last step.
-  assert.deepEqual(runs.workLedgerTail([
+  // Row 206 C1: a turn with no note is its heading alone, running and finished; with a note, run lines, lone steps
+  // and a run's rows are eligible, and thinking never is.
+  const tailMembers = [
     { kind: 'note' }, { kind: 'run' }, { kind: 'step', inRun: true }, { kind: 'note', inRun: true }, { kind: 'step', inRun: true },
     { kind: 'step' }, { kind: 'note' },
-  ], true), [false, true, true, true, true, true, true]);
+  ];
+  assert.deepEqual(runs.workLedgerTail(tailMembers), [false, false, false, false, false, false, false]);
+  assert.deepEqual(runs.workLedgerTail([{ kind: 'note', text: true, pinned: true }, ...tailMembers]),
+    [true, false, true, true, true, true, true, false]);
   // Text is pinned; with text a settled turn keeps the same shape; with none it folds whole (pins aside).
-  assert.deepEqual(runs.workLedgerTail([{ kind: 'note', text: true, pinned: true }, { kind: 'run' }, { kind: 'step', inRun: true }, { kind: 'note' }], false),
+  assert.deepEqual(runs.workLedgerTail([{ kind: 'note', text: true, pinned: true }, { kind: 'run' }, { kind: 'step', inRun: true }, { kind: 'note' }]),
     [true, true, true, false]);
-  assert.deepEqual(runs.workLedgerTail([{ kind: 'run' }, { kind: 'step', inRun: true }, { kind: 'step', pinned: true }], false), [false, false, true]);
+  assert.deepEqual(runs.workLedgerTail([{ kind: 'run' }, { kind: 'step', inRun: true }, { kind: 'step', pinned: true }]), [false, false, true]);
   // A run's rows show only while it is open; an open heading lists everything but the run lines, flat.
   assert.deepEqual(runs.workLedgerShow({ kind: 'step', inRun: true, runExpanded: true, tail: true }, false), { show: true, nested: true });
   assert.deepEqual(runs.workLedgerShow({ kind: 'step', inRun: true, runExpanded: false, tail: true }, false), { show: false, nested: false });

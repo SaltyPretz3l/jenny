@@ -3,6 +3,11 @@
 Owns ``process_chat_send_request`` -- the full chat.send orchestration: accept-version
 + semantic validation, workspace-root preflight, the
 pre-approval build, the interactive approval round-trip, and the approved resume.
+``process_chat_send_request`` reads as those phases in order; the steps of one approval
+round live in ``request_dispatch_chat_approval`` (ask and wait) and
+``request_dispatch_chat_decision`` (end the turn or resume it), which read this
+module's patchable names (``monotonic``, ``current_live_run_mode_state``,
+``_effective_approval_wait_timeout``, ``_credit_approval_wait``) late as ``_rdc``.
 
 Import direction is strictly one-way: this module imports the non-patched helpers it
 needs from ``request_dispatch_chat_support`` and is imported/re-exported by the
@@ -29,29 +34,17 @@ from sidecar.ai.error_codes import (
     CMP_CFG_WORKSPACE_MISSING,
     CMP_CHAT_STREAM_FAILED,
     CMP_PROTO_VERSION_MISMATCH,
-    CMP_RESOURCE_EXCEEDED,
 )
 from sidecar.ai.feature_flags import (
     FEATURE_CANONICAL_TURN_EVENTS,
     FEATURE_PHASE_EVENTS,
 )
-from sidecar.ai.routing.iteration_limits import (
-    effective_max_loop_wall_seconds,
-    effective_max_tools_per_turn,
-    max_iterations_for_agent_surface,
-)
-from sidecar.ai.routing.loop_events import (
-    ApprovalRequestedEvent,
-    ApprovalResolvedEvent,
-    PhaseCompletedEvent,
-    PhaseStartedEvent,
-)
+from sidecar.ai.routing.iteration_limits import effective_max_tools_per_turn
 from sidecar.ai.routing.plan_mode_transition import context_with_plan_decision
 from sidecar.ai.routing.route_policy_runtime import with_request_safety
 from sidecar.ai.routing.tool_resource_deferral import ToolLoopSuspended
 from sidecar.protocol import CHAT_SEND_METHOD
-from sidecar.runtime.approval import APP_REFUSED_DECISION, ApprovalResolution
-from sidecar.runtime.approval_plan import ApprovalPlanCacheCapacityError
+from sidecar.runtime.approval import ApprovalResolution
 from sidecar.runtime.chat import (
     ChatRequestError,
     chat_error_notification,
@@ -59,7 +52,6 @@ from sidecar.runtime.chat import (
     session_id_from_params,
     trace_id_from_params,
 )
-from sidecar.runtime.chat_helpers import emit_approval_rejection
 from sidecar.runtime.chat_tool_observations import (
     chat_result_with_tool_observations,
 )
@@ -70,28 +62,30 @@ from sidecar.runtime.outcomes import (
     chat_error_outcome,
     continuation_paused_outcome,
 )
+from sidecar.runtime.request_dispatch_chat_approval import (
+    ResponseWaiterFactory,
+    _approval_ask,
+    _cache_approval_plan,
+    _emit_approval_resolved,
+    _emit_approval_wait_started,
+    _resolve_approval,
+    _wait_for_approval_decision,
+)
+from sidecar.runtime.request_dispatch_chat_decision import (
+    _approval_terminal_outcome,
+    _resume_after_approval,
+)
 from sidecar.runtime.request_dispatch_chat_support import (
-    _approval_terminal_log_fields,
-    _emit_canonical_notification,
-    _emit_phase_notification,
-    _normalize_approval_resolution,
-    _post_approval_retryable_terminal_outcome,
     _request_tool_preference_set,
     _validate_chat_send_semantics,
     _workspace_required_tool_names,
     _workspace_root_configured,
 )
 from sidecar.runtime.rpc import error_response, result_response, validate_accept_version
-from sidecar.runtime.turn_retry import InnerRetryableTurnError
 from sidecar.runtime.turn_state import (
     TERMINAL_SUBCODE_DENIED_POLICY_DANGEROUS_TOOL,
-    TERMINAL_SUBCODE_DENIED_USER_EXPLICIT,
-    TERMINAL_SUBCODE_TIMEOUT_APPROVAL,
     TURN_STATE_CANCELLED,
     TURN_STATE_DENIED,
-    TURN_STATE_PREEMPTED,
-    TURN_STATE_RUNTIME_ERROR,
-    TURN_STATE_TIMEOUT,
     build_turn_result,
     current_live_run_mode_state,
 )
@@ -261,52 +255,11 @@ def _with_request_bindings(func: Callable[..., ProcessOutcome]) -> Callable[...,
     return wrapped
 
 
-@_with_stack_generation_lease
-@with_request_safety  # per-request safety_mode / auto_approve_streak_cap (owner D3)
-@_with_request_bindings  # optional route_token (loopback gateway) and model_profile
-def process_chat_send_request(
-    *,
-    message_id: Any,
-    params: Any,
-    initialized: bool,
-    interactive_approval: bool,
-    brain_container: BrainContainer,
-    logger: logging.Logger,
-    write_message: Callable[[dict[str, Any]], None],
-    read_message: Callable[[], dict[str, Any]],
-    approval_response_reader: Callable[[float], dict[str, Any]] | None = None,
-    approval_response_waiter_factory: Callable[
-        [int, TurnCancellationHandle | None],
-        Callable[[float], dict[str, Any]],
-    ]
-    | None = None,
-    approval_timeout_seconds: float = TOOL_APPROVAL_TIMEOUT_SECONDS,
-    stream_notifications: bool = False,
-    cancel_handle: TurnCancellationHandle | None = None,
-) -> ProcessOutcome:
-    import sidecar.runtime.request_dispatch as _rd_hub
-
-    request_id = request_id_from_params(params, message_id)
-    trace_id = trace_id_from_params(params, message_id)
-    session_id = session_id_from_params(params)
-    # WO-26: best-effort, additive -- advances workspace-recovery active-use
-    # retention accounting from the optional `workspace_active_use_seconds`
-    # field. No-ops entirely when the field, workspace root, or recovery root
-    # is absent; never raises into the chat.send response.
-    from sidecar.ai.tools.workspace_retention import touch_workspace_active_use
-
-    touch_workspace_active_use(brain_container, params)
-    started_at = perf_counter()
-    phase_events_enabled = _rd_hub.is_feature_flag_enabled(
-        getattr(brain_container.stack.config, "feature_flags", {}) or {},
-        FEATURE_PHASE_EVENTS,
-    )
-    canonical_turn_events_enabled = _rd_hub.is_feature_flag_enabled(
-        getattr(brain_container.stack.config, "feature_flags", {}) or {},
-        FEATURE_CANONICAL_TURN_EVENTS,
-    )
-    canonical_seq_state = {"seq": 0}
-
+def _version_refusal(
+    *, message_id: Any, params: Any, initialized: bool,
+    request_id: str, trace_id: str, session_id: str | None,
+) -> ProcessOutcome | None:
+    """Refuse a request whose accept_version this sidecar's api_version cannot serve."""
     version_error = validate_accept_version(
         method=CHAT_SEND_METHOD,
         message_id=message_id,
@@ -314,23 +267,29 @@ def process_chat_send_request(
         invalid_params_code=INVALID_PARAMS_CODE,
         version_mismatch_code=PROTOCOL_VERSION_MISMATCH,
     )
-    if version_error is not None:
-        mismatch_error = ChatRequestError(
-            request_id=request_id,
-            trace_id=trace_id,
-            session_id=session_id,
-            code=PROTOCOL_VERSION_MISMATCH,
-            message="chat.send accept_version is incompatible with sidecar api_version",
-            rpc_code=INVALID_PARAMS_CODE,
-            retryable=False,
-        )
-        return ProcessOutcome(
-            initialized=initialized,
-            shutdown_requested=False,
-            response=version_error,
-            notifications=[chat_error_notification(mismatch_error)],
-        )
+    if version_error is None:
+        return None
+    mismatch_error = ChatRequestError(
+        request_id=request_id,
+        trace_id=trace_id,
+        session_id=session_id,
+        code=PROTOCOL_VERSION_MISMATCH,
+        message="chat.send accept_version is incompatible with sidecar api_version",
+        rpc_code=INVALID_PARAMS_CODE,
+        retryable=False,
+    )
+    return ProcessOutcome(
+        initialized=initialized,
+        shutdown_requested=False,
+        response=version_error,
+        notifications=[chat_error_notification(mismatch_error)],
+    )
 
+
+def _semantic_refusal(
+    *, message_id: Any, params: Any, initialized: bool, brain_container: BrainContainer,
+) -> ProcessOutcome | None:
+    """Refuse a request whose fields fail chat.send's semantic validation."""
     semantic_error = _validate_chat_send_semantics(
         params=params,
         message_id=message_id,
@@ -341,14 +300,23 @@ def process_chat_send_request(
             getattr(brain_container, "chat_workspace_session_handoff", False) is True
         ),
     )
-    if semantic_error is not None:
-        return chat_error_outcome(
-            initialized=initialized,
-            message_id=message_id,
-            error=semantic_error,
-            error_response=error_response,
-            chat_error_notification=chat_error_notification,
-        )
+    if semantic_error is None:
+        return None
+    return chat_error_outcome(
+        initialized=initialized,
+        message_id=message_id,
+        error=semantic_error,
+        error_response=error_response,
+        chat_error_notification=chat_error_notification,
+    )
+
+
+def _workspace_root_refusal(
+    *, message_id: Any, params: Any, initialized: bool, brain_container: BrainContainer,
+    logger: logging.Logger, request_id: str, trace_id: str, session_id: str | None,
+) -> ProcessOutcome | None:
+    """Refuse a request that narrowed tools to workspace-only ones with no root; log a degrade."""
+    import sidecar.runtime.request_dispatch as _rd_hub
 
     # Preflight for tools_workspace_root.
     #
@@ -435,41 +403,358 @@ def process_chat_send_request(
                     "reason": "no workspace root configured",
                 },
             )
+    return None
 
-    if message_id is None:
-        _rd_hub.log_event(
-            logger,
-            logging.WARNING,
-            component="runtime.request_dispatch",
-            event="sidecar.runtime.chat_send.ignored",
-            message="chat.send ignored because id is missing",
-            status="invalid",
-            data={"interactive_approval": interactive_approval},
-            trace_id=trace_id,
-            request_id=request_id,
-            session_id=session_id,
-        )
-        return ProcessOutcome(
-            initialized=initialized,
-            shutdown_requested=False,
-            response=None,
-            notifications=[],
-        )
 
-    if cancel_handle is not None and cancel_handle.cancelled:
-        return ProcessOutcome(
-            initialized=initialized,
-            shutdown_requested=False,
-            response=result_response(
-                message_id,
-                build_turn_result(
-                    request_id=request_id,
-                    status=TURN_STATE_CANCELLED,
-                    terminal_subcode=getattr(cancel_handle, "reason", None),
-                ),
+def _missing_id_refusal(
+    *, message_id: Any, initialized: bool, interactive_approval: bool, logger: logging.Logger,
+    request_id: str, trace_id: str, session_id: str | None,
+) -> ProcessOutcome | None:
+    """Ignore a chat.send that has no id: log it and send no response."""
+    import sidecar.runtime.request_dispatch as _rd_hub
+
+    if message_id is not None:
+        return None
+    _rd_hub.log_event(
+        logger,
+        logging.WARNING,
+        component="runtime.request_dispatch",
+        event="sidecar.runtime.chat_send.ignored",
+        message="chat.send ignored because id is missing",
+        status="invalid",
+        data={"interactive_approval": interactive_approval},
+        trace_id=trace_id,
+        request_id=request_id,
+        session_id=session_id,
+    )
+    return ProcessOutcome(
+        initialized=initialized,
+        shutdown_requested=False,
+        response=None,
+        notifications=[],
+    )
+
+
+def _cancelled_before_start_refusal(
+    *, message_id: Any, initialized: bool, request_id: str,
+    cancel_handle: TurnCancellationHandle | None,
+) -> ProcessOutcome | None:
+    """End a turn that was cancelled before it started, without building anything."""
+    if cancel_handle is None or not cancel_handle.cancelled:
+        return None
+    return ProcessOutcome(
+        initialized=initialized,
+        shutdown_requested=False,
+        response=result_response(
+            message_id,
+            build_turn_result(
+                request_id=request_id,
+                status=TURN_STATE_CANCELLED,
+                terminal_subcode=getattr(cancel_handle, "reason", None),
             ),
-            notifications=[],
+        ),
+        notifications=[],
+    )
+
+
+def _build_first_response(
+    *,
+    message_id: Any,
+    params: Any,
+    initialized: bool,
+    brain_container: BrainContainer,
+    logger: logging.Logger,
+    write_message: Callable[[dict[str, Any]], None],
+    read_message: Callable[[], dict[str, Any]],
+    approval_response_reader: Callable[[float], dict[str, Any]] | None,
+    approval_response_waiter_factory: ResponseWaiterFactory | None,
+    approval_timeout_seconds: float,
+    stream_notifications: bool,
+    cancel_handle: TurnCancellationHandle | None,
+    canonical_seq_state: dict[str, int],
+) -> tuple[Any, ProcessOutcome | None]:
+    """Build the turn's first leg with no approval pre-granted; a failure becomes the outcome."""
+    import sidecar.runtime.request_dispatch as _rd_hub
+
+    try:
+        chat_response = _rd_hub._build_chat_response(
+            message_id=message_id,
+            params=params,
+            # INVARIANT (W4.2, 2026-06-10): the FIRST pass always runs with
+            # approvals_pre_granted=False -- side-effecting tools detour
+            # through ApprovalPlanCache and the approval/resume round-trip
+            # (approvals_pre_granted=True only on the approved resume);
+            # read-only tools run inline as approvalState 'auto'. A
+            # non-interactive send has no channel to ask, so a gated call
+            # ends the turn denied; it is never pre-granted.
+            approvals_pre_granted=False,
+            brain_container=brain_container,
+            stream_notifications=stream_notifications,
+            write_message=write_message,
+            read_message=read_message,
+            canonical_seq_state=canonical_seq_state,
+            approval_response_reader=approval_response_reader,
+            approval_response_waiter_factory=approval_response_waiter_factory,
+            approval_timeout_seconds=approval_timeout_seconds,
+            cancel_handle=cancel_handle,
+            approval_plan=None,
+            canonical_session_messages=(
+                params.get("canonical_session_messages") if isinstance(params, dict) else None
+            ),
+            session_title=(
+                str(params.get("session_title") or "").strip()
+                if isinstance(params, dict)
+                else ""
+            ),
         )
+    except ToolLoopSuspended as error:
+        return None, _pause_outcome_or_failure(
+            initialized=initialized, message_id=message_id, params=params,
+            error=error, logger=logger,
+        )
+    except ChatRequestError as error:
+        return None, chat_error_outcome(
+            initialized=initialized,
+            message_id=message_id,
+            error=error,
+            error_response=error_response,
+            chat_error_notification=chat_error_notification,
+        )
+    except Exception:  # noqa: BLE001
+        return None, _rd_hub._chat_unexpected_failure_outcome(
+            initialized=initialized,
+            message_id=message_id,
+            params=params,
+            message="chat.send failed while preparing response",
+            logger=logger,
+        )
+    return chat_response, None
+
+
+def _run_approval_rounds(
+    *,
+    chat_response: Any,
+    interactive_approval: bool,
+    message_id: Any,
+    params: Any,
+    initialized: bool,
+    brain_container: BrainContainer,
+    logger: logging.Logger,
+    write_message: Callable[[dict[str, Any]], None],
+    read_message: Callable[[], dict[str, Any]],
+    approval_response_reader: Callable[[float], dict[str, Any]] | None,
+    approval_response_waiter_factory: ResponseWaiterFactory | None,
+    approval_timeout_seconds: float,
+    stream_notifications: bool,
+    cancel_handle: TurnCancellationHandle | None,
+    request_id: str,
+    trace_id: str,
+    session_id: str | None,
+    phase_events_enabled: bool,
+    canonical_turn_events_enabled: bool,
+    canonical_seq_state: dict[str, int],
+    started_at: float,
+) -> tuple[Any, ProcessOutcome | None]:
+    """Ask for each approval the turn needs and resume after it.
+
+    Returns the last response, or an outcome that ends the turn early.
+    """
+    # A turn can need MORE than one approval: the resumed leg may reach a
+    # second tool that also requires one. This was an `if`, so the second
+    # request was built, attached to the response, and then dropped on the
+    # floor -- chat_resume.py returns status "awaiting_approval" for exactly
+    # that case, and the dispatcher had already fallen past this block. The
+    # turn then ended carrying a status nobody consumes. Looping keeps the
+    # approval protocol where it already works instead of teaching Electron
+    # a second way to be asked.
+    #
+    # Bounded by the turn's own tool budget rather than an invented
+    # constant: one approval can only ever precede one tool call, so a turn
+    # cannot legitimately need more approval rounds than it is allowed tool
+    # calls. Exhausting the bound falls out of the loop into the existing
+    # terminal, which reports the pending-approval stop honestly.
+    approval_round = 0
+    max_approval_rounds = max(
+        effective_max_tools_per_turn(brain_container.stack.config), 1
+    )
+    while (
+        interactive_approval
+        and chat_response.approval_request is not None
+        and approval_round < max_approval_rounds
+    ):
+        approval_round += 1
+        ask = _approval_ask(
+            chat_response, request_id=request_id,
+            approval_timeout_seconds=approval_timeout_seconds,
+        )
+        refusal = _cache_approval_plan(
+            ask, initialized=initialized, message_id=message_id,
+            brain_container=brain_container, logger=logger, request_id=request_id,
+            trace_id=trace_id, session_id=session_id,
+        )
+        if refusal is not None:
+            return chat_response, refusal
+        _emit_approval_wait_started(
+            ask, approval_round=approval_round, write_message=write_message,
+            phase_events_enabled=phase_events_enabled,
+            canonical_turn_events_enabled=canonical_turn_events_enabled,
+            canonical_seq_state=canonical_seq_state, request_id=request_id,
+            trace_id=trace_id, session_id=session_id,
+        )
+        wait = _wait_for_approval_decision(
+            ask, chat_response, initialized=initialized, message_id=message_id,
+            params=params, brain_container=brain_container, logger=logger,
+            write_message=write_message, read_message=read_message,
+            approval_response_reader=approval_response_reader,
+            approval_response_waiter_factory=approval_response_waiter_factory,
+            cancel_handle=cancel_handle, request_id=request_id,
+        )
+        if wait.outcome is not None:
+            return chat_response, wait.outcome
+        approval_resolution, app_refused = _resolve_approval(
+            wait.raw_resolution, tool_name=ask.tool_name,
+        )
+        _emit_approval_resolved(
+            ask, approval_resolution, approval_round=approval_round,
+            write_message=write_message, phase_events_enabled=phase_events_enabled,
+            canonical_turn_events_enabled=canonical_turn_events_enabled,
+            canonical_seq_state=canonical_seq_state, request_id=request_id,
+            trace_id=trace_id, session_id=session_id,
+        )
+        if not approval_resolution.approved and not app_refused:
+            return chat_response, _approval_terminal_outcome(
+                ask, approval_resolution, chat_response=chat_response,
+                initialized=initialized, message_id=message_id,
+                brain_container=brain_container, logger=logger,
+                started_at=started_at, request_id=request_id, trace_id=trace_id,
+                session_id=session_id,
+            )
+        chat_response, outcome = _resume_after_approval(
+            ask, approval_resolution, chat_response, app_refused=app_refused,
+            wait_seconds=wait.wait_seconds, initialized=initialized,
+            message_id=message_id, params=params, brain_container=brain_container,
+            logger=logger, write_message=write_message, read_message=read_message,
+            approval_response_reader=approval_response_reader,
+            approval_response_waiter_factory=approval_response_waiter_factory,
+            approval_timeout_seconds=approval_timeout_seconds,
+            stream_notifications=stream_notifications, cancel_handle=cancel_handle,
+            canonical_seq_state=canonical_seq_state, request_id=request_id,
+            trace_id=trace_id, session_id=session_id,
+        )
+        if outcome is not None:
+            return chat_response, outcome
+    return chat_response, None
+
+
+def _completed_outcome(
+    *, chat_response: Any, message_id: Any, initialized: bool, logger: logging.Logger,
+    started_at: float,
+) -> ProcessOutcome:
+    """Log the finished chat.send and return its result with the turn's notifications."""
+    import sidecar.runtime.request_dispatch as _rd_hub
+
+    tool_notification_count = sum(
+        1
+        for item in chat_response.notifications
+        if item.get("method") in {"tool.executing", "tool.result"}
+    )
+    _rd_hub.log_event(
+        logger,
+        logging.INFO,
+        component="runtime.request_dispatch",
+        event="sidecar.runtime.chat_send.complete",
+        message="chat.send request completed",
+        status=str(chat_response.result.get("status", "completed")),
+        duration_ms=(perf_counter() - started_at) * 1000.0,
+        data={
+            "notification_count": len(chat_response.notifications),
+            "tool_notification_count": tool_notification_count,
+            "approval_requested": chat_response.approval_request is not None,
+        },
+    )
+    return ProcessOutcome(
+        initialized=initialized,
+        shutdown_requested=False,
+        response=result_response(message_id, chat_response.result),
+        notifications=chat_response.notifications,
+        post_settlement_callback=chat_response.post_settlement_callback,
+    )
+
+
+@_with_stack_generation_lease
+@with_request_safety  # per-request safety_mode / auto_approve_streak_cap (owner D3)
+@_with_request_bindings  # optional route_token (loopback gateway) and model_profile
+def process_chat_send_request(
+    *,
+    message_id: Any,
+    params: Any,
+    initialized: bool,
+    interactive_approval: bool,
+    brain_container: BrainContainer,
+    logger: logging.Logger,
+    write_message: Callable[[dict[str, Any]], None],
+    read_message: Callable[[], dict[str, Any]],
+    approval_response_reader: Callable[[float], dict[str, Any]] | None = None,
+    approval_response_waiter_factory: ResponseWaiterFactory | None = None,
+    approval_timeout_seconds: float = TOOL_APPROVAL_TIMEOUT_SECONDS,
+    stream_notifications: bool = False,
+    cancel_handle: TurnCancellationHandle | None = None,
+) -> ProcessOutcome:
+    import sidecar.runtime.request_dispatch as _rd_hub
+
+    request_id = request_id_from_params(params, message_id)
+    trace_id = trace_id_from_params(params, message_id)
+    session_id = session_id_from_params(params)
+    # WO-26: best-effort, additive -- advances workspace-recovery active-use
+    # retention accounting from the optional `workspace_active_use_seconds`
+    # field. No-ops entirely when the field, workspace root, or recovery root
+    # is absent; never raises into the chat.send response.
+    from sidecar.ai.tools.workspace_retention import touch_workspace_active_use
+
+    touch_workspace_active_use(brain_container, params)
+    started_at = perf_counter()
+    phase_events_enabled = _rd_hub.is_feature_flag_enabled(
+        getattr(brain_container.stack.config, "feature_flags", {}) or {},
+        FEATURE_PHASE_EVENTS,
+    )
+    canonical_turn_events_enabled = _rd_hub.is_feature_flag_enabled(
+        getattr(brain_container.stack.config, "feature_flags", {}) or {},
+        FEATURE_CANONICAL_TURN_EVENTS,
+    )
+    canonical_seq_state = {"seq": 0}
+
+    refusal = _version_refusal(
+        message_id=message_id, params=params, initialized=initialized,
+        request_id=request_id, trace_id=trace_id, session_id=session_id,
+    )
+    if refusal is not None:
+        return refusal
+    refusal = _semantic_refusal(
+        message_id=message_id, params=params, initialized=initialized,
+        brain_container=brain_container,
+    )
+    if refusal is not None:
+        return refusal
+    refusal = _workspace_root_refusal(
+        message_id=message_id, params=params, initialized=initialized,
+        brain_container=brain_container, logger=logger,
+        request_id=request_id, trace_id=trace_id, session_id=session_id,
+    )
+    if refusal is not None:
+        return refusal
+    refusal = _missing_id_refusal(
+        message_id=message_id, initialized=initialized,
+        interactive_approval=interactive_approval, logger=logger,
+        request_id=request_id, trace_id=trace_id, session_id=session_id,
+    )
+    if refusal is not None:
+        return refusal
+    refusal = _cancelled_before_start_refusal(
+        message_id=message_id, initialized=initialized, request_id=request_id,
+        cancel_handle=cancel_handle,
+    )
+    if refusal is not None:
+        return refusal
 
     with (
         diagnostics_context(trace_id=trace_id, request_id=request_id, session_id=session_id),
@@ -488,58 +773,18 @@ def process_chat_send_request(
             status="start",
             data={"interactive_approval": interactive_approval},
         )
-        try:
-            chat_response = _rd_hub._build_chat_response(
-                message_id=message_id,
-                params=params,
-                # INVARIANT (W4.2, 2026-06-10): the FIRST pass always runs with
-                # approvals_pre_granted=False -- side-effecting tools detour
-                # through ApprovalPlanCache and the approval/resume round-trip
-                # (approvals_pre_granted=True only on the approved resume below);
-                # read-only tools run inline as approvalState 'auto'. A
-                # non-interactive send has no channel to ask, so a gated call
-                # ends the turn denied below; it is never pre-granted.
-                approvals_pre_granted=False,
-                brain_container=brain_container,
-                stream_notifications=stream_notifications,
-                write_message=write_message,
-                read_message=read_message,
-                canonical_seq_state=canonical_seq_state,
-                approval_response_reader=approval_response_reader,
-                approval_response_waiter_factory=approval_response_waiter_factory,
-                approval_timeout_seconds=approval_timeout_seconds,
-                cancel_handle=cancel_handle,
-                approval_plan=None,
-                canonical_session_messages=(
-                    params.get("canonical_session_messages") if isinstance(params, dict) else None
-                ),
-                session_title=(
-                    str(params.get("session_title") or "").strip()
-                    if isinstance(params, dict)
-                    else ""
-                ),
-            )
-        except ToolLoopSuspended as error:
-            return _pause_outcome_or_failure(
-                initialized=initialized, message_id=message_id, params=params,
-                error=error, logger=logger,
-            )
-        except ChatRequestError as error:
-            return chat_error_outcome(
-                initialized=initialized,
-                message_id=message_id,
-                error=error,
-                error_response=error_response,
-                chat_error_notification=chat_error_notification,
-            )
-        except Exception:  # noqa: BLE001
-            return _rd_hub._chat_unexpected_failure_outcome(
-                initialized=initialized,
-                message_id=message_id,
-                params=params,
-                message="chat.send failed while preparing response",
-                logger=logger,
-            )
+        chat_response, outcome = _build_first_response(
+            message_id=message_id, params=params, initialized=initialized,
+            brain_container=brain_container, logger=logger,
+            write_message=write_message, read_message=read_message,
+            approval_response_reader=approval_response_reader,
+            approval_response_waiter_factory=approval_response_waiter_factory,
+            approval_timeout_seconds=approval_timeout_seconds,
+            stream_notifications=stream_notifications, cancel_handle=cancel_handle,
+            canonical_seq_state=canonical_seq_state,
+        )
+        if outcome is not None:
+            return outcome
 
         if not interactive_approval and chat_response.approval_request is not None:
             return _approval_unavailable_outcome(
@@ -547,449 +792,23 @@ def process_chat_send_request(
                 brain_container=brain_container, logger=logger, started_at=started_at,
             )
 
-        # A turn can need MORE than one approval: the resumed leg may reach a
-        # second tool that also requires one. This was an `if`, so the second
-        # request was built, attached to the response, and then dropped on the
-        # floor -- chat_resume.py returns status "awaiting_approval" for exactly
-        # that case, and the dispatcher had already fallen past this block. The
-        # turn then ended carrying a status nobody consumes. Looping keeps the
-        # approval protocol where it already works instead of teaching Electron
-        # a second way to be asked.
-        #
-        # Bounded by the turn's own tool budget rather than an invented
-        # constant: one approval can only ever precede one tool call, so a turn
-        # cannot legitimately need more approval rounds than it is allowed tool
-        # calls. Exhausting the bound falls out of the loop into the existing
-        # terminal, which reports the pending-approval stop honestly.
-        approval_round = 0
-        max_approval_rounds = max(
-            effective_max_tools_per_turn(brain_container.stack.config), 1
+        chat_response, outcome = _run_approval_rounds(
+            chat_response=chat_response, interactive_approval=interactive_approval,
+            message_id=message_id, params=params, initialized=initialized,
+            brain_container=brain_container, logger=logger,
+            write_message=write_message, read_message=read_message,
+            approval_response_reader=approval_response_reader,
+            approval_response_waiter_factory=approval_response_waiter_factory,
+            approval_timeout_seconds=approval_timeout_seconds,
+            stream_notifications=stream_notifications, cancel_handle=cancel_handle,
+            request_id=request_id, trace_id=trace_id, session_id=session_id,
+            phase_events_enabled=phase_events_enabled,
+            canonical_turn_events_enabled=canonical_turn_events_enabled,
+            canonical_seq_state=canonical_seq_state, started_at=started_at,
         )
-        while (
-            interactive_approval
-            and chat_response.approval_request is not None
-            and approval_round < max_approval_rounds
-        ):
-            approval_round += 1
-            from sidecar.ai.routing.mutation_run_settlement import discard_approval_mutations
-
-            approval_plan = chat_response.approval_plan
-            approval_wait_timeout = _effective_approval_wait_timeout(
-                approval_plan,
-                configured_timeout_seconds=approval_timeout_seconds,
-            )
-            call_id = str(chat_response.approval_request.get("tool_call_id") or "").strip()
-            approval_tool_name = (
-                str(chat_response.approval_request.get("tool_name") or "").strip() or None
-            )
-            approval_summary = str(chat_response.approval_request.get("reason") or "").strip()
-            approval_phase_id = f"phase_approval_wait_{request_id}_{call_id or 'pending'}"
-            if approval_plan is not None and call_id and approval_wait_timeout > 0:
-                try:
-                    _rd_hub._APPROVAL_PLAN_CACHE.put(
-                        approval_plan,
-                        ttl_seconds=approval_wait_timeout,
-                        on_discard=lambda plan=approval_plan: discard_approval_mutations(
-                            plan, config=brain_container.stack.config),
-                    )
-                except ApprovalPlanCacheCapacityError as cache_error:
-                    discard_approval_mutations(approval_plan, config=brain_container.stack.config)
-                    _rd_hub.log_event(
-                        logger,
-                        logging.ERROR,
-                        component="runtime.request_dispatch",
-                        event="runtime.approval_plan_cache.capacity_rejected",
-                        message="Approval plan exceeded the bounded in-memory cache.",
-                        status="rejected",
-                        data={
-                            "size_bytes": cache_error.size_bytes,
-                            "limit_bytes": cache_error.limit_bytes,
-                        },
-                        request_id=request_id,
-                        session_id=session_id,
-                    )
-                    chat_error = ChatRequestError(
-                        request_id=request_id,
-                        trace_id=trace_id,
-                        session_id=session_id,
-                        code=CMP_RESOURCE_EXCEEDED,
-                        message="Approval context exceeded the sidecar memory limit.",
-                        rpc_code=INTERNAL_ERROR_CODE,
-                        retryable=False,
-                    )
-                    return chat_error_outcome(
-                        initialized=initialized,
-                        message_id=message_id,
-                        error=chat_error,
-                        error_response=error_response,
-                        chat_error_notification=chat_error_notification,
-                    )
-            read_approval_response = approval_response_reader or (lambda _timeout: read_message())
-            _emit_phase_notification(
-                enabled=phase_events_enabled,
-                writer=write_message,
-                event=PhaseStartedEvent(
-                    phase_id=approval_phase_id,
-                    phase_kind="approval_wait",
-                    iteration=approval_round - 1,
-                    tool_call_id=call_id or None,
-                    tool_name=approval_tool_name,
-                    summary=approval_summary or "Waiting for approval",
-                ),
-                request_id=request_id,
-                trace_id=trace_id,
-                session_id=session_id,
-                canonical_enabled=canonical_turn_events_enabled,
-                canonical_seq_state=canonical_seq_state,
-            )
-            _emit_canonical_notification(
-                enabled=canonical_turn_events_enabled,
-                writer=write_message,
-                event=ApprovalRequestedEvent(
-                    call_id=call_id,
-                    tool_name=approval_tool_name,
-                    summary=approval_summary or "Waiting for approval",
-                    approval_plan_hash=(
-                        str(getattr(approval_plan, "approval_plan_hash", "") or "").strip()
-                        if approval_plan is not None
-                        else None
-                    ),
-                ),
-                request_id=request_id,
-                trace_id=trace_id,
-                session_id=session_id,
-                canonical_seq_state=canonical_seq_state,
-            )
-            from sidecar.runtime.decision_checkpoint import (
-                prepare_approval_decision,
-            )
-
-            decision_snapshot = (
-                prepare_approval_decision(approval_plan, config=brain_container.stack.config)
-                if callable(approval_response_waiter_factory) else None
-            )
-            decision_request = dict(chat_response.approval_request)
-            if decision_snapshot is not None:
-                decision_request["runtime_decision"] = decision_snapshot.decision()
-
-            def _extra_approval_wait_seconds(
-                initial_timeout: float = approval_wait_timeout,
-                cached_plan: Any = approval_plan,
-                cached_call_id: str = call_id,
-            ) -> float:
-                live_run_mode = current_live_run_mode_state()
-                if (
-                    initial_timeout >= UNATTENDED_PAUSE_APPROVAL_TIMEOUT_SECONDS
-                    or live_run_mode is None
-                    or not live_run_mode.is_paused_unattended()
-                ):
-                    return 0.0
-                if cached_plan is not None and cached_call_id:
-                    _rd_hub._APPROVAL_PLAN_CACHE.put(
-                        cached_plan,
-                        ttl_seconds=UNATTENDED_PAUSE_APPROVAL_TIMEOUT_SECONDS,
-                        on_discard=lambda plan=cached_plan: discard_approval_mutations(
-                            plan, config=brain_container.stack.config),
-                    )
-                return UNATTENDED_PAUSE_APPROVAL_TIMEOUT_SECONDS - initial_timeout
-
-            approval_wait_started_at = monotonic()
-            try:
-                raw_approval_resolution = _rd_hub.request_tool_approval(
-                    decision_request,
-                    write_message=write_message,
-                    read_message=read_approval_response,
-                    response_reader_factory=approval_response_waiter_factory,
-                    timeout_seconds=approval_wait_timeout,
-                    logger=logger,
-                    extra_wait_seconds=_extra_approval_wait_seconds,
-                    cancel_handle=cancel_handle,
-                )
-            except Exception:
-                discarded = (_rd_hub._APPROVAL_PLAN_CACHE.evict(request_id, call_id)
-                             if call_id else None)
-                if discarded is None:
-                    discard_approval_mutations(approval_plan, config=brain_container.stack.config)
-                raise
-            finally:
-                approval_wait_seconds = max(0.0, monotonic() - approval_wait_started_at)
-            if (isinstance(raw_approval_resolution, ApprovalResolution)
-                    and raw_approval_resolution.status.startswith("runtime_pause")):
-                _rd_hub._APPROVAL_PLAN_CACHE.take_for_handoff(request_id, call_id)
-                try:
-                    if decision_snapshot is None:
-                        raise ValueError("decision_snapshot_unavailable")
-                    decision_snapshot.suspend(
-                        raw_approval_resolution.runtime_decision_pause,
-                        write_message=write_message,
-                        response_reader_factory=approval_response_waiter_factory,
-                        cancel_handle=cancel_handle,
-                    )
-                except ToolLoopSuspended as error:
-                    return _pause_outcome_or_failure(
-                        initialized=initialized, message_id=message_id, params=params,
-                        error=error, logger=logger,
-                    )
-                except Exception:  # noqa: BLE001 - invalidated consent cannot become denial.
-                    discard_approval_mutations(approval_plan, config=brain_container.stack.config)
-                    return _rd_hub._chat_unexpected_failure_outcome(
-                        initialized=initialized, message_id=message_id, params=params,
-                        message="Decision checkpoint publication failed", logger=logger,
-                    )
-            approval_resolution = _normalize_approval_resolution(raw_approval_resolution)
-            app_refused = approval_resolution.decision == APP_REFUSED_DECISION  # nobody answered
-            if not app_refused and approval_resolution.status in {
-                "approved",
-                "approved_auto",
-                "accepted",
-                "denied",
-                "rejected",
-            }:
-                live_run_mode = current_live_run_mode_state()
-                if live_run_mode is not None:
-                    approval_mode, read_only = live_run_mode.snapshot()
-                    live_run_mode.update(
-                        approval_mode=approval_mode,
-                        read_only=read_only,
-                        paused_unattended=False,
-                    )
-                    if approval_resolution.approved:
-                        live_run_mode.reset_auto_approvals()
-            if (
-                approval_tool_name != "exit_plan_mode"
-                and approval_resolution.decision in {"approved_auto", "accepted", "rejected"}
-            ):
-                approval_resolution = ApprovalResolution(
-                    approved=False,
-                    status="malformed",
-                )
-            _emit_phase_notification(
-                enabled=phase_events_enabled,
-                writer=write_message,
-                event=PhaseCompletedEvent(
-                    phase_id=approval_phase_id,
-                    phase_kind="approval_wait",
-                    iteration=approval_round - 1,
-                    tool_call_id=call_id or None,
-                    tool_name=approval_tool_name,
-                    summary="Approval resolved",
-                ),
-                request_id=request_id,
-                trace_id=trace_id,
-                session_id=session_id,
-                canonical_enabled=canonical_turn_events_enabled,
-                canonical_seq_state=canonical_seq_state,
-            )
-            _emit_canonical_notification(
-                enabled=canonical_turn_events_enabled,
-                writer=write_message,
-                event=ApprovalResolvedEvent(
-                    call_id=call_id,
-                    approved=approval_resolution.approved,
-                    status=approval_resolution.status,
-                    tool_name=approval_tool_name,
-                    approval_plan_hash=(
-                        str(getattr(approval_plan, "approval_plan_hash", "") or "").strip()
-                        if approval_plan is not None
-                        else None
-                    ),
-                ),
-                request_id=request_id,
-                trace_id=trace_id,
-                session_id=session_id,
-                canonical_seq_state=canonical_seq_state,
-            )
-            if not approval_resolution.approved and not app_refused:
-                terminal_status = TURN_STATE_DENIED
-                terminal_subcode: str | None = TERMINAL_SUBCODE_DENIED_USER_EXPLICIT
-                if approval_resolution.status == TURN_STATE_TIMEOUT:
-                    terminal_status = TURN_STATE_TIMEOUT
-                    terminal_subcode = TERMINAL_SUBCODE_TIMEOUT_APPROVAL
-                elif approval_resolution.status == TURN_STATE_CANCELLED:
-                    terminal_status = TURN_STATE_CANCELLED
-                    terminal_subcode = None
-                elif approval_resolution.status == TURN_STATE_PREEMPTED:
-                    terminal_status = TURN_STATE_PREEMPTED
-                    terminal_subcode = None
-                elif approval_resolution.status == TURN_STATE_RUNTIME_ERROR:
-                    terminal_status = TURN_STATE_RUNTIME_ERROR
-                    terminal_subcode = None
-                discarded = (_rd_hub._APPROVAL_PLAN_CACHE.evict(request_id, call_id)
-                             if call_id else None)
-                if discarded is None:
-                    discard_approval_mutations(approval_plan, config=brain_container.stack.config)
-                log_event_name, log_message = _approval_terminal_log_fields(terminal_status)
-                _rd_hub.log_event(
-                    logger,
-                    logging.WARNING,
-                    component="runtime.request_dispatch",
-                    event=log_event_name,
-                    message=log_message,
-                    status=terminal_status,
-                    duration_ms=(perf_counter() - started_at) * 1000.0,
-                    data={
-                        **({"terminal_subcode": terminal_subcode} if terminal_subcode else {}),
-                    },
-                )
-                rejection_notifications: list[dict[str, Any]] = []
-                if terminal_status == TURN_STATE_DENIED:
-                    rejection_notifications.append(
-                        emit_approval_rejection(
-                            runtime=None,
-                            request_id=chat_response.request_id,
-                            trace_id=trace_id,
-                            session_id=session_id,
-                            tool_name=approval_tool_name or call_id or "tool",
-                            tool_call_id=call_id or None,
-                            observation_store=getattr(
-                                brain_container.stack, "tool_observations", None
-                            ),
-                        )
-                    )
-                turn_result = build_turn_result(
-                    request_id=chat_response.request_id,
-                    status=terminal_status,
-                    terminal_subcode=terminal_subcode,
-                )
-                # Phase 6 Q19: ship the just-recorded
-                # ``KIND_USER_APPROVAL_REJECTED`` row alongside the denied
-                # turn result so the Electron promotion bridge can emit
-                # ``approval.gap_resolved`` on the canonical
-                # ``approval_resolved`` event.
-                turn_result = chat_result_with_tool_observations(
-                    turn_result,
-                    brain_container.stack,
-                    request_id=chat_response.request_id,
-                )
-                return ProcessOutcome(
-                    initialized=initialized,
-                    shutdown_requested=False,
-                    response=result_response(message_id, turn_result),
-                    notifications=rejection_notifications,
-                )
-
-            try:
-                cached_plan = _rd_hub._APPROVAL_PLAN_CACHE.consume(request_id, call_id) if call_id else None
-                if cached_plan is None:
-                    raise ChatRequestError(
-                        request_id=request_id,
-                        trace_id=trace_id,
-                        session_id=session_id,
-                        code=CHAT_STREAM_FAILED,
-                        message="Approval plan cache miss after approval (sidecar_crash_pre_approval).",
-                        rpc_code=INTERNAL_ERROR_CODE,
-                        retryable=False,
-                    )
-                cached_plan = _credit_approval_wait(cached_plan, approval_wait_seconds)
-                if app_refused:
-                    cached_plan = replace(cached_plan, app_refusal=approval_resolution.feedback)
-                if approval_tool_name == "exit_plan_mode":
-                    cached_plan = replace(
-                        cached_plan,
-                        request_context=_context_with_plan_approval(
-                            cached_plan.request_context, approval_resolution
-                        ),
-                    )
-                    if approval_resolution.decision in _PLAN_BUILD_DECISIONS:
-                        stack_config = brain_container.stack.config
-                        cached_plan = _fresh_build_budget(
-                            cached_plan,
-                            effective_max_loop_wall_seconds(stack_config),
-                            max_iterations_for_agent_surface(
-                                stack_config,
-                                mode=cached_plan.request_context.mode,
-                                agent_surface=cached_plan.request_context.agent_surface,
-                            ),
-                        )
-                chat_response = _rd_hub._build_chat_response(
-                    message_id=message_id,
-                    params=params,
-                    approvals_pre_granted=True,
-                    brain_container=brain_container,
-                    stream_notifications=stream_notifications,
-                    write_message=write_message,
-                    read_message=read_message,
-                    canonical_seq_state=canonical_seq_state,
-                    approval_response_reader=approval_response_reader,
-                    approval_response_waiter_factory=approval_response_waiter_factory,
-                    approval_timeout_seconds=approval_timeout_seconds,
-                    cancel_handle=cancel_handle,
-                    approval_plan=cached_plan,
-                    canonical_session_messages=(
-                        params.get("canonical_session_messages")
-                        if isinstance(params, dict)
-                        else None
-                    ),
-                    session_title=(
-                        str(params.get("session_title") or "").strip()
-                        if isinstance(params, dict)
-                        else ""
-                    ),
-                )
-            except ToolLoopSuspended as error:
-                return _pause_outcome_or_failure(
-                    initialized=initialized, message_id=message_id, params=params,
-                    error=error, logger=logger,
-                )
-            except ChatRequestError as error:
-                discard_approval_mutations(approval_plan, config=brain_container.stack.config)
-                return chat_error_outcome(
-                    initialized=initialized,
-                    message_id=message_id,
-                    error=error,
-                    error_response=error_response,
-                    chat_error_notification=chat_error_notification,
-                )
-            except InnerRetryableTurnError as error:
-                discard_approval_mutations(approval_plan, config=brain_container.stack.config)
-                terminal_outcome = _post_approval_retryable_terminal_outcome(
-                    initialized=initialized,
-                    message_id=message_id,
-                    request_id=request_id,
-                    error=error,
-                )
-                if terminal_outcome is not None:
-                    return terminal_outcome
-                return _rd_hub._chat_unexpected_failure_outcome(
-                    initialized=initialized,
-                    message_id=message_id,
-                    params=params,
-                    message="chat.send failed after tool approval",
-                    logger=logger,
-                )
-            except Exception:  # noqa: BLE001
-                discard_approval_mutations(approval_plan, config=brain_container.stack.config)
-                return _rd_hub._chat_unexpected_failure_outcome(
-                    initialized=initialized,
-                    message_id=message_id,
-                    params=params,
-                    message="chat.send failed after tool approval",
-                    logger=logger,
-                )
-
-        tool_notification_count = sum(
-            1
-            for item in chat_response.notifications
-            if item.get("method") in {"tool.executing", "tool.result"}
-        )
-        _rd_hub.log_event(
-            logger,
-            logging.INFO,
-            component="runtime.request_dispatch",
-            event="sidecar.runtime.chat_send.complete",
-            message="chat.send request completed",
-            status=str(chat_response.result.get("status", "completed")),
-            duration_ms=(perf_counter() - started_at) * 1000.0,
-            data={
-                "notification_count": len(chat_response.notifications),
-                "tool_notification_count": tool_notification_count,
-                "approval_requested": chat_response.approval_request is not None,
-            },
-        )
-        return ProcessOutcome(
-            initialized=initialized,
-            shutdown_requested=False,
-            response=result_response(message_id, chat_response.result),
-            notifications=chat_response.notifications,
-            post_settlement_callback=chat_response.post_settlement_callback,
+        if outcome is not None:
+            return outcome
+        return _completed_outcome(
+            chat_response=chat_response, message_id=message_id, initialized=initialized,
+            logger=logger, started_at=started_at,
         )

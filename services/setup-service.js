@@ -1,12 +1,12 @@
 const { EventEmitter } = require('events');
 const { spawn: defaultSpawn } = require('child_process');
 const fs = require('fs');
-
 const { normalizeString } = require('./backend/path-utils');
 const { SETUP_ERROR_CODES } = require('./backend/error-codes');
 const { parsePullLine } = require('./ollama-pull-progress');
 const { detectOllama: detectOllamaWithDeps } = require('./ollama-detection');
 const { OllamaPullService } = require('./ollama-pull-service');
+const { ensureOllamaStarted } = require('./backend/ollama-lazy-start');
 const {
   LOCAL_ENDPOINT_ENGINES,
   SetupEndpointService,
@@ -108,7 +108,7 @@ class SetupService extends EventEmitter {
     refreshManagedConfig = null,
     killProcessTreeImpl = null,
     getLlamaServerManager = () => null, getManagedServerManagers = () => [], // keyed servers: Setup's endpoint check
-    getOwnedOllamaPid = () => 0,
+    getOwnedOllamaPid = () => 0, getBackendService = () => null, // the backend is built after this: resolved per pull
   } = {}) {
     super();
     this.getOwnedOllamaPid = getOwnedOllamaPid;
@@ -148,6 +148,7 @@ class SetupService extends EventEmitter {
       env: this.env,
       fileExists: this.fileExists,
       logger: this.logger,
+      ensureDaemon: (options) => (getBackendService() ? ensureOllamaStarted(getBackendService(), { soft: true, ...options }) : null),
       ...(typeof killProcessTreeImpl === 'function' ? { killProcessTreeImpl } : {}),
     });
     this.pullService.on('progress', (payload) => this.emit('model-pull-progress', payload));

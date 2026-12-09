@@ -275,7 +275,8 @@ test('Start with Jenny: a saved-team start that fails, or a registration dispose
 
 test('the IPC registration path calls the team registration only when the flag is on', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'services', 'main', 'ipc-handler-registration.js'), 'utf8');
-  const call = source.match(/if \(backendService\?\.featureFlags\?\.team === true\) \{?\s*require\('\.\/team-registration'\)/);
+  // Row 229 R4.1: the registration is kept (`teamRegistration = `) so Remote Control can reach the service and its pushes.
+  const call = source.match(/if \(backendService\?\.featureFlags\?\.team === true\) \{?\s*(?:teamRegistration = )?require\('\.\/team-registration'\)/);
   assert.ok(call, 'the call is guarded by the flag and requires the module lazily');
   assert.equal(/^const .*team-registration/m.test(source), false, 'no top-level require of the team registration');
 });
@@ -369,7 +370,8 @@ test('E50 the host the renderer seeds is exactly what hostStatus answers on an e
   clearTeamModules();
   const { registerTeam } = require('../services/main/team-registration');
   const handlers = new Map();
-  const opts = options(dir, fakeBackend({ team: true }), { hostOptions: { fork: () => { throw new Error('no spawn expected'); } } });
+  // Pinned to Windows: EMPTY_HOST seeds `desktop_hosting: true`, which a Linux checkout outside Electron answers false.
+  const opts = options(dir, fakeBackend({ team: true }), { hostOptions: { platform: 'win32', fork: () => { throw new Error('no spawn expected'); } } });
   registerTeam({ handle: (channel, fn) => handlers.set(channel, fn) }, opts.value);
   const answer = await handlers.get('team:host-status')({ sender: {} }, undefined);
   assert.deepEqual(answer, { ok: true, host: require('../renderer/team/renderer-team-store').EMPTY_HOST });
@@ -448,4 +450,47 @@ test('flag off: desktop main\'s backend, session store and approval path load no
   assert.deepEqual(out.desktop, [{}, {}, { id: 's' }, null], 'the desktop answers are unchanged');
   assert.deepEqual(out.teamUse, { allowed_nodes: ['node_a'] }, 'a team host still reads the scheduler\'s own rule');
   assert.deepEqual(out.afterTeamUse, ['ids.js', 'scheduler/limits.js', 'scheduler/state.js'], 'loaded at first team use');
+});
+
+// Row 229 R4.1: Remote Control hears the team pushes through `subscribe`; with no listener the bridge push is all there is.
+test('team pushes: a listener hears state, chat and project pushes after the bridge, a throwing one is caught, unsubscribe stops it', async (t) => {
+  const dir = profile(t);
+  fs.mkdirSync(path.join(dir, 'team', 'team_abcdefghijklmnopqrstuv'), { recursive: true });
+  clearTeamModules();
+  const { registerTeam } = require('../services/main/team-registration');
+  const backend = fakeBackend({ team: true });
+  const bridge = [];
+  let given = null;
+  const opts = options(dir, backend, {
+    sendBridgeEvent: (channel, payload) => bridge.push([channel, payload]),
+    loadService: () => ({ createTeamService: (service) => {
+      given = service;
+      return { startExisting: async () => {}, stopAll: async () => {}, handle: async () => ({ ok: true }) };
+    } }),
+  });
+  const registration = registerTeam({ handle: () => {} }, opts.value);
+  backend.ready();
+  await new Promise((resolve) => { setTimeout(resolve, 20); });
+  assert.ok(given, 'the service was made for the saved team');
+
+  given.sendChat({ team_id: 'team_a', type: 'channels' });
+  assert.deepEqual(bridge, [['team.onChat', { team_id: 'team_a', type: 'channels' }]], 'with no listener only the bridge push happens');
+
+  const heard = [];
+  const off = registration.subscribe((channel, payload) => heard.push([channel, payload]));
+  registration.subscribe(() => { throw new Error('a listener must never break a push'); });
+  given.sendState({ teams: [] });
+  given.sendChat({ team_id: 'team_a', type: 'messages' });
+  given.sendProject({ team_id: 'team_a', kind: 'activity' });
+  assert.deepEqual(heard.map(([channel]) => channel), ['team.onState', 'team.onChat', 'team.onProject']);
+  assert.deepEqual(bridge.map(([channel]) => channel), ['team.onChat', 'team.onState', 'team.onChat', 'team.onProject']);
+  off();
+  given.sendChat({ team_id: 'team_a', type: 'channels' });
+  assert.equal(heard.length, 3, 'an unsubscribed listener hears nothing more');
+
+  await opts.shutdown[0]();
+  given.sendChat({ team_id: 'team_a', type: 'channels' });
+  assert.equal(heard.length, 3, 'nothing is pushed after dispose');
+  const off2 = registerTeam({ handle: () => {} }, options(profile(t), fakeBackend({ team: false })).value).subscribe(() => {});
+  assert.equal(typeof off2, 'function', 'a team that is off still answers subscribe');
 });

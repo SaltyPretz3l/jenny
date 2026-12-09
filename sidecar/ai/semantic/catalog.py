@@ -404,8 +404,9 @@ class SemanticCatalog:
         path = Path(guard.root, *PurePosixPath(document.rel_path).parts)
         try:
             result = extract_document(path, guard)
-            chunks, truncated = (chunk_document(result.sections) if result.status == "ok"
-                                 else ([], False))
+            chunks, truncated = (
+                chunk_document(result.sections, code_path=document.rel_path)
+                if result.status == "ok" else ([], False))
         except Exception:  # noqa: BLE001 - one bad file fails only that document.
             result, chunks, truncated = ExtractResult("failed", "extract_error"), [], False
         if result.status != "ok":

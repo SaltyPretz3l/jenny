@@ -30,11 +30,11 @@ function createList() {
     buildRowId: (row) => `${row.turn_id}:${row.kind}:${row.tool_call_id || row.row_id}`,
     buildRowBodyMarkup(row) {
       if (row.kind === 'assistant_text') return `<p>${row.payload.text}</p>`;
-      if (row.kind === 'reasoning') return '<div class="reasoning-row-stack">Thinking</div>';
+      if (row.kind === 'reasoning') return `<div class="reasoning-row-stack" data-reasoning-status="${row.payload.status || 'complete'}">Thinking</div>`;
       if (row.kind === 'system_notice') return '<div class="error-card">Failed</div>';
       if (row.kind === 'approval_gap') {
         const resolved = row.payload.state === 'resolved';
-        return `<div class="approval-gap-row" data-approval-status="${resolved ? 'resolved' : 'pending'}">${resolved ? '<span class="sr-only">Allowed once</span>' : 'Allow?'}</div>`;
+        return `<div class="approval-gap-row" data-approval-status="${resolved ? 'resolved' : (row.payload.card_state || 'pending')}">${resolved ? '<span class="sr-only">Allowed once</span>' : 'Allow?'}</div>`;
       }
       const status = row.payload.state;
       const own = row.payload.own_content ? ' data-run-foldable="false"' : '';
@@ -85,12 +85,13 @@ function withToolGlobals(fn) {
   }
 }
 
-test('a turn with steps gets one heading row first; a turn without steps or in Answers gets none', () => {
+test('a turn with steps gets one heading row, after its opening note; a turn without steps or in Answers gets none', () => {
   for (const transcriptView of ['thinking', 'everything']) {
     const { dom, document, heading } = ledgerDom(RUN_ROWS, { transcriptView });
     const list = document.querySelector('.turn-row-list');
     assert.equal(document.querySelectorAll('.chat-row[data-row-kind="work_ledger"]').length, 1, transcriptView);
-    assert.equal(list.firstElementChild, heading, 'the heading is the first row of the list');
+    assert.equal(list.children[1], heading, 'the heading is the row after the opening note');
+    assert.equal(list.firstElementChild.getAttribute('data-row-id'), 'turn-1:assistant_text:row:intro');
     assert.equal(heading.getAttribute('data-row-id'), 'turn-1:work_ledger');
     assert.ok(heading.querySelector('.tool-run-row > .tool-run-toggle[data-tool-run-toggle="true"][role="button"][tabindex="0"]'));
     assert.equal(list.querySelectorAll('.chat-row').length, list.children.length, 'steps stay flat siblings');
@@ -103,15 +104,58 @@ test('a turn with steps gets one heading row first; a turn without steps or in A
   assert.doesNotMatch(createList().buildTurnRowListMarkup(RUN_ROWS, [], { transcriptView: 'answers', sessionId: 's1', turnId: 'turn-1', projectionContext: {} }), /work_ledger|data-ledger-/);
 });
 
+test('row 206 C37: the heading follows the opening note of a turn, in the markup, the segment order and the patch lane; thinking or a step first keeps it on top', () => {
+  const { setOuterHtmlPreservingCodeScroll } = require('../renderer/chat/renderer-stream-dom-patch-utils');
+  const order = (rows, options = {}) => {
+    const segments = [];
+    const { dom, document, html } = ledgerDom(rows, { ...options, rowListSegmentSink: segments });
+    const dom_ids = [...document.querySelectorAll('.turn-row-list > .chat-row')].map((node) => node.getAttribute('data-row-id'));
+    dom.window.close();
+    assert.deepEqual(segments.filter((segment) => segment.kind === 'row').map((segment) => segment.id), dom_ids, 'the segments come in the DOM order');
+    return { ids: dom_ids, segments, html };
+  };
+  const think = { row_id: 'row:th', turn_id: 'turn-1', kind: 'reasoning', payload: { status: 'complete' } };
+  const noteRows = (state) => [say('n1'), toolRow('a', 'read_file', { payload: { state } }), toolRow('b', 'read_file', { payload: { state } }), say('ans', 'final_answer')];
+  for (const turnLive of [true, false]) {
+    const { ids: rowIds } = order(noteRows('completed'), { turnLive });
+    assert.deepEqual(rowIds.slice(0, 3), ['turn-1:assistant_text:row:n1', 'turn-1:work_ledger', 'turn-1:tool_run:a'], `turnLive ${turnLive}: note, heading, run line`);
+  }
+  assert.equal(order([think, step('a')('completed'), step('b')('completed')]).ids[0], 'turn-1:work_ledger', 'thinking first: the heading stays on top');
+  assert.equal(order([step('a')('completed'), step('b')('completed'), say('ans', 'final_answer')]).ids[0], 'turn-1:work_ledger', 'a step first: the heading stays on top');
+  assert.equal(order([say('n1'), think, step('a')('completed'), step('b')('completed')]).ids[0], 'turn-1:work_ledger', 'a note then thinking is not an opening note');
+  assert.equal(order([say('n1'), step('a')('completed'), say('n2'), step('b')('completed')]).ids[1], 'turn-1:work_ledger', 'a lone first step counts as the first step');
+
+  // The patch lane: the running turn becomes the one with its heading drawn; no stale heading is left on top.
+  const shell = (segments) => `<div class="chat-thread-root"><article class="chat-entry assistant" data-message-id="a1"><div class="turn-row-list" data-turn-row-list="true" data-turn-live="true">${segments.map((segment) => segment.markup).join('')}</div></article></div>`;
+  const dom = new JSDOM('<!doctype html><body></body>');
+  try {
+    const before = order(noteRows('running'), { turnLive: true });
+    const after = order(noteRows('completed'), { turnLive: true });
+    const host = dom.window.document.createElement('div');
+    // A DOM left with the heading on top (an older render) is put right, with no second heading.
+    host.innerHTML = shell([...before.segments.filter((segment) => segment.id === 'turn-1:work_ledger'), ...before.segments.filter((segment) => segment.id !== 'turn-1:work_ledger')]);
+    const root = host.firstElementChild;
+    dom.window.document.body.appendChild(root);
+    const note = root.querySelector('[data-row-id="turn-1:assistant_text:row:n1"]');
+    setOuterHtmlPreservingCodeScroll(root, shell(after.segments), { rowListSegments: after.segments, rowListHostId: 'a1' });
+    const patched = [...root.querySelectorAll('.turn-row-list > .chat-row')].map((node) => node.getAttribute('data-row-id'));
+    assert.deepEqual(patched, after.ids, 'the patch lane lands the rows in the full-render order');
+    assert.equal(patched.filter((id) => id === 'turn-1:work_ledger').length, 1, 'one heading');
+    assert.strictEqual(root.querySelector('[data-row-id="turn-1:assistant_text:row:n1"]'), note, 'the note keeps its node');
+  } finally {
+    dom.window.close();
+  }
+});
+
 test('a finished turn keeps its text in view and folds the steps between notes into one run line', () => {
   const { dom, heading, shown, member, text, runText } = ledgerDom(RUN_ROWS);
-  assert.equal(text('.tool-run-summary'), '3 steps · Searched once, read a file, ran a command');
+  assert.equal(text('.tool-run-summary'), 'Searched once, read a file, ran a command');
   assert.equal(text('.tool-run-failed'), '1 failed');
-  assert.ok(heading.querySelector('.status-dot--ok'));
+  assert.equal(heading.querySelector('.status-dot'), null, 'the heading has no dot');
   assert.equal(heading.querySelector('[data-tool-run-toggle]').getAttribute('aria-expanded'), 'false');
   assert.ok(member('turn-1:assistant_text:row:intro') && shown('turn-1:assistant_text:row:intro'), 'the text before the steps stays in view');
   assert.ok(shown('turn-1:tool_run:c1'), 'the steps after it read as one run line');
-  assert.equal(runText('c1'), 'Searched once, read a file, ran a command1 failed');
+  assert.equal(runText('c1'), 'Searched once, read a file, ran a command 1 failed');
   for (const id of ['turn-1:tool_call:c1', 'turn-1:reasoning:row:think', 'turn-1:tool_call:c2', 'turn-1:tool_call:c3']) {
     assert.ok(member(id) && !shown(id), `${id} is folded into the run line`);
   }
@@ -121,11 +165,11 @@ test('a finished turn keeps its text in view and folds the steps between notes i
 
 test('a finished turn with no text folds whole under the heading, as before', () => {
   const many = ledgerDom(reads(3));
-  assert.equal(many.text('.work-ledger-lead'), '3 steps');
+  assert.equal(many.text('.tool-run-summary'), 'Read 3 files');
   assert.ok([...ids('tool_call', ['r1', 'r2', 'r3']), 'turn-1:tool_run:r1'].every((id) => !many.shown(id)));
   many.dom.window.close();
   const one = ledgerDom(reads(1));
-  assert.equal(one.text('.work-ledger-lead'), '1 step');
+  assert.equal(one.text('.tool-run-summary'), 'Read a file');
   assert.equal(one.heading.querySelector('.tool-run-failed'), null);
   assert.equal(one.shown('turn-1:tool_call:r1'), false);
   one.dom.window.close();
@@ -146,40 +190,79 @@ test('notes stay where they were written, live and settled; each stretch of step
   }
 });
 
-test('while the turn runs the newest stretch is a live run line naming the step in flight; live thinking stays in view', () => {
-  const rows = [{ row_id: 'row:think', turn_id: 'turn-1', kind: 'reasoning', payload: {} }, ...reads(5), ...reads(1, 'running', 6)];
-  const live = ledgerDom(rows, { turnLive: true });
-  assert.equal(live.text('.work-ledger-lead'), 'Step 6');
-  assert.ok(live.heading.querySelector('.status-dot--active'));
-  assert.ok(live.shown('turn-1:tool_run:r1'), 'the run line is in view');
-  assert.equal(live.row('turn-1:tool_run:r1').querySelector('.tool-run-row').getAttribute('data-tool-run-state'), 'live');
-  assert.match(live.runText('r1'), /^Read f6\.js5 done/);
-  assert.ok(ids('tool_call', ['r1', 'r2', 'r3', 'r4', 'r5', 'r6']).every((id) => !live.shown(id)), 'no last-three list');
-  assert.equal(live.shown('turn-1:reasoning:row:think'), false, 'thinking before the steps stays inside the fold');
+test('while the turn runs the heading names only finished steps; a turn with no note shows nothing but its heading', () => {
+  const think = { row_id: 'row:think', turn_id: 'turn-1', kind: 'reasoning', payload: {} };
+  const live = ledgerDom([think, ...reads(5), ...reads(1, 'running', 6)], { turnLive: true });
+  assert.equal(live.text('.tool-run-summary'), 'Read 5 files', 'the step in flight is not named');
+  assert.equal(live.heading.getAttribute('data-ledger-state'), 'live');
+  assert.equal(live.heading.getAttribute('data-ledger-drawn'), 'true');
+  assert.equal(live.heading.querySelector('.status-dot'), null);
+  assert.ok([...ids('tool_call', ['r1', 'r2', 'r3', 'r4', 'r5', 'r6']), 'turn-1:tool_run:r1', 'turn-1:reasoning:row:think'].every((id) => !live.shown(id)), 'no run line, step or thought');
   live.dom.window.close();
 
+  const noted = ledgerDom([say('n1'), ...reads(5), ...reads(1, 'running', 6)], { turnLive: true });
+  assert.ok(noted.shown('turn-1:tool_run:r1'), 'with a note the run line is in view');
+  assert.equal(noted.row('turn-1:tool_run:r1').querySelector('.tool-run-row').getAttribute('data-tool-run-state'), 'live');
+  assert.equal(noted.runText('r1'), 'Read 5 files', 'the run line reads its finished steps, not the live step');
+  assert.equal(noted.row('turn-1:tool_run:r1').querySelector('.status-dot'), null);
+  assert.ok(ids('tool_call', ['r1', 'r2', 'r3', 'r4', 'r5', 'r6']).every((id) => !noted.shown(id)), 'no last-three list');
+  noted.dom.window.close();
+
   const thinkingNow = { row_id: 'row:now', turn_id: 'turn-1', kind: 'reasoning', payload: {} };
-  const streaming = ledgerDom([...reads(2), thinkingNow], { turnLive: true });
-  assert.equal(streaming.shown('turn-1:reasoning:row:now'), true, 'live thinking after the last step is in view');
-  streaming.dom.window.close();
-  const nextStep = ledgerDom([...reads(2), thinkingNow, ...reads(1, 'running', 3)], { turnLive: true });
-  assert.equal(nextStep.shown('turn-1:reasoning:row:now'), false, 'it folds into the run once the next step lands');
-  nextStep.dom.window.close();
-  const settled = ledgerDom([...reads(2), thinkingNow]);
-  assert.equal(settled.shown('turn-1:reasoning:row:now'), false, 'a settled turn folds it');
-  settled.dom.window.close();
+  for (const rows of [[...reads(2), thinkingNow], [say('n1'), ...reads(2), thinkingNow]]) {
+    for (const turnLive of [true, false]) {
+      const after = ledgerDom(rows, { turnLive });
+      assert.equal(after.shown('turn-1:reasoning:row:now'), false, `thinking after the last step is not kept in view (live ${turnLive})`);
+      after.dom.window.close();
+    }
+  }
 
   const gap = (callId) => ({ row_id: `gap:${callId}`, turn_id: 'turn-1', kind: 'approval_gap', tool_call_id: callId, payload: { tool_call_id: callId, state: 'awaiting_approval' } });
-  const waiting = ledgerDom([...reads(2), gap('c3'), toolRow('c3', 'run_command', { input: { command: 'npm test' }, payload: { state: 'awaiting_approval', approval_requests: [{}] } })], { turnLive: true });
-  assert.equal(waiting.text('.work-ledger-lead'), 'Step 3 is waiting for you');
-  assert.ok(waiting.heading.querySelector('.status-dot--pending'));
-  assert.ok(waiting.shown('turn-1:approval_gap:c3') && waiting.shown('turn-1:tool_call:c3'), 'the card and its step are in view');
-  assert.ok(waiting.shown('turn-1:tool_run:r1'), 'the steps before it read as one line');
+  const waitingStep = toolRow('c3', 'run_command', { input: { command: 'npm test' }, payload: { state: 'awaiting_approval', approval_requests: [{}] } });
+  const waiting = ledgerDom([...reads(2), gap('c3'), waitingStep], { turnLive: true });
+  assert.equal(waiting.text('.tool-run-summary'), 'Read 2 files', 'a waiting step is not named');
+  assert.equal(waiting.heading.getAttribute('data-ledger-state'), 'waiting');
+  assert.equal(waiting.heading.querySelector('.status-dot'), null);
+  assert.ok(waiting.shown('turn-1:approval_gap:c3'), 'a card that is not docked stays in view');
+  assert.equal(waiting.shown('turn-1:tool_call:c3'), false, 'the waiting step is not pinned in the chat: its card says what waits (row 206 C11)');
+  const before = ledgerDom(reads(2), { turnLive: true });
+  assert.equal(waiting.text('.tool-run-summary'), before.text('.tool-run-summary'), 'its words do not change because a step starts waiting');
   waiting.dom.window.close();
+  before.dom.window.close();
+  // Gates sweep 2026-12-08 (row 186): a card stored for the owner is never docked, so the chat keeps it in view.
+  const parkedGap = { ...gap('c3'), payload: { ...gap('c3').payload, card_state: 'parked' } };
+  const parked = ledgerDom([...reads(2), parkedGap, waitingStep], { turnLive: false });
+  assert.ok(parked.shown('turn-1:approval_gap:c3'), 'a stored card waiting for the owner stays in view');
+  parked.dom.window.close();
 
   const first = ledgerDom([gap('c1'), toolRow('c1', 'run_command', { payload: { state: 'awaiting_approval' } })], { turnLive: true });
-  assert.equal(first.text('.work-ledger-lead'), 'Step 1 is waiting for you');
+  assert.equal(first.heading.getAttribute('data-ledger-drawn'), 'false', 'no step has ended');
+  assert.equal(first.text('.tool-run-summary'), 'Run command', 'a heading not drawn yet carries the step in flight, for the view that shows it');
   first.dom.window.close();
+  // Everything draws as it did: its heading is open and names the step from the first one.
+  const everything = ledgerDom([toolRow('c1', 'run_command', { payload: { state: 'running' } })], { turnLive: true, transcriptView: 'everything' });
+  assert.equal(everything.heading.getAttribute('data-ledger-expanded'), 'true');
+  assert.equal(everything.text('.tool-run-summary'), 'Run command');
+  everything.dom.window.close();
+});
+
+test('a turn that opens with finished thinking shows that one line until a step ends; streaming or later thinking is not in view', () => {
+  const thought = (status, id = 'th') => ({ row_id: `row:${id}`, turn_id: 'turn-1', kind: 'reasoning', payload: { status } });
+  const open = ledgerDom([thought('complete'), ...reads(1, 'running')], { turnLive: true });
+  assert.equal(open.heading.getAttribute('data-ledger-drawn'), 'false');
+  assert.equal(open.shown('turn-1:reasoning:row:th'), true, 'the first finished thought is one line in view');
+  assert.equal(open.shown('turn-1:tool_call:r1'), false);
+  open.dom.window.close();
+  const streaming = ledgerDom([thought('streaming'), ...reads(1, 'running')], { turnLive: true });
+  assert.equal(streaming.shown('turn-1:reasoning:row:th'), false, 'a thought still being written is on the steady line');
+  streaming.dom.window.close();
+  const ended = ledgerDom([thought('complete'), ...reads(1)], { turnLive: true });
+  assert.equal(ended.heading.getAttribute('data-ledger-drawn'), 'true');
+  assert.equal(ended.shown('turn-1:reasoning:row:th'), false, 'the heading takes its place when the step ends');
+  ended.dom.window.close();
+  const stepFirst = ledgerDom([...reads(1, 'running'), thought('complete')], { turnLive: true });
+  assert.equal(stepFirst.shown('turn-1:reasoning:row:th'), false, 'a turn that opened with a step shows nothing of the work');
+  stepFirst.dom.window.close();
 });
 
 test('text leading into a question or a plan stays outside the fold at full emphasis; other mid-turn text is a note in view', () => {
@@ -227,8 +310,8 @@ test('review fix: Everything does not open every run; closing its heading shows 
 test('a turn that fails before any answer: muted dot, folded steps, the error card outside the fold', () => {
   const notice = { row_id: 'row:err', turn_id: 'turn-1', kind: 'system_notice', payload: { subkind: 'assistant_error' } };
   const { dom, heading, shown, member, text } = ledgerDom([...reads(1), toolRow('c2', 'run_command', { payload: { state: 'errored' } }), notice]);
-  assert.ok(heading.querySelector('.status-dot--muted'));
-  assert.equal(text('.work-ledger-lead'), '2 steps');
+  assert.equal(heading.querySelector('.status-dot'), null);
+  assert.equal(text('.tool-run-summary'), 'Read a file, ran a command');
   assert.equal(text('.tool-run-failed'), '1 failed');
   assert.equal(shown('turn-1:tool_call:c2'), false);
   assert.equal(member('turn-1:system_notice:row:err'), false, 'the error card is not part of the steps');
@@ -258,7 +341,7 @@ test('Everything opens the heading flat; an opened heading stays open when a new
 test('the heading toggles the whole list on click and keyboard, aria-expanded follows and the choice is kept', () => {
   const { createMinimalToolRowToggles } = require('../renderer/chat/renderer-chat-tool-row-toggles');
   withToolGlobals(() => {
-    const { dom, document, heading, shown } = ledgerDom([...reads(5), ...reads(1, 'running', 6)], { turnLive: true });
+    const { dom, document, heading, shown } = ledgerDom([say('n1'), ...reads(5), ...reads(1, 'running', 6)], { turnLive: true });
     try {
       const { toggleToolRun } = createMinimalToolRowToggles({ chatTimeline: document.body, doc: document });
       const toggle = heading.querySelector('[data-tool-run-toggle]');
@@ -305,14 +388,15 @@ test('the live patch updates the heading and the live run line in place, and a n
   const { refreshToolRunSummary } = require('../renderer/chat/renderer-stream-tool-patch-utils');
   const { dom, document, heading, row, shown, text, runText } = ledgerDom([say('n1'), ...reads(3), toolRow('c4', 'run_command', { input: { command: 'npm test' }, payload: { state: 'running', running_started_at_ms: 1000 } })], { turnLive: true });
   try {
-    assert.equal(text('.tool-run-summary'), 'Step 4 · Read 3 files, ran a command');
-    assert.match(runText('r1'), /^Run npm test3 done/);
+    assert.equal(text('.tool-run-summary'), 'Read 3 files', 'the step in flight is not named');
+    assert.equal(runText('r1'), 'Read 3 files');
     const member = document.querySelector('.chat-row[data-tool-call-id="c4"]');
     member.querySelector('[data-tool-status]').setAttribute('data-tool-status', 'completed');
     refreshToolRunSummary(member, 2000);
     assert.equal(document.querySelector('.chat-row[data-row-kind="work_ledger"]'), heading, 'the heading node is kept');
-    assert.equal(text('.work-ledger-lead'), 'Step 5');
-    assert.equal(runText('r1'), 'Read 3 files, ran a command2.0s');
+    assert.equal(text('.tool-run-summary'), 'Read 3 files, ran a command');
+    assert.equal(heading.hasAttribute('data-ledger-step'), false);
+    assert.equal(runText('r1'), 'Read 3 files, ran a command 2.0s');
     assert.equal(row('turn-1:tool_run:r1').querySelector('.tool-run-row').getAttribute('data-tool-run-state'), 'ok');
     assert.ok(ids('tool_call', ['r1', 'r2', 'r3', 'c4']).every((id) => !shown(id)), 'the steps stay folded');
     assert.ok(shown('turn-1:assistant_text:row:n1') && shown('turn-1:tool_run:r1'), 'the note and the run line stay in view');
@@ -321,8 +405,164 @@ test('the live patch updates the heading and the live run line in place, and a n
   }
 });
 
+test('the heading is not drawn until a step has ended, and the patch lane flips it without a full render', () => {
+  const { refreshToolRunSummary } = require('../renderer/chat/renderer-stream-tool-patch-utils');
+  const { dom, document, heading, text, shown } = ledgerDom([toolRow('c1', 'run_command', { payload: { state: 'running' } })], { turnLive: true });
+  try {
+    assert.equal(heading.getAttribute('data-ledger-drawn'), 'false');
+    assert.equal(shown('turn-1:tool_call:c1'), false, 'no step row is in view while the first step runs');
+    const member = document.querySelector('.chat-row[data-tool-call-id="c1"]');
+    member.querySelector('[data-tool-status]').setAttribute('data-tool-status', 'completed');
+    refreshToolRunSummary(member, 900);
+    assert.equal(document.querySelector('.chat-row[data-row-kind="work_ledger"]'), heading);
+    assert.equal(heading.getAttribute('data-ledger-drawn'), 'true');
+    assert.equal(text('.tool-run-summary'), 'Ran a command');
+  } finally {
+    dom.window.close();
+  }
+  for (const status of ['denied', 'blocked', 'cancelled', 'timed_out']) {
+    const ended = ledgerDom([toolRow('c1', 'run_command', { payload: { state: status } })], { turnLive: true });
+    assert.equal(ended.heading.getAttribute('data-ledger-drawn'), 'true', `a ${status} step has ended`);
+    ended.dom.window.close();
+  }
+});
+
+// A scripted turn: a function is a step (drawn running, then completed), anything else a row that arrives whole.
+function turnSnapshots(items) {
+  const snapshots = [];
+  const rows = [];
+  for (const item of items) {
+    if (typeof item === 'function') {
+      for (const state of ['running', 'completed']) snapshots.push([...rows, item(state)]);
+      rows.push(item('completed'));
+    } else {
+      rows.push(item);
+      snapshots.push(rows.slice());
+    }
+  }
+  return { snapshots, final: rows };
+}
+const step = (id, tool = 'read_file') => (state) => toolRow(id, tool, { input: { path: `${id}.js` }, payload: { state } });
+// The rows in view, in order. A run line stands in the place of its first step; thinking has no slot (it only ever stands in for the heading). The heading counts, in its place, once it is drawn (row 206 C37).
+function inView(document) {
+  return [...document.querySelectorAll('.chat-row[data-row-kind="work_ledger"][data-ledger-drawn="true"], .chat-row[data-ledger-member][data-ledger-show="true"]')]
+    .filter((node) => node.getAttribute('data-row-kind') !== 'reasoning')
+    .map((node) => node.getAttribute('data-row-id').replace(/^turn-1:tool_run:/, 'turn-1:tool_call:'));
+}
+
+test('rows in view only ever gain rows at the end, and a running turn shows what the finished turn shows', () => {
+  const think = { row_id: 'row:th', turn_id: 'turn-1', kind: 'reasoning', payload: { status: 'complete' } };
+  const shapes = {
+    'no notes': [think, step('a'), step('b'), step('c', 'run_command'), say('ans', 'final_answer')],
+    'a note first': [say('n1'), step('a'), step('b'), say('n2'), step('c'), step('d'), step('e', 'run_command'), say('ans', 'final_answer')],
+    'steps then a note': [step('a'), step('b'), say('n1'), step('c'), say('ans', 'final_answer')],
+    'thinking after the last step': [say('n1'), step('a'), step('b'), think, { ...think, row_id: 'row:th2' }, say('ans', 'final_answer')],
+  };
+  for (const [name, items] of Object.entries(shapes)) {
+    const { snapshots, final } = turnSnapshots(items);
+    let previous = [];
+    let sawUndrawn = false;
+    snapshots.forEach((rows, index) => {
+      const { dom, document, heading } = ledgerDom(rows, { turnLive: true });
+      const view = inView(document);
+      assert.deepEqual(view.slice(0, previous.length), previous, `${name} #${index}: earlier rows stay where they are`);
+      const drawn = heading ? heading.getAttribute('data-ledger-drawn') : null;
+      const stepsEnded = rows.some((row) => row.kind === 'tool_call' && row.payload.state === 'completed');
+      if (heading) {
+        assert.equal(drawn, stepsEnded ? 'true' : 'false', `${name} #${index}: the heading is drawn once a step has ended`);
+        if (!stepsEnded) {
+          sawUndrawn = true;
+          assert.equal(document.querySelectorAll('.chat-row[data-row-kind="tool_call"][data-ledger-show="true"]').length, 0, `${name} #${index}: no step in view before the first one ends`);
+        }
+      }
+      previous = view;
+      dom.window.close();
+    });
+    assert.ok(sawUndrawn, `${name}: the first step runs with the heading undrawn`);
+    const running = ledgerDom(final, { turnLive: true });
+    const finished = ledgerDom(final, { turnLive: false });
+    assert.deepEqual(inView(running.document), inView(finished.document), `${name}: running and finished show the same rows`);
+    assert.deepEqual(inView(finished.document), previous, `${name}: finishing the turn moves nothing`);
+    assert.equal(finished.document.querySelectorAll('.chat-row[data-row-kind="reasoning"][data-ledger-show="true"]').length, 0, `${name}: finished thinking is not in view`);
+    running.dom.window.close();
+    finished.dom.window.close();
+  }
+});
+
+test('steps that did not run are said in words after the sentence and are not counted; a turn in which nothing ran says so', () => {
+  const states = { denied: '1 denied', blocked: '1 blocked', cancelled: '1 stopped', interrupted: '1 stopped', abandoned: '1 stopped', timed_out: '1 timed out' };
+  for (const [state, words] of Object.entries(states)) {
+    const rows = [...reads(2), toolRow('c3', 'run_command', { input: { command: 'npm test' }, payload: { state } })];
+    const { dom, heading, text } = ledgerDom(rows);
+    assert.equal(text('.tool-run-summary'), 'Read 2 files', `${state} is not counted`);
+    assert.equal(text('.tool-run-notrun'), words, state);
+    assert.equal(heading.querySelector('.tool-run-failed'), null, `${state} is not a failure`);
+    assert.equal(heading.querySelector('.tool-run-summary .tool-run-notrun'), null, 'the words sit outside the sentence');
+    dom.window.close();
+  }
+  const only = ledgerDom([toolRow('c1', 'run_command', { payload: { state: 'denied' } })]);
+  assert.equal(only.text('.tool-run-summary'), 'Nothing ran');
+  assert.equal(only.text('.tool-run-notrun'), '1 denied');
+  assert.equal(only.heading.getAttribute('data-ledger-drawn'), 'true');
+  only.dom.window.close();
+  const mixed = ledgerDom([toolRow('c1', 'run_command', { payload: { state: 'denied' } }), toolRow('c2', 'run_command', { payload: { state: 'timed_out' } }), toolRow('c3', 'run_command', { payload: { state: 'denied' } })]);
+  assert.deepEqual([...mixed.heading.querySelectorAll('.tool-run-notrun')].map((node) => `${node.getAttribute('data-not-run')}:${node.textContent}`), ['denied:2 denied', 'timedOut:1 timed out']);
+  mixed.dom.window.close();
+});
+
+test('the heading has no step counter in any state, and its words stay one sentence', () => {
+  const gap = { row_id: 'gap:c3', turn_id: 'turn-1', kind: 'approval_gap', tool_call_id: 'c3', payload: { tool_call_id: 'c3', state: 'awaiting_approval' } };
+  const waitingStep = toolRow('c3', 'run_command', { payload: { state: 'awaiting_approval', approval_requests: [{}] } });
+  const cases = [
+    [reads(3), { turnLive: false }],
+    [[...reads(2), ...reads(1, 'running', 3)], { turnLive: true }],
+    [[...reads(2), gap, waitingStep], { turnLive: true }],
+    [[...reads(1), toolRow('c2', 'run_command', { payload: { state: 'errored' } })], { turnLive: false }],
+  ];
+  for (const [rows, options] of cases) {
+    const { dom, heading } = ledgerDom(rows, options);
+    assert.doesNotMatch(heading.outerHTML, /work-ledger-lead|work-ledger-sep|data-ledger-step|status-dot|Step \d|\d+ steps? ·/);
+    assert.equal(heading.querySelector('.tool-run-summary').getAttribute('title'), heading.querySelector('.tool-run-summary').textContent, 'the whole sentence is the tooltip');
+    dom.window.close();
+  }
+});
+
+test('lines changed ride after the sentence, outside it; one edit with no count leaves the total out', () => {
+  const edit = (id, additions, deletions, state = 'completed') => [
+    toolRow(id, 'edit_file', { input: { path: `${id}.js` }, payload: { state } }),
+    { row_id: `res:${id}`, turn_id: 'turn-1', kind: 'tool_result', tool_call_id: id, payload: { tool_call_id: id, metadata: { diff: { additions, deletions } } } },
+  ];
+  const bare = (id) => toolRow(id, 'edit_file', { input: { path: `${id}.js` } });
+  const { dom, heading, text, document } = ledgerDom([say('n1'), ...edit('e1', 12, 4), ...edit('e2', 5, 2), toolRow('c3', 'run_command', { payload: { state: 'errored' } })]);
+  assert.equal(text('.tool-run-lines'), '+17 −6');
+  assert.equal(text('.tool-run-lines-add'), '+17');
+  assert.equal(text('.tool-run-lines-del'), '−6');
+  assert.equal(heading.querySelector('.tool-run-summary .tool-run-lines'), null, 'outside the span that is cut when narrow');
+  assert.equal(heading.querySelector('.tool-run-summary .tool-run-failed'), null);
+  assert.equal(text('.tool-run-failed'), '1 failed');
+  assert.deepEqual([...heading.querySelector('.tool-run-row .tool-run-toggle').children].map((node) => node.className), ['tool-run-summary', 'tool-run-lines', 'tool-run-failed', 'tool-call-status-cluster']);
+  assert.equal(document.querySelector('.chat-row[data-tool-call-id="e1"]').getAttribute('data-ledger-lines'), '12,4');
+  assert.equal(document.querySelector('.chat-row[data-tool-call-id="c3"]').hasAttribute('data-ledger-lines'), false, 'a step that is not an edit has no stamp');
+  assert.equal(document.querySelector('.chat-row[data-row-kind="tool_run"] .tool-run-lines').textContent, '+17 −6', 'the run line carries its own total');
+  dom.window.close();
+
+  const short = ledgerDom([say('n1'), ...edit('e1', 12, 4), bare('e2')]);
+  assert.equal(short.document.querySelector('.chat-row[data-tool-call-id="e2"]').getAttribute('data-ledger-lines'), '?');
+  assert.equal(short.heading.querySelector('.tool-run-lines'), null, 'no total rather than a short sum');
+  assert.equal(short.document.querySelector('.chat-row[data-row-kind="tool_run"] .tool-run-lines'), null);
+  short.dom.window.close();
+  const failed = ledgerDom([...edit('e1', 12, 4), toolRow('e2', 'edit_file', { payload: { state: 'errored' } })]);
+  assert.equal(failed.text('.tool-run-lines'), '+12 −4', 'a failed edit is ignored');
+  failed.dom.window.close();
+  const zero = ledgerDom(edit('e1', 0, 0));
+  assert.equal(zero.heading.querySelector('.tool-run-lines'), null, 'nothing to say for +0 −0');
+  zero.dom.window.close();
+});
+
 test('the stylesheet shows a run line under a closed heading and nests an opened run', () => {
   const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'chat-thread-rail.css'), 'utf8');
   assert.match(css, /\.chat-timeline:not\(\[data-transcript-view="answers"\]\) \.chat-row\[data-row-kind="tool_run"\]\[data-ledger-show="true"\]\s*\{\s*display:\s*flex;/);
-  assert.match(css, /\.chat-row\[data-ledger-show="true"\]\[data-ledger-nested="true"\]\s*\{\s*padding-inline-start:\s*calc\(var\(--space-5\) \* 2\);/);
+  // An opened run's steps are members too: one indent, the same as the rows under an open heading.
+  assert.match(css, /\.chat-row\[data-ledger-member\]\[data-ledger-show="true"\]\s*\{\s*padding-inline-start:\s*var\(--tl-indent\);/);
+  assert.doesNotMatch(css, /\[data-ledger-nested="true"\]\s*\{\s*padding-inline-start/, 'no second indent for nested rows');
 });

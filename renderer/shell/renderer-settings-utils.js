@@ -41,13 +41,14 @@
   let teamWasActive = false;
   const TEAM_STYLE = 'styles/team-settings.css';
   // E50: with `teamData: false` and no gate loaded, the page's own scripts and stylesheet load without it.
-  function loadSectionOnly(windowRef, loader, scripts) {
+  function loadSectionOnly(windowRef, loader, scripts, styles = [TEAM_STYLE]) {
     const doc = windowRef.document;
-    if (doc && !doc.querySelector(`link[data-team-style="${TEAM_STYLE}"]`)) {
+    for (const href of styles) {
+      if (!doc || doc.querySelector(`link[data-team-style="${href}"]`)) continue;
       const link = doc.createElement('link');
       link.rel = 'stylesheet';
-      link.href = TEAM_STYLE;
-      link.setAttribute('data-team-style', TEAM_STYLE);
+      link.href = href;
+      link.setAttribute('data-team-style', href);
       doc.head.appendChild(link);
     }
     return scripts.reduce((ready, [src, name]) => ready.then((ok) => ok && Promise.resolve(loader.ensureScript({ src, isReady: () => Boolean(windowRef[name]) }))
@@ -76,6 +77,37 @@
       return ok === true;
     });
     return teamScriptsLoad;
+  }
+
+  /* Settings > Remote Control (row 229): the section's scripts and stylesheets load on its first open, and the page
+   * reads `remote.getState` only after that, so before then nothing is loaded, called or subscribed. It shares the Team
+   * list rules, so both sheets load. A failed load waits for the next entry into the section. */
+  let remoteLoad = null;
+  let remoteWasActive = false;
+  function loadRemoteScripts(windowRef) {
+    if (remoteLoad) return remoteLoad;
+    const manifest = windowRef.rendererSettingsScriptManifest || nodeRequire('./renderer-settings-script-manifest');
+    const scripts = (manifest && manifest.remoteSection) || [];
+    const loader = windowRef.scriptLoaderUtils;
+    if (!scripts.length || typeof loader?.ensureScript !== 'function') return Promise.resolve(false);
+    remoteLoad = loadSectionOnly(windowRef, loader, scripts, [TEAM_STYLE, 'styles/remote-settings.css']).then((ok) => { if (!ok) remoteLoad = null; return ok === true; });
+    return remoteLoad;
+  }
+
+  function syncRemoteSettingsSection({ state, windowRef = globalThis, activeSection = '' } = {}) {
+    const remote = windowRef.rendererSettingsRemoteSection;
+    const view = state?.ui?.activeView;
+    const active = activeSection === 'remote' && (typeof view !== 'string' || view === 'settings');
+    const entering = active && !remoteWasActive;
+    remoteWasActive = active;
+    if (!active) { remote?.leaveRemoteSection?.(); return; }
+    const container = windowRef.document?.getElementById?.('remoteSettingsSection');
+    if (!container) return;
+    if (remote) { remote.showRemoteSection(container, { windowRef }); return; }
+    if (!entering && remoteLoad === null) return;
+    void loadRemoteScripts(windowRef).then((ok) => {
+      if (ok && remoteWasActive) windowRef.rendererSettingsRemoteSection?.showRemoteSection?.(container, { windowRef });
+    });
   }
 
   function syncTeamSettingsSection({ state, windowRef = globalThis, activeSection = '' } = {}) {
@@ -391,7 +423,6 @@
       // with the reason in the group note (owner, 2026-11-26).
       const openChat = typeof getActiveSession === 'function' ? getActiveSession() : null;
       const thisChatOff = !canEditSessionRuntime || contextUnavailable || isActivityBusy(settingsContextActivity) || !openChat;
-      mountSettingRow(contextSettingsSection, 'contextHistoryScopeSelect', contextPreferences.historyScope, { disabled: thisChatOff });
       const contextScopeNote = contextSettingsSection?.querySelector?.('#contextScopeNote');
       const contextScopeHeading = contextSettingsSection?.querySelector?.('#contextSourcesHeading');
       const openTitle = openChat ? String(openChat.title || '').trim() || jt('settings.chat.thisChat.untitled', 'New chat') : '';
@@ -504,6 +535,7 @@
         globalThis.rendererSettingsDictationSection?.renderDictationSection?.({ container: dictationSettingsSection, state });
       }
       syncTeamSettingsSection({ state, activeSection });
+      syncRemoteSettingsSection({ state, activeSection });
       if (toolsApprovalRulesList) {
         // Read over IPC, so only while Permissions is the section on screen.
         settingsCoreRenderers.renderApprovalRules({
@@ -544,9 +576,10 @@
       dispose: () => {
         disposeSurfaceEffectPreview();
         globalThis.rendererSettingsTeamSection?.leaveTeamSection?.();
+        globalThis.rendererSettingsRemoteSection?.leaveRemoteSection?.();
       },
     };
   }
 
-  return { createSettingsRenderer, renderJennyChatDigests, syncTeamSettingsSection };
+  return { createSettingsRenderer, renderJennyChatDigests, syncTeamSettingsSection, syncRemoteSettingsSection };
 });

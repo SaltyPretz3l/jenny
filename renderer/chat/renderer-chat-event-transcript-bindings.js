@@ -71,6 +71,7 @@
       ownsFileDiffRegistry = true, // W2-3: a second pane's dispose leaves the shared file-diff registry to pane 0
       getSessionId = () => String(state?.currentSessionId || '').trim(), // the pane's session (split view)
       promptJump = null,
+      getProjectSwitcher = null, openSettingsSection = null, // the Session hub's Project and Settings links (optional seams: absent, the controls say so)
     } = deps || {};
     const doc = chatTimeline?.ownerDocument || (typeof document !== 'undefined' ? document : null);
     // Selection handle, unsaved reply, inline edit and hover actions: renderer-chat-message-action-bindings.js.
@@ -205,6 +206,8 @@
         }
 
         if (approvalCards.handleApprovalClick(event)) return;
+        // Row 206 C4: the steady line opens and closes its thinking window (renderer-steady-line.js).
+        if (globalThis.rendererSteadyLine?.handleToggle?.(event)) return;
 
         const toolHeader = event.target.closest('.tool-call-header');
         if (toolHeader) {
@@ -430,6 +433,7 @@
           return;
         }
         if (event.key !== 'Enter' && event.key !== ' ') return;
+        if (globalThis.rendererSteadyLine?.handleToggle?.(event)) return;
         const recapRow = event.target.closest('[data-interactive-recap-row]');
         if (recapRow) {
           event.preventDefault();
@@ -450,6 +454,8 @@
         // div[role="button"] (raw-primitive policy) needs explicit
         // Enter/Space activation.
         const toolRowToggle = event.target.closest('[data-tool-row-toggle]');
+        // A button on the row's line (Review changes, an artifact's Open) activates natively.
+        if (toolRowToggle && event.target !== toolRowToggle && event.target.closest('button')) return;
         if (toolRowToggle) {
           event.preventDefault();
           toggleMinimalToolRow(toolRowToggle);
@@ -501,19 +507,19 @@
       // replaces retired with the views (its per-row batch writes are gone).
       const utilityCluster = chatTimeline?.closest?.('.chat-pane')?.querySelector?.('[data-chat-node="chatTimelineUtilityCluster"]') || null;
       if (utilityCluster) {
-        // Row 115: the More button (Back to prompt, views, Wide transcript, Activity, Tasks and Notes when short of room); its width observer ends with the bind.
+        // Row 115: the More button (Back to prompt, views, Wide transcript); its width observer ends with the bind.
         globalThis.rendererTranscriptViewUtils?.mountTranscriptViewControl?.({
           cluster: utilityCluster, getSessionId, registerListener, listenerOptions, signal: bindAbortController?.signal, promptJump,
-          // Row 138: the right-hand rail, for the Subagents, Changes and Change pictures toggles.
-          panels: {
-            railMode: () => (state.ui?.artifactReview?.enabled === true && state.ui?.activeView === 'chat' ? String(state.ui.artifactReview.mode || '') : ''),
-            closeRail: () => doc?.getElementById?.('artifactReviewCollapseButton')?.click?.(), // the panel's own Close control
-            featureEnabled: (key) => state.features?.featureFlags?.[key] !== false,
-          },
         });
         // Row 115: the session bar's diff control, in the same cluster; not mounted for a pane hosted in the IDE dock.
         globalThis.rendererSessionBar?.mountSessionBar?.({ pane: utilityCluster.parentElement, cluster: utilityCluster, chatTimeline, getSessionId, windowRef, jt,
           signal: bindAbortController?.signal });
+        // The chat's own memory switches (null: the chat is not in the list yet); the Session column and the Memory dialog read it.
+        const chatMemoryOn = (id) => {
+          const session = state.sessions?.find?.((entry) => entry.id === id);
+          const prefs = session?.context_preferences || {};
+          return session ? prefs.include_memory !== false && prefs.memory_opt_out !== true : null;
+        };
         // Row 59 checkpoint 2: this pane's session rail (its own session's facts); it disposes with the bind.
         globalThis.rendererSessionRail?.mountSessionRail?.({ pane: utilityCluster.parentElement, chatTimeline, getSessionId,
           refreshIntervalMs: 15000, // a safety net only: file, git and turn events refetch through onChanged
@@ -526,7 +532,24 @@
             const session = state.sessions?.find?.((entry) => entry.id === getSessionId()) || {};
             return JSON.stringify([session.project_id, session.run_mode, session.plan_mode,
               session.context_preferences, session.preferred_model, state.settings, state.model]);
-          }, signal: bindAbortController?.signal });
+          },
+          // Row 204, the Session hub: Run mode, Summarize and the streaming guard are the app's own seams; a rail acts on its own session.
+          getRunModeControl: () => globalThis.rendererRunModeControl,
+          getCompactionCoordinator: () => state.compactionCoordinator,
+          isStreaming: (id) => (typeof globalThis.rendererMultiStreamController?.isSessionStreaming === 'function'
+            ? globalThis.rendererMultiStreamController.isSessionStreaming(id) === true : Boolean(String(state.activeStreamId || '').trim())),
+          getMessageCount: (id) => {
+            const hydrated = state.messagesBySession?.get?.(id);
+            const stored = Number(state.sessions?.find?.((entry) => entry.id === id)?.message_count);
+            return Array.isArray(hydrated) ? hydrated.length : (Number.isFinite(stored) ? stored : null);
+          },
+          getMemoryOn: chatMemoryOn,
+          ...(typeof getProjectSwitcher === 'function' ? { getProjectSwitcher } : {}),
+          ...(typeof openSettingsSection === 'function' ? { openSettings: openSettingsSection } : {}),
+          // Row 206: the Memory and Instructions dialogs and their counts (renderer-chat-dialogs.js, loaded with the workbench).
+          openChatDialog: (kind, opts) => { globalThis.rendererChatDialogs?.configure?.({ state, openSettings: openSettingsSection, getMemoryOn: chatMemoryOn }); return globalThis.rendererChatDialogs?.open?.(kind, opts) === true; },
+          getDialogCount: (kind, id, opts) => { globalThis.rendererChatDialogs?.configure?.({ state, openSettings: openSettingsSection, getMemoryOn: chatMemoryOn }); return globalThis.rendererChatDialogs?.count?.(kind, id, opts) ?? null; },
+          signal: bindAbortController?.signal });
         // Row 59 checkpoint 4: the pane's addressed-message strip above its composer (backlog line, sender receipts).
         globalThis.rendererComposerMessageStrip?.mountComposerMessageStrip?.({ host: utilityCluster.parentElement.querySelector('#composerMessageStrip, [data-chat-node="composerMessageStrip"]'), pane: utilityCluster.parentElement, chatTimeline, getSessionId, signal: bindAbortController?.signal, appendClientLog });
         // Row 76: the primary chat's paused notice, a sibling before the strip.

@@ -9,6 +9,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const { workerPlatform } = require('../../services/execution/docker-launcher');
 const { removeTree } = require('../../services/fs-remove-no-follow');
 const { createWorkspaceSnapshot, removeSnapshot } = require('../../services/execution/desktop-workspace-snapshot');
 
@@ -126,8 +127,17 @@ for root, dirs, names in os.walk("/repo"):
 print(json.dumps({"case": "bench_repo_walk_read", "ok": True, "detail": {"files": files, "bytes": size, "seconds": round(time.perf_counter() - t, 3)}}))
 `;
 
+// The probe runs the cached worker image, which was built for the daemon's own architecture.
+let probePlatform = 'linux/amd64';
+async function detectPlatform() {
+  const info = await docker(['info', '--format', '{{.Architecture}}']);
+  const target = workerPlatform(info.stdout.trim());
+  if (info.code !== 0 || !target) throw new Error('platform_unsupported: Docker architecture is not amd64 or arm64');
+  probePlatform = target.platform;
+}
+
 function isolationArgs(name, image) {
-  return ['run', '--rm', '--name', name, '--label', LABEL, '--platform', 'linux/amd64', '--user', '10001:10001',
+  return ['run', '--rm', '--name', name, '--label', LABEL, '--platform', probePlatform, '--user', '10001:10001',
     '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
     '--pids-limit', '128', '--memory', '2g', '--tmpfs', '/tmp:size=268435456', '--entrypoint', 'python3'];
 }
@@ -178,6 +188,7 @@ async function repoTiming(image, repo) {
 
 async function main() {
   const arg = (flag) => { const i = process.argv.indexOf(flag); return i > 0 ? process.argv[i + 1] : null; };
+  await detectPlatform();
   const image = await workerImage(arg('--image'));
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'jenny-probe-row106-'));
   const name = 'jenny-probe-row106-' + crypto.randomBytes(4).toString('hex');

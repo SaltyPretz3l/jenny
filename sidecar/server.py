@@ -21,7 +21,6 @@ from sidecar.ai.feature_flags import (
 from sidecar.protocol import (
     CHAT_SEND_METHOD,
     CONTENT_LENGTH_HEADER,
-    JSONRPC_VERSION,
 )
 from sidecar.runtime import command_proposal_worker as _cmdp
 from sidecar.runtime import request_dispatch_mcp as _mcp_dispatch
@@ -30,6 +29,7 @@ from sidecar.runtime import server_chat_workers
 from sidecar.runtime.diagnostics import (
     configure_sidecar_logging,
     emit_startup_audit_mark,
+    resolve_sidecar_log_dir,
     shutdown_sidecar_logging,
 )
 from sidecar.runtime.framing import (
@@ -75,8 +75,7 @@ _STDOUT_WRITE_LOCK = threading.Lock()
 
 
 def _log_path() -> Path:
-    home = Path.home()
-    return home / ".companion" / "logs" / "sidecar.log"
+    return resolve_sidecar_log_dir() / "sidecar.log"
 
 
 def configure_logging() -> None:
@@ -215,15 +214,21 @@ def main() -> None:
     auxiliary_shutdown_gate = _aux_workers.AuxiliaryWorkerGate()
     active_cancel_handles: dict[Any, Any] = {}
     shutdown_request_started_at: float | None = None
+    # A later initialize runs on this worker (C5). Imported here, not at module load.
+    from sidecar.runtime import server_lifecycle_worker as _lifecycle
+
+    lifecycle = _lifecycle.LifecycleWorker(process_message, _send_outcome, logger)
     try:
         while True:
             shutdown_requested = False
             try:
                 if multiplexer is not None:
-                    message = multiplexer.read_request()
+                    message, initialized = lifecycle.next_request(multiplexer, initialized)
                 else:
                     message = validate_jsonrpc_envelope(read_message()).payload
                 method = message.get("method")
+                if lifecycle.admit(message, multiplexer=multiplexer, initialized=initialized):
+                    continue
                 if _mcp_dispatch.process_mcp_cancel_notification(message):
                     continue
                 if method == "shutdown":
@@ -268,6 +273,8 @@ def main() -> None:
 
                 initialized = outcome.initialized
                 shutdown_requested = outcome.shutdown_requested
+                if shutdown_requested:
+                    lifecycle.close()  # before the acknowledgement: nothing lands after it
                 if multiplexer is not None:
                     _send_outcome(outcome, multiplexer=multiplexer)
                 else:
@@ -357,21 +364,13 @@ def main() -> None:
                     pass
                 if message_id is not None:
                     try:
-                        write_message(
-                            {
-                                "jsonrpc": JSONRPC_VERSION,
-                                "id": message_id,
-                                "error": {
-                                    "code": -32603,
-                                    "message": f"internal error: {type(error).__name__}",
-                                },
-                            }
-                        )
+                        write_message(_lifecycle.internal_error_response(message_id, error))
                     except Exception:  # noqa: BLE001
                         logger.debug("failed to send error response before exit")
                 break
     finally:
         _mcp_dispatch.cancel_all_mcp_inspections()
+        lifecycle.close()
         family_threads = set().union(*family_workers.values()) if family_workers else set()
         shutdown_server_runtime(
             ShutdownContext(
@@ -382,7 +381,7 @@ def main() -> None:
                 # Snapshot union is safe because join_auxiliary_workers only reads the set.
                 auxiliary_worker_threads=(
                     hardware_profile_workers | compact_workers
-                    | mcp_inspect_workers | family_threads
+                    | mcp_inspect_workers | family_threads | lifecycle.threads()
                 ),
                 auxiliary_shutdown_gate=auxiliary_shutdown_gate,
                 multiplexer=multiplexer,

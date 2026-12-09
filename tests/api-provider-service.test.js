@@ -365,3 +365,172 @@ test('purgeOrphanKeys drops keys without an instance and never throws', async ()
   ctx.secureStore.purgeOrphanModelProviderApiKeys = () => { throw new Error('boom'); };
   assert.doesNotThrow(() => ctx.service.purgeOrphanKeys());
 });
+
+// Row 166 P2 screens (C1-C3): the cache lifetime and the credit estimate.
+const CREDIT_NOW = '2026-10-25T12:00:00.000Z';
+const turn = (instanceId, extra = {}) => ({
+  model: namespacedModelId(instanceId, 'claude-sonnet-5-5'),
+  costDeltaUsd: 1,
+  errorCode: '',
+  recordedAt: '2026-10-25T12:30:00.000Z',
+  ...extra,
+});
+
+async function messagesSetup() {
+  const ctx = setup();
+  const { instanceId } = await ctx.service.addInstance({ presetId: 'anthropic-api' });
+  const other = (await ctx.service.addInstance({ presetId: 'openai-api' })).instanceId;
+  const find = (id) => ctx.service.getState().instances.find((entry) => entry.id === id);
+  return { ...ctx, instanceId, other, find };
+}
+
+test('getState reports the cache lifetime and which providers support it and a credit', async () => {
+  const ctx = await messagesSetup();
+  assert.equal(ctx.find(ctx.instanceId).cacheTtl, '1h');
+  assert.equal(ctx.find(ctx.instanceId).cacheTtlSupported, true);
+  assert.equal(ctx.find(ctx.instanceId).creditSupported, true);
+  assert.equal(ctx.find(ctx.instanceId).credit, null);
+  assert.equal(ctx.find(ctx.other).cacheTtlSupported, false);
+  assert.equal(ctx.find(ctx.other).creditSupported, false);
+});
+
+test('setCacheTtl validates, refuses a non-Messages provider and round-trips through getState', async () => {
+  const ctx = await messagesSetup();
+  assert.deepEqual(await ctx.service.setCacheTtl(ctx.instanceId, '5m'), { ok: true });
+  assert.equal(ctx.find(ctx.instanceId).cacheTtl, '5m');
+  assert.equal(stored(ctx).instances.find((entry) => entry.id === ctx.instanceId).cacheTtl, '5m');
+  assert.deepEqual(await ctx.service.setCacheTtl(ctx.instanceId, '1h'), { ok: true });
+  assert.equal(ctx.find(ctx.instanceId).cacheTtl, '1h');
+  for (const bad of ['7d', '', null, 5, undefined]) {
+    assert.deepEqual(await ctx.service.setCacheTtl(ctx.instanceId, bad), { ok: false, code: 'invalid_request' }, String(bad));
+  }
+  assert.deepEqual(await ctx.service.setCacheTtl(ctx.other, '5m'), { ok: false, code: 'cache_ttl_unsupported' });
+  assert.deepEqual(await ctx.service.setCacheTtl('missing-id', '5m'), { ok: false, code: 'unknown_instance' });
+  assert.equal(ctx.find(ctx.other).cacheTtl, '1h');
+  assert.ok(ctx.events.length > 0 && ctx.events.every((event) => event.channel === 'apiProviders.onChanged'));
+});
+
+test('a cache lifetime change on the active instance re-initializes the sidecar', async () => {
+  const calls = [];
+  const backend = {
+    featureFlags: {},
+    currentEngineType: 'api-provider',
+    currentModel: null,
+    refreshManagedConfig: async (reason) => { calls.push(reason); },
+  };
+  const ctx = setup({ backend });
+  const { instanceId } = await ctx.service.addInstance({ presetId: 'anthropic-api' });
+  backend.currentModel = namespacedModelId(instanceId, 'claude-sonnet-5-5');
+  await ctx.service.setCacheTtl(instanceId, '5m');
+  assert.deepEqual(calls, ['api_provider_cache_ttl_updated']);
+});
+
+test('setCredit stores, reports the estimate, bounds its input and clears with null', async () => {
+  const ctx = await messagesSetup();
+  assert.deepEqual(await ctx.service.setCredit(ctx.instanceId, { amountUsd: 50, warnUsd: 8 }), { ok: true });
+  assert.deepEqual(ctx.find(ctx.instanceId).credit, {
+    amountUsd: 50, setAt: NOW.toISOString(), spentUsd: 0, warnUsd: 8, outAt: null, estimateUsd: 50, low: false,
+  });
+  assert.deepEqual(await ctx.service.setCredit(ctx.instanceId, { amountUsd: 20.456 }), { ok: true });
+  const reset = ctx.find(ctx.instanceId).credit;
+  assert.equal(reset.amountUsd, 20.46);
+  assert.equal(reset.warnUsd, 8, 'a new amount keeps the existing warning level');
+  assert.equal(reset.spentUsd, 0);
+  for (const amountUsd of [-1, 1_000_000.01, Number.NaN, Infinity, '5', true]) {
+    assert.deepEqual(await ctx.service.setCredit(ctx.instanceId, { amountUsd }), { ok: false, code: 'invalid_request' }, String(amountUsd));
+  }
+  for (const warnUsd of [-1, 1_000_001, Number.NaN, '5']) {
+    assert.deepEqual(await ctx.service.setCredit(ctx.instanceId, { amountUsd: 5, warnUsd }), { ok: false, code: 'invalid_request' }, String(warnUsd));
+  }
+  assert.equal(ctx.find(ctx.instanceId).credit.amountUsd, 20.46, 'a refused write changes nothing');
+  assert.deepEqual(await ctx.service.setCredit(ctx.instanceId, { amountUsd: null }), { ok: true });
+  assert.equal(ctx.find(ctx.instanceId).credit, null);
+  assert.equal(stored(ctx).instances.find((entry) => entry.id === ctx.instanceId).credit, null);
+});
+
+test('setCredit defaults the warning level to 5 and refuses a non-Messages or unknown provider', async () => {
+  const ctx = await messagesSetup();
+  await ctx.service.setCredit(ctx.instanceId, { amountUsd: 10 });
+  assert.equal(ctx.find(ctx.instanceId).credit.warnUsd, 5);
+  assert.deepEqual(await ctx.service.setCredit(ctx.other, { amountUsd: 10 }), { ok: false, code: 'credit_unsupported' });
+  assert.deepEqual(await ctx.service.setCredit(ctx.other, { amountUsd: null }), { ok: false, code: 'credit_unsupported' });
+  assert.deepEqual(await ctx.service.setCredit('missing-id', { amountUsd: 10 }), { ok: false, code: 'unknown_instance' });
+  assert.equal(ctx.find(ctx.other).credit, null);
+});
+
+test('setCredit with only a warning level keeps the amount, setAt, spend and out mark', async () => {
+  const ctx = await messagesSetup();
+  assert.deepEqual(await ctx.service.setCredit(ctx.instanceId, { warnUsd: 3 }), { ok: false, code: 'invalid_request' }, 'nothing to update yet');
+  await ctx.service.setCredit(ctx.instanceId, { amountUsd: 10, warnUsd: 5 });
+  await ctx.service.recordTurn(turn(ctx.instanceId, { costDeltaUsd: 2.5, errorCode: 'CMP-CLOUD-1005' }));
+  const before = ctx.find(ctx.instanceId).credit;
+  assert.equal(before.spentUsd, 2.5);
+  assert.notEqual(before.outAt, null);
+  assert.deepEqual(await ctx.service.setCredit(ctx.instanceId, { warnUsd: 3 }), { ok: true });
+  assert.deepEqual(ctx.find(ctx.instanceId).credit, { ...before, warnUsd: 3 });
+  assert.deepEqual(await ctx.service.setCredit(ctx.instanceId, { warnUsd: -2 }), { ok: false, code: 'invalid_request' });
+});
+
+test('a recorded turn on the instance grows the spend; other instances and earlier turns do not', async () => {
+  const ctx = await messagesSetup();
+  await ctx.service.setCredit(ctx.instanceId, { amountUsd: 10, warnUsd: 2 });
+  await ctx.service.setCredit(ctx.other, { amountUsd: 10 });
+  await ctx.service.recordTurn(turn(ctx.instanceId, { costDeltaUsd: 1.25 }));
+  await ctx.service.recordTurn(turn(ctx.instanceId, { costDeltaUsd: 0.000004 }));
+  assert.equal(ctx.find(ctx.instanceId).credit.spentUsd, 1.250004);
+  assert.equal(ctx.find(ctx.instanceId).credit.estimateUsd, 8.75);
+  await ctx.service.recordTurn(turn(ctx.other, { costDeltaUsd: 5 }));
+  await ctx.service.recordTurn({ ...turn(ctx.instanceId, { costDeltaUsd: 5 }), model: 'ollama/llama' });
+  await ctx.service.recordTurn(turn(ctx.instanceId, { costDeltaUsd: 5, recordedAt: '2026-10-25T11:59:59.000Z' }));
+  assert.equal(ctx.find(ctx.instanceId).credit.spentUsd, 1.250004);
+  await ctx.service.recordTurn(turn(ctx.instanceId, { costDeltaUsd: 0, recordedAt: CREDIT_NOW }));
+  assert.equal(ctx.find(ctx.instanceId).credit.spentUsd, 1.250004, 'an unpriced turn adds nothing');
+  for (const costDeltaUsd of [-3, Number.NaN, '4', null]) {
+    await ctx.service.recordTurn(turn(ctx.instanceId, { costDeltaUsd }));
+  }
+  assert.equal(ctx.find(ctx.instanceId).credit.spentUsd, 1.250004, 'a malformed cost adds nothing');
+});
+
+test('recordTurn writes and pushes only when the tally changed, and never throws', async () => {
+  const ctx = await messagesSetup();
+  await ctx.service.recordTurn(turn(ctx.instanceId));
+  const quiet = ctx.events.length;
+  await ctx.service.recordTurn(turn(ctx.instanceId, { costDeltaUsd: 3 }));
+  assert.equal(ctx.events.length, quiet, 'no credit on the instance, so nothing is pushed');
+  await ctx.service.setCredit(ctx.instanceId, { amountUsd: 10 });
+  const afterSet = ctx.events.length;
+  await ctx.service.recordTurn(turn(ctx.instanceId, { costDeltaUsd: 0 }));
+  assert.equal(ctx.events.length, afterSet, 'a zero-cost turn changes nothing');
+  await ctx.service.recordTurn(turn(ctx.instanceId, { costDeltaUsd: 1 }));
+  assert.equal(ctx.events.length, afterSet + 1);
+  for (const bad of [undefined, null, 'x', {}, { model: 7 }]) {
+    await assert.doesNotReject(async () => ctx.service.recordTurn(bad));
+  }
+});
+
+test('the estimate floors at zero, flags low, and an out-of-credit refusal reads zero', async () => {
+  const ctx = await messagesSetup();
+  await ctx.service.setCredit(ctx.instanceId, { amountUsd: 10, warnUsd: 5 });
+  await ctx.service.recordTurn(turn(ctx.instanceId, { costDeltaUsd: 6 }));
+  assert.deepEqual(
+    [ctx.find(ctx.instanceId).credit.estimateUsd, ctx.find(ctx.instanceId).credit.low],
+    [4, true],
+  );
+  await ctx.service.recordTurn(turn(ctx.instanceId, { costDeltaUsd: 9 }));
+  assert.equal(ctx.find(ctx.instanceId).credit.estimateUsd, 0, 'overspend floors at zero');
+  await ctx.service.setCredit(ctx.instanceId, { amountUsd: 40 });
+  assert.equal(ctx.find(ctx.instanceId).credit.estimateUsd, 40);
+  const outAt = '2026-10-25T13:00:00.000Z';
+  await ctx.service.recordTurn(turn(ctx.instanceId, { costDeltaUsd: 0, errorCode: 'cmp-cloud-1005', recordedAt: outAt }));
+  const out = ctx.find(ctx.instanceId).credit;
+  assert.equal(out.outAt, outAt);
+  assert.equal(out.estimateUsd, 0);
+  assert.equal(out.low, true);
+  await ctx.service.recordTurn(turn(ctx.instanceId, { costDeltaUsd: 0, errorCode: 'CMP-CLOUD-1005', recordedAt: '2026-10-25T14:00:00.000Z' }));
+  assert.equal(ctx.find(ctx.instanceId).credit.outAt, outAt, 'the first refusal stays the mark');
+  await ctx.service.recordTurn(turn(ctx.instanceId, { costDeltaUsd: 0, errorCode: 'CMP-CLOUD-1003' }));
+  await ctx.service.setCredit(ctx.instanceId, { amountUsd: 40 });
+  assert.equal(ctx.find(ctx.instanceId).credit.outAt, null, 'saving a new figure clears the mark');
+  await ctx.service.recordTurn(turn(ctx.instanceId, { costDeltaUsd: 0, errorCode: 'CMP-CLOUD-1003' }));
+  assert.equal(ctx.find(ctx.instanceId).credit.outAt, null, 'other error codes are not an out-of-credit mark');
+});

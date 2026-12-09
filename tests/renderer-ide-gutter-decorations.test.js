@@ -1,204 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const { createRequire } = require('node:module');
-const vm = require('node:vm');
 
 const {
   createIdeGutterDecorations,
-  diffLineRegions,
   computeGutterDecorations,
-  splitLines,
   GUTTER_CLASS,
 } = require('../renderer/features/renderer-ide-gutter-decorations');
-
-function loadPrivateDiffCore() {
-  const modulePath = require.resolve('../renderer/features/renderer-ide-gutter-decorations');
-  const source = fs.readFileSync(modulePath, 'utf8');
-  const instrumented = source.replace(
-    /( {2}return \{\r?\n)( {4}createIdeGutterDecorations,)/,
-    '$1    diffCore,\n$2'
-  );
-  assert.notEqual(instrumented, source, 'diffCore test instrumentation must match the module export block');
-  const moduleRef = { exports: {} };
-  vm.runInNewContext(instrumented, {
-    module: moduleRef,
-    exports: moduleRef.exports,
-    require: createRequire(modulePath),
-  }, { filename: modulePath });
-  return moduleRef.exports.diffCore;
-}
-
-const diffCore = loadPrivateDiffCore();
-
-function referenceLcsLength(a, b) {
-  const rows = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
-  for (let i = 1; i <= a.length; i += 1) {
-    for (let j = 1; j <= b.length; j += 1) {
-      rows[i][j] = a[i - 1] === b[j - 1]
-        ? rows[i - 1][j - 1] + 1
-        : Math.max(rows[i - 1][j], rows[i][j - 1]);
-    }
-  }
-  return rows[a.length][b.length];
-}
-
-function assertScriptReconstructs(a, b, ops, label) {
-  const output = [];
-  let aIndex = 0;
-  let bIndex = 0;
-  for (const op of ops) {
-    if (op === 'equal') {
-      assert.ok(aIndex < a.length && bIndex < b.length, `${label}: equal must consume both sides`);
-      assert.equal(a[aIndex], b[bIndex], `${label}: equal must pair matching lines`);
-      output.push(a[aIndex]);
-      aIndex += 1;
-      bIndex += 1;
-    } else if (op === 'delete') {
-      assert.ok(aIndex < a.length, `${label}: delete must consume an old line`);
-      aIndex += 1;
-    } else if (op === 'insert') {
-      assert.ok(bIndex < b.length, `${label}: insert must consume a new line`);
-      output.push(b[bIndex]);
-      bIndex += 1;
-    } else {
-      assert.fail(`${label}: unknown op ${String(op)}`);
-    }
-  }
-  assert.equal(aIndex, a.length, `${label}: script must consume all old lines`);
-  assert.equal(bIndex, b.length, `${label}: script must consume all new lines`);
-  assert.deepEqual(output, b, `${label}: script must reconstruct the new lines`);
-}
-
-function createSeededRandom(seed) {
-  let state = seed >>> 0;
-  return () => {
-    state ^= state << 13;
-    state ^= state >>> 17;
-    state ^= state << 5;
-    return state >>> 0;
-  };
-}
-
-// ── Pure diff: splitLines ──
-
-test('splitLines normalizes CRLF/CR to LF and keeps the trailing-newline marker', () => {
-  assert.deepEqual(splitLines('a\r\nb\rc\nd'), ['a', 'b', 'c', 'd']);
-  assert.deepEqual(splitLines('a\nb\n'), ['a', 'b', '']);
-  assert.deepEqual(splitLines(''), ['']);
-  assert.deepEqual(splitLines(null), ['']);
-});
-
-test('diffCore scripts reconstruct the target and have an optimal equal count', () => {
-  const random = createSeededRandom(0x5eed1234);
-  for (let pair = 0; pair < 256; pair += 1) {
-    const a = Array.from({ length: random() % 9 }, () => `line-${random() % 5}`);
-    const b = Array.from({ length: random() % 9 }, () => `line-${random() % 5}`);
-    const ops = diffCore(a, b);
-    const label = `seeded pair ${pair}`;
-    assertScriptReconstructs(a, b, ops, label);
-    assert.equal(
-      ops.filter((op) => op === 'equal').length,
-      referenceLcsLength(a, b),
-      `${label}: equal count must match the reference LCS`
-    );
-  }
-});
-
-test('diffCore keeps 1,999 equal lines around one change in a 2,000-line core', () => {
-  const a = new Array(2000).fill('same');
-  const b = a.slice();
-  b[1000] = 'changed';
-  const ops = diffCore(a, b);
-  assertScriptReconstructs(a, b, ops, 'large changed core');
-  assert.equal(ops.filter((op) => op === 'equal').length, 1999);
-});
-
-test('diffCore keeps the coarse delete-all then insert-all script past MAX_DIFF_LINES', () => {
-  const a = Array.from({ length: 5001 }, (_, index) => `old-${index}`);
-  const b = ['new'];
-  const ops = diffCore(a, b);
-  assert.deepEqual(Array.from(ops), new Array(5001).fill('delete').concat('insert'));
-  assertScriptReconstructs(a, b, ops, 'coarse line-cap diff');
-});
-
-test('diffCore keeps the empty-side fast paths', () => {
-  assert.deepEqual(Array.from(diffCore([], ['a', 'b'])), ['insert', 'insert']);
-  assert.deepEqual(Array.from(diffCore(['a', 'b'], [])), ['delete', 'delete']);
-});
-
-// ── Pure diff: diffLineRegions classification ──
-
-test('identical text produces no regions', () => {
-  assert.deepEqual(diffLineRegions('a\nb\nc\n', 'a\nb\nc\n'), []);
-});
-
-test('a new file (no HEAD content) marks every line added', () => {
-  assert.deepEqual(diffLineRegions('', 'x\ny\n'), [
-    { type: 'added', startLine: 1, endLine: 2 },
-  ]);
-});
-
-test('a pure insertion in the middle is one added region at the new lines', () => {
-  // a, b, c -> a, NEW1, NEW2, b, c
-  assert.deepEqual(diffLineRegions('a\nb\nc\n', 'a\nNEW1\nNEW2\nb\nc\n'), [
-    { type: 'added', startLine: 2, endLine: 3 },
-  ]);
-});
-
-test('a single-line replacement is one modified region', () => {
-  assert.deepEqual(diffLineRegions('a\nb\nc\n', 'a\nB\nc\n'), [
-    { type: 'modified', startLine: 2, endLine: 2 },
-  ]);
-});
-
-test('a pure deletion is one deleted boundary marker', () => {
-  // a, b, c, d -> a, d  (b and c removed; boundary lands on the line now there)
-  const regions = diffLineRegions('a\nb\nc\nd\n', 'a\nd\n');
-  assert.equal(regions.length, 1);
-  assert.equal(regions[0].type, 'deleted');
-  assert.equal(regions[0].startLine, regions[0].endLine);
-});
-
-test('collapsing a multi-line file to a single line yields exactly one deleted marker', () => {
-  // old has a trailing newline (3 "lines"), new is one line with none: the
-  // deletion of "a" and of the trailing empty both clamp to line 1 -> dedupe.
-  const regions = diffLineRegions('a\nb\n', 'b');
-  assert.deepEqual(regions, [{ type: 'deleted', startLine: 1, endLine: 1 }]);
-});
-
-test('a deletion at end-of-file clamps the boundary to the last line', () => {
-  const regions = diffLineRegions('a\nb\nc\n', 'a\n');
-  assert.equal(regions.length, 1);
-  assert.equal(regions[0].type, 'deleted');
-  assert.ok(regions[0].startLine >= 1);
-});
-
-test('mixed edit (replace + append) yields modified then added (the smoke scenario)', () => {
-  const head = 'line1\nline2\nline3\n';
-  const buffer = 'line1\nCHANGED\nline3\nADDED\n';
-  assert.deepEqual(diffLineRegions(head, buffer), [
-    { type: 'modified', startLine: 2, endLine: 2 },
-    { type: 'added', startLine: 4, endLine: 4 },
-  ]);
-});
-
-test('replacing more lines than removed still classifies as modified across the new span', () => {
-  // a, OLD, z -> a, N1, N2, z : 1 removed + 2 inserted => modified over both new lines
-  assert.deepEqual(diffLineRegions('a\nOLD\nz\n', 'a\nN1\nN2\nz\n'), [
-    { type: 'modified', startLine: 2, endLine: 3 },
-  ]);
-});
-
-test('a changed core past the line cap degrades to one coarse modified region', () => {
-  // No common prefix/suffix, both sides over MAX_DIFF_LINES -> the LCS is
-  // skipped and the whole new span is reported as one modified region.
-  const oldText = Array.from({ length: 6000 }, (_, i) => `old${i}`).join('\n');
-  const newText = Array.from({ length: 6000 }, (_, i) => `new${i}`).join('\n');
-  assert.deepEqual(diffLineRegions(oldText, newText), [
-    { type: 'modified', startLine: 1, endLine: 6000 },
-  ]);
-});
 
 // ── Pure diff -> decoration mapping ──
 
@@ -210,17 +17,37 @@ test('computeGutterDecorations maps regions to Monaco line decorations with pale
   assert.equal(modified.options.linesDecorationsClassName, GUTTER_CLASS.modified);
   assert.deepEqual(modified.range, { startLineNumber: 2, startColumn: 1, endLineNumber: 2, endColumn: 1 });
   assert.equal(modified.options.description, 'jenny-gutter-change');
+  // Whole-line (a wrapped line keeps its bar on every row), never growing at the edges,
+  // with a tooltip and matching scrollbar (left lane) and minimap (gutter) marks.
+  assert.equal(modified.options.isWholeLine, true);
+  assert.equal(modified.options.stickiness, 1);
+  assert.match(modified.options.linesDecorationsTooltip, /Modified lines/);
+  assert.deepEqual(modified.options.overviewRuler, { color: { id: 'editorGutter.modifiedBackground' }, position: 1 });
+  assert.deepEqual(modified.options.minimap, { color: { id: 'editorGutter.modifiedBackground' }, position: 2 });
+  assert.equal(added.options.overviewRuler.color.id, 'editorGutter.addedBackground');
 
   assert.equal(added.options.linesDecorationsClassName, GUTTER_CLASS.added);
   assert.deepEqual(added.range, { startLineNumber: 4, startColumn: 1, endLineNumber: 4, endColumn: 1 });
 });
 
-test('the deleted class is distinct from added/modified', () => {
+test('the deleted class is distinct from added/modified and paints once on the first visual row', () => {
   const decorations = computeGutterDecorations('a\nb\nc\n', 'a\n');
   assert.equal(decorations.length, 1);
-  assert.equal(decorations[0].options.linesDecorationsClassName, GUTTER_CLASS.deleted);
+  assert.equal(decorations[0].options.firstLineDecorationClassName, GUTTER_CLASS.deleted);
+  assert.equal(decorations[0].options.linesDecorationsClassName, undefined);
+  assert.equal(decorations[0].options.overviewRuler.color.id, 'editorGutter.deletedBackground');
   assert.notEqual(GUTTER_CLASS.deleted, GUTTER_CLASS.added);
   assert.notEqual(GUTTER_CLASS.deleted, GUTTER_CLASS.modified);
+});
+
+test('a deletion at the top or past the last line marks that edge of the line', () => {
+  const [top] = computeGutterDecorations('gone\na\nb\n', 'a\nb\n');
+  assert.match(top.options.firstLineDecorationClassName, /ide-gutter-change--deleted-top/);
+  const [below] = computeGutterDecorations('a\nb', 'a');
+  assert.match(below.options.firstLineDecorationClassName, /ide-gutter-change--deleted-below/);
+  assert.equal(below.range.startLineNumber, 1);
+  const [seam] = computeGutterDecorations('a\nb\nc\n', 'a\nc\n');
+  assert.equal(seam.options.firstLineDecorationClassName, GUTTER_CLASS.deleted);
 });
 
 // ── Factory: recompute lifecycle ──
@@ -304,12 +131,36 @@ test('recompute applies computed decorations for the active tracked file', async
 
 test('a file with no HEAD version renders as all-added', async () => {
   const { editorHost, gutter } = setup(
-    { activePath: 'new.js', value: 'a\nb\n' },
+    { activePath: 'new.js', value: 'a\n\nb' },
     { 'new.js': headMissing() }
   );
   await gutter.recompute('new.js');
   assert.equal(editorHost.calls.length, 1);
+  assert.equal(editorHost.calls[0].decs.length, 1, 'one block despite the blank line and no final newline');
   assert.equal(editorHost.calls[0].decs[0].options.linesDecorationsClassName, GUTTER_CLASS.added);
+  assert.equal(gutter.getChangeBlocks('new.js').untracked, true);
+});
+
+test('a git-ignored file missing from HEAD gets no bars (and no peek)', async () => {
+  const { editorHost, gitClient, gutter } = setup({ activePath: '.env', value: 'SECRET=1\n' }, { '.env': headMissing() });
+  const asked = [];
+  gitClient.checkIgnored = async ({ paths }) => { asked.push(paths); return { ok: true, ignored: paths }; };
+  await gutter.recompute('.env');
+  assert.deepEqual(asked, [['.env']]);
+  assert.deepEqual(editorHost.calls.at(-1).decs, []);
+  assert.equal(gutter.getChangeBlocks('.env'), null);
+});
+
+test('a non-repository answer stops HEAD reads until the next git refresh', async () => {
+  const notRepo = () => ({ ok: true, available: true, isRepo: false, found: false });
+  const { editorHost, gitClient, gutter } = setup({ activePath: 'a.js', value: 'x\n' }, { 'a.js': () => ({ ...notRepo(), ok: false }), 'b.js': notRepo });
+  await gutter.recompute('a.js');
+  editorHost.state.activePath = 'b.js';
+  await gutter.recompute('b.js');
+  assert.deepEqual(gitClient.calls, ['a.js'], 'no second read in a non-repository root');
+  gutter.refreshActive();
+  await gutter.recompute('b.js');
+  assert.deepEqual(gitClient.calls, ['a.js', 'b.js']);
 });
 
 test('HEAD content is cached per path (one getFileAtHead across repeated recomputes)', async () => {
@@ -365,7 +216,91 @@ test('a pre-refresh HEAD read cannot overwrite the refreshed cache after resolvi
   assert.deepEqual(editorHost.calls.at(-1).decs, []);
 });
 
-test('the HEAD cache is bounded: FIFO eviction past the cap', async () => {
+test('a busy or aborted read (bridge unavailable) does not switch the bars off for other files', async () => {
+  const { editorHost, gitClient, gutter } = setup({ activePath: 'a.js', value: 'x\n' }, {
+    'a.js': () => ({ ok: false, available: false, isRepo: false, reason: 'aborted' }),
+    'b.js': headFound('y\n'),
+  });
+  await gutter.recompute('a.js');
+  editorHost.state.activePath = 'b.js';
+  await gutter.recompute('b.js');
+  assert.deepEqual(gitClient.calls, ['a.js', 'b.js']);
+  assert.equal(editorHost.calls.at(-1).decs.length, 1);
+});
+
+test('a HEAD read that throws is not left in flight', async () => {
+  let calls = 0;
+  const { gutter, editorHost } = setup({ activePath: 'a.js', value: 'x\n' }, {});
+  const gutterWithThrow = createIdeGutterDecorations({
+    editorHost, windowRef: makeWindow(), clientUtils: {}, setTimeoutFn: () => 1, clearTimeoutFn: () => {},
+    gitClient: { getFileAtHead: () => { calls += 1; if (calls === 1) throw new Error('boom'); return headFound('y\n'); } },
+  });
+  await gutterWithThrow.recompute('a.js'); // resolves (no unhandled rejection) and clears
+  assert.deepEqual(editorHost.calls.at(-1).decs, []);
+  gutterWithThrow.refreshActive();
+  await gutterWithThrow.recompute('a.js');
+  assert.equal(calls, 2);
+  assert.equal(editorHost.calls.at(-1).decs.length, 1);
+  gutter.dispose();
+  gutterWithThrow.dispose();
+});
+
+test('concurrent recomputes of one path share a single HEAD read', async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const { gitClient, gutter } = setup({ activePath: 'a.js', value: 'x\n' }, { 'a.js': () => gate.then(() => headFound('y\n')) });
+  const first = gutter.recompute('a.js');
+  const second = gutter.recompute('a.js');
+  release();
+  await Promise.all([first, second]);
+  assert.equal(gitClient.calls.length, 1);
+});
+
+test('an unchanged buffer and baseline re-applies no decorations', async () => {
+  const { editorHost, gutter } = setup({ activePath: 'a.js', value: 'x\n' }, { 'a.js': headFound('y\n') });
+  await gutter.recompute('a.js');
+  await gutter.recompute('a.js');
+  assert.equal(editorHost.calls.length, 1);
+  editorHost.state.value = 'z\n'; // the same one-line change: Monaco already shows it
+  await gutter.recompute('a.js');
+  assert.equal(editorHost.calls.length, 1);
+  editorHost.state.value = 'z\nnew\n';
+  await gutter.recompute('a.js');
+  assert.equal(editorHost.calls.length, 2, 'a moved hunk repaints');
+});
+
+test('a Monaco model is diffed by version off its lines: no full-text read per ask', async () => {
+  const { editorHost, gutter } = setup({ activePath: 'a.js' }, { 'a.js': headFound('a\nb\n') });
+  const model = { version: 1, lines: ['a', 'B', ''], getVersionId() { return this.version; }, getLinesContent() { return this.lines; } };
+  let textReads = 0;
+  editorHost.getModel = () => model;
+  editorHost.getValue = () => { textReads += 1; return model.lines.join('\n'); };
+  await gutter.recompute('a.js');
+  const memo = gutter.getChangeBlocks('a.js');
+  assert.equal(gutter.headLineAt('a.js', 1), 1);
+  assert.equal(gutter.getChangeBlocks('a.js'), memo, 'one diff per model version');
+  assert.equal(textReads, 0);
+  model.version = 2;
+  model.lines = ['a', 'b', ''];
+  assert.deepEqual(gutter.getChangeBlocks('a.js').blocks, []);
+});
+
+test('the HEAD cache is LRU: a re-read entry survives eviction', async () => {
+  const responses = { 'keep.js': headFound('k\n') };
+  for (let i = 0; i < 64; i += 1) { responses[`f${i}.js`] = headFound(`v${i}\n`); }
+  const { editorHost, gitClient, gutter } = setup({ activePath: 'keep.js', value: 'x\n' }, responses);
+  await gutter.recompute('keep.js');
+  for (let i = 0; i < 64; i += 1) {
+    editorHost.state.activePath = `f${i}.js`;
+    await gutter.recompute(`f${i}.js`);
+    if (i === 40) { editorHost.state.activePath = 'keep.js'; await gutter.recompute('keep.js'); }
+  }
+  editorHost.state.activePath = 'keep.js';
+  await gutter.recompute('keep.js');
+  assert.equal(gitClient.calls.filter((path) => path === 'keep.js').length, 1, 'recently used, so never evicted');
+});
+
+test('the HEAD cache is bounded: oldest-unused eviction past the cap', async () => {
   const responses = {};
   for (let i = 0; i < 70; i += 1) { responses[`f${i}.js`] = headFound(`v${i}\n`); }
   const { editorHost, gitClient, gutter } = setup({ activePath: 'f0.js', value: 'x\n' }, responses);

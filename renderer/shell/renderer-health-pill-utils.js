@@ -9,11 +9,14 @@
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const POPOVER_OPEN_REFRESH_MS = 4000;
-  const DEFAULT_REFRESH_OPTIONS = Object.freeze({ recentLogLimit: 25 });
+  const RECENT_LOG_LIMIT = 25;
+  const DEFAULT_REFRESH_OPTIONS = Object.freeze({ recentLogLimit: RECENT_LOG_LIMIT, includeHarness: false }); // nothing the popover shows comes from the harness
 
   const normString = stringUtils.normalizeString;
   // The model named in the control and the popover's engine block (row 194); the markup module loads first.
   const engineUi = globalThis.rendererHealthPillGpu || require('./renderer-health-pill-gpu');
+  // Row 210 C4: the popover is a fixed set of regions patched in place (focus, selection and an open fold survive).
+  const popoverPatch = globalThis.rendererHealthPillPopoverPatch || require('./renderer-health-pill-popover-patch');
 
   function resolveLifecycleTone(state) {
     switch (normString(state).toLowerCase()) {
@@ -169,9 +172,6 @@
     const buildPillMarkup = markup && typeof markup.buildPillMarkup === 'function'
       ? markup.buildPillMarkup
       : function fallbackPillMarkup() { return ''; };
-    const buildPopoverMarkup = markup && typeof markup.buildPopoverMarkup === 'function'
-      ? markup.buildPopoverMarkup
-      : function fallbackPopoverMarkup() { return ''; };
     const positionPopover = markup && typeof markup.positionPopover === 'function'
       ? markup.positionPopover
       : function noopPositionPopover() {};
@@ -198,12 +198,14 @@
     let unsubscribeUnattendedPause = null;
     let unsubscribeReminderFired = null;
     let unsubscribeReminderOpen = null;
-    /* The popover's reads and actions (default model, card reading, load, unload, retry, restart). */
+    /* The popover's reads and actions (default model, card name, load, unload, retry, restart). */
     const engineFacts = engineUi.createEngineFacts({
       window: windowRef,
+      now,
       onChange: () => { if (!state.disposed && state.open) refreshPopoverContent(); },
-      toast: (message) => showToastMessage(message, { tone: 'warning' }),
+      toast: (message) => { if (!state.disposed) showToastMessage(message, { tone: 'warning' }); },
       refresh: () => { if (!state.disposed) void refresh({ silent: true }); },
+      fetchSeq: () => state.fetchSeq,
       retryBackendStart: typeof dependencies.retryBackendStart === 'function' ? dependencies.retryBackendStart : null,
     });
 
@@ -227,11 +229,13 @@
       loadingSince: 0,
       elapsedTimer: null,
       systemStats: null,
+      fetchSeq: 0, // status reads started, so a busy action ends only on a read begun after its call settled
     };
     let unsubscribeStats = null;
 
     let popoverNode = null;
     let pillButton = null;
+    const patcher = popoverPatch.createPopoverPatcher({ document: documentRef, window: windowRef });
 
     function computeSignal() {
       const signal = combineHealthSignal(state.snapshot, {
@@ -267,11 +271,7 @@
           labelNode.textContent = state.toneLabel.words || state.toneLabel.label;
           state.lastPillSig = buildPillSignature();
         } else renderPill();
-        const statusNode = state.open && popoverNode && popoverNode.querySelector('.workbench-health-popover-status span:last-child');
-        if (statusNode) {
-          statusNode.textContent = state.toneLabel.label;
-          state.lastPopoverSig = buildPopoverSignature();
-        }
+        if (state.open) refreshPopoverContent(); // the badge's clock is one text node the patch rewrites in place
         scheduleElapsedTick();
       }, ELAPSED_TICK_MS);
     }
@@ -316,7 +316,8 @@
         systemStats: state.systemStats,
         titlebarLoad: isTitlebarLoadShown(),
         gpuSection: gpuFeed ? gpuFeed.sectionHtml() : '',
-        engine: engineUi.describeEngine({ signal: state.toneLabel, snapshot: state.snapshot, reading: engineFacts.reading(), facts: engineFacts.facts() }),
+        engine: engineUi.describeEngine({ signal: state.toneLabel, snapshot: state.snapshot, reading: state.systemStats, facts: engineFacts.facts() }),
+        busy: engineFacts.pending(), recentLogLimit: RECENT_LOG_LIMIT,
       };
     }
 
@@ -324,8 +325,11 @@
       const stats = state.systemStats;
       if (!stats) return '';
       const gpu = stats.gpuMemory || {};
-      return [Math.round(stats.cpuPercent), Math.round(stats.ramPercent), gpu.available, gpu.utilAvailable,
-        Math.round(gpu.utilPercent), Math.round(Number(gpu.usedMb) / 102.4), gpu.totalMb].join(':');
+      const usage = markup.adapterUsageMb(gpu);
+      // Processor, memory and GPU load show only in an open "Technical details" (or the generic facts): a closed fold skips them.
+      const fold = popoverNode && popoverNode.querySelector('.workbench-health-popover-tech');
+      const load = fold && !fold.open ? [] : [Math.round(stats.cpuPercent), Math.round(stats.ramPercent), gpu.utilAvailable, Math.round(gpu.utilPercent)];
+      return [gpu.available, Math.round(usage.usedMb / 102.4), usage.totalMb, Boolean(fold && fold.open)].concat(load).join(':');
     }
 
     function buildPopoverSignature() {
@@ -346,8 +350,10 @@
         lifecycle && lifecycle.model_acquisition && lifecycle.model_acquisition.percent,
         lifecycle && lifecycle.model_acquisition && lifecycle.model_acquisition.completed_bytes,
         lifecycle && lifecycle.model_acquisition && lifecycle.model_acquisition.total_bytes,
+        lifecycle && lifecycle.model_acquisition && lifecycle.model_acquisition.status,
         runtime && runtime.engine, runtime && runtime.model, runtime && runtime.model_loaded,
-        server && server.state, server && server.alias, server && server.port,
+        runtime && runtime.local_runtime && runtime.local_runtime.model && [runtime.local_runtime.model.residency, runtime.local_runtime.model.configured].join(':'),
+        server && server.state, server && server.alias, server && server.port, server && server.runtime_label,
         server && server.acceleration_mode, server && server.last_error, server && server.kind,
         server && server.stopped_by, server && server.watchdog_watts,
         logs && logs.available && Array.isArray(logs.recent_issues) ? logs.recent_issues.length : 0,
@@ -400,51 +406,27 @@
     }
 
     function ensurePopoverNode() {
-      if (popoverNode || !documentRef) return popoverNode;
-      const host = documentRef.body;
-      if (!host) return null;
+      if (popoverNode || !documentRef || !documentRef.body) return popoverNode;
+      const view = markup.buildPopoverRegions(state, state.snapshot, buildPopoverExtras());
       const wrapper = documentRef.createElement('div');
-      wrapper.innerHTML = buildPopoverMarkup(state, state.snapshot, buildPopoverExtras());
+      wrapper.innerHTML = popoverPatch.buildPopoverShell(view);
       popoverNode = wrapper.firstElementChild;
-      if (popoverNode) {
-        host.appendChild(popoverNode);
-        popoverNode.addEventListener('click', handlePopoverClick);
-      }
+      documentRef.body.appendChild(popoverNode);
+      patcher.mount(popoverNode, view);
+      popoverNode.addEventListener('click', handlePopoverClick);
+      popoverNode.addEventListener('inv-toggle-change', handlePopoverSwitch);
+      popoverNode.addEventListener('toggle', refreshPopoverContent, true); // an opened fold shows the current load
       return popoverNode;
     }
 
+    // Each change patches only the regions whose markup moved; the patcher holds a pressed region and a closed fold.
     function refreshPopoverContent() {
       if (!popoverNode || !documentRef) return;
       const sig = buildPopoverSignature();
-      if (sig === state.lastPopoverSig) {
-        if (state.open) positionPopover(pillButton, popoverNode);
-        return;
-      }
+      if (sig === state.lastPopoverSig) return; // open, resize and scroll position it; a patch moves it only when it changed
       state.lastPopoverSig = sig;
-      const next = buildPopoverMarkup(state, state.snapshot, buildPopoverExtras());
-      const wrapper = documentRef.createElement('div');
-      wrapper.innerHTML = next;
-      const fresh = wrapper.firstElementChild;
-      if (!fresh) return;
-      const restorePopoverFocus = state.open && popoverNode.contains(documentRef.activeElement);
-      const focusedAction = restorePopoverFocus
-        && documentRef.activeElement.getAttribute('data-health-pill-action');
-      // A rebuild (the 2 s tick) keeps "Technical details" as the person left it.
-      const TECH = '.workbench-health-popover-tech', oldTech = popoverNode.querySelector(TECH), newTech = fresh.querySelector(TECH);
-      const techFocused = restorePopoverFocus && Boolean(oldTech) && oldTech.contains(documentRef.activeElement);
-      if (oldTech && newTech && oldTech.open) newTech.open = true;
-      popoverNode.replaceWith(fresh);
-      popoverNode = fresh;
-      popoverNode.addEventListener('click', handlePopoverClick);
-      if (state.open) {
-        popoverNode.setAttribute('data-open', 'true');
-        positionPopover(pillButton, popoverNode);
-        if (restorePopoverFocus) {
-          const nextFocus = focusedAction && Array.from(popoverNode.querySelectorAll('[data-health-pill-action]'))
-            .find((node) => node.getAttribute('data-health-pill-action') === focusedAction);
-          (nextFocus || (techFocused && newTech && newTech.querySelector('summary')) || popoverNode).focus();
-        }
-      }
+      patcher.patch(popoverNode, markup.buildPopoverRegions(state, state.snapshot, buildPopoverExtras()));
+      if (state.open) positionPopover(pillButton, popoverNode);
     }
 
     function handlePillClick(event) {
@@ -490,9 +472,8 @@
 
     // Machine load for the facts, only while the popover is open.
     function applyStats(payload) {
-      if (state.disposed || !payload || typeof payload !== 'object') return;
+      if (state.disposed || !state.open || !payload || typeof payload !== 'object') return; // a late read after close is dropped
       state.systemStats = payload;
-      engineFacts.noteReading(payload);
       if (state.open) refreshPopoverContent();
     }
 
@@ -506,9 +487,8 @@
       sendStatsWatch(true);
       try { unsubscribeStats = typeof system.onStats === 'function' ? system.onStats(applyStats) : null; } catch (_error) { unsubscribeStats = null; }
       if (typeof unsubscribeStats !== 'function') unsubscribeStats = null;
-      if (typeof system.getStats === 'function') {
-        Promise.resolve().then(() => system.getStats()).then(applyStats, function ignoreStatsFailure() {});
-      }
+      const read = typeof system.refreshStats === 'function' ? system.refreshStats : system.getStats; // the card is not read while idle: force one now
+      if (typeof read === 'function') Promise.resolve().then(() => read.call(system)).then(applyStats, function ignoreStatsFailure() {});
     }
 
     function unsubscribeStatsFeed() {
@@ -530,19 +510,8 @@
         if (errorCenterStore) errorCenterStore.clear();
         return;
       }
-      const engineClose = engineFacts.run(action);
-      if (engineClose !== null) { if (engineClose) closePopover(); return; }
-      if (action === 'toggle-titlebar-load') {
-        // Settings owns the appearance record; it flips and persists the field.
-        if (documentRef && windowRef && typeof windowRef.CustomEvent === 'function') {
-          documentRef.dispatchEvent(new windowRef.CustomEvent('jenny:titlebar-load-toggle', {
-            detail: { enabled: !isTitlebarLoadShown() },
-          }));
-          // Settings flipped the read-out synchronously; relabel the action now
-          // instead of on the next poll.
-          if (state.open) refreshPopoverContent();
-        }
-      } else if (action === 'open-runtime-health') {
+      if (engineFacts.run(action)) return; // an engine action keeps the popover open, its button busy
+      if (action === 'open-runtime-health') {
         dependencies.setActiveDiagnosticsTab?.('overview');
         invokeNavigation('logs', null);
       } else if (action === 'open-models') {
@@ -551,6 +520,16 @@
         invokeNavigation('logs', null);
       }
       closePopover();
+    }
+
+    // The title-bar switch (the inventory's document handler flips it). Settings owns the appearance record and commits
+    // it, possibly later (a lazy Settings page replays the request). The switch region is re-drawn from the read-out at
+    // the next refresh, so a request Settings never applied does not leave the switch on.
+    function handlePopoverSwitch(event) {
+      if (!event.detail || event.detail.id !== 'health-titlebar-load' || !windowRef || typeof windowRef.CustomEvent !== 'function') return;
+      documentRef.dispatchEvent(new windowRef.CustomEvent('jenny:titlebar-load-toggle', { detail: { enabled: event.detail.checked === true } }));
+      patcher.invalidate('pref');
+      state.lastPopoverSig = '';
     }
 
     function invokeNavigation(view, settingsSection) {
@@ -617,6 +596,7 @@
 
     function closePopover() {
       state.open = false;
+      state.systemStats = null;
       engineFacts.drop();
       unsubscribeStatsFeed();
       if (pillButton) pillButton.setAttribute('aria-expanded', 'false');
@@ -736,6 +716,7 @@
       }
       state.inFlight = true;
       try {
+        const seq = ++state.fetchSeq;
         const snapshot = await fetchFn(DEFAULT_REFRESH_OPTIONS);
         if (state.disposed) return null;
         state.snapshot = snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)
@@ -745,6 +726,7 @@
         state.consecutiveFailures = 0;
         state.error = '';
         state.lastFetchAt = Date.now();
+        engineFacts.noteSnapshot(state.snapshot, seq);
         announceSandboxNoticeOnce(state.snapshot);
         renderPill();
         if (state.open) refreshPopoverContent();
@@ -915,8 +897,11 @@
         unsubscribeErrorCenter = null;
       }
       unsubscribeStatsFeed();
+      patcher.dispose();
       if (popoverNode) {
         popoverNode.removeEventListener('click', handlePopoverClick);
+        popoverNode.removeEventListener('inv-toggle-change', handlePopoverSwitch);
+        popoverNode.removeEventListener('toggle', refreshPopoverContent, true);
         if (popoverNode.parentNode) {
           popoverNode.parentNode.removeChild(popoverNode);
         }
@@ -990,6 +975,7 @@
 
   return {
     createHealthPillController,
+    RECENT_LOG_LIMIT,
     resolveLifecycleTone,
     combineHealthSignal,
     formatElapsed,

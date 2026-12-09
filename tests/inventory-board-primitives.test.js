@@ -1,9 +1,8 @@
-// new-test-file: a new surface (board canvas input: dragHandle and canvasSurface); the card and connector cases are in inventory-board-cards-connectors.test.js to stay under the line cap.
+// new-test-file: a new surface (board canvas input: canvasSurface); the card and connector cases are in inventory-board-cards-connectors.test.js to stay under the line cap.
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { JSDOM } = require('jsdom');
 
-const dragHandle = require('../renderer/inventory/drag-handle');
 const canvasSurface = require('../renderer/inventory/canvas-surface');
 const boardCard = require('../renderer/inventory/board-card');
 
@@ -50,105 +49,6 @@ function surface(env, options = {}) {
 function near(actual, expected, message) {
   assert.ok(Math.abs(actual - expected) < 1e-9, `${message || 'value'}: ${actual} is not ${expected}`);
 }
-
-// ---------------------------------------------------------------- dragHandle
-
-function handleFixture(options = {}) {
-  const env = makeEnv();
-  const element = env.window.document.createElement('div');
-  env.window.document.body.appendChild(element);
-  const cb = { onStart: counter(), onMove: counter(), onEnd: counter(), onCancel: counter() };
-  const handle = dragHandle(element, { ...cb, ...options });
-  return { env, element, cb, handle };
-}
-
-test('dragHandle fires nothing until the pointer moves past the threshold, so a click stays a click', () => {
-  const { env, element, cb } = handleFixture();
-  fire(env.window, element, 'pointerdown', { clientX: 10, clientY: 10 });
-  fire(env.window, element, 'pointermove', { clientX: 11, clientY: 11 });
-  assert.equal(cb.onStart.calls.length, 0);
-  assert.equal(cb.onMove.calls.length, 0);
-  fire(env.window, element, 'pointerup', { clientX: 11, clientY: 11 });
-  assert.equal(cb.onEnd.calls.length, 0, 'a click is not a drag');
-
-  fire(env.window, element, 'pointerdown', { clientX: 10, clientY: 10 });
-  fire(env.window, element, 'pointermove', { clientX: 30, clientY: 15 });
-  assert.equal(cb.onStart.calls.length, 1);
-  const move = cb.onMove.calls[0][0];
-  assert.equal(move.dx, 20);
-  assert.equal(move.dy, 5);
-  assert.equal(move.clientX, 30);
-  assert.ok(move.event);
-  fire(env.window, element, 'pointermove', { clientX: 40, clientY: 10 });
-  assert.equal(cb.onStart.calls.length, 1);
-  assert.equal(cb.onMove.calls[1][0].dx, 30, 'dx stays measured from the start point');
-  fire(env.window, element, 'pointerup', { clientX: 40, clientY: 10 });
-  assert.equal(cb.onEnd.calls.length, 1);
-  assert.equal(cb.onEnd.calls[0][0].dx, 30);
-});
-
-test('dragHandle honours a custom threshold', () => {
-  const { env, element, cb } = handleFixture({ threshold: 10 });
-  fire(env.window, element, 'pointerdown', { clientX: 0, clientY: 0 });
-  fire(env.window, element, 'pointermove', { clientX: 8, clientY: 0 });
-  assert.equal(cb.onMove.calls.length, 0);
-  fire(env.window, element, 'pointermove', { clientX: 12, clientY: 0 });
-  assert.equal(cb.onMove.calls.length, 1);
-});
-
-test('dragHandle cancels on Escape and ignores the rest of the gesture', () => {
-  const { env, element, cb } = handleFixture();
-  fire(env.window, element, 'pointerdown', { clientX: 0, clientY: 0 });
-  fire(env.window, element, 'pointermove', { clientX: 20, clientY: 0 });
-  const escape = key(env.window, env.window.document, 'Escape');
-  assert.equal(cb.onCancel.calls.length, 1);
-  assert.equal(escape.defaultPrevented, true);
-  fire(env.window, element, 'pointermove', { clientX: 50, clientY: 0 });
-  fire(env.window, element, 'pointerup', { clientX: 50, clientY: 0 });
-  assert.equal(cb.onMove.calls.length, 1);
-  assert.equal(cb.onEnd.calls.length, 0);
-  key(env.window, env.window.document, 'Escape');
-  assert.equal(cb.onCancel.calls.length, 1, 'Escape outside a drag does nothing');
-});
-
-test('dragHandle ignores a non-primary button and a non-primary pointer', () => {
-  const { env, element, cb } = handleFixture();
-  for (const init of [{ button: 2 }, { button: 1 }, { isPrimary: false }]) {
-    fire(env.window, element, 'pointerdown', { clientX: 0, clientY: 0, ...init });
-    fire(env.window, element, 'pointermove', { clientX: 40, clientY: 0 });
-    fire(env.window, element, 'pointerup', { clientX: 40, clientY: 0 });
-  }
-  assert.equal(cb.onStart.calls.length, 0);
-  assert.equal(cb.onMove.calls.length, 0);
-  assert.equal(cb.onEnd.calls.length, 0);
-});
-
-test('dragHandle dispose removes every listener it added and cancels a live drag', () => {
-  const env = makeEnv();
-  const element = env.window.document.createElement('div');
-  env.window.document.body.appendChild(element);
-  const added = new Map();
-  const track = (target) => {
-    const add = target.addEventListener.bind(target);
-    const remove = target.removeEventListener.bind(target);
-    target.addEventListener = (type, fn, opts) => { added.set(`${type}`, (added.get(type) || 0) + 1); add(type, fn, opts); };
-    target.removeEventListener = (type, fn, opts) => { added.set(`${type}`, (added.get(type) || 0) - 1); remove(type, fn, opts); };
-  };
-  track(element);
-  track(env.window.document);
-  const cb = { onStart: counter(), onMove: counter(), onEnd: counter(), onCancel: counter() };
-  const handle = dragHandle(element, cb);
-  fire(env.window, element, 'pointerdown', { clientX: 0, clientY: 0 });
-  fire(env.window, element, 'pointermove', { clientX: 20, clientY: 0 });
-  handle.dispose();
-  assert.equal(cb.onCancel.calls.length, 1, 'a live drag is cancelled');
-  assert.deepEqual([...added].filter(([, count]) => count !== 0), [], 'every added listener is removed');
-  fire(env.window, element, 'pointerdown', { clientX: 0, clientY: 0 });
-  fire(env.window, element, 'pointermove', { clientX: 60, clientY: 0 });
-  assert.equal(cb.onStart.calls.length, 1);
-  assert.equal(cb.onMove.calls.length, 1);
-  handle.dispose();
-});
 
 // ------------------------------------------------------------- canvasSurface
 

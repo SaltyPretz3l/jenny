@@ -109,11 +109,6 @@ test('star count keeps stars per area constant, within the light and max bounds'
   assert.equal(workerSky.resolveStarCount(undefined, 1600, 930), workerSky.STAR_COUNT_FULL);
 });
 
-test('the page and the worker agree on when the stars have arrived', () => {
-  assert.equal(starter.SKY_GRACE_MS, workerSky.SKY_GRACE_MS);
-  assert.equal(starter.SKY_FADE_MS, workerSky.SKY_FADE_MS);
-});
-
 test('the stars wait out the grace period, then arrive', () => {
   assert.equal(workerSky.skyVisibility(0), 0);
   assert.equal(workerSky.skyVisibility(workerSky.SKY_GRACE_MS), 0, 'a fast launch sees no half-formed stars');
@@ -234,28 +229,17 @@ test('a still sky paints once and never starts a loop', () => {
   assert.equal(w.frames.size, 0);
 });
 
-test('a launch that beat the stars dissolves quietly', () => {
-  const exit = starter.resolveStartupExit({ skyElapsedMs: starter.QUIET_SKY_MS - 1 });
+test('every launch after the first fades quickly', () => {
+  assert.equal(starter.resolveStartupExit({}).kind, 'quiet');
+  const exit = starter.resolveStartupExit({ firstLaunch: false });
   assert.equal(exit.kind, 'quiet');
   assert.equal(exit.durationMs, starter.QUIET_DISSOLVE_MS);
   assert.equal(exit.curtainDelayMs, 0);
   assert.equal(exit.curtainFadeMs, starter.QUIET_DISSOLVE_MS);
 });
 
-test('the collapse lasts as long as the sky has earned, within its range', () => {
-  const early = starter.resolveStartupExit({ skyElapsedMs: starter.QUIET_SKY_MS });
-  const later = starter.resolveStartupExit({ skyElapsedMs: 700 });
-  const settled = starter.resolveStartupExit({ skyElapsedMs: 5000 });
-  assert.equal(early.kind, 'earned');
-  assert.ok(early.durationMs > 300 && early.durationMs < later.durationMs, `${early.durationMs} < ${later.durationMs}`);
-  assert.equal(settled.durationMs, 720);
-  assert.equal(settled.curtainDelayMs + settled.curtainFadeMs, settled.durationMs);
-  assert.equal(settled.curtainDelayMs, Math.round(720 * 0.4));
-  assert.equal(settled.nameDelayMs, Math.round(720 * 0.72));
-});
-
-test('the first-ever launch keeps the full collapse whatever the elapsed time', () => {
-  const exit = starter.resolveStartupExit({ firstLaunch: true, skyElapsedMs: 0 });
+test('the first-ever launch keeps the full collapse', () => {
+  const exit = starter.resolveStartupExit({ firstLaunch: true });
   assert.equal(exit.kind, 'full');
   assert.equal(exit.durationMs, starter.COLLAPSE_MS);
   assert.equal(exit.curtainDelayMs, Math.round(750 * 0.5));

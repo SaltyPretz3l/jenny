@@ -5,8 +5,8 @@
  * keeps its draft and sends typing for that thread, reads "Reply in thread",
  * and Up edits your last reply there.
  *
- * - A text area CSS sizes to its text (`dir="auto"`), Mention (the team's people and
- *   @channel; no @Jenny), Code block, a hint and Send. Enter sends, Shift+Enter
+ * - A text area CSS sizes to its text (`dir="auto"`), Mention (@Jenny first in a channel, then the team's people and
+ *   @channel; row 223 Phase 3), Code block, a hint and Send. Enter sends, Shift+Enter
  *   is a new line, Enter during IME composition does nothing, and blank text
  *   is not sent. Up in an empty composer edits your last message.
  * - The hint: "Markdown · Enter to send", "Sends when reconnected" while
@@ -33,15 +33,30 @@
  *   name (any word of it), a pick replaces what was typed, and a space, no match or Esc closes it. In a direct conversation it
  *   lists only that conversation's other people, never @channel. A press on it keeps the focus in the text area (its default
  *   is prevented, so no blur follows), and Esc closes it from anywhere in the composer.
+ * - @Jenny (renderer-team-channel-jenny.js): the first mention option in a channel, greyed with its reason for anyone who may not ask
+ *   (never picked, skipped by the arrows), never in a direct conversation. While the draft holds her token one `.team-composer__scope`
+ *   line says what she reads (in a project's channel its brief and decisions only as the host holds them, read once per project:
+ *   `createBrain`). After an ask posts from the main timeline `onAsked({ entryId, messageId })` opens its thread. A member whose
+ *   name is "Jenny" (or "channel") is shown as "@Jenny (member)", so the two mentions never share a name in the text.
+ * - Links (row 223 Phase 7, renderer-team-composer-refs.js): typing `#` at a word start, or the `#` button, opens the list of chats, boards and
+ *   decisions; a pick is a chip above the text (at most 8, kept per channel for this run, never in the draft) and the post carries them as `refs`. In a
+ *   project's channel a Board chip of that project is what @Jenny reads: the scope line says so. Chips alone are not a message.
+ * - Row 226 (renderer-team-channel-controls.js): where the frame hands the composer the team's GPU list (`pool`), a channel's bar is mention,
+ *   link, code, attach, the Tools chip, the hint, the model pill, Ask Jenny and Send (never in a direct conversation): the Project Chat's
+ *   own chip, pill and line above the box, acting on the channel's settings. The hint reads "Enter sends · Ctrl+Enter asks Jenny", "Enter asks
+ *   Jenny" while the draft asks, "Pick a model to ask Jenny" while the team default is offered by no ready PC and the channel has no pick.
+ *   A draft asks when it holds her token or `@Jenny` typed by hand (`asksJenny`; the post then carries her token in its place); then Send
+ *   reads Ask Jenny and the separate button goes. Ask Jenny and Ctrl+Enter (Cmd+Enter) send the draft as an ask, token first. Where she
+ *   cannot answer (a reader, no model) both are greyed with the reason; a message that asks nothing still goes.
  * Names are text: escaped in markup, set through textContent elsewhere, and a
  * picked name is inserted as text, never as markup. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./renderer-team-chat-store'), require('./renderer-team-chat-writes'), require('./renderer-team-attach'), require('./renderer-team-channel-menu'));
+    module.exports = factory(require('./renderer-team-chat-store'), require('./renderer-team-chat-writes'), require('./renderer-team-attach'), require('./renderer-team-channel-menu'), require('./renderer-team-composer-refs'));
     return;
   }
-  root.rendererTeamComposer = factory(root.rendererTeamChatStore, root.rendererTeamChatWrites, root.rendererTeamAttach, root.rendererTeamChannelMenu);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (chatStore, chatWrites, attachModule, channelMenu) {
+  root.rendererTeamComposer = factory(root.rendererTeamChatStore, root.rendererTeamChatWrites, root.rendererTeamAttach, root.rendererTeamChannelMenu, root.rendererTeamComposerRefs);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (chatStore, chatWrites, attachModule, channelMenu, composerRefs) {
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
@@ -51,6 +66,9 @@
   const TYPING_EVERY_MS = 3_000;
   const AT = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.6"/><path d="M10.6 8v1.1a1.7 1.7 0 0 0 3.4 0V8a6 6 0 1 0-2.4 4.8"/></svg>';
   const CODE = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5"/></svg>';
+  // The @Jenny module (resolved when used: it loads after the writes and before the rows).
+  function jenny() { return globalThis.rendererTeamChannelJenny || (typeof require === 'function' ? require('./renderer-team-channel-jenny') : null); }
+  const TAKEN = new Set(['jenny', 'channel']); // the names of the two options that are not people
   const lastTyping = new Map(); // team|channel -> when your typing last went out (kept across composers)
   let seq = 0;
 
@@ -66,7 +84,9 @@
 
   // `ctx()` is the tab's context for this frame's team: { state, me, canWrite, ownerName,
   // people: [{ member_id, display_name }], nameOf(id), knownName(id), locked, channelName }.
-  function createComposer({ root, chat, teamId, channelId, ctx, writes, onEditLast, threadRootId = null }) {
+  // `listen(fn) -> off`: the project store's `subscribe` for the scope line's brain state (default: the app's).
+  // `pool()`: the team's GPU list (renderer-team-channel-controls.js `poolRead`); given, a channel's box has the Tools chip, model pill and Ask Jenny.
+  function createComposer({ root, chat, teamId, channelId, ctx, writes, onEditLast, onAsked = null, threadRootId = null, listen = null, pool = null }) {
     const id = 'teamComposer' + (seq += 1);
     let mode = '';
     let input = null;
@@ -79,11 +99,62 @@
     const draft = { saved: null, timer: null, busy: false, again: false, final: null };
     let menu = { open: false, index: 0, options: [], at: null }; // `at`: the typed `@query` a pick replaces ({ start, end }), null from the button
     const attach = attachModule.createAttach({ root, teamId, channelId, threadRootId, ctx, onChange: () => refresh() });
+    // What the project's brief and decisions hold, for the @Jenny scope line: asked only when she is asked in a project's channel.
+    const refsBox = composerRefs.createComposerRefs({ teamId, channelId, threadRootId, ctx, input: () => input, host: () => root.closest('.team-thread') || root.closest('.team-main') || root,
+      say: (text) => { error = text; refresh(); }, changed: () => { if (!disposed && mode === 'write') refresh(); }, edited: () => onInput() });
+    let box = null; // the channel's Tools chip, model pill and line above the box (renderer-team-channel-controls.js), made when first drawn
+    let slotSigs = {};
+    const SLOTS = ['tools', 'model', 'ask', 'above'];
+    const brain = jenny() ? jenny().createBrain({ call: (method, payload) => writes.call(method, payload), listen, onChange: () => { if (!disposed && mode === 'write') refresh(); } }) : null;
 
     const q = (selector) => root.querySelector(selector);
     // The text a draft save sends: the composer's, or once it is gone (write mode left, disposed) the text
     // kept then; null sends nothing.
     const wire = () => (mode === 'write' && !disposed && input ? chatWrites.toWire(input.value, names) : draft.final);
+
+    // ------------------------------------------------------------ the channel box (row 226)
+
+    const slot = (name) => q('[data-team-box="' + name + '"]');
+    function boxOf(c) {
+      if (typeof pool !== 'function' || !jenny() || !jenny().mentionOption(c)) return null;
+      const controls = globalThis.rendererTeamChannelControls || (typeof require === 'function' ? require('./renderer-team-channel-controls') : null);
+      if (!controls) return null;
+      if (!box) {
+        box = controls.createChannelBox({ root, idPrefix: id + '-', teamId, channelId, ctx, row: () => (typeof chat.channel === 'function' ? chat.channel(teamId, channelId) : null), pool,
+          call: (method, payload) => writes.call(method, payload), redraw: () => { if (!disposed && mode === 'write') refresh(); }, timeText: () => '',
+          fail: (text) => { if (disposed) return; error = text; refresh(); } });
+      }
+      return box;
+    }
+    function dropBox() { if (box) box.dispose(); box = null; slotSigs = {}; }
+    // The bar's places for the controls, beside the hint: made when the box has them, gone when it has not (a direct conversation).
+    function ensureSlots(on) {
+      const has = Boolean(slot('tools'));
+      if (on === has) return;
+      slotSigs = {};
+      if (!on) { for (const name of SLOTS) { const el = slot(name); if (el) el.remove(); } return; }
+      const span = (name) => '<span class="team-composer__slot" data-team-box="' + name + '"></span>';
+      q('.team-composer__hint').insertAdjacentHTML('beforebegin', span('tools'));
+      q('.team-composer__hint').insertAdjacentHTML('afterend', span('model') + span('ask'));
+      q('.team-composer__scope').insertAdjacentHTML('beforebegin', '<div data-team-box="above"></div>'); // above the scope line, which stays next to the box
+    }
+    // Redraws a place only when its markup changed; an open popover keeps its focus across it.
+    function drawSlot(name, html) {
+      const el = slot(name);
+      if (!el || slotSigs[name] === html) return;
+      slotSigs[name] = html;
+      const active = root.ownerDocument.activeElement;
+      const held = active && active !== el && el.contains(active) ? active.id : '';
+      el.innerHTML = html;
+      const again = held ? el.querySelector('[id="' + held + '"]') : null;
+      if (again) again.focus({ preventScroll: true });
+    }
+    // Ask Jenny's button, or nothing while the draft asks (Send reads Ask Jenny then). `why`: the reason it is greyed, or ''.
+    function askHtml(why, plain) {
+      if (!plain) return '';
+      return inv().actionButton({ label: jt('team.channelBox.ask', 'Ask Jenny'), size: 'sm', disabled: Boolean(why), ariaDescription: why || undefined,
+        title: why ? jt('team.channelBox.askBlocked', 'Ask Jenny. {reason}', { reason: why }) : jt('team.channelBox.askTitle', 'Ask Jenny (Ctrl+Enter)'), dataset: { 'team-composer': 'ask' } });
+    }
 
     // ------------------------------------------------------------ markup
 
@@ -92,12 +163,13 @@
         : c.direct ? jt('team.dm.composerLabel', 'Message {names}', { names: c.channelTitle }) : jt('team.composer.label', 'Message #{channel}', { channel: c.channelName });
       const mention = jt('team.composer.mention', 'Mention someone');
       const code = jt('team.composer.code', 'Code block');
-      return '<div class="team-typing" aria-live="polite"></div><div class="team-composer">' + attach.trayHtml()
+      return '<div class="team-typing" aria-live="polite"></div><p class="team-composer__scope" role="status" hidden></p><div class="team-composer">' + refsBox.html() + attach.trayHtml()
         + '<textarea class="team-composer__input" rows="1" dir="auto" aria-label="' + escapeHtml(label) + '" placeholder="' + escapeHtml(label)
         + '" aria-autocomplete="list" aria-controls="' + id + '-list"></textarea>'
         + '<div class="team-menu team-menu--mention" id="' + id + '-list" role="listbox" aria-label="' + escapeHtml(jt('team.composer.mentionList', 'People to mention')) + '" hidden></div>'
         + '<div class="team-composer__bar">'
         + inv().actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: mention, title: mention, ariaHaspopup: 'listbox', ariaExpanded: false, dataset: { 'team-composer': 'mention' }, trustedHtml: AT })
+        + refsBox.buttonHtml()
         + inv().actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: code, title: code, dataset: { 'team-composer': 'code' }, trustedHtml: CODE })
         + attach.buttonHtml(c)
         + '<span class="team-composer__hint" role="status"></span>'
@@ -129,10 +201,15 @@
 
     // ------------------------------------------------------------ state lines
 
-    function hintText(c) {
+    // `shown`: the channel box's parts and whether the draft asks, or null for a box with no controls.
+    function hintText(c, shown) {
       if (error) return error;
       if (c.state === 'offline') return jt('team.composer.hintOffline', 'Sends when the host is back');
       if (c.state === 'reconnecting' || c.state === 'connecting') return jt('team.composer.hintReconnecting', 'Sends when reconnected');
+      if (shown) {
+        if (shown.parts.down) return jt('team.channelBox.hintPick', 'Pick a model to ask Jenny');
+        return shown.asks ? jt('team.channelBox.hintAsks', 'Enter asks Jenny') : jt('team.channelBox.hintRule', 'Enter sends · Ctrl+Enter asks Jenny');
+      }
       return jt('team.composer.hint', 'Markdown · Enter to send');
     }
     function setText(el, text) { if (el && el.textContent !== text) el.textContent = text; }
@@ -146,14 +223,41 @@
       else {
         const reason = blocked();
         const hint = q('.team-composer__hint');
-        setText(hint, error || reason || hintText(c));
+        const scope = q('.team-composer__scope');
+        // Only where she may be asked: a token typed by hand in a direct conversation or by a reader says nothing.
+        // Cheap first: the draft is turned into its wire form only when it names her at all (this runs on every store change).
+        const asks = Boolean(jenny() && /@jenny/i.test(input.value) && jenny().asksJenny(input.value, names, c));
+        const channelBox = boxOf(c);
+        ensureSlots(Boolean(channelBox));
+        const parts = channelBox ? channelBox.parts(c) : null;
+        setText(hint, error || reason || hintText(c, parts ? { parts, asks } : null));
         if (hint) { if (reason && !error) hint.dataset.tone = 'blocked'; else delete hint.dataset.tone; }
+        if (scope) {
+          const readFiles = parts ? parts.readFiles : true;
+          setText(scope, asks ? jenny().scopeText(c, { thread: Boolean(threadRootId), brain: brain ? brain.forChannel(teamId, c) : null, readFiles }) + refsBox.scopeSuffix(c) : '');
+          scope.hidden = !asks;
+        }
+        const empty = input.value.trim() ? '' : jt('team.composer.sendEmpty', 'Type a message first.');
         const button = q('[data-team-composer="send"]');
         if (button) {
           // Nothing to send greys Send with its reason, as the desktop composer does; a files reason comes first.
-          const why = reason || (input.value.trim() ? '' : jt('team.composer.sendEmpty', 'Type a message first.'));
-          button.disabled = Boolean(why);
-          button.title = why ? jt('team.attach.sendTitle', 'Send. {reason}', { reason: why }) : jt('team.composer.sendTitle', 'Send (Enter)');
+          const why = reason || empty;
+          if (parts && asks) {
+            // The draft asks: Send reads Ask Jenny, and waits for a model that answers.
+            const stop = why || parts.hold;
+            button.disabled = Boolean(stop);
+            button.title = stop ? jt('team.channelBox.askBlocked', 'Ask Jenny. {reason}', { reason: stop }) : jt('team.channelBox.askSendTitle', 'Ask Jenny (Enter)');
+          } else {
+            button.disabled = Boolean(why);
+            button.title = why ? jt('team.attach.sendTitle', 'Send. {reason}', { reason: why }) : jt('team.composer.sendTitle', 'Send (Enter)');
+          }
+          setText(button, parts && asks ? jt('team.channelBox.ask', 'Ask Jenny') : jt('team.composer.send', 'Send'));
+        }
+        if (parts) {
+          drawSlot('tools', parts.tools);
+          drawSlot('model', parts.model);
+          drawSlot('above', parts.above);
+          drawSlot('ask', askHtml(reason || parts.whyNot || empty || parts.hold, !asks));
         }
         attach.refresh();
       }
@@ -202,15 +306,29 @@
     // Why Send is greyed now, or '' (renderer-team-attach.js `blockReason`).
     function blocked() { return mode === 'write' && input ? attach.blockReason(Boolean(input.value.trim())) : ''; }
 
-    async function send() {
+    // `asking`: Ask Jenny or Ctrl+Enter, which send the draft as an ask (her token first when it does not name her).
+    async function send(asking = false) {
       const raw = input.value;
       if (!raw.trim() || blocked()) return;
+      const c = ctx();
+      const channelBox = boxOf(c);
+      const asks = Boolean(jenny()) && (jenny().asksJenny(raw, names, c) || (asking && Boolean(channelBox)));
+      if (asks && channelBox) {
+        // A draft that asks waits for a member who may ask and a model that answers; it says why, and a message that asks nothing is not held.
+        const stop = channelBox.whyNot() || channelBox.parts().hold;
+        if (stop) { error = stop; refresh(); return; }
+      }
       const ids = attach.ids();
-      const answer = await writes.post(channelId, chatWrites.toWire(raw, names), threadRootId, ids);
+      const text = asks ? jenny().askWire(chatWrites.toWire(raw, names), asking) : chatWrites.toWire(raw, names);
+      const links = refsBox.refs();
+      const answer = await writes.post(channelId, text, threadRootId, ids, ...(links.length ? [links] : []));
       if (answer === null || disposed) return;
       if (answer.ok) {
+        // An ask from the main timeline: its thread opens for this member (the post's message id comes with the outbox's settle).
+        if (onAsked && !threadRootId && jenny() && jenny().mentionsJenny(text)) onAsked({ entryId: answer.entry_id || null, messageId: answer.message_id || null });
         if (input.value === raw) { input.value = ''; names = new Map(); }
         if (ids.length) attach.clearSent(ids); // a file added while the post was out stays
+        refsBox.clear(links); // so does a chip
         error = '';
         void saveDraft();
       } else {
@@ -246,19 +364,29 @@
       const c = ctx();
       const direct = c.direct ? new Set(c.othersOf(channelId) || []) : null;
       const people = c.people.filter((m) => m.member_id !== c.me && (!direct || direct.has(m.member_id)))
-        .map((m) => ({ id: m.member_id, name: m.display_name, shown: '@' + m.display_name, note: '' }));
-      const options = direct ? people : people.concat({ id: 'channel', name: '@channel', shown: '@channel', note: jt('team.composer.channelNote', 'everyone here') });
+        .map((m) => {
+          // A name that is another option's ("Jenny", "channel") is shown with a suffix and a note, so the text can tell the two apart.
+          const clash = TAKEN.has(String(m.display_name).trim().toLowerCase());
+          return { id: m.member_id, name: m.display_name, shown: '@' + m.display_name + (clash ? ' (' + jt('team.composer.memberSuffix', 'member') + ')' : ''),
+            note: clash ? jt('team.composer.sameNameNote', 'teammate with this name') : '' };
+        });
+      const lead = jenny() ? jenny().mentionOption(c) : null;
+      const rest = direct ? people : people.concat({ id: 'channel', name: '@channel', shown: '@channel', note: jt('team.composer.channelNote', 'everyone here') });
+      const options = lead ? [lead].concat(rest) : rest;
       const typed = query.toLowerCase();
       return typed ? options.filter((o) => o.name.replace(/^@/, '').toLowerCase().split(/\s+/).some((word) => word.startsWith(typed))) : options;
     }
     function drawMenu() {
       const list = q('.team-menu--mention');
-      list.innerHTML = menu.options.map((o, i) => '<div class="team-row team-row--link" role="option" id="' + id + '-opt' + i + '" aria-selected="' + (i === menu.index) + '">'
+      list.innerHTML = menu.options.map((o, i) => '<div class="team-row team-row--link" role="option" id="' + id + '-opt' + i + '" aria-selected="' + (i === menu.index) + '"'
+        + (o.disabled ? ' aria-disabled="true" title="' + escapeHtml(o.why) + '"' : '') + '>'
         + '<span class="team-row__name" dir="auto">' + escapeHtml(o.name) + '</span>' + (o.note ? '<span class="team-row__note">' + escapeHtml(o.note) + '</span>' : '') + '</div>').join('');
       input.setAttribute('aria-activedescendant', id + '-opt' + menu.index);
     }
+    // The first entry that can be picked (a greyed @Jenny never is the first choice).
+    const firstPickable = (options) => Math.max(0, options.findIndex((o) => !o.disabled));
     function openMentions(at = null, options = mentionOptions()) {
-      menu = { open: true, index: 0, options, at };
+      menu = { open: true, index: firstPickable(options), options, at };
       drawMenu();
       q('.team-menu--mention').hidden = false;
       q('[data-team-composer="mention"]').setAttribute('aria-expanded', 'true');
@@ -273,12 +401,17 @@
     }
     function pickMention(index) {
       const option = menu.options[index];
+      if (option && option.disabled) return; // greyed: it stays in the list with its reason
       const at = menu.at;
       closeMentions();
       if (!option) return;
-      names.set(option.shown, '<@' + option.id + '>');
+      const token = '<@' + option.id + '>';
+      // Two people of one name: the second is told apart by a number, so one shown name never stands for two tokens.
+      let shown = option.shown;
+      for (let n = 2; names.has(shown) && names.get(shown) !== token; n += 1) shown = option.shown + ' (' + n + ')';
+      names.set(shown, token);
       if (at) input.setSelectionRange(at.start, at.end); // the typed @query is what the name replaces
-      insert(option.shown + ' ');
+      insert(shown + ' ');
     }
     // An `@` that starts a word, just before the caret: the list follows what is typed after it.
     function syncMentions() {
@@ -288,7 +421,11 @@
       const options = mentionOptions(typed[2]);
       if (!options.length) { closeMentions(); return; }
       const at = { start: caret - typed[2].length - 1, end: caret };
-      if (menu.open) { menu = { open: true, index: Math.min(menu.index, options.length - 1), options, at }; drawMenu(); } else openMentions(at, options);
+      if (menu.open) {
+        const index = Math.min(menu.index, options.length - 1);
+        menu = { open: true, index: options[index].disabled ? firstPickable(options) : index, options, at };
+        drawMenu();
+      } else openMentions(at, options);
     }
 
     // ------------------------------------------------------------ events
@@ -300,15 +437,22 @@
       scheduleDraft();
       refresh();
       syncMentions();
+      refsBox.onInput(menu.open);
     }
 
     function onKeydown(event) {
+      if (box && box.key(event)) return;
       if (menu.open && chatWrites.isCloseKey(event)) { event.preventDefault(); closeMentions(); return; }
       if (event.target !== input) return;
+      if (refsBox.onKeydown(event)) return;
       if (menu.open) {
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
           event.preventDefault();
-          menu.index = (menu.index + (event.key === 'ArrowDown' ? 1 : -1) + menu.options.length) % menu.options.length;
+          const n = menu.options.length;
+          for (let tries = 0; tries < n; tries += 1) {
+            menu.index = (menu.index + (event.key === 'ArrowDown' ? 1 : -1) + n) % n;
+            if (!menu.options[menu.index].disabled) break; // a greyed entry is skipped
+          }
           drawMenu();
           return;
         }
@@ -316,7 +460,7 @@
       }
       if (chatWrites.isPlainEnter(event)) {
         event.preventDefault();
-        void send();
+        void send((event.ctrlKey || event.metaKey) && Boolean(boxOf(ctx())));
         return;
       }
       if (event.key === 'ArrowUp' && !input.value && !event.shiftKey && onEditLast) {
@@ -325,6 +469,8 @@
     }
 
     function onClick(event) {
+      if (refsBox.onClick(event)) return;
+      if (box && box.click(event)) return;
       const option = event.target.closest && event.target.closest('[role="option"]');
       if (option && menu.open) { pickMention(Number(option.id.slice((id + '-opt').length))); return; }
       const control = event.target.closest && event.target.closest('[data-team-composer], [data-chan-composer]');
@@ -333,6 +479,7 @@
       if (attach.onClick(control)) return;
       const action = control.dataset.teamComposer;
       if (action === 'send') void send();
+      else if (action === 'ask') void send(true);
       else if (action === 'code') codeBlock();
       else if (action === 'mention') { if (menu.open) closeMentions(); else openMentions(); }
     }
@@ -366,11 +513,11 @@
       if (needsOnline && c.online) { needsOnline = false; error = ''; }
       const next = c.archived ? 'archived' : c.canWrite ? 'write' : 'read';
       if (next === mode) { refresh(); return; }
-      if (mode === 'write') { draft.final = chatWrites.toWire(input.value, names); void saveDraft(); attach.unmount(); }
+      if (mode === 'write') { draft.final = chatWrites.toWire(input.value, names); void saveDraft(); attach.unmount(); refsBox.unmount(); dropBox(); }
       mode = next;
       root.innerHTML = next === 'write' ? writeHtml(c) : next === 'archived' ? archivedHtml(c) : readHtml(c);
       input = q('.team-composer__input');
-      if (input) attach.mount();
+      if (input) { attach.mount(); refsBox.mount(root, input); }
       touched = false; // a composer entering write mode reads its draft as a fresh one does
       if (input) loadDraft();
       refresh();
@@ -401,6 +548,9 @@
         root.removeEventListener('paste', onPaste);
         root.removeEventListener('team-restore', onRestore);
         attach.unmount();
+        refsBox.dispose();
+        dropBox();
+        if (brain) brain.dispose();
         clearTimeout(draft.timer);
         draft.timer = null;
         // Leaving saves the draft once, unless this frame's team locked: then no chat call, not even one owed.
@@ -410,5 +560,5 @@
     };
   }
 
-  return { createComposer };
+  return { createComposer, typingText };
 });

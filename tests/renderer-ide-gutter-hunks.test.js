@@ -14,9 +14,11 @@ const headFound = (content) => ({ ok: true, available: true, isRepo: true, found
 
 function fakeEditor() {
   const handlers = {};
-  const on = (name) => (fn) => { (handlers[name] = handlers[name] || []).push(fn); return { dispose() {} }; };
+  const disposed = [];
+  const on = (name) => (fn) => { (handlers[name] = handlers[name] || []).push(fn); return { dispose() { disposed.push(name); } }; };
   return {
     handlers,
+    disposed,
     fire: (name, event) => (handlers[name] || []).forEach((fn) => fn(event)),
     onMouseDown: on('mouseDown'),
     onDidChangeCursorSelection: on('cursor'),
@@ -48,7 +50,7 @@ function setup({ head = 'a\nb\nc\nd\ne\n', value = 'a\nB\nc\nd\nE\n', cursor = 1
     clientUtils: {},
     setTimeoutFn: () => 0,
     clearTimeoutFn: () => {},
-    rendererIdeHunkPeek: { createIdeHunkPeek: () => ({ openAt: (path, line) => peekCalls.push([path, line]), close() {}, dispose() {} }) },
+    rendererIdeHunkPeek: { createIdeHunkPeek: () => ({ toggleAt: (path, line) => peekCalls.push([path, line]), close() { peekCalls.closed = (peekCalls.closed || 0) + 1; }, dispose() {} }) },
     rendererIdeInlineBlame: {
       createIdeInlineBlame: (deps) => {
         blameCalls.headLineFor = deps.headLineFor;
@@ -61,8 +63,11 @@ function setup({ head = 'a\nb\nc\nd\ne\n', value = 'a\nB\nc\nd\nE\n', cursor = 1
       },
     },
   });
-  return { gutter, editor, state, peekCalls, blameCalls };
+  return { gutter, editor, state, peekCalls, blameCalls, editorHost };
 }
+
+const bar = { className: 'cldr ide-gutter-change ide-gutter-change--modified' };
+const left = { leftButton: true };
 
 test('the change blocks follow the live buffer and map lines to HEAD for blame', async () => {
   const { gutter, state, blameCalls } = setup();
@@ -78,15 +83,71 @@ test('the change blocks follow the live buffer and map lines to HEAD for blame',
 
 // The peek finds the block under the line itself (cleanup G8: no prefilter here; a line
 // without a change opens nothing, pinned in renderer-ide-hunk-peek.test.js).
-test('a click in the change-bar lane asks the peek; other gutter clicks do not', async () => {
+test('a left click on a change bar toggles the peek; other gutter clicks do not', async () => {
   const { gutter, editor, peekCalls } = setup();
   await gutter.recompute('a.js');
-  editor.fire('mouseDown', { target: { type: LANE, position: { lineNumber: 2 } } });
-  editor.fire('mouseDown', { target: { type: 2, position: { lineNumber: 5 } } });
+  editor.fire('mouseDown', { event: left, target: { type: LANE, element: bar, position: { lineNumber: 2 } } });
+  editor.fire('mouseDown', { event: left, target: { type: 2, element: bar, position: { lineNumber: 5 } } });
   assert.deepEqual(peekCalls, [['a.js', 2]]);
   await gutter.recompute('a.js');
-  editor.fire('mouseDown', { target: { type: LANE, position: { lineNumber: 5 } } });
+  editor.fire('mouseDown', { event: left, target: { type: LANE, element: bar, position: { lineNumber: 5 } } });
   assert.deepEqual(peekCalls, [['a.js', 2], ['a.js', 5]], 'the editor is hooked once');
+  // A folding chevron (same lane), the empty lane, or a right / middle click opens nothing.
+  editor.fire('mouseDown', { event: left, target: { type: LANE, element: { className: 'cldr codicon codicon-folding-expanded' }, position: { lineNumber: 2 } } });
+  editor.fire('mouseDown', { event: left, target: { type: LANE, element: { className: 'margin-view-overlays' }, position: { lineNumber: 2 } } });
+  editor.fire('mouseDown', { event: { leftButton: false, rightButton: true }, target: { type: LANE, element: bar, position: { lineNumber: 2 } } });
+  assert.equal(peekCalls.length, 2);
+});
+
+test('split view: a group editor gets its own bars, clicks and caret, without clobbering the primary', async () => {
+  const { gutter, editor, peekCalls, blameCalls, editorHost } = setup();
+  const groupEditor = fakeEditor();
+  const applied = [];
+  const editors = { 'a.js': editor, 'b.js': groupEditor };
+  let focused = 'a.js';
+  let fire = null;
+  Object.assign(editorHost, {
+    getVisiblePaths: () => ['a.js', 'b.js'],
+    showsPath: (path) => path in editors,
+    editorFor: (path) => editors[path] || null,
+    getFocusedPath: () => focused,
+    setGutterDecorations: (path, decs) => applied.push([path, decs.length]),
+  });
+  // The debounce runs both pending paths on one timer: b.js does not replace a.js.
+  const timed = createIdeGutterDecorations({
+    editorHost, windowRef: { addEventListener() {}, removeEventListener() {} },
+    gitClient: { getFileAtHead: async () => headFound('a\nb\nc\nd\ne\n') }, clientUtils: {},
+    setTimeoutFn: (cb) => { fire = cb; return 1; }, clearTimeoutFn: () => {},
+    rendererIdeHunkPeek: { createIdeHunkPeek: () => ({ toggleAt() {}, close() {}, dispose() {} }) },
+    rendererIdeInlineBlame: { createIdeInlineBlame: () => ({ handleCursor() {}, clear() {}, invalidate() {}, dispose() {} }) },
+  });
+  timed.schedule('a.js');
+  timed.schedule('b.js');
+  fire();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(applied.map(([path]) => path).sort(), ['a.js', 'b.js']);
+  timed.dispose();
+  // The group editor is hooked: its bar click names its own file, its caret feeds blame
+  // while it holds focus, and Go to Change moves in the focused group.
+  await gutter.recompute('b.js');
+  groupEditor.fire('mouseDown', { event: left, target: { type: LANE, element: bar, position: { lineNumber: 5 } } });
+  assert.deepEqual(peekCalls.at(-1), ['b.js', 5]);
+  focused = 'b.js';
+  groupEditor.fire('cursor', { selection: { positionLineNumber: 3 } });
+  assert.deepEqual(blameCalls.cursor.at(-1), ['b.js', 3]);
+  const reveals = [];
+  editorHost.revealPosition = (path, line) => reveals.push([path, line]);
+  gutter.goToChange(1);
+  assert.equal(reveals[0][0], 'b.js');
+});
+
+test('Go to Change counts deletion markers clamped to one line once', async () => {
+  const { gutter, state } = setup({ head: 'a\nb\n', value: 'b', cursor: 1 });
+  await gutter.recompute('a.js');
+  assert.equal(gutter.getChangeBlocks('a.js').blocks.length, 2);
+  gutter.goToChange(1);
+  gutter.goToChange(-1);
+  assert.deepEqual(state.reveal, [1, 1]);
 });
 
 test('caret moves feed inline blame and an edit clears it at once', async () => {
@@ -110,10 +171,42 @@ test('Go to Next / Previous Change wraps around the file', async () => {
   assert.deepEqual(state.reveal, [5, 2, 2, 5]);
 });
 
-test('a git refresh drops the baseline and invalidates blame', async () => {
-  const { gutter, blameCalls } = setup();
+test('a git refresh drops the baseline, invalidates blame, closes the peek and clears hidden models', async () => {
+  const { gutter, blameCalls, peekCalls, editorHost } = setup();
+  const applied = [];
+  let visible = ['a.js'];
+  editorHost.setGutterDecorations = (path, decs) => applied.push([path, decs.length]);
+  editorHost.getVisiblePaths = () => visible;
   await gutter.recompute('a.js');
+  visible = ['other.js'];
   gutter.refreshActive();
   assert.equal(gutter.getChangeBlocks('a.js'), null);
   assert.equal(blameCalls.invalidate, 1);
+  assert.equal(peekCalls.closed, 1);
+  assert.deepEqual(applied, [['a.js', 2], ['a.js', 0]], 'a model no longer on screen loses its stale bars');
+});
+
+test('dispose releases the editor listeners', async () => {
+  const { gutter, editor } = setup();
+  await gutter.recompute('a.js');
+  gutter.dispose();
+  assert.deepEqual(editor.disposed.sort(), ['content', 'cursor', 'mouseDown', 'scroll']);
+});
+
+test('after a line-spanning edit or an undo the bars repaint even when the blocks look unchanged', async () => {
+  const { gutter, editor, editorHost } = setup();
+  let paints = 0;
+  // A versioned model: each edit is a new buffer state with the same change blocks.
+  const model = { version: 1, getVersionId() { return this.version; }, getLinesContent: () => ['a', 'B', 'c', 'd', 'E', ''] };
+  editorHost.getModel = () => model;
+  editorHost.setGutterDecorations = () => { paints += 1; };
+  await gutter.recompute('a.js');
+  editor.fire('content', { changes: [{ range: { startLineNumber: 2, endLineNumber: 2 }, text: 'x' }] });
+  model.version += 1;
+  await gutter.recompute('a.js');
+  assert.equal(paints, 1, 'typing inside a line keeps the painted ranges');
+  editor.fire('content', { isUndoing: true, changes: [{ range: { startLineNumber: 2, endLineNumber: 3 }, text: 'b\nc' }] });
+  model.version += 1;
+  await gutter.recompute('a.js');
+  assert.equal(paints, 2);
 });

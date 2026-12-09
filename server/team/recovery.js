@@ -23,7 +23,6 @@ const os = require('node:os');
 
 const { FileSecretStore, TEAM_HOST_SECRET_FILES } = require('../file-secret-store');
 const { acquireConfiguredProfile } = require('../host-core');
-const { HOST_ERROR_CODES } = require('../../services/backend/error-codes');
 const { assertSafeFile } = require('../../services/host/path-guard');
 const { PUBLIC_KEY_BYTES, decodeBase64url, keyPairFromSeed } = require('./ids');
 const { createInviteService, inviteContent, pickAddressHints } = require('./invites');
@@ -32,7 +31,7 @@ const { LOCAL_COMMAND } = require('./member-schema');
 const { MemberStore } = require('./member-store');
 const { mintOwnerInvite, mintRecoveryInvite } = require('./owner-bootstrap');
 const { safeLogger } = require('./safe-logger');
-const { unfinishedWork } = require('./team-maintenance');
+const { lockReason, unfinishedWork } = require('./team-maintenance');
 
 const KINDS = Object.freeze({ owner_first: 'first owner', recovery: 'owner recovery' });
 
@@ -71,13 +70,6 @@ function headlessInternet(team) {
   if (!internet) return null;
   return { direct_port: team.directPort, mapped: null, public_address: internet.publicAddress,
     relay_url: internet.relayUrl, relay_token: null };
-}
-
-// Only a busy lock (the server or another command holds the profile) reads as
-// locked; an ownership refusal or any other failure is unavailable.
-function lockReason(error) {
-  return error?.code === HOST_ERROR_CODES.CONFLICT && error.reason === 'profile_locked'
-    ? 'team_profile_locked' : 'team_unavailable';
 }
 
 function render({ kind, teamId, invite, expiresAt, hints, directPort }) {

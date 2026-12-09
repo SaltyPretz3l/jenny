@@ -128,15 +128,16 @@
   }
 
   // One 36px row, the tab rail's height: glyph, title (middle ellipsis),
-  // failed state, kind caption, then View full screen (available generated
-  // images only), Copy, Wrap (text bodies), More and Close. Download lives in
-  // More.
+  // failed state, kind caption, then Open in IDE (file preview only), Copy,
+  // Wrap (text bodies), View full screen (available generated images only),
+  // More and Close. Download lives in More. Row 204 (spec section 5): in Chat's
+  // drawer this is the panel's one row and the drawer's controls follow it.
   function buildHeaderHtml() {
     return '<div class="artifact-panel-header"><div class="artifact-panel-header-primary" data-artifact-panel-title-slot><span class="artifact-panel-title" id="artifactReviewDetailTitle" tabindex="-1"><span class="artifact-panel-title-text">Artifact</span></span></div><div class="artifact-panel-header-actions">'
       + buildOpenIdeButtonHtml()
-      + actionButton({ plain: true, className: 'artifact-panel-icon-btn artifact-panel-fullscreen hidden', ariaLabel: jt('artifacts.actions.viewFullScreen', 'View full screen'), title: jt('artifacts.actions.viewFullScreen', 'View full screen'), dataset: { 'artifact-panel-fullscreen': '' }, trustedHtml: ICONS.expand })
       + actionButton({ plain: true, className: 'artifact-panel-icon-btn artifact-panel-copy', ariaLabel: jt('common.copy', 'Copy'), title: jt('common.copy', 'Copy'), dataset: { 'artifact-panel-v2-copy': '' }, trustedHtml: ICONS.copy })
       + buildWrapButtonHtml()
+      + actionButton({ plain: true, className: 'artifact-panel-icon-btn artifact-panel-fullscreen hidden', ariaLabel: jt('artifacts.actions.viewFullScreen', 'View full screen'), title: jt('artifacts.actions.viewFullScreen', 'View full screen'), dataset: { 'artifact-panel-fullscreen': '' }, trustedHtml: ICONS.expand })
       + actionButton({ plain: true, className: 'artifact-panel-icon-btn artifact-panel-overflow', ariaLabel: jt('artifacts.actions.moreActions', 'More actions'), title: jt('artifacts.actions.moreActions', 'More actions'), ariaHaspopup: 'menu', ariaExpanded: false, dataset: { 'artifact-panel-overflow': '' }, trustedHtml: ICONS.dots })
       + actionButton({ plain: true, domId: 'artifactReviewCollapseButton', className: 'artifact-panel-icon-btn artifact-panel-close', ariaLabel: jt('artifacts.review.closePanel', 'Close panel'), title: jt('artifacts.review.closePanel', 'Close panel'), trustedHtml: ICONS.x })
       + '</div></div>';

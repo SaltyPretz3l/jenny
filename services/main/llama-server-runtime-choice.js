@@ -20,6 +20,7 @@ const fs = require('fs');
 const path = require('path');
 
 const { readGgufArchitecture } = require('../gguf-header');
+const { createRuntimeCatalogSource } = require('../llama-server-runtime-catalog');
 const { isLlamaServerRuntimePath, isLocalAbsolutePath } = require('../shell-config-engines');
 const { runtimeFolderToken, validateRuntimeExecutable } = require('./llama-server-runtime');
 
@@ -69,6 +70,8 @@ function createRuntimeChooser({
   fsImpl = fs,
   platform = process.platform,
   userDataPath = () => '',
+  // Row 216: where the `runtimes` folder lives (a path or a thunk); the profile folder (userDataPath) when empty.
+  storageRoot = '',
   getManaged = () => null,
   resolveBundledPath = () => '',
   isEnabled = () => true,
@@ -76,11 +79,15 @@ function createRuntimeChooser({
   validateImpl = validateRuntimeExecutable,
   // Tests inject the arch answer; production scans the build's library.
   archSupportImpl = null,
+  // Row 205 S1b: the reviewed catalog of downloadable builds (bundled, or a newer fetched copy).
+  // It names the first build that loads an architecture. Tests pass their own, so none fetches.
+  isLocalOnly = () => false,
+  catalog: catalogImpl = null,
   log = () => {},
 } = {}) {
   const pathApi = platform === 'win32' ? path.win32 : path.posix;
   const serverName = SERVER_NAME[platform] || 'llama-server';
-  const archSupport = archSupportImpl || createArchSupport({ fsImpl, platform });
+  const libraryNames = archSupportImpl || createArchSupport({ fsImpl, platform });
   const keyOf = (value) => (platform === 'win32' ? String(value).toLowerCase() : String(value));
   // path key -> { path, build } for every build the last prepare() validated.
   let validated = new Map();
@@ -100,6 +107,18 @@ function createRuntimeChooser({
     }
   };
   const enabled = () => read(isEnabled, false) === true;
+  const catalog = catalogImpl || createRuntimeCatalogSource({ userDataPath, isEnabled: enabled, isLocalOnly, log });
+  // A build's library can carry an architecture's name before the build can load the
+  // model, so where the catalog names a floor, a yes stands only for a probed build at or
+  // above it: an older build is a no, and a build not probed yet is unknown.
+  const archSupport = (binaryPath, architecture) => {
+    const answer = libraryNames(binaryPath, architecture);
+    const floor = answer === 'yes' ? Number(read(() => catalog.minBuildFor(architecture), 0)) || 0 : 0;
+    if (!floor) return answer;
+    const build = validated.get(keyOf(binaryPath))?.build || 0;
+    if (!build) return 'unknown';
+    return build < floor ? 'no' : answer;
+  };
   const bundledPath = () => String(read(resolveBundledPath, '') || '');
 
   // A folder Jenny may run programs from: local and a real directory, never a
@@ -149,7 +168,7 @@ function createRuntimeChooser({
       .map((entry) => (typeof entry?.runtimePath === 'string' ? entry.runtimePath : ''));
     const roots = (Array.isArray(managed.runtimeRoots) ? managed.runtimeRoots : [])
       .filter((root) => typeof root === 'string').slice(0, MAX_RUNTIME_ROOTS);
-    const home = String(read(userDataPath, '') || '');
+    const home = String(read(storageRoot, '') || '') || String(read(userDataPath, '') || '');
     const all = [bundledPath(), ...saved];
     for (const root of [home ? pathApi.join(home, 'runtimes') : '', ...roots]) {
       if (root) all.push(...buildsIn(root));
@@ -325,6 +344,7 @@ function createRuntimeChooser({
     isTrusted: (binaryPath) => Boolean(binaryPath) && validated.has(keyOf(binaryPath)),
     isBundled: (binaryPath) => Boolean(binaryPath) && Boolean(bundledPath()) && keyOf(binaryPath) === keyOf(bundledPath()),
     archSupport,
+    catalog,
     bundledReads,
     hasReader,
     rootSummary,

@@ -11,6 +11,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { readJson, writeJson } = require('../services/host/durable-json');
+const { isRecord: isPlainObject } = require('../services/value-utils');
 
 const AUTH_SCHEMA_VERSION = 1;
 const SCRYPT_PARAMS = Object.freeze({ N: 2 ** 17, r: 8, p: 1, keyLength: 64 });
@@ -28,10 +29,6 @@ class AuthStoreError extends Error {
     this.code = code;
     if (cause) this.cause = cause;
   }
-}
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 function isSafeInteger(value) {

@@ -40,12 +40,15 @@
       86400000: jt('settings.team.invite.day', 'Expires in 1 day'),
       604800000: jt('settings.team.invite.week', 'Expires in 7 days'),
     };
-    const controls = '<div class="team-set-inline">'
-      + segmented()({ id: 'teamInviteRole', ariaLabel: jt('settings.team.invite.role', 'Role for the new person'), value: vm.drafts.inviteRole, options: roleOptions() })
-      + inv().selectField({ id: 'teamInviteExpiry', ariaLabel: jt('settings.team.invite.expiry', 'When the invite expires'), value: String(vm.drafts.inviteTtl),
+    // Row 218: the role first, alone, for both ways; then one row for someone on this network (a code) and one for someone elsewhere.
+    const role = '<div class="team-set-inline">'
+      + segmented()({ id: 'teamInviteRole', ariaLabel: jt('settings.team.invite.role', 'Role for the new person'), value: vm.drafts.inviteRole, options: roleOptions() }) + '</div>';
+    const elsewhere = view.fieldRow('teamElsewhereRow', jt('settings.team.invite.elsewhere', 'Someone elsewhere'),
+      [jt('settings.team.invite.elsewhereHelp', 'Send an invite as text or as a picture.'), vm.inviteLine].filter(Boolean).join(' '),
+      '<div class="team-set-inline">' + inv().selectField({ id: 'teamInviteExpiry', ariaLabel: jt('settings.team.invite.expiry', 'When the invite expires'), value: String(vm.drafts.inviteTtl),
         options: TTL_OPTIONS.map((ms) => ({ value: String(ms), label: ttlLabels[ms] })) })
-      + button(vm, 'invite-create', jt('settings.team.invite.create', 'Create invite'), { variant: vm.reveal ? 'secondary' : 'primary' }) + '</div>';
-    const reveal = vm.reveal && vm.reveal.kind === 'invite' && vm.reveal.teamId === hosted.team.team_id ? codeBlock(vm, vm.reveal) : '';
+      + button(vm, 'invite-create', jt('settings.team.invite.create', 'Create invite'), { variant: vm.reveal ? 'secondary' : 'primary' }) + '</div>');
+    const reveal = vm.reveal && vm.reveal.kind === 'invite' && vm.reveal.teamId === hosted.team.team_id ? codeBlock(vm, vm.reveal) + vm.pair.pictureBlock(vm, vm.reveal) : '';
     const invites = (hosted.invites || []).filter((invite) => invite.kind === 'new_member');
     const list = invites.length
       ? '<ul class="team-set-list team-set-list--follow">' + invites.map((invite) => row(
@@ -55,8 +58,8 @@
       )).join('') + '</ul>'
       : '';
     return group('invite', jt('settings.team.invite.heading', 'Invite someone'), {
-      copy: jt('settings.team.invite.copy', 'Each code lets one person ask to join. Nobody gets in until you admit them.') + (vm.inviteLine ? ' ' + vm.inviteLine : ''),
-      body: controls + reveal + list + note(vm.errors.invite),
+      copy: jt('settings.team.invite.copy', 'Each way lets one person ask to join. Nobody gets in until you admit them.'),
+      body: role + vm.pair.pairRows(vm, hosted.team) + elsewhere + reveal + list + note(vm.errors.invite),
     });
   }
 
@@ -67,17 +70,17 @@
 
   function pendingRow(vm, member) {
     const device = (member.devices || [])[0] || {};
-    const fact = jt('settings.team.people.pendingFact', 'wants to join as {role} · {label} · key {key}', {
-      role: words.roleText(member.role), label: device.label || '', key: words.formatFingerprint(device.fingerprint) });
+    const fact = words.keyed(jt('settings.team.people.pendingFact', 'wants to join as {role} · {label} · {key}', {
+      role: words.roleText(member.role), label: device.label || '', key: words.KEY_MARK }), words.keyOf(device.fingerprint));
     const ids = { memberId: member.member_id };
     const confirm = vm.confirm === 'decline:' + member.member_id
       ? confirmBlock(vm, jt('settings.team.people.declineConfirm', 'Decline {name}? Their invite is used up; invite them again to let them in.', { name: member.display_name }),
         'confirm-decline', jt('settings.team.people.declineAction', 'Decline {name}', { name: member.display_name }), { variant: 'danger', ids, busyKey: 'decline:' + member.member_id })
       : '';
-    return row(member.display_name, fact,
+    return row(member.display_name, '',
       button(vm, 'admit', jt('settings.team.people.admit', 'Admit'), { variant: 'primary', ids, busyKey: 'admit:' + member.member_id })
       + button(vm, 'decline', jt('settings.team.people.decline', 'Decline'), { ids, busyKey: 'decline:' + member.member_id }),
-      { extraHtml: '<p class="team-set-person__hint">' + escapeHtml(jt('settings.team.people.hint', 'Check the name and the key with them before you admit them. They see the same key on their screen.')) + '</p>' + confirm });
+      { factHtml: fact, extraHtml: '<p class="team-set-person__hint">' + escapeHtml(words.admitHint(member.display_name, device.fingerprint)) + '</p>' + confirm });
   }
 
   function memberRow(vm, hosted, member) {

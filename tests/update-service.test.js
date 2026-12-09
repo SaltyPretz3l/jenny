@@ -204,6 +204,7 @@ test('UpdateService enables auto-update for a Linux AppImage', () => {
       APPDIR: '/tmp/.mount_Jenny',
     },
     execPath: '/tmp/.mount_Jenny/usr/bin/jenny',
+    isWritableDir: (directory) => directory === '/home/u',
   });
   assert.equal(service.getState().status, 'unchecked');
   assert.equal(service.getState().reason, '');
@@ -515,12 +516,18 @@ test('UpdateService guards every updater request destination', () => {
   }, () => {}), {
     code: 'update-destination-refused', host: 'outside.invalid', protocol: 'https:',
   });
+  assert.throws(() => executor.createRequest({
+    protocol: 'https:', hostname: 'github.com', port: '8443', path: '/latest.yml',
+  }, () => {}), { code: 'update-destination-refused', host: 'github.com' });
+  executor.createRequest({
+    protocol: 'https:', hostname: 'github.com', port: 443, path: '/latest.yml',
+  }, () => {});
   let callbackInvoked = false;
   executor.createRequest({
     protocol: 'https:', hostname: 'objects.githubusercontent.com', path: '/payload.exe',
   }, () => { callbackInvoked = true; });
   assert.equal(callbackInvoked, true);
-  assert.equal(created.length, 1);
+  assert.equal(created.length, 2);
 });
 
 test('UpdateService aborts updater metadata beyond one MiB', async () => {

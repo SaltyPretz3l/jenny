@@ -197,4 +197,4 @@ function createTeamChatSearch({
   return Object.freeze({ search });
 }
 
-module.exports = { createTeamChatSearch, encodeCursor, queryDigest };
+module.exports = { BUDGET_MS, SCAN_MAX, WAITING_MAX, createTeamChatSearch, createTurnstile, encodeCursor, excerptOf, queryDigest };

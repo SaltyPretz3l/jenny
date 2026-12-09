@@ -366,7 +366,7 @@ test('the session rail opens the Working tree page for its explicit owner, not t
   assert.ok(page.querySelector('.changes-wt .file-diff'));
   assert.equal(page.querySelector('.changes-view-host').hidden, true);
   assert.equal(h.calls.diff[0].session_id, 'sess_pane_b');
-  assert.equal(h.document.activeElement.getAttribute('data-value'), 'working_tree', 'focus lands on the page switch');
+  assert.equal(h.document.activeElement.getAttribute('data-changes-scope-menu'), 'working_tree', 'focus lands on the scope menu');
 });
 
 test('the Working tree / This chat switch swaps the page for the existing ledger view in place', async () => {
@@ -374,8 +374,8 @@ test('the Working tree / This chat switch swaps the page for the existing ledger
   h.rail.openWorkingTree({ ownerSessionId: 'sess_a', opener: h.document.getElementById('opener') });
   await settle();
   await settle();
-  const click = (value) => h.detailPanel.querySelector(`.inv-segmented-option[data-value="${value}"]`)
-    .dispatchEvent(new h.dom.window.MouseEvent('click', { bubbles: true }));
+  const click = (value) => { h.detailPanel.querySelector('[data-changes-scope-menu]').click();
+    h.document.querySelector(`.inv-context-menu-item[data-value="${value}"]`).click(); };
   click('this_chat');
   const host = h.detailPanel.querySelector('.changes-view-host');
   assert.equal(host.hidden, false);
@@ -384,7 +384,18 @@ test('the Working tree / This chat switch swaps the page for the existing ledger
   click('working_tree');
   assert.equal(host.hidden, true);
   assert.equal(h.detailPanel.querySelector('.changes-wt-scroll').hidden, false);
-  assert.equal(h.detailPanel.querySelector('.inv-segmented-option[aria-checked="true"]').getAttribute('data-value'), 'working_tree');
+  assert.equal(h.detailPanel.querySelector('[data-changes-scope-menu]').getAttribute('data-changes-scope-menu'), 'working_tree');
+});
+
+test('a scope of this_chat opens the page on This chat; no scope or findings open the working tree', async () => {
+  const scopeOf = async (extra) => {
+    const h = wtHarness(); h.rail.openWorkingTree({ ownerSessionId: 'sess_a', opener: null, ...extra });
+    for (let pass = 0; pass < 4; pass += 1) await settle();
+    return h.detailPanel.querySelector('.changes-detail-page').dataset.changesScope;
+  };
+  assert.equal(await scopeOf({ scope: 'this_chat' }), 'this_chat');
+  assert.equal(await scopeOf({}), 'working_tree');
+  assert.equal(await scopeOf({ scope: 'this_chat', reviewFindings: { sessionId: 'sess_a', findings: [] } }), 'working_tree', 'findings win');
 });
 
 test('a transcript Review changes keeps the ledger as its scope and clears the rail owner', async () => {
@@ -398,8 +409,8 @@ test('a transcript Review changes keeps the ledger as its scope and clears the r
   assert.equal(h.detailPanel.querySelector('.changes-detail-page').dataset.changesScope, 'this_chat');
   assert.equal(h.detailPanel.querySelector('.changes-view-host').hidden, false);
   assert.ok(h.detailPanel.querySelector('.changes-view-host .changes-view'));
-  const checked = h.detailPanel.querySelector('.inv-segmented-option[aria-checked="true"]');
-  assert.equal(checked.getAttribute('data-value'), 'this_chat');
+  const checked = h.detailPanel.querySelector('[data-changes-scope-menu]');
+  assert.equal(checked.getAttribute('data-changes-scope-menu'), 'this_chat');
 });
 
 test('Escape closes the Working tree page and returns focus to the row that opened it', async () => {
@@ -448,7 +459,7 @@ test('without the Working tree modules the rail entry still opens Changes and fa
   await settle();
   assert.ok(h.detailPanel.querySelector('.changes-view-host .changes-view'));
   assert.equal(h.detailPanel.querySelector('.changes-detail-page').dataset.changesScope, 'this_chat');
-  assert.equal(h.detailPanel.querySelector('.inv-segmented'), null, 'no switch without the page');
+  assert.equal(h.detailPanel.querySelector('[data-changes-scope-menu]'), null, 'no scope menu without the page');
 });
 
 test('the Working tree page follows the panel session, the one the owner line names', async () => {
@@ -492,7 +503,7 @@ test('a chat findings list opens the Working tree page with its findings on thei
   const comment = marked.nextElementSibling.querySelector('.review-diff-comment');
   assert.equal(comment.getAttribute('data-review-focus'), 'true');
   assert.equal(comment.getAttribute('data-tool-call-id'), 'call_7');
-  assert.notEqual(h.document.activeElement.getAttribute('data-value'), 'working_tree', 'the page scrolls to the comment instead of focusing the switch');
+  assert.notEqual(h.document.activeElement.getAttribute('data-changes-scope-menu'), 'working_tree', 'the page scrolls to the comment instead of focusing the scope menu');
 });
 
 test('Whole branch is a git page in the host: the ledger view steps aside and the page keeps the dataset scope', async () => {
@@ -502,9 +513,9 @@ test('Whole branch is a git page in the host: the ledger view steps aside and th
   h.rail.openWorkingTree({ ownerSessionId: 'sess_a', opener: h.document.getElementById('opener') });
   await settle();
   await settle();
-  const option = (value) => h.detailPanel.querySelector(`.inv-segmented-option[data-value="${value}"]`);
-  const click = (value) => option(value).dispatchEvent(new h.dom.window.MouseEvent('click', { bubbles: true }));
-  assert.ok(option('branch'), 'the tab shows once the branch probe answered');
+  const option = (value) => h.document.querySelector(`.inv-context-menu-item[data-value="${value}"]`) || (h.detailPanel.querySelector('[data-changes-scope-menu]').click(), h.document.querySelector(`.inv-context-menu-item[data-value="${value}"]`));
+  const click = (value) => option(value).click();
+  assert.ok(option('branch'), 'the scope menu offers it once the branch probe answered');
   assert.equal(h.calls.branch[0].session_id, 'sess_a');
   click('branch');
   await settle();
@@ -513,12 +524,12 @@ test('Whole branch is a git page in the host: the ledger view steps aside and th
   assert.equal(page.dataset.changesScope, 'branch');
   assert.equal(host.hidden, true, 'the ledger is not shown for Whole branch');
   assert.equal(h.detailPanel.querySelector('.changes-wt-scroll').hidden, false);
-  assert.equal(h.detailPanel.querySelector('.changes-wt-summary-text').textContent, '2 commits since main, plus uncommitted work');
+  assert.equal(h.detailPanel.querySelector('[data-changes-scope-menu]').getAttribute('title'), '2 commits since main, plus uncommitted work');
   assert.ok(h.detailPanel.querySelector('.file-diff[data-diff-id="wt:docs/plan.md"]'));
   click('this_chat');
   assert.equal(page.dataset.changesScope, 'this_chat');
   assert.equal(host.hidden, false);
-  assert.equal(h.detailPanel.querySelector('.changes-wt-summary-text').textContent, 'What this chat changed');
+  assert.equal(h.detailPanel.querySelector('[data-changes-scope-menu]').getAttribute('title'), 'What this chat changed');
 });
 
 // A rail with the ledger and suggestion deps this chat's changed paths come from, over the harness's panel and bridge.

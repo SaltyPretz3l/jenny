@@ -349,6 +349,60 @@ test('detached-reader anchor compensates insertion and asynchronous row growth w
   coordinator.dispose();
 });
 
+// Owner, 2026-12-06: a side panel narrows the chat; when the rewrap also
+// clamps the position, the scroll event's frame runs before anything else can
+// restore. That frame puts the reader back before it re-captures the anchor.
+test('the first frame after a width change restores the reader anchor before re-capturing it', () => {
+  let clock = 0;
+  let rowDocumentTop = 480;
+  const frames = [];
+  const state = { ui: { followLatest: false } };
+  const scrollContainer = createEventTarget({
+    scrollTop: 500,
+    scrollHeight: 2400,
+    clientHeight: 400,
+    clientWidth: 800,
+    getBoundingClientRect() { return { top: 0, bottom: 400, height: 400 }; },
+  });
+  const entry = {
+    getAttribute(name) { return name === 'data-message-id' ? 'message-anchor' : null; },
+    getBoundingClientRect() {
+      const top = rowDocumentTop - scrollContainer.scrollTop;
+      return { top, bottom: top + 80, height: 80 };
+    },
+  };
+  const coordinator = createChatScrollCoordinator({
+    state,
+    scrollContainer,
+    timelineContainer: { querySelectorAll: (selector) => (selector === '.chat-entry[data-message-id]' ? [entry] : []) },
+    window: { performance: { now: () => clock } },
+    requestFrame(callback) { frames.push(callback); return frames.length; },
+    cancelFrame() {},
+  });
+  coordinator.attach();
+  clock += 16;
+  frames.shift()(clock);
+  const initialOffset = entry.getBoundingClientRect().top;
+
+  // Narrower: the text above rewraps 200px taller and the position clamps.
+  scrollContainer.clientWidth = 500;
+  rowDocumentTop += 200;
+  scrollContainer.scrollTop = 460;
+  coordinator.handleNativeScroll();
+  clock += 16;
+  frames.shift()(clock);
+  assert.ok(Math.abs(entry.getBoundingClientRect().top - initialOffset) <= 1, 'the reader is back on the anchored row');
+
+  // Same width again: an ordinary frame re-captures and restores nothing.
+  const settledTop = scrollContainer.scrollTop;
+  coordinator.handleNativeScroll();
+  clock += 16;
+  assert.equal(frames.length, 1);
+  frames.shift()(clock);
+  assert.equal(scrollContainer.scrollTop, settledTop);
+  coordinator.dispose();
+});
+
 // ---- Scroll-program W1b: programmatic-frame attribution marker -------------
 // The latch bug's release side needs the inverse guarantee: frames caused by
 // our own writes (citation/search/active-turn jumps, anchor restores,

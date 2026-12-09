@@ -1,4 +1,5 @@
 'use strict';
+const { isRecord } = require('./value-utils');
 
 /* services/shell-config-performance.js - the `performanceTelemetry` shell-config
  * block (row 59 checkpoint 6): `{schemaVersion:1, showCounter:false,
@@ -12,10 +13,6 @@ const SCHEMA_VERSION = 1;
 const DEFAULT_PERFORMANCE_TELEMETRY = Object.freeze({
   schemaVersion: SCHEMA_VERSION, showCounter: false, gpuWarningsEnabled: true,
 });
-
-function isRecord(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 // True when the stored block belongs to a newer schema than this build understands.
 function isReadOnlyPerformanceTelemetry(value) {

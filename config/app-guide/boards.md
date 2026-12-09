@@ -68,16 +68,19 @@ You can put things from a chat onto a board with "Pin to board". It is offered o
 
 ## Export and import
 
-Export saves a board as one of five things. You choose where the file goes.
+Export saves a board as one of six things. You choose where the file goes.
 
 - Picture (PNG) and Drawing (SVG): the board as an image.
 - Excalidraw file: the board as a drawing you can open in Excalidraw.
 - Outline (Markdown): the board as text.
+- JSON Canvas file (.canvas): the board for Obsidian and other tools that open canvas files. Notes, links, files, groups and arrows keep their kind. A picture, a chat or a drawing becomes a text box, because a canvas file holds no pictures.
 - Jenny board file (.jennyboard): the whole board, to keep or to move to another project or computer.
 
-In the image and Excalidraw exports a diagram card shows as a box labelled Drawing, not as the drawing itself.
+In the image, Excalidraw and JSON Canvas exports a diagram card shows as a box labelled Drawing, not as the drawing itself.
 
-"Import board" reads a .jennyboard file and adds it as a new board. It is always a copy, so it never replaces a board you have.
+"Import board" reads a .jennyboard file or a JSON Canvas file (.canvas) and adds it as a new board. It is always a copy, so it never replaces a board you have.
+
+A canvas file can be up to 8 MB and becomes a board named after the file. A file box becomes a file card only when that file is inside the project's folder; otherwise it becomes a note that holds the path. A kind of box Jenny does not know also becomes a note. A note longer than 4,000 characters is cut, and anything past 500 cards, 50 groups or 1,000 arrows is left out. Jenny tells you how many items were changed or left out.
 
 ## If something does not work
 

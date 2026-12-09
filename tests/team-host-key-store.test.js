@@ -38,6 +38,30 @@ test('a store that is not ready is refused even when get and set would work', ()
   assert.deepEqual(store.sets, []);
 });
 
+// Plan F2: a store that is not ready for a keyring reason names it, for the key and for the owner's relay token.
+test('the host key and the host relay token answer the keyring reason, and keep the old words otherwise', () => {
+  const notReady = (cause) => ({ ...lenientStore(false), getStatus: () => ({ ready: false, storageBackend: '', cause }) });
+  for (const [cause, key, token] of [
+    ['keyring_missing', 'team_keyring_missing', 'team_keyring_missing'],
+    ['keyring_locked', 'team_keyring_locked', 'team_keyring_locked'],
+    [null, 'team_host_key_unavailable', 'team_relay_token_unavailable'],
+    [undefined, 'team_host_key_unavailable', 'team_relay_token_unavailable'],
+  ]) {
+    const store = notReady(cause);
+    const keys = createHostKeyStore({ getSecureStore: () => store });
+    for (const call of [() => keys.load(), () => keys.create(), () => keys.remove(), () => keys.restore(crypto.randomBytes(32))]) {
+      assertUnavailable(call, key);
+    }
+    const tokens = createHostRelayTokenStore({ getSecureStore: () => store });
+    for (const call of [() => tokens.save('owner-relay-token'), () => tokens.load(), () => tokens.remove()]) assertUnavailable(call, token);
+    assert.deepEqual(store.sets, [], String(cause));
+  }
+  const ready = { ...lenientStore(true), getStatus: () => ({ ready: true, cause: 'keyring_locked' }), set: () => { throw new Error('disk full'); } };
+  assertUnavailable(() => createHostKeyStore({ getSecureStore: () => ready }).create());
+  assertUnavailable(() => createHostRelayTokenStore({ getSecureStore: () => ready }).save('owner-relay-token'), 'team_relay_token_unavailable');
+  assertUnavailable(() => createHostKeyStore({ getSecureStore: () => null }).load());
+});
+
 // A store that counts its reads: `create` never reads the key it replaces.
 function countingReads(store) {
   const counted = { reads: 0 };
@@ -90,7 +114,8 @@ test('the real SecureStore keeps the host key name (no purge) and refuses on bas
   const seed = keys.create();
   assert.deepEqual(ready.purgeRetiredSecrets(), []);
   assert.deepEqual(keys.load(), seed);
-  const basic = new SecureStore({ filePath: path.join(dir, 'b.json'), safeStorage: safeStorage('basic_text'), isSafeStorageReady: () => true });
+  const basic = new SecureStore({ filePath: path.join(dir, 'b.json'), safeStorage: safeStorage('basic_text'), isSafeStorageReady: () => true,
+    platform: 'win32' }); // fixed: on Linux the reason word names the keyring
   assertUnavailable(() => createHostKeyStore({ getSecureStore: () => basic }).create());
 });
 

@@ -538,3 +538,24 @@ test('readPositions answers only member id and position, and fails as readStates
   assert.equal(broken[1].ok, false);
   assert.deepEqual(broken[1], broken[0]);
 });
+
+test('the unread walk skips a milestone pulse row: never unread, never a mention, never a thread unread', async () => {
+  const row = (seq, author, extra = {}) => ({ ...message({ seq }), author, mentions: [], deleted: null, root_id: null, ...extra });
+  const system = { kind: 'system' };
+  const stub = (messages) => ({
+    listChannels: () => ({ ok: true, channels: [{ channel_id: 'chan_project_alpha', kind: 'project', archived: false, rev: 1,
+      last_seq: messages.length, floor_seq: 1, broken: false, pin_count: 0 }] }),
+    readState: () => ({ ok: true, last_read_seq: 0, notify: 'all', followed: [] }),
+    readPositions: () => ({ ok: true, positions: [] }),
+    ensureLoaded: async () => {},
+    recentMessages: () => ({ ok: true, messages, more: false }),
+  });
+  const rowOf = async (messages) => (await overviewChannels(stub(messages), 'member_me', () => true, () => new Set(['member_me'])))
+    .channels[0];
+  // Only pulse rows (even one that names the channel or the member, and one that sits in a thread): nothing to read.
+  const quiet = await rowOf([row(1, system), row(2, system, { mentions: ['channel', 'member_me'] }), row(3, system, { root_id: 'msg_root' })]);
+  assert.deepEqual([quiet.unread, quiet.mention, quiet.threads], [0, false, []]);
+  // A member's message beside them is still counted, and still raises its mention.
+  const mixed = await rowOf([row(1, system), row(2, { kind: 'member', member_id: 'member_a' }, { mentions: ['member_me'] }), row(3, system)]);
+  assert.deepEqual([mixed.unread, mixed.mention], [1, true]);
+});

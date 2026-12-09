@@ -155,3 +155,45 @@ test('estimateDivergence computes the vramRequiredMb ratio and tolerates missing
   assert.equal(estimateDivergence({ vramRequiredMb: 12000 }, null), 0);
   assert.equal(estimateDivergence({ vramRequiredMb: 0 }, { vramRequiredMb: 10000 }), 0);
 });
+
+// Row 205 C1: the context term keeps growing past 32K, and its inverse.
+const {
+  FIRST_LOAD_CONTEXT_STEPS,
+  largestContextThatFits,
+} = require('../services/model-fit-estimator');
+
+test('estimateModelFit is unchanged at or below 32K, including a model whose cache term hits the cap', () => {
+  const need = (sizeBytes, params, contextLength) => estimateModelFit({ sizeBytes, params, contextLength }).vramRequiredMb;
+  assert.equal(need(5_000_000_000, '9B', 8192), 5977);
+  assert.equal(need(5_000_000_000, '9B', 32768), 6088);
+  assert.equal(need(23000 * 1024 * 1024, '26B-A4B', 8192), 26466);
+  assert.equal(need(23000 * 1024 * 1024, '26B-A4B', 32768), 26786);
+  assert.equal(need(200_000_000_000, '400B', 32768), 218319);
+});
+
+test('estimateModelFit keeps growing with context past 32K', () => {
+  const need = (contextLength) => estimateModelFit({ sizeBytes: 40_000_000_000, params: '70B', contextLength }).vramRequiredMb;
+  assert.ok(need(262144) > need(131072), `262K ${need(262144)} vs 128K ${need(131072)}`);
+  assert.ok(need(131072) > need(32768), `128K ${need(131072)} vs 32K ${need(32768)}`);
+});
+
+test('the measured Qwen4-35B-A3B load: 32K to 262K costs within 25% of the measured 3.9 GB', () => {
+  // RTX 5090, llama.cpp build 12977, q8_0 cache: 26.1 GB at 32,768 and 30.0 GB at 262,144.
+  const need = (contextLength) => estimateModelFit({ sizeBytes: 24_719_106_144, params: '35B-A3B', contextLength }).vramRequiredMb;
+  const grown = need(262144) - need(32768);
+  assert.ok(Math.abs(grown - 3900) / 3900 <= 0.25, `grew ${grown} MB`);
+});
+
+test('largestContextThatFits picks the largest step that fits, under the ceiling', () => {
+  const model = { sizeBytes: 24_719_106_144, params: '35B-A3B', steps: FIRST_LOAD_CONTEXT_STEPS };
+  const at = (contextLength) => estimateModelFit({ ...model, contextLength }).vramRequiredMb;
+  assert.equal(largestContextThatFits({ ...model, budgetMb: 32607 }), 131072);
+  assert.deepEqual(FIRST_LOAD_CONTEXT_STEPS, [8192, 16384, 32768, 65536, 131072]);
+  assert.equal(largestContextThatFits({ ...model, budgetMb: at(65536) }), 65536, 'a budget of exactly the need fits');
+  assert.equal(largestContextThatFits({ ...model, budgetMb: at(65536) - 1 }), 32768);
+  assert.equal(largestContextThatFits({ ...model, budgetMb: 32607, ceiling: 40960 }), 32768, 'the trained context caps the step');
+  assert.equal(largestContextThatFits({ ...model, budgetMb: 32607, ceiling: 0 }), 131072, 'no ceiling');
+  assert.equal(largestContextThatFits({ ...model, budgetMb: at(8192) - 1 }), 0, 'nothing fits');
+  assert.equal(largestContextThatFits({ ...model, budgetMb: 0 }), 0, 'no budget');
+  assert.equal(largestContextThatFits({ ...model, budgetMb: 32607, ceiling: 4096 }), 0, 'a ceiling under every step');
+});

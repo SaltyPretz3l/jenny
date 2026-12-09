@@ -90,6 +90,59 @@ test('warm-up is single-flight, maps closed token classes, and decorates existin
   assert.equal(dom.window.document.querySelector('.markdown-code-language').style.getPropertyValue('--lang-dot'), '#EF9F27');
 });
 
+// Open WebUI 0.13.4 review (2026-12-07): the streaming bubble re-runs this pass per frame.
+test('a settled block with its label stamped is not written again on the next pass', () => {
+  const dom = new JSDOM('<!doctype html><body><div class="markdown-code-block"><span class="markdown-code-language">js</span><pre><code class="language-js">const value</code></pre></div></body>');
+  const doc = dom.window.document;
+  highlight.decorateCodeBlocks(doc);
+  const label = doc.querySelector('.markdown-code-language');
+  assert.equal(label.getAttribute('data-language-id'), 'javascript');
+  assert.equal(label.style.getPropertyValue('--lang-dot'), '#EF9F27');
+  const writes = [];
+  new dom.window.MutationObserver((records) => writes.push(...records))
+    .observe(doc.body, { attributes: true, subtree: true, childList: true });
+  highlight.decorateCodeBlocks(doc);
+  return new Promise(setImmediate).then(() => assert.deepEqual(writes.map((r) => r.attributeName), []));
+});
+
+// Startup review 2026-11-29 (P0-2): boot loaded Monaco (3.8 MB) for an empty chat.
+test('an armed warm-up loads Monaco only when code first shows, then decorates it', async () => {
+  const dom = new JSDOM('<!doctype html><body><div id="chat"></div></body>');
+  let calls = 0;
+  const options = { root: dom.window.document, monacoUtils: { ensureMonacoEditorApi: async () => { calls += 1; return fakeMonaco(); } } };
+  assert.equal(await highlight.armCodeHighlighting(options), false);
+  highlight.decorateCodeBlocks(dom.window.document);
+  await new Promise(setImmediate);
+  assert.equal(calls, 0, 'a chat with no code never loads Monaco');
+
+  dom.window.document.getElementById('chat').innerHTML = '<div class="markdown-code-block"><pre><code class="language-js">const value</code></pre></div>';
+  highlight.decorateCodeBlocks(dom.window.document);
+  assert.equal(dom.window.document.querySelector('code').getAttribute('data-code-highlighted'), 'default');
+  await new Promise(setImmediate);
+  assert.equal(calls, 1);
+  assert.ok(dom.window.document.querySelector('code .tok-keyword'), 'the load re-decorates the block that asked for it');
+
+  highlight.decorateCodeBlocks(dom.window.document);
+  await new Promise(setImmediate);
+  assert.equal(calls, 1, 'one load per arming');
+});
+
+test('arming with code already on screen warms at once, and a diff line asks for the load too', async () => {
+  const dom = new JSDOM('<!doctype html><body><span data-code-highlight-line data-language-id="javascript">return x</span></body>');
+  let calls = 0;
+  const monacoUtils = { ensureMonacoEditorApi: async () => { calls += 1; return fakeMonaco(); } };
+  assert.equal(await highlight.armCodeHighlighting({ root: dom.window.document, monacoUtils }), true);
+  assert.equal(calls, 1);
+  assert.ok(dom.window.document.querySelector('[data-code-highlight-line] .tok-keyword'));
+
+  highlight.disposeCodeHighlighting();
+  const empty = new JSDOM('<!doctype html><body></body>');
+  await highlight.armCodeHighlighting({ root: empty.window.document, monacoUtils });
+  assert.deepEqual(highlight.highlightLine('const x', 'javascript'), [{ text: 'const x', cls: 'tok-default' }]);
+  await new Promise(setImmediate);
+  assert.equal(calls, 2, 'a diff view building its rows through highlightLine starts the load');
+});
+
 test('decorateCodeBlocks tokenizes pending tool sections and skips already-highlighted nodes', async () => {
   const dom = new JSDOM('<!doctype html><body><div class="tool-call-section"><code data-code-highlight="pending" data-language-id="javascript">const value</code><code data-code-highlight="pending" data-language-id="javascript" data-code-highlighted="tokenized"><span class="sentinel">keep me</span></code></div></body>');
   await highlight.warmCodeHighlighting({ monacoUtils: { ensureMonacoEditorApi: async () => fakeMonaco() } });

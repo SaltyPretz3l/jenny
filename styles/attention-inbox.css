@@ -5,7 +5,7 @@
    no bordered rows, no count pill, no chips, no filled badge, and no fact
    painted louder than its neighbour (the transcript's approval card keeps them
    uniform on purpose -- see the comment above .tool-approval-facts in
-   styles/chat-tools.css). The heading is the panel's own .group-label kicker
+   styles/chat-approval-card.css). The heading is the panel's own .group-label kicker
    (styles/chats-panel.css), reused class and all, with only the button chrome
    reset here; a row is a plain hoverable list item like .session-row, not a
    container; and the decisions are text buttons, not controls with a surface.

@@ -33,14 +33,14 @@ test('the script loads in the app, where require throws for a module the editor 
   app.globalThis = app;
   vm.runInNewContext(source, app);
   assert.equal(typeof app.rendererTeamProjectTimeline.groupTurns, 'function');
-  assert.match(app.rendererTeamProjectTimeline.chipHtml({ turnId: 't1', label: 'Done' }), /button/);
+  assert.match(app.rendererTeamProjectTimeline.sendAgainHtml('t1'), /button/);
   assert.ok(made.length > 0, 'the button came from the app\'s inventory');
 });
 
 test('the module exports exactly the contract surface', () => {
-  assert.deepEqual(Object.keys(timeline).sort(), ['ENDS', 'LIMITS', 'applyReasoning', 'applyStream', 'chipHtml', 'chipState', 'clean', 'collectAnswers', 'compactionCount', 'compactionLinesHtml', 'earlierHtml', 'elapsedText', 'failureReason', 'groupTurns',
-    'heroHtml', 'lockQuestion', 'mergeMessages', 'projectStream', 'questionHtml', 'reasonText', 'reasoningText', 'savedCursors', 'savedReasoningIds', 'savedTextEnd', 'startStream', 'streamAfter', 'syncQuestion',
-    'turnLineHtml'].sort());
+  assert.deepEqual(Object.keys(timeline).sort(), ['ENDS', 'LIMITS', 'applyReasoning', 'applyStream', 'chipState', 'clean', 'collectAnswers', 'compactionCount', 'compactionLinesHtml', 'earlierHtml', 'elapsedText', 'failureReason', 'groupTurns',
+    'heroHtml', 'liveWords', 'lockQuestion', 'mergeMessages', 'projectStream', 'questionHtml', 'reasonHtml', 'reasonText', 'reasoningText', 'savedCursors', 'savedReasoningIds', 'savedTextEnd', 'sendAgainHtml', 'spokenOf', 'startStream', 'streamAfter', 'syncQuestion',
+    'toolWhat', 'turnLineHtml'].sort());
   assert.deepEqual({ ...LIMITS }, { held: 400, reasoning: 65536, entries: 128, preview: 120, status: 80, live: 262144, tools: 32 });
   assert.ok(Object.isFrozen(LIMITS));
 });
@@ -382,6 +382,24 @@ test('savedTextEnd: a cumulative aggregate after a saved segment leaves only the
   assert.equal(savedTextEnd('', null), 0);
 });
 
+test('a turn that works between two answers keeps both: spokenOf lists what she said in order, liveWords adds only the words not saved yet', () => {
+  const { spokenOf, liveWords, groupTurns } = timeline;
+  const first = seg('Let me look.', { id: 'a1', turn_id: 't1' });
+  const work = { id: 'c1', role: 'assistant', kind: 'tool_use', content: 'read_file', turn_id: 't1' };
+  const blank = seg('  ', { id: 'a0', turn_id: 't1' });
+  const second = seg('The file says hello.', { id: 'a2', turn_id: 't1' });
+  assert.deepEqual(spokenOf([first, work, blank, second, { role: 'user', content: 'hi' }, null]).map((m) => m.id), ['a1', 'a2']);
+  assert.deepEqual(spokenOf(null), []);
+  const turn = groupTurns([{ id: 'u1', role: 'user', content: 'Read it', turn_id: 't1' }, first, work, second])[1];
+  assert.equal(turn.text, 'Let me look.\n\nThe file says hello.');
+  // While it runs: the first answer is saved, the stream was reset and now holds the start of the second.
+  assert.equal(liveWords('Let me look.', 'The file', [first, work]), 'Let me look.\n\nThe file');
+  assert.equal(liveWords('Let me look.', 'Let me look.The file', [first, work]), 'Let me look.\n\nThe file', 'a cumulative stream repeats nothing');
+  assert.equal(liveWords('Let me look.', 'Let me look.', [first]), 'Let me look.', 'all of it saved: the saved words alone');
+  assert.equal(liveWords('', 'Hello', []), 'Hello');
+  assert.equal(liveWords('Saved.', '', [seg('Saved.')]), 'Saved.');
+});
+
 test('savedReasoningIds: entries a saved message holds are saved (by id or by their words); a reasoning-only segment does not duplicate', () => {
   const entries = [{ id: 'r1', text: 'First thought.' }, { id: 'live-2', text: 'Second  thought.' }, { id: 'r3', text: 'Third.' }];
   const saved = [seg('', { reasoning: { source: 'provider', entries: [{ id: 'r1', text: 'First thought.' }, { id: 'saved-2', text: 'Second thought.' }] } })];
@@ -406,7 +424,7 @@ test('stream_reset: a preserving reset clears the unsaved words only, a discardi
 
 // ------------------------------------------------------------ row 175, wave 2: why a turn failed (F4), the compaction count (F14)
 
-const { failureReason, reasonText, compactionCount, compactionLinesHtml, groupTurns, chipState, turnLineHtml } = timeline;
+const { failureReason, reasonText, compactionCount, compactionLinesHtml, groupTurns, chipState, turnLineHtml, sendAgainHtml, reasonHtml } = timeline;
 
 test('failureReason: a fixed map of codes to reasons; a host field is read in order, and nothing unknown gets through', () => {
   const GROUPS = { timeout: ['timeout', 'turn', 'job_timeout', 'stall_timeout', 'queue_timeout'], node_lost: ['node_lost', 'node_stopped', 'stream_incomplete'],
@@ -469,12 +487,38 @@ test('chipState: a failed turn names its reason; the chip words do not change', 
   assert.equal('reason' in chipState({ turn: { status: 'stopped', reason: 'timeout' } }), false);
 });
 
-test('turnLineHtml and compactionLinesHtml: the reason and the compaction lines are escaped text under the chip', () => {
-  const dom = parse(turnLineHtml({ chip: '<i>chip</i>', reason: 'It took <b>too</b> long.' }));
-  assert.equal(dom.querySelector('.team-turn-line').nextElementSibling.className, 'team-turn-reason');
-  assert.equal(dom.querySelector('.team-turn-reason').textContent, 'It took <b>too</b> long.');
-  assert.equal(dom.querySelector('b'), null);
-  assert.equal(parse(turnLineHtml({ chip: 'x' })).querySelector('.team-turn-reason'), null);
+test('turnLineHtml: the steps heading, or the words of a finished turn as escaped text, then the tail (row 221 wave 2)', () => {
+  const head = '<button class="team-steps__head">Edited a file</button>';
+  const tail = '<button class="team-steps__more">Details</button>';
+  const steps = parse(turnLineHtml({ head, label: 'Done', tail })).querySelector('.team-turn-line');
+  assert.deepEqual([...steps.children].map((el) => el.className), ['team-steps__head', 'team-steps__more'], 'the heading, then the tail; no words when there is a heading');
+  assert.equal(steps.querySelector('.team-turn-state'), null);
+  const plain = parse(turnLineHtml({ label: 'Thought for <b>12s</b>', tail })).querySelector('.team-turn-line');
+  assert.deepEqual([...plain.children].map((el) => el.className), ['team-turn-state', 'team-steps__more']);
+  assert.equal(plain.querySelector('.team-turn-state').textContent, 'Thought for <b>12s</b>');
+  assert.equal(plain.querySelector('.team-turn-state').getAttribute('dir'), 'auto');
+  assert.equal(plain.querySelector('b'), null);
+  assert.equal(parse(turnLineHtml({ label: HOSTILE })).querySelector('img'), null);
+  assert.equal(parse(turnLineHtml({ label: 'x'.repeat(200) })).querySelector('.team-turn-state').textContent.length, LIMITS.status);
+  assert.equal(parse(turnLineHtml()).querySelector('.team-turn-line').children.length, 0);
+});
+
+test('sendAgainHtml: a Send again button naming its turn; reasonHtml: the failure reason as escaped text, or nothing', () => {
+  const again = parse(sendAgainHtml('t-9')).querySelector('button');
+  assert.equal(again.dataset.projectAction, 'send-again');
+  assert.equal(again.dataset.turnId, 't-9');
+  assert.equal(again.textContent.trim(), 'Send again');
+  assert.equal(again.title, 'Send your message again as a new turn');
+  assert.equal(parse(sendAgainHtml(HOSTILE)).querySelector('img'), null);
+  assert.equal(parse(sendAgainHtml(HOSTILE)).querySelector('button').dataset.turnId, HOSTILE);
+  const reason = parse(reasonHtml('It took <b>too</b> long.')).querySelector('p.team-turn-reason');
+  assert.equal(reason.textContent, 'It took <b>too</b> long.');
+  assert.equal(reason.getAttribute('dir'), 'auto');
+  assert.equal(reason.querySelector('b'), null);
+  for (const none of ['', undefined, null, 7]) assert.equal(reasonHtml(none), '');
+});
+
+test('compactionLinesHtml: the compaction lines are escaped text, at most five', () => {
   assert.equal(compactionLinesHtml(0), '');
   assert.equal(compactionLinesHtml(-2), '');
   assert.equal(compactionLinesHtml(NaN), '');
@@ -483,4 +527,42 @@ test('turnLineHtml and compactionLinesHtml: the reason and the compaction lines 
   assert.equal(lines[0].textContent, 'Jenny summarised earlier turns to make room. Older details may be forgotten.');
   assert.equal(lines[0].getAttribute('role'), 'note');
   assert.equal(parse(compactionLinesHtml(99)).querySelectorAll('.team-turn-compact').length, 5, 'at most five lines');
+});
+
+// ------------------------------------------------------------------ row 223 Phase 1: teammates' messages never become prompts
+
+test('groupTurns: a teammate message posted mid-turn, mid-approval or between tool steps leaves the turn under its prompt', () => {
+  const member = (id) => ({ id, role: 'user', kind: 'team_message', content: id, author: { kind: 'member', member_id: 'member_dot' } });
+  const kinds = (items) => items.map((i) => (i.kind === 'member' ? 'member:' + i.message.id : 'turn:' + i.id));
+  const tool = (id, extra = {}) => ({ id, role: 'assistant', kind: 'tool_use', content: '', turn_id: 't1', tool_call: { call_id: 'c_' + id, tool_name: 'write_file', input_json: '{}', status: 'complete' }, ...extra });
+  const rows = [msg('u1', { turn_id: 't1' }), msg('a1', { role: 'assistant', turn_id: 't1' }), member('p1'), tool('w1'), member('p2'),
+    { id: 'r1', role: 'tool', kind: 'tool_result', content: '', turn_id: 't1', tool_result: { call_id: 'c_w1', tool_name: 'write_file', output_text: 'ok', is_error: false } }, member('p3'),
+    msg('a2', { role: 'assistant', turn_id: 't1' })];
+  const items = timeline.groupTurns(rows, { activeTurn: { turn_id: 't1', user_message_id: 'u1', status: 'running' } });
+  assert.deepEqual(kinds(items), ['member:u1', 'turn:t1', 'member:p1', 'member:p2', 'member:p3']);
+  assert.equal(items[1].prompt.id, 'u1');
+  assert.equal(items[1].status, 'running');
+  assert.deepEqual(items[1].messages.map((m) => m.id), ['a1', 'w1', 'r1', 'a2'], 'every step of the turn stays in the turn');
+});
+
+test('groupTurns: an untagged reply after a teammate message joins the prompt before it, and a turn_id never points at a teammate message', () => {
+  const member = (id, extra = {}) => ({ id, role: 'user', kind: 'team_message', content: id, author: { kind: 'member', member_id: 'member_dot' }, ...extra });
+  const kinds = (items) => items.map((i) => (i.kind === 'member' ? 'member:' + i.message.id : 'turn:' + i.id));
+  const untagged = timeline.groupTurns([msg('u1'), member('p1'), msg('a1', { role: 'assistant' })]);
+  assert.deepEqual(kinds(untagged), ['member:u1', 'turn:after:u1', 'member:p1']);
+  assert.equal(untagged[1].prompt.id, 'u1');
+  // A teammate row can never be the prompt of a turn, even one that wrongly carries a turn_id.
+  const forged = timeline.groupTurns([member('p0', { turn_id: 't9' }), msg('u1', { turn_id: 't9' }), msg('a1', { role: 'assistant', turn_id: 't9' })]);
+  assert.deepEqual(kinds(forged), ['member:p0', 'member:u1', 'turn:t9']);
+  assert.equal(forged[2].prompt.id, 'u1');
+  // The running empty turn follows the prompt, not a teammate message posted after it.
+  const waiting = timeline.groupTurns([msg('u1'), member('p1')], { activeTurn: { turn_id: 't2', user_message_id: 'u1', status: 'running' } });
+  assert.deepEqual(kinds(waiting), ['member:u1', 'turn:t2', 'member:p1']);
+});
+
+test('groupTurns: a row the store marked team_message_rejected is not drawn and moves nothing', () => {
+  const rejected = (id, role) => ({ id, role, kind: 'team_message_rejected', content: 'x' });
+  const items = timeline.groupTurns([msg('u1'), rejected('x1', 'user'), msg('a1', { role: 'assistant' }), rejected('x2', 'assistant')]);
+  assert.deepEqual(items.map((i) => (i.kind === 'member' ? i.message.id : i.id)), ['u1', 'after:u1']);
+  assert.deepEqual(items[1].messages.map((m) => m.id), ['a1']);
 });

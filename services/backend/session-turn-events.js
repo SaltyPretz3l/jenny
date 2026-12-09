@@ -301,8 +301,9 @@ function truncateTurnEventsAtEditBoundary({ messages, targetIndex, targetId, tur
 // In both modes a row that belongs to no turn (OFF_TURN_MESSAGE_KINDS) and sits after the target
 // moves to just above it. It was appended after the old attempt; left in place it would land
 // inside the re-anchored turn, between the prompt and its new answer (and an edit would delete
-// it). The renderer's optimistic regenerate mirrors this (renderer-send-flow-helpers.js).
-const OFF_TURN_MESSAGE_KINDS = new Set(['memory_note']);
+// it). The renderer's optimistic regenerate mirrors this (renderer-send-flow-helpers.js). Row 223: a teammate's
+// message in a team conversation is a human row of no turn too, so a regenerate or an edit keeps it.
+const OFF_TURN_MESSAGE_KINDS = new Set(['memory_note', 'team_message', 'team_message_rejected']);
 
 function isOffTurnMessage(message) {
   return OFF_TURN_MESSAGE_KINDS.has(String(message?.kind || ''));
@@ -351,9 +352,10 @@ function resolveReanchoredHistory({
 // Two rules follow:
 //   1. Compaction drops OLDEST WHOLE TURNS — the survivors are the newest
 //      contiguous suffix of turns whose cumulative event count fits the keep
-//      budget. A single turn larger than the whole budget is dropped entirely
-//      (its messages fall back to message-derived projection, which renders
-//      the full turn), never retained as an accidental event suffix.
+//      budget. The newest turn always survives whole, even past the budget;
+//      an older turn that does not fit is dropped entirely (its messages fall
+//      back to message-derived projection, which renders the full turn), never
+//      retained as an accidental event suffix.
 //   2. The summary marker carries a SYNTHETIC turn_id (`<sessionId>:compaction`)
 //      that can never collide with a real stream id — a marker reusing a
 //      dropped turn's id would itself mark that turn event-covered and orphan
@@ -394,19 +396,26 @@ function compactTurnEventsToWholeTurns({ sessionId, turnEvents, maxEvents, keepE
   // survivors must be a CONTIGUOUS suffix (skipping a large middle turn to
   // rescue an older small one would leave a gap the projector renders as
   // out-of-order history).
+  // The newest turn always survives whole, even past the keep budget: a long
+  // agent turn can outgrow the budget on its own, and dropping it would erase
+  // the turn the user is looking at. Its size stays bounded by the per-turn
+  // journal cap (MAX_JOURNAL_EVENTS_PER_TURN); older turns are trimmed around it.
   const survivingTurnIds = new Set();
   let budget = keepBudget;
   for (let index = turnOrder.length - 1; index >= 0; index -= 1) {
     const turnSize = eventsByTurn.get(turnOrder[index]).length;
-    if (turnSize > budget) break;
+    const newest = index === turnOrder.length - 1;
+    if (!newest && turnSize > budget) break;
     survivingTurnIds.add(turnOrder[index]);
-    budget -= turnSize;
+    budget = Math.max(0, budget - turnSize);
   }
   const retained = realEvents.filter(
     (event) => survivingTurnIds.has(String(event.turn_id || '').trim())
   );
   const droppedEventCount = realEvents.length - retained.length;
-  if (!droppedEventCount && !priorMarkers.length) {
+  // Nothing left to drop and at most one marker to keep: an oversized newest
+  // turn alone must not rewrite the marker (and log a compaction) on every append.
+  if (!droppedEventCount && priorMarkers.length <= 1) {
     return { turnEvents: source, compacted: false, compactedEventCount: 0, compactedTurnCount: 0 };
   }
   let cumulativeEventCount = droppedEventCount;

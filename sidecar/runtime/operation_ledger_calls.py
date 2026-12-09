@@ -14,10 +14,10 @@ import json
 import logging
 import os
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from sidecar.ai.memory.datetime_utils import utc_now_iso_ms as operation_timestamp
 from sidecar.ai.tools.contracts import canonicalize_tool_arguments
 from sidecar.ai.tools.tool_actions import effective_side_effecting
 from sidecar.runtime.diagnostics import log_event
@@ -129,7 +129,6 @@ def reconcile_content_addressed_pending(receipt: dict, *, workspace_root: Path) 
         return "indeterminate"
 
 
-
 def ledger_request_fingerprint(*, tool_name: str, arguments: dict[str, object]) -> str:
     public = {key: value for key, value in arguments.items() if not key.startswith("_jenny_")}
     canonical = json.dumps(public, sort_keys=True, separators=(",", ":"), default=str)
@@ -176,11 +175,6 @@ def inject_idempotency_key(
     except Exception:  # noqa: BLE001  # telemetry
         pass
     return tool_arguments
-
-
-def operation_timestamp() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-
 
 
 def recorded_operation_outcome(

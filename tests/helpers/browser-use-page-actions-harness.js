@@ -25,7 +25,7 @@ const DEFAULT_REPLIES = {
 };
 
 // replies: reader op -> value | Error | async fn(args); gateReplies likewise.
-function harness({ wc = {}, replies = {}, gateReplies = {}, gateExtras = {}, settle, armView } = {}) {
+function harness({ wc = {}, replies = {}, gateReplies = {}, gateExtras = {}, settle, armView, cues } = {}) {
   const log = createCallLog();
   const webContents = createFakeWebContents({ log, ...wc });
   const readerCalls = [];
@@ -62,6 +62,7 @@ function harness({ wc = {}, replies = {}, gateReplies = {}, gateExtras = {}, set
   const actions = createPageActions({
     webContents, reader, gate, settler, logger: { warn: (...a) => warnings.push(a) },
     armView: armView && ((options) => (log.push({ who: 'host', name: 'armView', args: [] }), armView(options))),
+    ...(cues ? { cues: typeof cues === 'function' ? cues(reader) : cues } : {}),
   });
   const calls = (op) => readerCalls.filter(c => c.op === op);
   return { actions, log, webContents, readerCalls, calls, warnings };

@@ -46,6 +46,7 @@
     let selected = 0, wantedSlot = 0, synced = false, knownTasks = new Set();
     const shown = new Set(), created = new Set(); // the slots with a tab: running ones and the ones started from this panel
     let ended = false, lastError = '', autoStarting = false; // autoStarting: opening the tab is starting its first terminal
+    let closedKey = null; // the folder (as a key) whose last terminal the user closed: showing the panel starts none there; memory only
     let hostedSlot = 0, hostedMount = null, forceHost = false, hostLost = false;
     let mountEl = null, panelObs = null;
     let renaming = null, lastHead = '', lastStateHtml = '', selectionText = '', opener = null, openToken = 0;
@@ -130,6 +131,7 @@
         if (live || created.has(entry.slot)) shown.add(entry.slot);
         else if (!ended) shown.delete(entry.slot); // the ended state keeps its stopped tabs until a start
         if (live && ended) ended = false;
+        if (live) closedKey = null; // a terminal started for the user from elsewhere ends "the user closed them all"
       }
       knownTasks = tasks;
       synced = true;
@@ -144,6 +146,8 @@
         return { slot: entry.slot, label, tooltip: rr.tabTooltip({ ...entry, label }), starting: entry.starting === true, selected: entry.slot === selected };
       });
     }
+
+    const userClosedAll = () => closedKey !== null && closedKey === rr.folderKey(P('rootPath'));
 
     function bodyKind() {
       if (!pool) return unavailable ? 'unavailable' : 'loading';
@@ -214,7 +218,7 @@
       release();
       unwatchMount();
       const rootPath = P('rootPath');
-      const html = rr.stateHtml(kind, { name: kind === 'other' ? project?.name : rr.baseName(rootPath), error: lastError });
+      const html = rr.stateHtml(kind, { name: kind === 'other' ? project?.name : rr.baseName(rootPath), error: lastError, closed: kind === 'empty' && userClosedAll() });
       if (html === lastStateHtml && rootEl()?.dataset.ctKind === kind) return;
       host.innerHTML = html;
       lastStateHtml = html;
@@ -274,6 +278,7 @@
 
     function onRootReset() {
       const hadTabs = shown.size > 0;
+      closedKey = null;
       release();
       if (!isOpen()) return;
       if (hadTabs) { ended = true; lastError = ''; refreshView(); return; }
@@ -296,7 +301,7 @@
       wantedSlot = Number(o.slot) > 0 ? Number(o.slot) : 0;
       unavailable = false;
       syncSession();
-      openArtifactRail(MODE);
+      openArtifactRail(MODE, o.focus === false ? { focus: false, userAsked: true } : undefined); // a rail icon keeps the keyboard
       const api = win.rendererIdeTerminalPool;
       let next = pool || api.peek?.() || null;
       if (!next) {
@@ -309,7 +314,7 @@
       if (disposed || token !== openToken) return false;
       syncModel();
       // Choosing Terminal starts this folder's first terminal; the empty state stays for no folder, an error or another project.
-      if (bodyKind() === 'empty' && !lastError && P('rootPath')) {
+      if (bodyKind() === 'empty' && !lastError && P('rootPath') && !userClosedAll()) {
         autoStarting = true;
         try { await createTerminal(); } finally { autoStarting = false; }
         if (disposed || token !== openToken) return false;
@@ -354,6 +359,7 @@
         if (idle && await P('start', idle.slot)) result = { ok: true, slot: idle.slot };
       }
       if (result?.ok === true) {
+        closedKey = null;
         created.add(result.slot);
         shown.add(result.slot);
         selected = result.slot;
@@ -369,6 +375,7 @@
 
     async function startAgain() {
       ended = false;
+      closedKey = null;
       projectFor = null;
       await resolveProject();
       const entry = entryOf(selected);
@@ -383,6 +390,7 @@
       created.delete(slot);
       if (hostedSlot === slot) release();
       await P('close', slot);
+      if (!disposed && shown.size === 0 && !listPool().some((entry) => entry.running === true || entry.starting === true)) closedKey = rr.folderKey(P('rootPath'));
       syncModel();
       refreshView();
     }

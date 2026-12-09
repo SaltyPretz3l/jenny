@@ -146,8 +146,11 @@ function assertDeferredStartupOrder({ omitRefresh = false, schedulerThrows = fal
     require(name) {
       if (name === './services/main/gpu-memory-sample') return { createGpuMemorySampleController: () => ({}) };
       if (name === './services/main/startup-audit') return { createStartupAudit: () => ({}) };
+      if (name === './services/main/boot-load-timer') return { installBootLoadTimer: () => ({ mark: () => 0, finish: () => null }) };
       if (name === './services/main/setup-readiness') return { createSetupReadinessProbe: () => ({}) };
       if (name === './services/main/feature-settings-facade') return { createFeatureSettingsFacade: () => ({}) };
+      if (name === './services/main/profile-location') return { applyProfileLocation: () => ({ kind: 'default', blocked: false }), isAgentMode: () => false };
+      if (name === './services/main/storage-roots') return { applyStorageRoot: () => ({ source: 'profile', blocked: false }) };
       return owner;
     },
     recordRefresh: () => calls.push('refresh'),

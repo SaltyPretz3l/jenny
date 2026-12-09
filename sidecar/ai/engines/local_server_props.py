@@ -134,14 +134,19 @@ def probe_server_modalities(
     return props
 
 
-def vision_from_props(props: dict[str, Any] | None) -> bool | None:
+def modality_from_props(props: dict[str, Any] | None, name: str) -> bool | None:
+    """One ``/props`` modality verdict; only a real bool counts as the server's answer."""
     if not isinstance(props, dict):
         return None
     modalities = props.get("modalities")
     if not isinstance(modalities, dict):
         return None
-    vision = modalities.get("vision")
-    return vision if isinstance(vision, bool) else None
+    value = modalities.get(name)
+    return value if isinstance(value, bool) else None
+
+
+def vision_from_props(props: dict[str, Any] | None) -> bool | None:
+    return modality_from_props(props, "vision")
 
 
 def context_length_from_props(props: dict[str, Any] | None) -> int | None:
@@ -252,6 +257,7 @@ __all__ = [
     "cap_thinking_budget",
     "ThinkingControl",
     "context_length_from_props",
+    "modality_from_props",
     "probe_server_modalities",
     "props_base_url",
     "thinking_control_from_props",

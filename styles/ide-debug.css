@@ -1,0 +1,266 @@
+/* styles/ide-debug.css - row 224 C6: the Debug tab of the Workspace IDE's bottom panel.
+ * A header row (paused place and step buttons, built on the terminal toolbar) over three
+ * columns: call stack, variables with watch, and the debug console. Colours come from the
+ * palette tokens so the panel re-themes with the rest of the IDE. Loaded via @import in
+ * styles.css after ide-problems.css. */
+
+.ide-debug-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  block-size: 100%;
+  min-block-size: 0;
+  container-type: inline-size;
+}
+
+.ide-debug-toolbar .ide-terminal-status {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ide-debug-toolbar .ide-terminal-toolbar-actions {
+  flex: none;
+  display: flex;
+}
+
+.ide-debug-toolbar .ide-terminal-button {
+  white-space: nowrap;
+}
+
+.ide-terminal-toolbar .ide-debug-status--error {
+  color: var(--state-danger);
+  font-style: normal;
+}
+
+/* ── Columns ── */
+.ide-debug-columns {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) minmax(200px, 1.4fr) minmax(220px, 1.6fr);
+  flex: 1;
+  min-block-size: 0;
+}
+
+.ide-debug-columns > .ide-debug-section + .ide-debug-section {
+  border-inline-start: 1px solid var(--line);
+}
+
+.ide-debug-section {
+  min-inline-size: 0;
+  min-block-size: 0;
+  overflow: auto;
+  padding: 6px 0;
+}
+
+.ide-debug-section > h4 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  padding: 2px 12px 4px;
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+  font-weight: 500;
+}
+
+.ide-debug-subtitle {
+  padding: 2px 12px;
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+}
+
+/* ── Rows ── */
+.ide-debug-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 2px 12px;
+  font-size: var(--font-size-footnote);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+}
+
+.ide-debug-row--pair {
+  gap: 0;
+}
+
+.ide-debug-frame,
+.ide-debug-scope[aria-expanded],
+.ide-debug-variable[aria-expanded] {
+  cursor: pointer;
+}
+
+.ide-debug-frame:hover,
+.ide-debug-scope[aria-expanded]:hover,
+.ide-debug-variable[aria-expanded]:hover {
+  background: var(--bg-surface-2);
+}
+
+.ide-debug-row--selected,
+.ide-debug-row--selected:hover {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.ide-debug-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.ide-debug-name {
+  flex: none;
+  color: var(--text-primary);
+}
+
+.ide-debug-value {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ide-debug-muted,
+.ide-debug-row--note {
+  color: var(--text-muted);
+}
+
+.ide-debug-row--outside .ide-debug-name {
+  color: var(--text-muted);
+}
+
+.ide-debug-row--error .ide-debug-muted {
+  color: var(--text-muted);
+}
+
+.ide-debug-twisty {
+  flex: none;
+  inline-size: 12px;
+  color: var(--text-muted);
+}
+
+.ide-debug-scope .ide-debug-name {
+  font-weight: 500;
+}
+
+/* A variable's depth: one step each, then flat at the twelfth. */
+.ide-debug-row--child {
+  padding-inline-start: 26px;
+}
+
+.ide-debug-depth-2 { padding-inline-start: 40px; }
+.ide-debug-depth-3 { padding-inline-start: 54px; }
+.ide-debug-depth-4 { padding-inline-start: 68px; }
+.ide-debug-depth-5 { padding-inline-start: 82px; }
+.ide-debug-depth-6 { padding-inline-start: 96px; }
+.ide-debug-depth-7 { padding-inline-start: 110px; }
+.ide-debug-depth-8 { padding-inline-start: 124px; }
+.ide-debug-depth-9 { padding-inline-start: 138px; }
+.ide-debug-depth-10 { padding-inline-start: 152px; }
+.ide-debug-depth-11 { padding-inline-start: 166px; }
+.ide-debug-depth-12 { padding-inline-start: 180px; }
+
+/* ── Watch ── */
+.ide-debug-watch .ide-debug-remove {
+  margin-inline-start: auto;
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.ide-debug-watch .ide-debug-remove:hover {
+  color: var(--text-primary);
+}
+
+.ide-debug-field {
+  display: block;
+  padding: 2px 12px;
+}
+
+.ide-debug-field .inv-text-field-control {
+  inline-size: 100%;
+  min-inline-size: 0;
+  box-sizing: border-box;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-size: var(--font-size-footnote);
+}
+
+.ide-debug-field .inv-text-field-control:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+/* ── Console: the list grows, the input stays at the bottom ── */
+.ide-debug-section--console {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.ide-debug-section--console .ide-debug-clear {
+  padding: 0 6px;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+  cursor: pointer;
+}
+
+.ide-debug-section--console .ide-debug-clear:hover {
+  color: var(--text-primary);
+}
+
+.ide-debug-console {
+  flex: 1;
+  min-block-size: 0;
+  overflow: auto;
+  padding: 0 12px;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-footnote);
+}
+
+.ide-debug-console-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+}
+
+.ide-debug-console-line--stderr,
+.ide-debug-console-line--error {
+  color: var(--state-danger);
+}
+
+.ide-debug-console-line--input {
+  color: var(--text-muted);
+}
+
+.ide-debug-console-line--session {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.ide-debug-section--console .ide-debug-field {
+  flex: none;
+  padding-block: 4px 0;
+}
+
+/* A narrow panel stacks the columns, each a third of the height. */
+@container (max-inline-size: 600px) {
+  .ide-debug-columns {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: repeat(3, minmax(0, 1fr));
+  }
+
+  .ide-debug-columns > .ide-debug-section + .ide-debug-section {
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--line);
+  }
+}

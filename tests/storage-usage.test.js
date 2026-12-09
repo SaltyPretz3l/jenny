@@ -151,6 +151,7 @@ test('displayLocation shortens the win32 AppData prefix and keeps other paths re
   assert.equal(displayLocation('C:\\Users\\me\\AppData\\Roaming\\jenny\\logs', { platform: 'win32', env }), '%APPDATA%\\jenny\\logs');
   assert.equal(displayLocation('C:\\Users\\me\\AppData\\Roaming\\jenny', { platform: 'win32', env }), '%APPDATA%\\jenny');
   assert.equal(displayLocation('D:\\other\\jenny\\logs', { platform: 'win32', env }), 'D:\\other\\jenny\\logs');
+  assert.equal(displayLocation('G:\\Jenny\\profile\\logs', { platform: 'win32', env }), 'G:\\Jenny\\profile\\logs');
   assert.equal(displayLocation('/home/me/.config/jenny/logs', { platform: 'linux', env }), '/home/me/.config/jenny/logs');
 });
 

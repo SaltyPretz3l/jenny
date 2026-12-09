@@ -650,10 +650,15 @@ def test_client_preserves_descriptor_after_reconnect_failure_for_later_recovery(
     assert diagnostics.cooldowns[0].name == "docs"
     assert diagnostics.cooldowns[0].remaining_seconds == 30.0
 
-    with pytest.raises(MCPError, match="unavailable"):
+    with pytest.raises(MCPError, match="unavailable") as too_soon:
         client.execute_tool("mcp__docs__lookup", {"query": "too soon"})
 
     assert second.calls == []
+    # Open WebUI 0.13.4 review (2026-12-07): the model is told the outage is temporary
+    # and when a call starts the server again, not a bare final "unavailable".
+    assert too_soon.value.retryable is True
+    assert "failed to restart" in too_soon.value.message
+    assert "after 30 s" in too_soon.value.message
 
     now = 131.0
 

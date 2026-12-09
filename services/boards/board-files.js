@@ -14,6 +14,8 @@
 //   { ok: true, relativePath, projectId }.
 // - fileStatus({ boardId }): { ok: true, missing: [cardId] } for the board's file cards whose file is not there (at
 //   most the model's 500 cards, one walk each; no recursion, no watching).
+// - checkProjectFile({ projectId, path }): the same check for a board that is not stored yet (a .canvas file being
+//   imported, board-transfer.js). Synchronous; the folder is the named project's own: { ok: true, relativePath }.
 // Every answer resolves and none carries an absolute path. Refusals: no_root, outside, link, not_found, not_file,
 // invalid, read_only, io, and the board service's own (`not_found` for a board, `disabled`).
 
@@ -62,9 +64,9 @@ function createBoardFiles({ getBoard, captureProject, platform, resolve } = {}) 
     return { board: got.board };
   }
 
-  function rootOf(board) {
+  function rootOf(projectId) {
     try {
-      const authority = typeof captureProject === 'function' ? captureProject(board.project_id) : null;
+      const authority = typeof captureProject === 'function' ? captureProject(projectId) : null;
       return authority && typeof authority.root_path === 'string' ? authority.root_path : '';
     } catch (_error) {
       return '';
@@ -84,7 +86,7 @@ function createBoardFiles({ getBoard, captureProject, platform, resolve } = {}) 
     if (!args || typeof args.path !== 'string' || !args.path || args.path.length > MAX_PATH) return fail('invalid');
     const opened = await boardOf(args.boardId);
     if (opened.failure) return opened.failure;
-    const root = rootOf(opened.board);
+    const root = rootOf(opened.board.project_id);
     if (!root) return fail('no_root');
     const checked = check(root, args.path);
     if (!checked.ok) return checked;
@@ -100,7 +102,7 @@ function createBoardFiles({ getBoard, captureProject, platform, resolve } = {}) 
     const card = Object.prototype.hasOwnProperty.call(opened.board.cards, args.cardId) ? opened.board.cards[args.cardId] : null;
     if (!card) return fail('not_found');
     if (card.kind !== 'file' || !card.data || typeof card.data.path !== 'string') return fail('invalid');
-    const root = rootOf(opened.board);
+    const root = rootOf(opened.board.project_id);
     if (!root) return fail('no_root');
     const checked = check(root, card.data.path);
     if (!checked.ok) return checked;
@@ -112,7 +114,7 @@ function createBoardFiles({ getBoard, captureProject, platform, resolve } = {}) 
     if (!args) return fail('invalid');
     const opened = await boardOf(args.boardId);
     if (opened.failure) return opened.failure;
-    const root = rootOf(opened.board);
+    const root = rootOf(opened.board.project_id);
     if (!root) return fail('no_root');
     const missing = [];
     const files = Object.values(opened.board.cards).filter((card) => card && card.kind === 'file').slice(0, MAX_FILE_CARDS);
@@ -125,7 +127,13 @@ function createBoardFiles({ getBoard, captureProject, platform, resolve } = {}) 
     return { ok: true, missing };
   }
 
-  return Object.freeze({ resolveFile, openFile, fileStatus });
+  function checkProjectFile(raw) {
+    if (!isPlainObject(raw) || !ids.isProjectId(raw.projectId) || typeof raw.path !== 'string' || !raw.path || raw.path.length > MAX_PATH) return fail('invalid');
+    const root = rootOf(raw.projectId);
+    return root ? check(root, raw.path) : fail('no_root');
+  }
+
+  return Object.freeze({ resolveFile, openFile, fileStatus, checkProjectFile });
 }
 
 module.exports = { createBoardFiles, isModelPath };

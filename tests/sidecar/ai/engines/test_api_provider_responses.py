@@ -663,3 +663,113 @@ def test_secret_never_reaches_repr(make_engine) -> None:
     assert not _leaks(repr(engine), str(engine))
     assert "openai-api" in repr(engine)
     assert engine.MODEL_RESIDENCY == "remote"
+
+
+# -- the reply fitted to the room the prompt leaves (row 230, Pillar 2) -----------------------
+
+
+def test_responses_engine_declares_fit_and_whole_prompt_usage() -> None:
+    assert ApiProviderResponsesEngine.fits_output_to_window is True
+    assert ApiProviderResponsesEngine.reports_full_prompt_input_tokens is True
+
+
+def test_a_large_prompt_clamps_max_output_tokens(make_engine) -> None:
+    sent: list[httpx.Request] = []
+    engine = make_engine(
+        _replay("text_usage.sse", sent=sent),
+        limits=_limits(context_length=24_000, max_output_tokens=8_192),
+    )
+
+    list(engine.stream("x" * 40_000, max_tokens=8_000))  # ~15k tokens at the cold scale
+
+    assert 4_096 <= _body(sent[0])["max_output_tokens"] < 8_000
+
+
+def test_a_small_prompt_keeps_the_requested_output_cap(make_engine) -> None:
+    sent: list[httpx.Request] = []
+    engine = make_engine(
+        _replay("text_usage.sse", sent=sent),
+        limits=_limits(context_length=24_000, max_output_tokens=8_192),
+    )
+
+    list(engine.stream("hi", max_tokens=8_000))
+
+    assert _body(sent[0])["max_output_tokens"] == 8_000
+
+
+def test_the_output_cap_never_falls_under_the_api_minimum(make_engine) -> None:
+    sent: list[httpx.Request] = []
+    engine = make_engine(
+        _replay("text_usage.sse", sent=sent),
+        limits=_limits(context_length=24_000, max_output_tokens=8_192),
+    )
+    list(engine.stream("x" * 400_000, max_tokens=4))  # far past the window, a tiny ask
+    assert _body(sent[0])["max_output_tokens"] == 16
+
+    def fit_to_zero(payload: dict[str, Any], window: Any, *, field: str) -> int:
+        payload[field] = 0
+        return 0
+
+    engine._output_fit.fit = fit_to_zero  # type: ignore[method-assign]
+    list(engine.stream("hi", max_tokens=8_000))
+    assert _body(sent[1])["max_output_tokens"] == 16
+
+
+def test_the_provider_prompt_count_teaches_the_next_fit(make_engine) -> None:
+    sent: list[httpx.Request] = []
+    engine = make_engine(
+        _replay("text_usage.sse", sent=sent),
+        limits=_limits(context_length=24_000, max_output_tokens=8_192),
+    )
+    prompt = "x" * 40_000
+    assert engine._output_fit.scale is None
+
+    list(engine.stream(prompt, max_tokens=8_000))
+    # The fixture reports 42 input tokens, far under chars/4: the ratio floors at 1.0.
+    assert engine._output_fit.scale == 1.0
+    list(engine.stream(prompt, max_tokens=8_000))
+
+    assert _body(sent[1])["max_output_tokens"] > _body(sent[0])["max_output_tokens"]
+
+
+def _bind_chat(engine: object, session_id: str, agent_id: str | None = None) -> None:
+    from sidecar.runtime.local_engine.request_context import current_request_context
+
+    engine.begin_request_context(request_id="req-1", agent_id=agent_id)  # type: ignore[attr-defined]
+    context = current_request_context(engine)
+    assert context is not None
+    context["session_id"] = session_id
+
+
+# -- prompt cache key (row 230) ----------------------------------------------------------------
+
+
+def test_openai_host_gets_a_stable_cache_key_per_chat(make_engine) -> None:
+    sent: list[httpx.Request] = []
+    engine = make_engine(_replay("text_usage.sse", sent=sent))
+    _bind_chat(engine, "chat-a")
+    list(engine.stream("hi", max_tokens=300))
+    list(engine.stream("again", max_tokens=300))
+    _bind_chat(engine, "chat-b")
+    list(engine.stream("hi", max_tokens=300))
+    _bind_chat(engine, "chat-a", agent_id="agent-7")
+    list(engine.stream("hi", max_tokens=300))
+
+    keys = [_body(request)["prompt_cache_key"] for request in sent]
+    assert keys[0] == keys[1]
+    assert len({keys[0], keys[2], keys[3]}) == 3
+
+
+def test_another_responses_host_gets_no_cache_key(make_engine) -> None:
+    sent: list[httpx.Request] = []
+    engine = make_engine(
+        _replay("text_usage.sse", sent=sent),
+        descriptor=_descriptor(
+            provider_id="azure-x", endpoint="https://example.openai.azure.com/openai/v1"
+        ),
+    )
+    _bind_chat(engine, "chat-a")
+
+    list(engine.stream("hi", max_tokens=300))
+
+    assert "prompt_cache_key" not in _body(sent[0])

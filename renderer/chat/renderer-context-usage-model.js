@@ -12,7 +12,6 @@
 
   var DEFAULT_MAX_AGE_MS = 12 * 60 * 60 * 1000;
   var DEFAULT_MAX_ENTRIES = 200;
-  var RECENT_TURN_GROUP_LIMIT = 6;
   var ATTACHMENT_IMAGE_TOKEN_ESTIMATE = 768;
   var ATTACHMENT_AUDIO_TOKEN_ESTIMATE = 1024;
 
@@ -35,11 +34,6 @@
 
   function normalizeSessionId(value) {
     return String(value || '').trim();
-  }
-
-  function normalizeHistoryScope(value) {
-    var scope = String(value || '').trim().toLowerCase();
-    return scope === 'fresh' || scope === 'recent' ? scope : 'session';
   }
 
   function estimateTextTokens(text) {
@@ -152,41 +146,6 @@
     return metaById;
   }
 
-  function isPlainUserAnchorMessage(message) {
-    return Boolean(
-      message
-      && typeof message === 'object'
-      && !Array.isArray(message)
-      && String(message.role || '').trim() === 'user'
-      && !String(message.kind || '').trim()
-    );
-  }
-
-  function selectRecentTurnGroups(messages, maxGroups) {
-    var groups = [];
-    var currentGroup = [];
-    var list = Array.isArray(messages) ? messages : [];
-    for (var index = 0; index < list.length; index += 1) {
-      var message = list[index];
-      if (isPlainUserAnchorMessage(message)) {
-        if (currentGroup.length) groups.push(currentGroup);
-        currentGroup = [message];
-      } else if (currentGroup.length) {
-        currentGroup.push(message);
-      }
-    }
-    if (currentGroup.length) groups.push(currentGroup);
-    return groups.slice(-Math.max(0, Number(maxGroups) || 0)).flat();
-  }
-
-  function selectContextEstimateMessages(messages, historyScope) {
-    var list = Array.isArray(messages) ? messages : [];
-    var scope = normalizeHistoryScope(historyScope);
-    if (scope === 'fresh') return [];
-    if (scope === 'recent') return selectRecentTurnGroups(list, RECENT_TURN_GROUP_LIMIT);
-    return list;
-  }
-
   function isContextEstimateMessage(message) {
     if (!message || typeof message !== 'object' || Array.isArray(message)) return false;
     var kind = String(message.kind || '').trim();
@@ -199,8 +158,9 @@
     return role === 'user' || role === 'assistant' || role === 'system' || (role === 'context' && (kind === 'session_message' || kind === 'session_handoff'));
   }
 
-  function estimateContextMessagesTokens(messages, historyScope) {
-    var selected = selectContextEstimateMessages(messages, historyScope);
+  /* The send carries the whole session (row 230: no History scope setting), so the estimate counts all of it. */
+  function estimateContextMessagesTokens(messages) {
+    var selected = Array.isArray(messages) ? messages : [];
     var total = 0;
     for (var index = 0; index < selected.length; index += 1) {
       if (!isContextEstimateMessage(selected[index])) continue;
@@ -215,9 +175,11 @@
     for (var index = 0; index < list.length; index += 1) {
       var entry = list[index];
       if (!entry || typeof entry !== 'object') continue;
-      total += String(entry.kind || '').trim().toLowerCase() === 'audio'
-        ? ATTACHMENT_AUDIO_TOKEN_ESTIMATE
-        : ATTACHMENT_IMAGE_TOKEN_ESTIMATE;
+      var durationMs = Number(entry.durationMs);
+      // Audio is about 13 tokens per second; a clip with no usable duration keeps the flat estimate.
+      total += String(entry.kind || '').trim().toLowerCase() !== 'audio' ? ATTACHMENT_IMAGE_TOKEN_ESTIMATE
+        : Number.isFinite(durationMs) && durationMs > 0 ? Math.ceil(durationMs / 1000 * 13)
+          : ATTACHMENT_AUDIO_TOKEN_ESTIMATE;
     }
     return total;
   }
@@ -247,23 +209,15 @@
   function buildContextUsageEstimate(messages, options) {
     var opts = options || {};
     var list = Array.isArray(messages) ? messages : [];
-    var historyScope = normalizeHistoryScope(opts.historyScope);
     var compactionContext = normalizeCompactionContext(opts.compactionContext);
     var messageTokens;
     var usageSource = 'estimate';
-    if (
-      historyScope === 'session'
-      && compactionContext
-      && list.length >= compactionContext.boundary_message_count
-    ) {
+    if (compactionContext && list.length >= compactionContext.boundary_message_count) {
       messageTokens = (compactionContext.replacement_tokens || compactionContext.tokens_after)
-        + estimateContextMessagesTokens(
-          list.slice(compactionContext.boundary_message_count),
-          'session'
-        );
+        + estimateContextMessagesTokens(list.slice(compactionContext.boundary_message_count));
       usageSource = 'compaction';
     } else {
-      messageTokens = estimateContextMessagesTokens(list, historyScope);
+      messageTokens = estimateContextMessagesTokens(list);
     }
     var usedTokens = messageTokens
       + normalizeNonnegativeInteger(opts.overheadTokens)
@@ -273,7 +227,7 @@
      * record's threshold keeps the fallback on the SAME denominator (no ~2x
      * jump), and its usedTokens floors the numerator so a model switch cannot
      * collapse it to the bare chars/4 sum. The floor applies only when the
-     * estimate is already renderable — a fresh scope still reads as empty. */
+     * estimate is already renderable. */
     var priorUsedTokens = normalizePositiveInteger(opts.priorUsedTokens);
     if (priorUsedTokens > usedTokens) usedTokens = priorUsedTokens;
     var contextLimit = normalizePositiveInteger(opts.contextLimit);
@@ -289,16 +243,15 @@
     };
   }
 
-  function resolveContextTarget(data, options) {
-    var opts = options || {};
-    var threshold = normalizePositiveInteger(data && data.compactThresholdTokens);
-    var autoCompactEnabled = opts.autoCompactEnabled !== false;
-    if (autoCompactEnabled && threshold > 0) {
-      return { limit: threshold, type: 'auto_compact', exact: true };
-    }
+  function resolveContextTarget(data, options) { // row 206: the window when known; the auto-compact point is only its mark
     var contextLimit = normalizePositiveInteger(data && data.contextLimit);
     if (contextLimit > 0) {
       return { limit: contextLimit, type: 'context_window', exact: true };
+    }
+    var threshold = normalizePositiveInteger(data && data.compactThresholdTokens);
+    var autoCompactEnabled = (options || {}).autoCompactEnabled !== false;
+    if (autoCompactEnabled && threshold > 0) {
+      return { limit: threshold, type: 'auto_compact', exact: true };
     }
     return { limit: 0, type: '', exact: false };
   }
@@ -360,11 +313,10 @@
     var opts = options || {};
     var attachments = Array.isArray(opts.attachments) ? opts.attachments : [];
     var attachmentSignature = attachments.map(function attachmentPart(entry) {
-      return [String(entry?.id || ''), String(entry?.kind || ''), Number(entry?.sizeBytes || 0)].join(':');
+      return [String(entry?.id || ''), String(entry?.kind || ''), Number(entry?.sizeBytes || 0), Number(entry?.durationMs || 0)].join(':');
     }).join('|');
     var compaction = normalizeCompactionContext(opts.compactionContext);
     return [
-      normalizeHistoryScope(opts.historyScope),
       normalizePositiveInteger(opts.contextLimit),
       /* Both continuity inputs shape the estimate, so both join the memo key;
        * an omitted input lets a stale estimate survive the record changing. */
@@ -581,7 +533,6 @@
     ATTACHMENT_AUDIO_TOKEN_ESTIMATE: ATTACHMENT_AUDIO_TOKEN_ESTIMATE,
     ATTACHMENT_IMAGE_TOKEN_ESTIMATE: ATTACHMENT_IMAGE_TOKEN_ESTIMATE,
     HANDOFF_PREAMBLE_CHARS: HANDOFF_PREAMBLE_CHARS,
-    RECENT_TURN_GROUP_LIMIT: RECENT_TURN_GROUP_LIMIT,
     buildContextUsageEstimate: buildContextUsageEstimate,
     buildMessageTokenMeta: buildMessageTokenMeta,
     createContextUsageStore: createContextUsageStore,
@@ -589,11 +540,9 @@
     estimateContextMessagesTokens: estimateContextMessagesTokens,
     estimateTextTokens: estimateTextTokens,
     normalizeCompactionContext: normalizeCompactionContext,
-    normalizeHistoryScope: normalizeHistoryScope,
     normalizePositiveInteger: normalizePositiveInteger,
     normalizeUsagePayload: normalizeUsagePayload,
     resolveContextTarget: resolveContextTarget,
-    selectContextEstimateMessages: selectContextEstimateMessages,
     walkMessageTokenEstimates: walkMessageTokenEstimates,
   };
 });

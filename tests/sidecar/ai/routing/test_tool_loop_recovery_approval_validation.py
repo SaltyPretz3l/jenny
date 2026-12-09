@@ -218,7 +218,21 @@ def test_multiline_prevalidation_follows_the_launching_shell(
         assert outcome["error_code"] == CMP_TOOL_COMMAND_BLOCKED
 
 
-def test_a_writing_helper_never_suspends_for_approval(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "helper_fields",
+    [
+        {"sub_agent_write_mode": True},
+        # Open WebUI 0.13.4 review (2026-12-07): any depth-1 helper, the read-only kind
+        # included, parked its round on a card no one saw and handed back a blank report.
+        # A read-only helper reaches the gate through an Ask rule or paranoid safety
+        # (test_read_only_command_grant.py); the refusal keys on depth alone.
+        {"agent_depth": 1, "agent_surface": "sub_agent"},
+    ],
+    ids=["writing_helper", "depth_one_helper"],
+)
+def test_a_helper_never_suspends_for_approval(
+    tmp_path: Path, helper_fields: dict[str, object]
+) -> None:
     """Row 184 W3: the call that would need a card fails, and the helper carries on."""
     import hashlib
 
@@ -262,6 +276,8 @@ def test_a_writing_helper_never_suspends_for_approval(tmp_path: Path) -> None:
                 )
             ),
             _ToolPlan(result=GenerationResult(content="I could not delete old.txt.")),
+            # A depth-1 helper whose answer is not a structured report retries once.
+            _ToolPlan(result=GenerationResult(content="I could not delete old.txt.")),
         ]
     )
     router = _build_router(
@@ -283,7 +299,7 @@ def test_a_writing_helper_never_suspends_for_approval(tmp_path: Path) -> None:
             approvals_pre_granted=False,
             execution_context=worktree_context,
             workspace_root_present=True,
-            sub_agent_write_mode=True,
+            **helper_fields,  # type: ignore[arg-type]
         ),
     )
 

@@ -18,13 +18,13 @@ const nodePath = require('node:path');
 
 const { runWorkspaceGit, literalPathspec } = require('./workspace-git-executor');
 const { probeHeadState } = require('./workspace-git-root-guard');
+const { looksBinary, stillContained, withFileFacts } = require('./workspace-file-lines');
 
 const MAX_DIFF_CHARS = 200000;
 const MAX_LISTED_FILES = 500;
 const MAX_UNTRACKED_READS = 200;
 const MAX_UNTRACKED_FILE_BYTES = 256 * 1024;
 const MAX_UNTRACKED_TOTAL_BYTES = 4 * 1024 * 1024;
-const BINARY_SNIFF_BYTES = 8000;
 const GIT_ARGS_PREFIX = ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '-M'];
 
 function stableReason(value, fallback = 'git_failed') {
@@ -75,7 +75,8 @@ function isInside(rootReal, candidate, path = nodePath) {
 }
 
 // Real path of `rel` under `root` with symlinks/junctions resolved. A missing
-// leaf (deleted file) resolves through its deepest existing ancestor.
+// leaf (deleted file) resolves through its deepest existing ancestor. `target`
+// is the path before links are resolved, for a caller that must refuse a link.
 async function resolveContained(root, rel, { fs = fsPromises, path = nodePath } = {}) {
   let rootReal;
   try {
@@ -91,7 +92,7 @@ async function resolveContained(root, rel, { fs = fsPromises, path = nodePath } 
     try {
       const real = path.join(await fs.realpath(probe), ...tail.reverse());
       return isInside(rootReal, real, path)
-        ? { ok: true, rootReal, real, exists: tail.length === 0 }
+        ? { ok: true, rootReal, real, target, exists: tail.length === 0 }
         : { ok: false, reason: 'path_outside_workspace' };
     } catch (error) {
       if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') return { ok: false, reason: 'file_unreadable' };
@@ -104,13 +105,6 @@ async function resolveContained(root, rel, { fs = fsPromises, path = nodePath } 
   return { ok: false, reason: 'file_unreadable' };
 }
 
-// First BINARY_SNIFF_BYTES decide binary (NUL byte), the git heuristic.
-function looksBinary(buffer) {
-  const limit = Math.min(buffer.length, BINARY_SNIFF_BYTES);
-  for (let i = 0; i < limit; i += 1) if (buffer[i] === 0) return true;
-  return false;
-}
-
 function countLines(text) {
   if (!text) return 0;
   let count = 0;
@@ -118,7 +112,8 @@ function countLines(text) {
   return text.charCodeAt(text.length - 1) === 10 ? count : count + 1;
 }
 
-// One bounded read of a regular, in-root file. Never follows a leaf link.
+// One bounded read of a regular, in-root file. Never follows a leaf link, and
+// refuses a handle that is no longer the file at the contained path.
 async function readBounded(resolved, { fs = fsPromises } = {}) {
   let stat;
   try {
@@ -130,6 +125,7 @@ async function readBounded(resolved, { fs = fsPromises } = {}) {
   let handle;
   try {
     handle = await fs.open(resolved.real, 'r');
+    if (!(await stillContained(handle, resolved, fs))) return { ok: false, reason: 'path_outside_workspace' };
     const buffer = Buffer.alloc(Math.min(stat.size, MAX_UNTRACKED_FILE_BYTES) + 1);
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
     const truncated = bytesRead > MAX_UNTRACKED_FILE_BYTES;
@@ -284,7 +280,7 @@ function createWorkspaceGitChangeSummary({
     };
   }
 
-  // -> { ok:true, path, change, binary, truncated, diff } | { ok:false, reason }
+  // -> { ok:true, path, change, binary, truncated, diff, old_line_count, new_line_count, fingerprint } | { ok:false, reason }
   async function getChangeDiff({ gitService, root, path: requestedPath, signal = null } = {}) {
     if (!root || typeof gitService?.getStatus !== 'function') return { ok: false, reason: 'no_workspace' };
     const status = await gitService.getStatus({ signal });
@@ -304,10 +300,15 @@ function createWorkspaceGitChangeSummary({
     const args = [...GIT_ARGS_PREFIX, headInfo.hasHead ? 'HEAD' : '--cached', '--', ...specs];
     const result = await runRead(root, args, signal);
     if (!result.success) return { ok: false, reason: 'git_failed' };
-    return diffResult(entry.path, change, String(result.stdout || ''));
+    return withFileFacts(diffResult(entry.path, change, String(result.stdout || '')), resolved, { fs });
   }
 
+  // The lines and the fingerprint come from the one bounded read the diff was built from.
   async function untrackedDiff(filePath, resolved, change) {
+    return withFileFacts(await untrackedBody(filePath, resolved, change), resolved, { fs });
+  }
+
+  async function untrackedBody(filePath, resolved, change) {
     const read = await readBounded(resolved, { fs });
     if (!read.ok) return { ok: false, reason: read.reason };
     if (!read.regular) return { ok: true, path: filePath, change, binary: false, truncated: false, diff: '' };

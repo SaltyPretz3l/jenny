@@ -202,8 +202,10 @@
       return chatView?.querySelector?.(':scope > .chat-pane[data-pane-focused="true"]') || chatView;
     }
 
+    // Row 206 C11: the pane's permission dock sits directly above the message box and moves with it.
     function movableNodes(nodes) {
-      return [nodes.chatThreadStage, nodes.composerWrap]
+      const above = nodes.composerWrap?.previousElementSibling || null;
+      return [nodes.chatThreadStage, above?.hasAttribute?.('data-approval-dock') ? above : null, nodes.composerWrap]
         .filter((node) => Boolean(node && typeof node.parentNode !== 'undefined'));
     }
 
@@ -326,7 +328,7 @@
       const shouldRestoreEditorFocus = focusIsInside(dom.ideChatDock, doc);
       const focusedBeforeMove = captureMovableFocus(movable, doc);
       for (const node of movable) {
-        if (paneRoot && node === nodes.composerWrap) host.appendChild(node);
+        if (paneRoot && node !== nodes.chatThreadStage) host.appendChild(node); // the dock, then the message box, last in the pane
         else host.insertBefore(node, anchor && anchor.parentNode === host ? anchor : null);
       }
       leaving?.layout();

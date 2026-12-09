@@ -16,6 +16,7 @@ const path = require('node:path');
 
 const { loadAccelerationCatalog } = require('./backend/llama-server-acceleration');
 const { modelFamily, pairProjector, splitGgufFiles } = require('./llama-server-gguf-files');
+const { isRecord: isPlainObject } = require('./value-utils');
 
 const DEFAULT_CATALOG_PATH = path.join(__dirname, '..', 'config', 'gguf-companions.json');
 const SCHEMA_VERSION = 1;
@@ -36,7 +37,6 @@ const SAVE_AS = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.gguf$/;
 const isSeparateMtpFamily = (family) => Boolean(family && family.mtp === 'yes' && family.mtpShape === 'separate');
 const SHA256 = /^[0-9a-f]{64}$/;
 
-const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isPositiveSafeInteger = (value) => Number.isSafeInteger(value) && value > 0;
 
 function validateRepoPath(repoPath) {
@@ -231,10 +231,13 @@ const lower = (value) => String(value).toLowerCase();
 const includesFold = (list, value) => Array.isArray(list)
   && typeof value === 'string' && list.some((item) => lower(item) === lower(value));
 
-// The Hugging Face repo path a header's base-model URL names, or ''.
+// The Hugging Face repo path a header's base-model URL names, or ''. Trailing slashes
+// are cut by a loop: a /\/+$/ regex is quadratic on a crafted 64 KB header string.
 function repoOfUrl(url) {
   if (typeof url !== 'string' || !url.startsWith(HF_PREFIX)) return '';
-  return url.slice(HF_PREFIX.length).replace(/\/+$/, '');
+  let end = url.length;
+  while (end > HF_PREFIX.length && url[end - 1] === '/') end -= 1;
+  return url.slice(HF_PREFIX.length, end);
 }
 
 function headerBaseModelRepos(kv) {
@@ -308,10 +311,16 @@ function companionDownloadUrl(file) {
 
 module.exports = {
   DEFAULT_CATALOG_PATH,
+  MAX_BYTES,
+  REPO,
+  REVISION,
   SAVE_AS,
+  SHA256,
   companionDownloadUrl,
   isSeparateMtpFamily,
   loadCompanionCatalog,
   matchCompanionEntry,
+  repoOfUrl,
   validateCompanionCatalog,
+  validateRepoPath,
 };

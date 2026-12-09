@@ -51,6 +51,7 @@ function createHarness({
   modelFitEstimates = null,
   hardwareProfile = null,
   memory = null,
+  localEngines = null, readHeader, currentModel = 'gemma3:latest',
 } = {}) {
   const state = {
     model: { streamInactivitySecondsByModel: {}, generationProfilesByModel: {} },
@@ -68,6 +69,7 @@ function createHarness({
     },
     getModelTuning: () => structuredClone(state.model),
     getCompactionTuning: () => structuredClone(state.compaction),
+    getLocalEngines: () => localEngines,
     updateModelTuning(patch) {
       const modelId = patch.modelId;
       if (Object.hasOwn(patch, 'streamInactivitySeconds')) {
@@ -92,7 +94,7 @@ function createHarness({
     },
   };
   const backendService = {
-    currentModel: 'gemma3:latest',
+    currentModel,
     currentEngineType: engineType,
     activeStreams: new Map(active ? [['stream-1', {}]] : []),
     getBackendStatus: () => ({ native_context_length: nativeContextLength }),
@@ -122,7 +124,7 @@ function createHarness({
     },
   };
   return {
-    service: new ModelTuningService({ shellConfigService, backendService, offlineIntelligenceService }),
+    service: new ModelTuningService({ shellConfigService, backendService, offlineIntelligenceService, readHeader }),
     state,
     shellConfigService,
     logs,
@@ -577,4 +579,22 @@ test('contains config read and write failures behind structured results', async 
   assert.equal(readResult.reason, 'config_read_failed');
   assert.equal(unreadable.refreshCalls, 0);
   assert.deepEqual(unreadable.state.compaction.ratioByModel, {});
+});
+
+test('a saved llama-server GGUF header supplies the trained window of a model that is not served', async () => {
+  const id = 'qwen4exp-27b';
+  const saved = { engine: 'llama-server', tag: id, modelPath: path.join(os.tmpdir(), 'qwen4exp-27b-Q4_K_M.gguf') };
+  const run = async (entry, length, { throws = false, serve = false } = {}) => {
+    let reads = 0;
+    const readHeader = () => { reads += 1; if (throws) throw new Error('unreadable'); return { architecture: 'qwen4exp', kv: { 'qwen4exp.context_length': length } }; };
+    const localEngines = { openaiCompatible: { managed: { perModel: entry ? { [id]: entry } : {} } } };
+    const harness = createHarness({ nativeContextLength: serve ? 524288 : 0, modelRecommendations: [], localEngines, readHeader, currentModel: serve ? id : 'other' });
+    return harness.service.update({ modelId: id, contextLength: 262144 }).then((r) => [r.status === 'applied' ? r.preflight.warning : r.reason, r.preflight.contextLimit, reads]);
+  };
+  for (const [length, expected] of [[1048576, 'hardware_fit_unverified'], [131072, 'exceeds_native_context']]) assert.deepEqual(await run(saved, length), [expected, length, 1]);
+  // Row 205 F17: before the header read, each of these was rejected the same way.
+  assert.deepEqual(await run(null, 1048576), ['hardware_profile_unavailable', 32768, 0], 'no saved entry');
+  assert.deepEqual(await run({ ...saved, engine: 'ollama' }, 1048576), ['hardware_profile_unavailable', 32768, 0], 'not llama-server');
+  assert.deepEqual(await run(saved, 1048576, { throws: true }), ['hardware_profile_unavailable', 32768, 1], 'unreadable header');
+  assert.equal((await run(saved, 131072, { serve: true }))[2], 0, 'a served model is never read from its file');
 });

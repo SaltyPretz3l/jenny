@@ -174,8 +174,8 @@ test('live cancellation patch settles an edit row and stops its shared elapsed c
   assert.deepEqual(
     Array.from(window.document.querySelectorAll('#chatTimeline [data-turn-elapsed][data-elapsed-started-at]'))
       .map((node) => node.closest('[data-row-kind]')?.getAttribute('data-row-kind')),
-    ['work_ledger'],
-    'only the live steps heading may still carry a ticking elapsed node'
+    ['work_ledger', 'now_line'],
+    'only the live steps heading and the steady line (row 206) may still carry a ticking elapsed node'
   );
   assert.equal(timelineClock.isRunning(), true);
 
@@ -444,7 +444,7 @@ test('renderer renders run_command with empty output fallback and exit badge', a
   assert.match(expandedDetails.textContent, /exit 0/);
 });
 
-test('renderer auto-expands pending approval and denied tool rows', async (t) => {
+test('renderer auto-expands pending approval and denied tool rows (row 206: the waiting step stays folded, its card stays answerable)', async (t) => {
   const sessionId = 'session-tool-auto-expand';
   const streamId = `stream-${sessionId}`;
   // Ht-E: settled calls re-project as trace rows; unsettled calls keep the
@@ -496,16 +496,18 @@ test('renderer auto-expands pending approval and denied tool rows', async (t) =>
   await waitForUi(window, 30);
 
   // The still-pending (unsettled, mid-stream) approval row is owned by the live
-  // reducer, which keeps rendering the classic auto-expanded tool-call-block with
-  // its inline approval affordance.
+  // reducer, which keeps rendering the classic tool-call-block. Row 206 C11: a
+  // waiting step no longer opens itself. This stream sends no approval event, so
+  // no card is docked: the block keeps its own card, outside the folded details,
+  // and the call can still be answered.
   const pendingHeader = window.document.querySelector('[data-call-id="call-pending-1"] .tool-call-header');
   const pendingBlock = window.document.querySelector('[data-call-id="call-pending-1"]');
-  const pendingDetails = pendingBlock.querySelector('.tool-call-details');
+  const pendingCard = pendingBlock.querySelector('.tool-approval-block');
 
   assert.equal(pendingBlock.getAttribute('data-tool-status'), 'awaiting_approval');
-  assert.equal(pendingHeader.getAttribute('aria-expanded'), 'true');
-  assert.equal(pendingDetails.hidden, false);
-  assert.match(pendingBlock.textContent, /Allow|Always allow/);
+  assert.equal(pendingHeader.getAttribute('aria-expanded'), 'false');
+  assert.equal(pendingCard.parentElement, pendingBlock, 'the card is not inside the folded details');
+  assert.match(pendingCard.textContent, /Allow|Always allow/);
 
   // The denied call has settled, so trace re-projection owns it: a single
   // tool-call-row whose canonical visible state is denied, surfaced via the

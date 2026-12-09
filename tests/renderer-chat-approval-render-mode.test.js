@@ -169,6 +169,11 @@ test('a mid-turn tool approval does not degrade the timeline to a full render pe
     policyConsequence: 'runs a shell command',
   });
   await waitForUi(window, 80);
+  // Row 206 C11: the card opens in the dock; the chat gains no card and its waiting step is not opened.
+  const chat = doc.getElementById('chatTimeline');
+  assert.ok(doc.querySelector('[data-approval-dock]:not([hidden]) .tool-approval-block'), 'the card is in the dock');
+  assert.equal(chat.querySelector('.tool-approval-block, .tool-approve-btn, .tool-deny-btn'), null, 'the chat holds no card');
+  assert.equal(chat.querySelector('.tool-call-block[data-tool-call-id="call-1"] details[open], details[data-tool-call-id="call-1"][open]'), null);
 
   // The user accepts: the tool leaves pending_approval and executes.
   await emit({
@@ -191,6 +196,7 @@ test('a mid-turn tool approval does not degrade the timeline to a full render pe
     durationMs: 4,
   });
   await waitForUi(window, 100);
+  assert.equal(doc.querySelector('[data-approval-dock]').hidden, true, 'the dock closes with the answer');
 
   // Drain the approval's own (legitimately structural) renders so the
   // measurement below covers only post-approval TOKEN deltas.

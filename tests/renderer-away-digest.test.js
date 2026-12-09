@@ -285,6 +285,26 @@ test('the in-progress line counts running, pending, and paused only', async () =
   h.close();
 });
 
+test('requests kept for the owner get one line above the rest, and an answered one is not counted', async () => {
+  const h = harness({ work: [work({ work_id: 'paused', status: 'paused' })] });
+  await h.reader.refresh();
+  h.render();
+  assert.equal(h.body.querySelector('.away-digest__waiting'), null);
+  h.state.parkedToolApprovals = new Map([
+    ['p1', { parked_id: 'p1', status: 'parked' }], ['p2', { parked_id: 'p2', status: 'parked' }],
+    ['p3', { parked_id: 'p3', status: 'approved' }],
+  ]);
+  h.render();
+  assert.equal(h.body.firstElementChild.textContent, '2 requests are waiting for your answer');
+  h.state.parkedToolApprovals.delete('p2');
+  h.render();
+  assert.equal(h.body.querySelector('.away-digest__waiting').textContent, '1 request is waiting for your answer');
+  h.state.parkedToolApprovals.clear();
+  h.render();
+  assert.equal(h.body.querySelector('.away-digest__waiting'), null);
+  h.close();
+});
+
 test('chrome passes read once on panel arrival and never read Home', async () => {
   const h = harness();
   const workspace = h.document.getElementById('workspace');

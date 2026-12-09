@@ -182,7 +182,21 @@ function createUnattendedGuard({
     };
   }
 
-  return { start, stop, tick, snapshot };
+  /** Row 186: whether the owner is away by this guard's own rule (guard on, idle at or past its threshold).
+   * Anything unreadable means "not away". */
+  function isAway() {
+    try {
+      if (isEnabled() !== true || typeof powerMonitor?.getSystemIdleTime !== 'function') return false;
+      const thresholdMinutes = getThresholdMinutes();
+      if (!Number.isFinite(thresholdMinutes) || thresholdMinutes < 1) return false;
+      const idleSeconds = idleSecondsNow();
+      return Number.isFinite(idleSeconds) && idleSeconds >= thresholdMinutes * 60;
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  return { start, stop, tick, snapshot, isAway };
 }
 
 module.exports = {

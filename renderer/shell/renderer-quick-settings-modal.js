@@ -319,7 +319,7 @@
             : '')
           || ''
         ).trim().toLowerCase();
-        const tuningSupported = !engineType || ['ollama', 'vllm', 'openai-compatible'].includes(engineType);
+        const tuningSupported = !engineType || ['ollama', 'vllm', 'openai-compatible', 'api-provider'].includes(engineType);
         modelRow.label.textContent = modelId || jt('quickSettings.noModel', 'No model selected');
         if (modelId) modelRow.label.setAttribute('title', modelId); else modelRow.label.removeAttribute('title');
         modelRow.label.toggleAttribute('data-empty', !modelId);

@@ -4,6 +4,7 @@
 
 A project is a folder Jenny works in. Its chats, memories and file access stay with it. In practice the Workspace folder is the project: when you choose a Workspace folder, Jenny creates the project for it, and new chats start in the current project.
 
+- A team project is something else: it lives on a team's host and is set up on the Team tab, not from a Workspace folder. See the "team" page, "Setting up a team project".
 - General is the project with no folder. Chats in General can talk, but file tools are off for them. General cannot be deleted and cannot own a Workspace folder.
 - A chat with no Workspace folder shows a hint: "No Workspace folder set - file tools are off for this chat", with a Set Workspace folder button.
 - The project pill inside the composer's chat-tools panel picks which project a chat belongs to. Moving a chat to another project (row menu, Move to project) moves its file access and memories with it. A busy chat is skipped, and the move offers Undo.

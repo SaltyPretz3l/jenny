@@ -21,6 +21,8 @@ const hint = (h) => h.view.q('.team-composer__hint').textContent;
 const row = (h, seq) => h.view.q(`.team-msg[data-message-id="${msgId(seq)}"]`);
 const editBox = (h, seq) => row(h, seq)?.querySelector('.team-edit__input') || null;
 const strip = (text) => String(text).replace(/[⁨⁩]/g, '');
+const SAVE_GREY = 'Save as decisionDecisions belong to a project. Save one from a project’s channel or a Project Chat.'; // greyed in #team (Phase 4)
+const PIN_GREY = 'Pin to board…You have no project to pin to.'; // greyed, not hidden: #team has no writable project here
 const pick = (h, label) => [...menu(h).querySelectorAll('.inv-context-menu-item')].find((el) => el.textContent.trim() === label).click();
 
 // ------------------------------------------------------------------ composer
@@ -64,7 +66,7 @@ test('two Enters while a post is in flight send it once', async (t) => {
 test('the composer stays usable while reconnecting and offline, and the hint says when it sends', async (t) => {
   const { h } = await openChat();
   t.after(h.restore);
-  assert.equal(hint(h), 'Markdown · Enter to send');
+  assert.equal(hint(h), 'Enter sends · Ctrl+Enter asks Jenny');
   h.listeners.state({ teams: [memberTeam({ state: 'reconnecting' })] });
   await flush();
   assert.equal(hint(h), 'Sends when reconnected');
@@ -92,7 +94,7 @@ test('too large and the draft limit are said in the hint, by their words, and th
   assert.equal(hint(h), 'This message is too long to send. Shorten it and try again.');
   assert.equal(input(h).value, 'a very long text');
   type(h, 'a very long text, shorter');
-  assert.equal(hint(h), 'Markdown · Enter to send', 'typing takes the words away');
+  assert.equal(hint(h), 'Enter sends · Ctrl+Enter asks Jenny', 'typing takes the words away');
   t.mock.timers.tick(500);
   await micro();
   assert.equal(hint(h), 'Jenny cannot keep more drafts. This text stays here but is not saved as a draft.');
@@ -193,7 +195,7 @@ test('leaving the view saves the draft once, at once', async (t) => {
 
 // ------------------------------------------------------------- mentions and typing
 
-test('the mention list: people and @channel, no @Jenny, names as text, keyboard reachable, picking inserts text', async (t) => {
+test('the mention list: @Jenny, people and @channel, names as text, keyboard reachable, picking inserts text', async (t) => {
   const members = [chatMember(ME, '<img src=x onerror=boom()>Olive', { role: 'owner' }), chatMember(DOT, 'Dot'), chatMember(MAYA, 'Maya')];
   const { h } = await openChat({ members });
   t.after(h.restore);
@@ -202,13 +204,13 @@ test('the mention list: people and @channel, no @Jenny, names as text, keyboard 
   assert.equal(list.getAttribute('role'), 'listbox');
   assert.equal(list.hidden, false);
   const options = [...list.querySelectorAll('[role="option"]')];
-  assert.deepEqual(options.map((el) => el.querySelector('.team-row__name').textContent), ['<img src=x onerror=boom()>Olive', 'Maya', '@channel']);
+  assert.deepEqual(options.map((el) => el.querySelector('.team-row__name').textContent), ['@Jenny', '<img src=x onerror=boom()>Olive', 'Maya', '@channel']);
   assert.equal(list.querySelector('img'), null, 'a name with markup is text');
-  assert.ok(!list.textContent.includes('Jenny'));
+  assert.equal(options[0].getAttribute('aria-selected'), 'true', '@Jenny leads the list and is the first choice');
   const el = input(h);
   assert.equal(h.window.document.activeElement, el, 'the text area keeps the focus');
-  key(h, el, 'ArrowDown');
-  assert.equal(el.getAttribute('aria-activedescendant'), options[1].id);
+  for (let i = 0; i < 2; i += 1) key(h, el, 'ArrowDown');
+  assert.equal(el.getAttribute('aria-activedescendant'), options[2].id);
   key(h, el, 'Enter');
   assert.equal(list.hidden, true);
   assert.equal(el.value, '@Maya ');
@@ -306,7 +308,7 @@ test('edit in place: own messages only, with the row’s rev; Up opens the last 
   key(h, row(h, 3), 'e');
   assert.equal(editBox(h, 3), null, 'not on someone else’s message');
   row(h, 3).querySelector('[data-team-msg-action="more"]').click();
-  assert.deepEqual(menuLabels(h), ['Add reaction', 'PinP', 'Copy with source', 'Mark unread'], 'no Edit or Delete on someone else’s message for a member');
+  assert.deepEqual(menuLabels(h), ['Add reaction', 'PinP', SAVE_GREY, 'Copy with source', PIN_GREY, 'Mark unread'], 'no Edit or Delete on someone else’s message for a member');
   key(h, doc.activeElement, 'Escape');
   key(h, input(h), 'ArrowUp');
   const box = editBox(h, 2);
@@ -370,7 +372,7 @@ test('delete: your own message through the two-step confirm; Cancel sends nothin
   assert.equal(row(h, 2).querySelector('.team-confirm'), null);
   assert.equal(h.sent('chatDelete').length, 0, 'Cancel sends nothing');
   row(h, 2).querySelector('[data-team-msg-action="more"]').click();
-  assert.deepEqual(menuLabels(h), ['Add reaction', 'PinP', 'Copy with source', 'Edit', 'Delete', 'Mark unread']);
+  assert.deepEqual(menuLabels(h), ['Add reaction', 'PinP', SAVE_GREY, 'Copy with source', PIN_GREY, 'Edit', 'Delete', 'Mark unread']);
   pick(h, 'Delete');
   row(h, 2).querySelector('[data-team-msg-action="delete-confirm"]').click();
   await flush();
@@ -382,7 +384,7 @@ test('the team owner can delete anyone’s message, through the confirm', async 
   const { h } = await openChat({ teams: [snapshot()], host: hostState(), messages: [message(1)] }); // by Dot; this Jenny is Olive, the owner
   t.after(h.restore);
   row(h, 1).querySelector('[data-team-msg-action="more"]').click();
-  assert.deepEqual(menuLabels(h), ['Add reaction', 'PinP', 'Copy with source', 'Delete', 'Mark unread'], 'no Edit on someone else’s message');
+  assert.deepEqual(menuLabels(h), ['Add reaction', 'PinP', SAVE_GREY, 'Copy with source', PIN_GREY, 'Delete', 'Mark unread'], 'no Edit on someone else’s message');
   key(h, h.window.document.activeElement, 'Escape');
   row(h, 1).focus();
   key(h, row(h, 1), 'Delete');
@@ -444,7 +446,7 @@ test('a read-only member’s action row offers Mark unread only, and E and Delet
   const { h } = await openChat({ teams: [memberTeam({ role: 'read_only' })], messages: [message(1)] });
   t.after(h.restore);
   row(h, 1).querySelector('[data-team-msg-action="more"]').click();
-  assert.deepEqual(menuLabels(h), ['Add reactionRead-only members cannot react.', 'PinRead-only members cannot pin.P', 'Copy with source', 'Mark unread'], 'greyed with the reason (2b-2)');
+  assert.deepEqual(menuLabels(h), ['Add reactionRead-only members cannot react.', 'PinRead-only members cannot pin.P', SAVE_GREY, 'Copy with source', PIN_GREY, 'Mark unread'], 'greyed with the reason (2b-2)');
   key(h, h.window.document.activeElement, 'Escape');
   row(h, 1).focus();
   key(h, row(h, 1), 'e');
@@ -518,7 +520,7 @@ test('a message whose edit or delete is still queued offers neither Edit nor Del
   t.after(h.restore);
   for (const seq of [1, 2]) {
     row(h, seq).querySelector('[data-team-msg-action="more"]').click();
-    assert.deepEqual(menuLabels(h), ['Add reaction', 'PinP', 'Copy with source', 'Mark unread'], 'message ' + seq);
+    assert.deepEqual(menuLabels(h), ['Add reaction', 'PinP', SAVE_GREY, 'Copy with source', PIN_GREY, 'Mark unread'], 'message ' + seq);
     key(h, h.window.document.activeElement, 'Escape');
     row(h, seq).focus();
     key(h, row(h, seq), 'e');

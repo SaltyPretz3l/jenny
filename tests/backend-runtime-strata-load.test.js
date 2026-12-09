@@ -14,6 +14,12 @@ const { loadModel, unloadModel } = require('../services/backend/backend-runtime'
 const { isStrataModel, strataModelEntries } = require('../services/backend/strata-load-path');
 const { managedServerKindForModel } = require('../services/backend/ninfer-load-path');
 
+// Every initialize carries the load's AbortSignal (a newer request cancels it); the call log keeps the rest.
+function withoutSignal({ signal, ...rest }) {
+  assert.ok(signal instanceof AbortSignal, 'the initialize call carries the load signal');
+  return rest;
+}
+
 const MODEL = { id: 'inkling-2-mini-sq-20', displayName: 'Inkling 2 Mini', aliases: ['inkling-2-mini'], paramsB: 26.4 };
 
 function runtimeState(overrides = {}) {
@@ -65,7 +71,7 @@ function makeService({
     },
     _buildManagedStatusSnapshot: (extra = {}) => ({ model: '', model_loaded: false, ...extra }),
     _emitServiceLog(level, event, details) { logs.push({ level, event, details }); },
-    async _initializeManagedSidecar(options) { calls.push(['initialize', options]); },
+    async _initializeManagedSidecar(options) { calls.push(['initialize', withoutSignal(options)]); },
     async refreshStatusSnapshot() { return null; },
   };
   return service;
@@ -150,4 +156,88 @@ test('Unload stops a live Strata before the sidecar unload', async () => {
   await unloadModel(service, { stopManagedServer: true });
   assert.deepEqual(service.calls.slice(0, 2), [['strata.stop', {}], ['modelsUnload', undefined]]);
   assert.ok(service.logs.some(({ event }) => event === 'backend.model_unload_stopped_strata'));
+});
+
+// A real switch from a running NInfer to Strata through the real
+// runtime-shutdown controller and the three real managers (fake lifecycles):
+// the sidecar initializes once, after Strata is up; no server re-brokers, and
+// the lower servers stopping leaves Strata's load clock alone.
+test('a NInfer to Strata switch runs one sidecar initialize and no key re-broker', async () => {
+  const { createRuntimeShutdownController } = require('../services/main/runtime-shutdown');
+  const llamaLifecycle = require('../services/llama-server-lifecycle');
+  const artifact = { id: 'qwen3.8-27b-nvfp4', model_id: 'qwen3.8-27b-nvfp4', display_name: 'Qwen3.8 27B', supports_mtp: true, context_windows: [65536], default_context_window: 65536 };
+  const service = makeService();
+  const { calls } = service;
+  const states = [];
+  Object.assign(service, {
+    refreshes: [], _modelLifecycle: { state: 'unloaded' },
+    emit() { states.push(`${service._modelLifecycle.state} ${service._modelLifecycle.requested_model}`); },
+    ninferRuntime: {
+      install: { resolveExecutable: () => ({ ok: true, path: 'G:/engines/ninfer-serve.exe', version: '0.9.1' }) },
+      artifacts: { artifacts: [artifact], async resolveArtifactPath() { return { ok: true, path: 'G:/engines/models/q.ninfer', artifact }; } },
+      eligibility: async () => ({ eligible: true, reason: '', device: { index: 0 }, probed: true }),
+    },
+    async refreshManagedConfig(reason) { service.refreshes.push(reason); },
+  });
+  service.strataRuntime = {
+    enabled: true,
+    getState: () => runtimeState(),
+    async plan({ settings }) {
+      return { install: { root: 'C:/S' }, config: { exe: 'C:/S/e.exe', log: 'C:/u/l.log' }, slots: settings.slots, kv: settings.kv, vision: true, drafting: 'off', maxContext: 114432, fit: 114432, fitSource: 'measured', modelId: MODEL.id, displayName: 'Inkling 2 Mini', version: '0.1.67' };
+    },
+  };
+  const settings = () => ({
+    ...service.configService.getLocalEngines(),
+    ninfer: { lastUsedArtifactId: '', suggestionDismissed: false, contextSize: 65536, mtp: true, watchdog: { enabled: false, maxWatts: 460, maxTempC: 83 } },
+    strata: { lastUsed: false, slots: 4, kv: 'k8v8', vision: true, drafting: 'off' },
+  });
+  const quietWatchdog = () => ({ start() {}, stop() {}, tick: async () => ({}), isRunning: () => false, settle: async () => {} });
+  const controller = createRuntimeShutdownController({
+    app: { getPath: () => 'C:/jenny-user-data' },
+    processRef: { env: {}, resourcesPath: '', platform: 'win32' },
+    rootDir: 'C:/jenny-repo',
+    getShellConfigService: () => ({ getLocalEngines: settings, getState: () => ({ featureOverrides: {}, preferredEngineType: 'openai-compatible' }) }),
+    getBackendService: () => service,
+    llamaServerLifecycleImpl: { ...llamaLifecycle, sweepStaleApiKeyFiles() {} },
+    ninferLifecycleImpl: {
+      DEFAULT_NINFER_PORT: 8034,
+      NINFER_PID_FILENAME: 'ninfer-serve.pid',
+      async startNinferServer(options) {
+        return { pid: 777, port: 8034, baseUrl: 'http://127.0.0.1:8034/v1', apiKey: 'nkey', modelId: options.modelId, contextSize: options.contextSize, mtp: options.mtp, hostKvMib: 0, async stop() { return { confirmed: true }; }, stopSync() {} };
+      },
+    },
+    createNinferWatchdogImpl: quietWatchdog,
+    strataLifecycleImpl: {
+      DEFAULT_STRATA_PORT: 8035,
+      STRATA_PID_FILENAME: 'strata-serve.pid',
+      reapRecordedStrataServer() { return { reaped: false }; },
+      async startStrataServer() {
+        calls.push(['strata.launch']);
+        return { pid: 888, port: 8035, baseUrl: 'http://127.0.0.1:8035/v1', apiKey: 'f'.repeat(32), modelId: MODEL.id, contextSize: 114432, vision: true, async stop() { return { confirmed: true }; }, stopSync() {} };
+      },
+    },
+    createStrataWatchdogImpl: quietWatchdog,
+    resolveLaunchAccelerationImpl: () => ({ mode: 'off', reason: 'flag_off', extraArgs: [], drafter: '', vramHeadroomMb: 0 }),
+  });
+  service.options = {
+    getLlamaServerManager: () => controller.getLlamaServerManager(),
+    getNinferManager: () => controller.getNinferManager(),
+    getStrataManager: () => controller.getStrataManager(),
+  };
+  assert.equal((await controller.getNinferManager().ensureRunning({ artifactId: artifact.id })).state, 'ready');
+  // NInfer's own load was confirmed by the init that followed it.
+  service._managedEngineLoad = null;
+  service._modelLifecycle = { state: 'ready', requested_model: artifact.id, engine: 'openai-compatible' };
+  service.refreshes.length = 0;
+  calls.length = 0;
+  states.length = 0;
+  await loadModel(service, { model: MODEL.id, engine_type: 'openai-compatible' });
+  assert.equal(calls.filter(([name]) => name === 'initialize').length, 1);
+  assert.equal(calls.filter(([name]) => name === 'strata.launch').length, 1);
+  assert.equal(controller.getNinferManager().getStatus().state, 'stopped');
+  assert.equal(controller.getNinferManager().getStatus().stoppedBy, 'engine_switch');
+  assert.deepEqual(service.refreshes, []);
+  // NInfer stopping under Strata's live load neither unloads the lifecycle nor retargets it.
+  assert.ok(states.every((entry) => entry === `loading ${MODEL.id}`), JSON.stringify(states));
+  assert.equal(service._modelTransitionDepth, 0);
 });

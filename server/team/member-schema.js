@@ -17,6 +17,7 @@
 const {
   ID_PATTERNS, isId, isPublicKey, deriveTeamId,
 } = require('./ids');
+const { isRecord: isPlainObject } = require('../../services/value-utils');
 
 const SCHEMA_VERSION = 4;
 const ROLES = Object.freeze(['owner', 'member', 'read_only']);
@@ -88,10 +89,6 @@ const KEY_SETS = Object.freeze({
   invite: ['invite_id', 'invite_public_key', 'role', 'member_id', 'created_by', 'created_at', 'expires_at',
     'used_at', 'revoked_at', 'name_refusals'],
 });
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
 
 function hasExactKeys(value, keys) {
   const own = Object.keys(value);

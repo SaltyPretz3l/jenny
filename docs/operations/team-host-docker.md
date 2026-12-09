@@ -148,6 +148,37 @@ reasons, ids and counts only. A start that fails logs `team.start_failed` with
 its reason, for example `team_host_key_invalid` (no key file: run step 4) or
 `team_projects_root_missing` (no `projects/` folder in the data volume).
 
+## Without Docker, from a checkout
+
+The same host runs from a source checkout on a Linux machine. Linux only: the
+profile lock needs it. You need Node as pinned in `.nvmrc`, Python 3.11 or newer
+and Rust 1.91 or newer.
+
+1. In the checkout, run `npm ci`, then `npm run build:team-bridge`. The bridge is
+   built for the machine's own architecture (checked on arm64, a Raspberry Pi 5,
+   2026-12-06).
+2. Make a Python environment outside the checkout: `python3 -m venv <dir>`. On
+   x64, install the pinned packages with the hashes checked:
+   `<dir>/bin/pip install --require-hashes --only-binary=:all: -r server/requirements-lock.txt`.
+   The lock holds x64 hashes only. On another architecture, install the same
+   pinned versions without `--require-hashes`; that gives up the hash check.
+3. Copy `config/team-host.example.json` and edit the copy. Set these as absolute
+   paths the running user owns: `user_data_path`, `secrets_dir`,
+   `team.projects_root`, `team.import_dir` and `team.exchange_dir`. The data,
+   secrets, import and exchange folders are mode 0700. `projects/` and the trash
+   beside it must be on one filesystem (see "Where the data lives"). Add
+   `"python_executable": "<absolute path to that environment's python>"`.
+4. Run each command with `--config <absolute path of the copy>`:
+   `node server/cli.js team-keygen`, then `node server/cli.js team-init` (on a
+   terminal), then `node server/main.js` to start the host, and
+   `node server/cli.js team-doctor` to check it.
+5. Open the UDP `direct_port` in the machine's firewall.
+
+A start that logs `team_python_missing` means `python_executable` is wrong or
+absent: it names no file that can run. The setup and maintenance commands refuse
+with the same word. `team-doctor` prints `Python: present` or `Python: missing`
+before its bridge line, and a missing one fails the check.
+
 ## Where the data lives
 
 | Volume | Mounted at | Holds |
@@ -330,8 +361,9 @@ team as unreachable rather than deleted. To drop the volumes themselves, use
 | Maintenance against a running team server (all four commands need it stopped) | Unassigned |
 | A relay token source for a secret-file host: `relay_url` cannot be used headless | Unassigned |
 | The POSIX-only file cases (no-follow opens, hard links, directory sync on ext4, key file 0600 and link refusal, the `team-init` lock) have never run on Linux | The owner's first Linux run (the gates below) |
-| An arm64 or multi-arch image (amd64 only) | Unassigned |
+| An arm64 or multi-arch image: the image is amd64 only. For another architecture see "Without Docker, from a checkout" | Unassigned |
 | Guided setup (`docker-setup.*`) for a team host | Not planned; this guide is the path |
+| Pairing codes: a headless host cannot show a code (no `team.pairing`; the config refuses it without the desktop's parent channel). Members join with the step 4 invite | Not planned (owner decision E7, row 218) |
 
 ## Owner gates (not run by the slice)
 

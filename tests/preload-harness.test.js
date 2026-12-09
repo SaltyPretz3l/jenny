@@ -346,10 +346,14 @@ test('preload exposes the chat workspace bridge with only its closed methods and
   const chatWorkspace = captured.api.api.chatWorkspace;
   assert.deepEqual(Object.keys(chatWorkspace).sort(), [
     'getChangeDiff',
+    'getFileRange',
+    'getInstructionFile',
+    'getLinkedChatDetail',
     'getSummary',
     'listChanges',
     'onChanged',
     'setView',
+    'writeInstructionFile',
   ]);
   await chatWorkspace.getSummary({ schema_version: 1, session_id: 'sess_a' });
   await chatWorkspace.setView({ schema_version: 1, session_id: 'sess_a', expected_revision: 0, patch: { rail_visible: true } });

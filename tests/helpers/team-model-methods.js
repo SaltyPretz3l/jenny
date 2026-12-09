@@ -16,8 +16,8 @@ const BOARD_METHODS = Object.freeze(['boardList', 'boardTrash', 'boardCreate', '
   'boardCursor', 'boardLock', 'boardUnlock', 'boardProposals', 'boardProposalAccept', 'boardProposalReject', 'boardRevert', 'boardHistory',
   // Slice T6, member side: a board's pictures.
   'boardAssetAdd', 'boardAssetRead',
-  // Slice T7: a board copied into a team project.
-  'boardImport']);
+  // Slice T7: a board copied into a team project. Row 223 Phase 7: Pin to board.
+  'boardImport', 'boardCardAdd']);
 const BOARD_PUSH_KINDS = Object.freeze(['applied', 'refused', 'reloaded', 'gone', 'list_changed', 'presence', 'proposals_changed']);
 
 module.exports = { BOARD_METHODS, BOARD_PUSH_KINDS, MODEL_METHODS, MODEL_PUSH_KINDS };

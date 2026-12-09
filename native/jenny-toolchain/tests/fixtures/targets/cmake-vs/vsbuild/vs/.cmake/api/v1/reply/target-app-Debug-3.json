@@ -1,0 +1,1 @@
+{ "name": "app", "type": "EXECUTABLE", "id": "app::@x", "artifacts": [ { "path": "bin/Debug/app.exe" } ] }

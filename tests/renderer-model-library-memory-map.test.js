@@ -34,6 +34,13 @@ function build(input = {}) {
 const text = (node) => node.textContent.replace(/\s+/g, ' ').trim();
 const widthOf = (node) => parseFloat(node.style.width);
 
+test('a server started from a file path is named by the file it serves, with the name chats use beside it', () => {
+  const frag = build({ merged: { cards: [activeCard({ servedFile: 'Other-Model-Q4.gguf', mtp: { enabled: false } })], hardware: GPU } });
+  assert.equal(text(frag.querySelector('.mm-name')), 'Other-Model-Q4.gguf');
+  assert.equal(text(frag.querySelector('.mm-meta')), 'Started from a file path · chats call it Qwen 27B NVFP4 · llama-server · 128K context · port 8033');
+  assert.equal(frag.querySelector('[data-model-card-action="unload"]').dataset.modelTag, 'qwen:27b', 'Unload still stops that server');
+});
+
 test('a loaded model shows its name, meta, Unload and Tune, and a measured bar with ticks', () => {
   const frag = build();
   const root = frag.querySelector('.mm');
