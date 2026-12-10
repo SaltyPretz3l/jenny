@@ -296,6 +296,10 @@ class _ApprovalPromptBuilder:
 
 
 class _ApprovalResumeRouter:
+    # The router's config: a plan without a recorded tool_call_limit widens the turn budget from it.
+    # A class attribute, so a subclass's own `_config` wins.
+    _config: object = SimpleNamespace()
+
     def __init__(
         self,
         *,

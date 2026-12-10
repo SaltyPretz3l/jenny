@@ -1,7 +1,7 @@
 /* services/shell-config-migrations.js - The CONFIG_VERSION ladder for shell-config.json.
  *
  * Extracted from shell-config-state.js as a behavior-preserving move: the
- * forward-only migrateState() steps (v2..v61) and the CONFIG_VERSION they
+ * forward-only migrateState() steps (v2..v62) and the CONFIG_VERSION they
  * climb to live here; shell-config-state.js re-exports CONFIG_VERSION and calls
  * migrateState() from normalizeState(). Add a new step here and bump
  * CONFIG_VERSION in the same change.
@@ -52,7 +52,7 @@ const {
 const { normalizeFollowUp } = require('./shell-config-followups-schema');
 const { normalizeSessionRuntime } = require('./shell-config-session-runtime');
 
-const CONFIG_VERSION = 61;
+const CONFIG_VERSION = 62;
 const RETIRED_ENGINE_TUNING_KEYS = Object.freeze([
   'maxLoopIterations',
   'tokenBudgetReservedForSummary',
@@ -70,6 +70,39 @@ const RAISED_WORK_BUDGET_DEFAULTS = Object.freeze({
   maxCodeIntelligenceToolCallsPerTurn: [16, 50],
   maxSubAgentLoopIterations: [25, 60],
 });
+// v62: v61 checked strictly above the Nov-11 defaults, missing pre-Nov-11 raises
+// (0f3a0157f had no migration, e.g. maxToolsPerTurn 40 from default 20), stored
+// values equal to an old default, and session/task/wall-clock budgets. Each entry
+// is [original default, current default]; [original, current) is cleared once.
+const RAISED_WORK_BUDGET_DEFAULTS_V62 = Object.freeze({
+  maxToolsPerTurn: [20, 500],
+  cloudMaxToolsPerTurn: [200, 500],
+  maxChatLoopIterations: [8, 300],
+  cloudMaxChatLoopIterations: [40, 300],
+  maxTaskLoopIterations: [30, 300],
+  maxWebToolCallsPerTurn: [10, 100],
+  cloudMaxWebToolCallsPerTurn: [30, 100],
+  maxCodeIntelligenceToolCallsPerTurn: [16, 50],
+  maxSubAgentLoopIterations: [25, 60],
+  maxToolCallsPerSession: [2000, 10000],
+  cloudMaxToolCallsPerSession: [2000, 10000],
+  maxLoopWallSeconds: [3600, 7200],
+});
+
+function dropRaisedWorkBudgetOverrides(migrated, ranges, { inclusiveLower = false } = {}) {
+  for (const containerKey of ['engineTuning', 'engine_tuning']) {
+    const container = migrated[containerKey];
+    if (!container || typeof container !== 'object' || Array.isArray(container)) continue;
+    const nextTuning = { ...container };
+    for (const [key, [oldDefault, newDefault]] of Object.entries(ranges)) {
+      if (!Object.prototype.hasOwnProperty.call(nextTuning, key)) continue;
+      const stored = Number(nextTuning[key]);
+      const aboveLower = inclusiveLower ? stored >= oldDefault : stored > oldDefault;
+      if (Number.isFinite(stored) && aboveLower && stored < newDefault) delete nextTuning[key];
+    }
+    migrated[containerKey] = nextTuning;
+  }
+}
 
 
 function migrateState(value = {}, validWorkspaceSessionIds = null) {
@@ -523,17 +556,16 @@ function migrateState(value = {}, validWorkspaceSessionIds = null) {
     // the new default was a raise and would now read as a lowering, so drop it
     // once and let the new default apply. Lowered values and values at or above
     // the new default are kept.
-    for (const containerKey of ['engineTuning', 'engine_tuning']) {
-      const container = migrated[containerKey];
-      if (!container || typeof container !== 'object' || Array.isArray(container)) continue;
-      const nextTuning = { ...container };
-      for (const [key, [oldDefault, newDefault]] of Object.entries(RAISED_WORK_BUDGET_DEFAULTS)) {
-        if (!Object.prototype.hasOwnProperty.call(nextTuning, key)) continue;
-        const stored = Number(nextTuning[key]);
-        if (Number.isFinite(stored) && stored > oldDefault && stored < newDefault) delete nextTuning[key];
-      }
-      migrated[containerKey] = nextTuning;
-    }
+    dropRaisedWorkBudgetOverrides(migrated, RAISED_WORK_BUDGET_DEFAULTS);
+  }
+  if (version < 62) {
+    // Follow-up to v61: also clear pre-Nov-11 raises (such as maxToolsPerTurn: 40
+    // from the old 20 default), stored values equal to an old default, and the
+    // omitted session/task/wall-clock budgets, while keeping intentional lowerings
+    // below the original default and overrides at or above the current default.
+    dropRaisedWorkBudgetOverrides(migrated, RAISED_WORK_BUDGET_DEFAULTS_V62, {
+      inclusiveLower: true,
+    });
   }
   migrated.version = CONFIG_VERSION;
   return migrated;

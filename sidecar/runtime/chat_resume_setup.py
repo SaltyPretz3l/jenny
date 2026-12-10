@@ -296,6 +296,10 @@ def restore_resume_plan_state(
         request_context=resumed_request_context,
         resolution_context=plan.tool_resolution_context,
     )
+    if not int(getattr(plan, "tool_call_limit", 0) or 0):
+        from sidecar.ai.routing.iteration_limits import widen_turn_tool_budget
+
+        widen_turn_tool_budget(runtime, kernel._config, tool_contract)
     request_disabled_tools = kernel._request_tool_set(
         resumed_request_context.tool_preferences,
         "disabled_tools",

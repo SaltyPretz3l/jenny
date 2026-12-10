@@ -259,3 +259,63 @@ test('predictHtmlContentHeight exclusion fails soft when detached DOM parsing is
   assert.deepEqual(prediction, { height: 24 });
   assert.equal(preparedText, 'Header Fallback payload');
 });
+
+test('predictHtmlContentHeight and predictTextHeight bail out above size ceilings without invoking pretext', (t) => {
+  const previousDocument = global.document;
+  const previousPretextLayout = global.pretextLayout;
+  let prepareCalls = 0;
+  let templateCreates = 0;
+
+  t.after(() => {
+    delete require.cache[modulePath];
+    global.document = previousDocument;
+    global.pretextLayout = previousPretextLayout;
+  });
+
+  global.document = {
+    createElement(tag) {
+      if (tag === 'template') templateCreates += 1;
+      return { innerHTML: '', content: { querySelectorAll: () => [] } };
+    },
+  };
+  global.pretextLayout = {
+    prepare(text, font) {
+      prepareCalls += 1;
+      return { text, font };
+    },
+    layout(_prepared, _maxWidth, lineHeight) {
+      return { height: lineHeight };
+    },
+    clearCache() {},
+  };
+
+  const pretextUtils = loadPretextUtils();
+  const oversizedHtml = `<div class="turn-row-list" data-turn-row-list="true">${'a'.repeat(pretextUtils.MAX_HTML_PREDICTION_CHARS + 1)}</div>`;
+  assert.equal(
+    pretextUtils.predictHtmlContentHeight(
+      'turn:oversized',
+      oversizedHtml,
+      'normal normal 400 15px sans-serif',
+      640,
+      24,
+      { excludeSelector: '.tool-call-row[data-expanded="false"] .tool-call-row-body' }
+    ),
+    null
+  );
+  assert.equal(templateCreates, 0, 'oversized HTML skips detached DOM parsing');
+  assert.equal(prepareCalls, 0, 'oversized HTML skips pretext.prepare');
+
+  const oversizedText = 'x'.repeat(pretextUtils.MAX_TEXT_PREDICTION_CHARS + 1);
+  assert.equal(
+    pretextUtils.predictTextHeight('turn:oversized-text', oversizedText, 'normal normal 400 15px sans-serif', 640, 24),
+    null
+  );
+  assert.equal(prepareCalls, 0, 'oversized plain text skips pretext.prepare');
+
+  const boundaryText = 'x'.repeat(pretextUtils.MAX_TEXT_PREDICTION_CHARS);
+  assert.deepEqual(
+    pretextUtils.predictTextHeight('turn:boundary-text', boundaryText, 'normal normal 400 15px sans-serif', 640, 24),
+    { height: 24 }
+  );
+  assert.equal(prepareCalls, 1, 'text at the ceiling still predicts');
+});

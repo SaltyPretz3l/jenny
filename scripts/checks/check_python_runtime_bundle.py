@@ -33,7 +33,7 @@ LOCK_INSTALL_MODE_OPTION_RE = re.compile(r"^--(?:only|no)-binary=\S+$")
 EXPECTED_BUILD_TOOLS = {
     "packaging": "25.0",
     "pip": "26.2",
-    "setuptools": "83.0.0",
+    "setuptools": "84.2.1",
     "wheel": "0.47.0",
 }
 PROBE_TIMEOUT_SECONDS = 10
@@ -380,7 +380,7 @@ def _validate_pyproject_build_system(root: Path) -> list[str]:
         build_requires = set(pyproject["build-system"]["requires"])
     except (OSError, KeyError, TypeError, tomllib.TOMLDecodeError) as error:
         return [f"unable to validate pyproject build-system requirements: {error}"]
-    expected = {"setuptools==83.0.0", "wheel==0.47.0"}
+    expected = {"setuptools==84.2.1", "wheel==0.47.0"}
     if build_requires != expected:
         return [f"pyproject build-system must match the build lock: {sorted(expected)}"]
     return []

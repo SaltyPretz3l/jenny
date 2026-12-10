@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,7 +42,11 @@ def _prepare_file_lock(lock_path: Path) -> FileLock:
             message=f"failed to create lock directory: {error}",
             retryable=True,
         ) from error
-    return FileLock(str(normalized_lock_path))
+    # On Windows, filelock >= 3.25.1 unlinks the lock file on release by default,
+    # which breaks workspace_store.file_lock() inode revalidation under writer
+    # contention (CMP-TOOL-0006). Preserve the pathname on Windows while leaving
+    # Unix soft-lock fallback behavior unchanged.
+    return FileLock(str(normalized_lock_path), preserve_lock_file=(sys.platform == "win32"))
 
 
 def _normalize_lock_path(lock_path: Path) -> Path:

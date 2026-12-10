@@ -1,6 +1,6 @@
 {
   "name": "jenny",
-  "version": "1.11.2",
+  "version": "1.11.3",
   "private": true,
   "license": "MIT",
   "author": "Jenny Project",
@@ -84,7 +84,7 @@
     "@xterm/xterm": "6.0.0",
     "ajv": "8.20.0",
     "docx-preview": "0.4.1",
-    "dompurify": "^3.4.16",
+    "dompurify": "^3.5.1",
     "electron-updater": "6.8.9",
     "js-yaml": "^4.3.1",
     "jszip": "3.10.1",
@@ -112,43 +112,52 @@
     "eslint": "^10.0.2",
     "globals": "^17.4.0",
     "jsdom": "^29.0.0",
-    "minimatch": "10.2.4",
+    "minimatch": "11.0.12",
     "playwright-core": "^1.60.0",
     "topojson-client": "3.1.0",
     "world-atlas": "2.0.2"
   },
   "overrides": {
+    "@electron/asar": "^4.3.4",
+    "@electron/universal": "^3.0.6",
     "@humanfs/node": "^0.16.8",
     "@xmldom/xmldom": "^0.8.15",
-    "fast-uri": "^3.1.6",
+    "fast-uri": "^3.1.9",
     "flatted": "^3.4.2",
     "lodash": "^4.18.1",
     "lodash-es": "^4.18.1",
     "uuid": "^14.0.0",
-    "tar": "7.5.22",
+    "tar": "8.1.6",
     "micromatch": {
       "picomatch": "^2.3.2"
     },
+    "app-builder-lib": {
+      "minimatch": "^11.0.12"
+    },
+    "eslint": {
+      "minimatch": "^11.0.12"
+    },
+    "@eslint/config-array": {
+      "minimatch": "^11.0.12"
+    },
+    "test-exclude": {
+      "glob": "^14.0.9",
+      "minimatch": "^11.0.12"
+    },
+    "rimraf": {
+      "glob": "^14.0.9"
+    },
     "node-gyp": {
-      "undici": "6.28.0"
+      "undici": "6.29.2"
     },
     "@electron/get": {
-      "undici": "7.29.0"
+      "undici": "7.30.5"
     },
     "jsdom": {
-      "undici": "7.29.0"
-    },
-    "minimatch@3.1.5": {
-      "brace-expansion": "1.1.18"
+      "undici": "7.30.5"
     },
     "minimatch@5.1.9": {
-      "brace-expansion": "2.1.4"
-    },
-    "minimatch@9.0.9": {
-      "brace-expansion": "2.1.4"
-    },
-    "minimatch@10.2.4": {
-      "brace-expansion": "5.0.9"
+      "brace-expansion": "2.1.8"
     }
   },
   "distribution": true

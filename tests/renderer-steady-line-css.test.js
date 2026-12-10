@@ -79,3 +79,16 @@ test('the pause note shows the row\'s localized text over the live window on hov
   assert.equal(note.get('pointer-events'), 'none');
   assert.equal(declsOf(`${T} .chat-row[data-row-kind="now_line"]`).get('position'), 'relative');
 });
+
+test('table copy buttons inside reasoning panels stay hidden until hover or focus', () => {
+  const mdCss = fs.readFileSync(path.join(__dirname, '..', 'styles', 'markdown.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const mdRules = parse(mdCss);
+  const mdDecls = (selector) => {
+    const matching = mdRules.filter((r) => !r.media && r.selectors.includes(selector));
+    assert.ok(matching.length, `no rule for ${selector}`);
+    return new Map(matching.flatMap((r) => [...r.decls]));
+  };
+  assert.equal(mdDecls('.reasoning-row-panel-body.chat-bubble-markdown .inv-table-copy').get('opacity'), '0');
+  assert.equal(mdDecls('.reasoning-row-panel-body.chat-bubble-markdown .markdown-table-wrapper:hover .inv-table-copy').get('opacity'), '1');
+  assert.equal(mdDecls('.reasoning-row-panel-body.chat-bubble-markdown .inv-table-copy:focus-visible').get('opacity'), '1');
+});

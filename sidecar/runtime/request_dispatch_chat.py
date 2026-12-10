@@ -574,13 +574,17 @@ def _run_approval_rounds(
     # calls. Exhausting the bound falls out of the loop into the existing
     # terminal, which reports the pending-approval stop honestly.
     approval_round = 0
-    max_approval_rounds = max(
+    base_approval_rounds = max(
         effective_max_tools_per_turn(brain_container.stack.config), 1
     )
     while (
         interactive_approval
         and chat_response.approval_request is not None
-        and approval_round < max_approval_rounds
+        and approval_round
+        < max(
+            base_approval_rounds,
+            int(getattr(getattr(chat_response, "approval_plan", None), "tool_call_limit", 0) or 0),
+        )
     ):
         approval_round += 1
         ask = _approval_ask(

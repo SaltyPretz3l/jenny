@@ -544,56 +544,47 @@
   // and a record object would be truthy on failure.
   function setChildrenHtmlPreservingKeyedNodes(target, html, options = {}) {
     const callbacks = options && typeof options === 'object' ? options : {};
-    function report(outcome, stats) {
-      if (typeof callbacks.onOutcome !== 'function') {
-        return;
-      }
-      try {
-        callbacks.onOutcome({ outcome, stats });
-      } catch (_callbackError) {
-        // Ignore diagnostic callback failures; the DOM write already happened.
-      }
-    }
-    if (!target) {
-      report('no_element', undefined);
-      return false;
-    }
+    const report = (outcome, stats) => {
+      if (typeof callbacks.onOutcome !== 'function') return;
+      try { callbacks.onOutcome({ outcome, stats }); } catch (_e) { /* best effort */ }
+    };
+    if (!target) { report('no_element', undefined); return false; }
     noteRowSubtreeWrite(target);
     const documentRef = target?.ownerDocument || (typeof document !== 'undefined' ? document : null);
     const template = documentRef?.createElement?.('template');
-    if (!template) {
-      report('parse_failed', undefined);
-      return false;
-    }
+    if (!template) { report('parse_failed', undefined); return false; }
     const stats = callbacks.collectStats ? { reused: 0, cloned: 0, removed: 0 } : undefined;
     try {
       const saved = captureCodeBlockScroll(target);
       const wrapped = captureCodeBlockWrapState(target);
       const expanded = captureCodeBlockExpandState(target);
-      template.innerHTML = String(html || '').trim();
-      const componentSnapshot = componentRegistry?.capture?.(target) || null;
+      const trimmedHtml = String(html || '').trim();
       const rowListOptions = readRowListOptions(callbacks);
-      runWithRowListReconcile(rowListOptions.segments, rowListOptions.hostId, () => {},
-        () => morphChildren(target, template.content, stats));
+      const cut = rowListOptions.segments
+        ? cutRowListBody(target, trimmedHtml, rowListOptions.segments, rowListOptions.hostId)
+        : null;
+      template.innerHTML = cut ? cut.shell : trimmedHtml;
+      const componentSnapshot = componentRegistry?.capture?.(target) || null;
+      let hostReached = false;
+      runWithRowListReconcile(rowListOptions.segments, rowListOptions.hostId, () => { hostReached = true; },
+        () => morphChildren(target, template.content, stats), cut?.body);
+      if (cut && !hostReached) {
+        template.innerHTML = trimmedHtml;
+        morphChildren(target, template.content, stats);
+      }
       restoreCodeBlockScroll(target, saved);
       restoreCodeBlockWrapState(target, wrapped);
       restoreCodeBlockExpandState(target, expanded);
       componentRegistry?.restore?.(target, componentSnapshot, {
         onError(error, component) {
-          if (typeof callbacks.onError === 'function') {
-            callbacks.onError(error, `component:${component}`);
-          }
+          if (typeof callbacks.onError === 'function') callbacks.onError(error, `component:${component}`);
         },
       });
       report('morph_applied', stats);
       return true;
     } catch (error) {
       if (typeof callbacks.onError === 'function') {
-        try {
-          callbacks.onError(error);
-        } catch (_callbackError) {
-          // Ignore diagnostic callback failures; the caller still falls back.
-        }
+        try { callbacks.onError(error); } catch (_e) { /* best effort */ }
       }
       report('morph_threw', stats);
       return false;

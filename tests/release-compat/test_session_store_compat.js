@@ -30,7 +30,7 @@ const {
 
 const FIXTURE_ROOT = path.join(__dirname, 'fixtures');
 const APP_VERSION = require('../../package.json').version;
-const EXPECTED_APP_VERSION = '1.11.2';
+const EXPECTED_APP_VERSION = '1.11.3';
 const EXPECTED_SCHEMA_VERSION = 30;
 const FIXTURE_DIRS = [
   'userdata-v3', 'userdata-v4', 'userdata-v5', 'userdata-v6', 'userdata-v7',

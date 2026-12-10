@@ -166,7 +166,7 @@ def test_bundle_contract_pins_cpython_and_build_backend() -> None:
     )
     build_lock = (ROOT / "requirements-build-lock.txt").read_text(encoding="utf-8")
     assert "pip==26.2" in build_lock
-    assert "setuptools==83.0.0" in build_lock
+    assert "setuptools==84.2.1" in build_lock
     assert "wheel==0.47.0" in build_lock
 
 

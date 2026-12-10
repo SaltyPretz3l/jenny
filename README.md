@@ -8,10 +8,11 @@ With a local model, Jenny processes your prompts locally; no cloud account is ne
 
 Jenny is built around smaller models, roughly 9B–35B parameters. How well she handles a task depends on the model you choose and the hardware you have. Expect mistakes, especially on complicated tasks, and review code and commands before relying on them.
 
-## Jenny 1.11.2
+## Jenny 1.11.3
 
-**[Jenny 1.11.2 is available](https://github.com/SaltyPretz3l/jenny/releases/tag/v1.11.2)**.
-New in 1.11.2: Team becomes a place to work together. A Project Chat is a room
+**[Jenny 1.11.3 is available](https://github.com/SaltyPretz3l/jenny/releases/tag/v1.11.3)**.
+New in 1.11.3: security updates for shipped and build dependencies (`dompurify`, `fast-uri`, `anyio`, `certifi`, `filelock`, `setuptools` and build tooling), shell-config v62 cleanup for stale work-budget overrides, unresponsive-window recovery and large-turn stall fixes, and phone Multi-Picture JPEG support for vision models.
+1.11.2 made Team a place to work together: a Project Chat is a room
 where members talk and call Jenny in with `@Jenny`, with side-threads, a shared
 queue, a project Brief and Decisions, approvals a teammate can review, a
 Changes tab with safe Revert, `@Jenny` and daily briefs in channels, and joining
@@ -105,7 +106,7 @@ The setup tiles disappear when you're done. You can run setup again from **Setti
 
 ### macOS: experimental; installer untested
 
-The 1.11.2 release attaches `Jenny-arm64.dmg` and `Jenny-arm64.zip` for Apple Silicon. They are built by CI and have not been installed or launched on a real Mac; source setup remains the tested route. **Windows is the supported platform; macOS remains experimental and has not been tested by the maintainer on real hardware.**
+The 1.11.3 release attaches `Jenny-arm64.dmg` and `Jenny-arm64.zip` for Apple Silicon. They are built by CI and have not been installed or launched on a real Mac; source setup remains the tested route. **Windows is the supported platform; macOS remains experimental and has not been tested by the maintainer on real hardware.**
 
 - Future experimental installers may be unsigned; check the signing status in that release's notes and follow macOS's standard **Privacy & Security → Open Anyway** flow if you trust the download.
 - **Automatic updates are disabled on macOS** because they require a signed and notarized build. Download the new dmg from the [releases page](https://github.com/SaltyPretz3l/jenny/releases) to update.
@@ -113,9 +114,9 @@ The 1.11.2 release attaches `Jenny-arm64.dmg` and `Jenny-arm64.zip` for Apple Si
 
 ### Linux (experimental)
 
-Jenny 1.11.2 includes experimental **`Jenny-x86_64.AppImage`** and
+Jenny 1.11.3 includes experimental **`Jenny-x86_64.AppImage`** and
 **`Jenny-amd64.deb`** packages on the
-[release page](https://github.com/SaltyPretz3l/jenny/releases/tag/v1.11.2).
+[release page](https://github.com/SaltyPretz3l/jenny/releases/tag/v1.11.3).
 Native CI verified the glibc floor and packaged-app startup. Installed-format,
 upgrade and bare-metal qualification remain outstanding.
 These x64 packages target Ubuntu 22.04+, Debian 12+, and compatible
@@ -316,7 +317,7 @@ Development happens in a private repository. Accepted changes are copied there b
 
 Jenny is a hobby project maintained by one person. Bug reports are read, but replies, reviews, and releases happen as time allows. Security reports take priority through the [private advisory process](SECURITY.md).
 
-### Source version 1.11.2
+### Source version 1.11.3
 
 This source tree includes guided setup, local coding tools with live command output, and experimental platform and Docker workflows. Downloadable installers are listed separately on the [releases page](https://github.com/SaltyPretz3l/jenny/releases); a source version does not establish that its installers have been published. Crash reporting is optional and off by default.
 

@@ -184,9 +184,10 @@ test('resolveEngineTuningValue distinguishes an override from unset', () => {
   assert.equal(host.resolveEngineTuningValue('notAField'), null);
 });
 
-// Row-less owner decision 2026-12-09: the work budgets were raised, so a stored
-// value strictly between the old and the new default (a raise) is dropped once.
-test('v61 drops stored work-budget overrides that sit strictly between the old and new default', () => {
+// Row-less owner decision 2026-12-09: the work budgets were raised, so stored
+// raises and old defaults (including pre-Nov-11 raises such as maxToolsPerTurn: 40)
+// are dropped once by v61/v62, while lowerings below the original default stay.
+test('v61/v62 drop stored work-budget overrides in [originalDefault, newDefault)', () => {
   const state = normalizeState({
     version: 60,
     engineTuning: {
@@ -200,13 +201,58 @@ test('v61 drops stored work-budget overrides that sit strictly between the old a
   });
   assert.equal(state.version, CONFIG_VERSION);
   assert.deepEqual(state.engineTuning, {
-    maxWebToolCallsPerTurn: 30,
     maxCodeIntelligenceToolCallsPerTurn: 8,
     maxToolCallsPerSession: 1500,
   });
 });
 
-test('v61 keeps a lowered value, a value at or above the new default, and the cloud twins follow the same rule', () => {
+test('v62 migrates already-v61 profiles with pre-Nov-11 raises, old defaults, and session/task/wall budgets', () => {
+  const state = normalizeState({
+    version: 61,
+    engineTuning: {
+      maxToolsPerTurn: 40,
+      cloudMaxToolsPerTurn: 200,
+      maxChatLoopIterations: 16,
+      cloudMaxChatLoopIterations: 40,
+      maxTaskLoopIterations: 60,
+      maxWebToolCallsPerTurn: 25,
+      cloudMaxWebToolCallsPerTurn: 30,
+      maxCodeIntelligenceToolCallsPerTurn: 16,
+      maxSubAgentLoopIterations: 25,
+      maxToolCallsPerSession: 2000,
+      cloudMaxToolCallsPerSession: 5000,
+      maxLoopWallSeconds: 3600,
+    },
+  });
+  assert.equal(state.version, CONFIG_VERSION);
+  assert.deepEqual(state.engineTuning, {});
+
+  const loweredAndRaised = normalizeState({
+    version: 61,
+    engine_tuning: {
+      maxToolsPerTurn: 10,
+      cloudMaxToolsPerTurn: 700,
+      maxChatLoopIterations: 5,
+      maxTaskLoopIterations: 20,
+      maxWebToolCallsPerTurn: 5,
+      maxSubAgentLoopIterations: 12,
+      maxToolCallsPerSession: 1500,
+      maxLoopWallSeconds: 1800,
+    },
+  });
+  assert.deepEqual(loweredAndRaised.engineTuning, {
+    maxToolsPerTurn: 10,
+    cloudMaxToolsPerTurn: 700,
+    maxChatLoopIterations: 5,
+    maxTaskLoopIterations: 20,
+    maxWebToolCallsPerTurn: 5,
+    maxSubAgentLoopIterations: 12,
+    maxToolCallsPerSession: 1500,
+    maxLoopWallSeconds: 1800,
+  });
+});
+
+test('v61/v62 keep a lowered value below the original default and values at or above the new default', () => {
   const state = normalizeState({
     version: 60,
     engine_tuning: {
@@ -221,7 +267,7 @@ test('v61 keeps a lowered value, a value at or above the new default, and the cl
   assert.deepEqual(state.engineTuning, { maxToolsPerTurn: 700, maxSubAgentLoopIterations: 12 });
 });
 
-test('a config already at v61 is not migrated again', () => {
-  const state = normalizeState({ version: 61, engineTuning: { maxToolsPerTurn: 400, maxChatLoopIterations: 100 } });
-  assert.deepEqual(state.engineTuning, { maxToolsPerTurn: 400, maxChatLoopIterations: 100 });
+test('a config already at v62 is not migrated again', () => {
+  const state = normalizeState({ version: 62, engineTuning: { maxToolsPerTurn: 100, maxChatLoopIterations: 40 } });
+  assert.deepEqual(state.engineTuning, { maxToolsPerTurn: 100, maxChatLoopIterations: 40 });
 });

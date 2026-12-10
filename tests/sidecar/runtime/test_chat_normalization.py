@@ -371,6 +371,49 @@ def test_normalize_vision_attachments_rejects_pixel_budget_before_verify(
         )
 
 
+def _mpo_bytes(primary_size: tuple[int, int] = (8, 6)) -> bytes:
+    # Phone cameras (iPhone HDR gain maps) write JPEGs with a Multi-Picture Format
+    # index and a second embedded image; Pillow reports those as format "MPO".
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    primary = Image.new("RGB", primary_size, (200, 40, 40))
+    gain_map = Image.new("RGB", primary_size, (40, 40, 200))
+    primary.save(buffer, "MPO", save_all=True, append_images=[gain_map])
+    return buffer.getvalue()
+
+
+def test_vision_input_accepts_multi_picture_jpeg_as_jpeg() -> None:
+    data = _mpo_bytes()
+    assert data.startswith(b"\xff\xd8\xff")
+
+    image = vision_input.vision_image_from_bytes(data, declared_mime_type="image/jpeg")
+
+    assert image.mime_type == "image/jpeg"
+    assert (image.width, image.height) == (8, 6)
+    # Only the primary picture reaches a model; the embedded extras are not decoded.
+    assert image.frame_count == 1
+
+
+def test_vision_input_budgets_multi_picture_jpeg_on_primary_frame(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(vision_input, "MAX_VISION_PIXELS", 8 * 6)
+
+    image = vision_input.vision_image_from_bytes(_mpo_bytes(), declared_mime_type="image/jpeg")
+
+    assert image.mime_type == "image/jpeg"
+
+
+def test_vision_input_rejects_multi_picture_jpeg_over_primary_pixel_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(vision_input, "MAX_VISION_PIXELS", 8 * 6 - 1)
+
+    with pytest.raises(vision_input.VisionInputError, match="pixel limit"):
+        vision_input.vision_image_from_bytes(_mpo_bytes(), declared_mime_type="image/jpeg")
+
+
 def test_normalize_vision_attachments_rejects_path_identity_change(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

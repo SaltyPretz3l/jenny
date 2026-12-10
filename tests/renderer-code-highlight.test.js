@@ -422,3 +422,51 @@ test('a diff line keeps its changed-word mark when the highlight pass rewrites i
   assert.equal(marks[0].textContent, 'bar');
   assert.ok(marks[0].querySelector('.tok'), 'the marked text keeps its token span');
 });
+
+test('decorateCodeBlocks chunks large tool-section batches tail-first on live roots and stays sync on fragments', async () => {
+  const count = highlight.TOOL_CODE_SYNC_BATCH + 6;
+  const sections = Array.from(
+    { length: count },
+    (_, i) => `<div class="tool-call-section"><code data-code-highlight="pending" data-language-id="javascript">const v${i} = ${i};</code></div>`
+  ).join('');
+  const dom = new JSDOM(`<!doctype html><body><div id="timeline">${sections}</div></body>`);
+  await highlight.warmCodeHighlighting({ monacoUtils: { ensureMonacoEditorApi: async () => fakeMonaco() } });
+
+  const timeline = dom.window.document.getElementById('timeline');
+  const firstPass = highlight.decorateCodeBlocks(timeline);
+  assert.ok(firstPass >= 1 && firstPass <= highlight.TOOL_CODE_SYNC_BATCH, `first slice decorated ${firstPass} blocks`);
+
+  const nodes = [...timeline.querySelectorAll('code')];
+  assert.equal(nodes[count - 1].getAttribute('data-code-highlighted'), 'tokenized', 'tail block highlights first');
+  assert.equal(nodes[0].getAttribute('data-code-highlighted'), null, 'oldest block defers to a later slice');
+
+  // Wait for queued slices to finish.
+  for (let attempt = 0; attempt < 10 && nodes.some((n) => n.getAttribute('data-code-highlighted') !== 'tokenized'); attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.ok(nodes.every((n) => n.getAttribute('data-code-highlighted') === 'tokenized'), 'all deferred tool blocks settle');
+
+  // DocumentFragments must remain synchronous so callers can serialize innerHTML immediately.
+  const template = dom.window.document.createElement('template');
+  template.innerHTML = sections;
+  assert.equal(highlight.decorateCodeBlocks(template.content), count);
+  assert.ok([...template.content.querySelectorAll('code')].every((n) => n.getAttribute('data-code-highlighted') === 'tokenized'));
+});
+
+test('disposeCodeHighlighting cancels queued tool-section decoration slices', async () => {
+  const count = highlight.TOOL_CODE_SYNC_BATCH + 5;
+  const sections = Array.from(
+    { length: count },
+    (_, i) => `<div class="tool-call-section"><code data-code-highlight="pending" data-language-id="javascript">const w${i} = ${i};</code></div>`
+  ).join('');
+  const dom = new JSDOM(`<!doctype html><body><div id="timeline">${sections}</div></body>`);
+  await highlight.warmCodeHighlighting({ monacoUtils: { ensureMonacoEditorApi: async () => fakeMonaco() } });
+
+  const timeline = dom.window.document.getElementById('timeline');
+  highlight.decorateCodeBlocks(timeline);
+  highlight.disposeCodeHighlighting();
+  await new Promise((resolve) => setTimeout(resolve, 25));
+
+  const nodes = [...timeline.querySelectorAll('code')];
+  assert.equal(nodes[0].getAttribute('data-code-highlighted'), null, 'disposed pass did not run deferred slices');
+});

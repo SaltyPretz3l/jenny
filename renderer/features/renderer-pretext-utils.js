@@ -239,6 +239,11 @@
   }
 
   const MAX_CACHE_SIZE = 1500;
+  // Cap pretext measurement so massive expanded turns (e.g. 100+ tool outputs
+  // in Everything view) never parse megabytes of HTML or run synchronous Canvas
+  // measureText loops on the main thread; browser layout owns the real height.
+  const MAX_HTML_PREDICTION_CHARS = 250000;
+  const MAX_TEXT_PREDICTION_CHARS = 120000;
   const prepareCache = new Map();
 
   function evictIfNeeded() {
@@ -290,7 +295,7 @@
   }
 
   function predictTextHeight(cacheKey, text, font, maxWidth, lineHeight, options) {
-    if (!text || !font || !maxWidth || maxWidth <= 0) {
+    if (!text || !font || !maxWidth || maxWidth <= 0 || String(text).length > MAX_TEXT_PREDICTION_CHARS) {
       return null;
     }
     // When a whiteSpace mode is requested (e.g. 'pre-wrap' for a <textarea>
@@ -316,9 +321,13 @@
   }
 
   function predictHtmlContentHeight(cacheKey, htmlString, font, maxWidth, lineHeight, options) {
+    const rawHtml = String(htmlString || '');
+    if (!rawHtml || rawHtml.length > MAX_HTML_PREDICTION_CHARS) {
+      return null;
+    }
     // A turn row list reuses its unchanged rows' text (extractRowListText).
-    const rowListText = extractRowListText(cacheKey, htmlString, options);
-    const text = rowListText == null ? extractHtmlText(htmlString, options) : rowListText;
+    const rowListText = extractRowListText(cacheKey, rawHtml, options);
+    const text = rowListText == null ? extractHtmlText(rawHtml, options) : rowListText;
     if (!text) {
       return null;
     }
@@ -374,6 +383,8 @@
   }
 
   return {
+    MAX_HTML_PREDICTION_CHARS: MAX_HTML_PREDICTION_CHARS,
+    MAX_TEXT_PREDICTION_CHARS: MAX_TEXT_PREDICTION_CHARS,
     isEnabled: isEnabled,
     resolveFontString: resolveFontString,
     resolveDefaultFontString: resolveDefaultFontString,

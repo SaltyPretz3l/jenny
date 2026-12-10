@@ -515,6 +515,29 @@ test('the row carries its pause note for the stylesheet', (t) => {
   assert.equal(row.getAttribute('data-paused-note'), 'Paused while you read');
 });
 
+test('the live thinking window skips Copy buttons and toolbars rendered inside code blocks and tables', async (t) => {
+  turn = 'turn-1';
+  const { pane, flush } = createPanes(t);
+  const p0 = pane(0, 's1');
+  p0.paint([think('a', 'Checking the helper.', true)]);
+  p0.click();
+  const body = p0.timeline.querySelector('.reasoning-row-panel-body');
+  body.innerHTML = ''
+    + '<div class="reasoning-stream-unit" data-su-fp="u1"><p>Inspecting the code.</p></div>'
+    + '<div class="reasoning-stream-unit" data-su-fp="u2">'
+    + '<div class="thinking-code-host"><pre class="thinking-code"><code>const answer = 42;</code></pre>'
+    + '<button class="inv-codeblock-copy thinking-code-copy" type="button">Copy</button></div></div>'
+    + '<div class="reasoning-stream-unit" data-su-fp="u3">'
+    + '<div class="markdown-table-wrapper"><div class="markdown-table-header inv-codeblock-toolbar">'
+    + '<button class="inv-table-copy" type="button">Copy</button></div>'
+    + '<table><thead><tr><th>Key</th><th>Value</th></tr></thead><tbody><tr><td>a</td><td>1</td></tr></tbody></table></div></div>';
+  await flush();
+  const paragraphs = [...p0.window().querySelectorAll('p.now-window-para')].map((node) => node.textContent);
+  assert.deepEqual(paragraphs, ['Inspecting the code.', 'const answer = 42;', 'KeyValuea1']);
+  assert.ok(!paragraphs.some((line) => line.includes('Copy')));
+  assert.ok(!p0.words().label.includes('Copy'));
+});
+
 test('dispose releases the observers and the clock subscription', async (t) => {
   turn = 'turn-1';
   const { pane, steady } = createPanes(t);

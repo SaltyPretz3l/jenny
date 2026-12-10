@@ -209,7 +209,7 @@ test('shell config service rejects invalid reminder upserts', () => {
 test('shell config v20 exposes setup, assistant identity, and Codex CLI defaults', () => {
   const normalized = normalizeState({});
 
-  assert.equal(CONFIG_VERSION, 61);
+  assert.equal(CONFIG_VERSION, 62);
   assert.equal(normalized.workspaceIde.preferences.showGenerated, false);
   assert.deepEqual(normalized.codexCli, DEFAULT_CODEX_CLI);
   assert.deepEqual(normalized.setup, {

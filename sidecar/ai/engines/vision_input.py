@@ -22,6 +22,10 @@ _FORMAT_TO_MIME = {
     "BMP": "image/bmp",
     "GIF": "image/gif",
     "JPEG": "image/jpeg",
+    # Multi-Picture Format: a JPEG whose primary picture carries extra embedded
+    # images (iPhone HDR gain maps, stereo pairs). Pillow names it "MPO"; on
+    # the wire it is a plain JPEG and decoders read only the primary picture.
+    "MPO": "image/jpeg",
     "PNG": "image/png",
     "WEBP": "image/webp",
 }
@@ -124,9 +128,14 @@ def vision_image_from_bytes(data: bytes, *, declared_mime_type: str = "") -> Vis
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             with Image.open(io.BytesIO(data)) as image:
-                format_mime = _FORMAT_TO_MIME.get(str(image.format or "").upper())
+                decoder_format = str(image.format or "").upper()
+                format_mime = _FORMAT_TO_MIME.get(decoder_format)
                 width, height = image.size
-                frame_count = int(getattr(image, "n_frames", 1) or 1)
+                # An MPO's extra pictures are never decoded downstream, so only
+                # the primary picture counts toward the frame and pixel budgets.
+                frame_count = (
+                    1 if decoder_format == "MPO" else int(getattr(image, "n_frames", 1) or 1)
+                )
                 if format_mime != signature_mime:
                     raise VisionInputError(
                         "format_mismatch",

@@ -204,3 +204,42 @@ def test_every_plan_mode_exit_site_widens_the_budget_with_the_build_tools() -> N
         for block in blocks:
             body = called(ast.Module(body=block.body, type_ignores=[]))
             assert "widen_turn_tool_budget" in body, f"{site}:{block.lineno} does not widen the budget"
+
+
+def test_approval_rounds_honor_turn_tool_call_limit_above_base_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sidecar.runtime import request_dispatch_chat as rdc
+
+    # Base max_tools_per_turn is 1, while the approval plan carries the widened
+    # turn budget (e.g. +30 browser steps -> 31). Two sequential approval rounds
+    # must both run rather than stopping after round 1.
+    plan = SimpleNamespace(tool_call_limit=31)
+    first = SimpleNamespace(approval_request={"call_id": "c1"}, approval_plan=plan)
+    second = SimpleNamespace(approval_request={"call_id": "c2"}, approval_plan=plan)
+    done = SimpleNamespace(approval_request=None, approval_plan=None)
+    responses = iter([second, done])
+    rounds_seen: list[int] = []
+
+    monkeypatch.setattr(rdc, "_approval_ask", lambda resp, **_kw: SimpleNamespace(tool_name="browser", call_id=resp.approval_request["call_id"]))
+    monkeypatch.setattr(rdc, "_cache_approval_plan", lambda *_a, **_kw: None)
+    monkeypatch.setattr(rdc, "_emit_approval_wait_started", lambda *_a, approval_round=0, **_kw: rounds_seen.append(approval_round))
+    monkeypatch.setattr(rdc, "_wait_for_approval_decision", lambda *_a, **_kw: SimpleNamespace(outcome=None, raw_resolution={"approved": True}, wait_seconds=0.0))
+    monkeypatch.setattr(rdc, "_resolve_approval", lambda *_a, **_kw: (SimpleNamespace(approved=True), False))
+    monkeypatch.setattr(rdc, "_emit_approval_resolved", lambda *_a, **_kw: None)
+    monkeypatch.setattr(rdc, "_resume_after_approval", lambda *_a, **_kw: (next(responses), None))
+
+    brain = SimpleNamespace(stack=SimpleNamespace(config=_config(1)))
+    final_response, outcome = rdc._run_approval_rounds(
+        chat_response=first, interactive_approval=True, message_id="m1", params={},
+        initialized=True, brain_container=brain, logger=SimpleNamespace(),
+        write_message=lambda _m: None, read_message=lambda: {},
+        approval_response_reader=None, approval_response_waiter_factory=None,
+        approval_timeout_seconds=30.0, stream_notifications=False,
+        cancel_handle=None, request_id="r1", trace_id="t1", session_id="s1",
+        phase_events_enabled=False, canonical_turn_events_enabled=False,
+        canonical_seq_state={}, started_at=0.0,
+    )
+    assert outcome is None
+    assert final_response is done
+    assert rounds_seen == [1, 2]

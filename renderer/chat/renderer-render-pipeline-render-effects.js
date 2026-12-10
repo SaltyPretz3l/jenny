@@ -224,10 +224,12 @@
       };
     }
 
-    // The message ids rendered under the active turn root (its whole subtree).
-    function collectActiveTurnMessageIds(threadTree, projectionContext) {
+    // The message ids rendered under a turn root (its whole subtree).
+    function collectTurnMessageIds(threadTree, rootId) {
       const ids = new Set();
-      const pending = [threadTree?.nodeById?.get?.(String(projectionContext?.activeTurnRootMessageId || '').trim())];
+      const normalizedRootId = String(rootId || '').trim();
+      if (!normalizedRootId) return ids;
+      const pending = [threadTree?.nodeById?.get?.(normalizedRootId)];
       while (pending.length) {
         const node = pending.pop();
         if (!node) continue;
@@ -381,7 +383,28 @@
       ) {
         uiRuntime.threadRootMarkupCache?.clear();
       }
-      const activeTurnMessageIds = collectActiveTurnMessageIds(threadTree, projectionContext);
+      // Keep per-row reconciliation across the active turn's terminal settle
+      // renders (complete, hydration, postwork close) and the latest root so
+      // unchanged settled tool rows keep their DOM and syntax highlighting.
+      const activeRootId = String(projectionContext?.activeTurnRootMessageId || '').trim();
+      if (activeRootId) {
+        uiRuntime.rowListReconcileSessionId = paneSessionId;
+        uiRuntime.rowListReconcileTurnRootId = activeRootId;
+      } else if (uiRuntime.rowListReconcileSessionId !== paneSessionId) {
+        uiRuntime.rowListReconcileSessionId = paneSessionId;
+        uiRuntime.rowListReconcileTurnRootId = '';
+      }
+      const rememberedRootId = uiRuntime.rowListReconcileTurnRootId
+        && threadTree?.nodeById?.has?.(uiRuntime.rowListReconcileTurnRootId)
+        ? uiRuntime.rowListReconcileTurnRootId
+        : '';
+      const tailRootNode = Array.isArray(threadTree?.roots) && threadTree.roots.length
+        ? threadTree.roots[threadTree.roots.length - 1]
+        : null;
+      const reconcileRootId = activeRootId
+        || rememberedRootId
+        || String(tailRootNode?.message?.id || tailRootNode?.id || '').trim();
+      const activeTurnMessageIds = collectTurnMessageIds(threadTree, reconcileRootId);
       const activeRowList = captureRowListSegments(buildArticle,
         (message) => activeTurnMessageIds.has(String(message?.id || '').trim()));
       const html = renderThreadTree(threadTree, paneSessionId, forcedOpenIds, activeRowList.buildArticle, {

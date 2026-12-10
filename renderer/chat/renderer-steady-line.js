@@ -157,9 +157,9 @@
     const key = block.closest('[data-row-id]')?.getAttribute('data-row-id') || '';
     const mark = `${key}|${units.length}|${units.length ? units[units.length - 1].textContent.length : 0}`;
     if (mark === known) return null;
-    const text = units
-      .filter((unit) => unit.getAttribute('data-su-fp') !== 'elided-note')
-      .map((unit) => unit.textContent.trim()).filter(Boolean).join('\n\n');
+    const readUnit = sibling('rendererSteadyLineMotion', './renderer-steady-line-motion')?.plainUnitText || ((u) => u.textContent);
+    const text = units.filter((unit) => unit.getAttribute('data-su-fp') !== 'elided-note')
+      .map((unit) => readUnit(unit).trim()).filter(Boolean).join('\n\n');
     return { key, text, mark };
   }
 

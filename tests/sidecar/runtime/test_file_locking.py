@@ -30,3 +30,15 @@ def test_acquire_regenerable_file_lock_reports_graceful_skip_on_timeout(tmp_path
         with acquire_regenerable_file_lock(target_path, timeout_seconds=0.01) as attempt:
             assert attempt.acquired is False
             assert "timed out waiting for file lock" in attempt.reason
+
+
+def test_acquire_file_lock_preserves_lock_file_on_release(tmp_path) -> None:
+    target_path = tmp_path / "workspace-store.lock"
+
+    with acquire_file_lock(target_path, timeout_seconds=1.0):
+        assert target_path.exists()
+        before_stat = target_path.stat()
+
+    assert target_path.exists()
+    after_stat = target_path.stat()
+    assert (after_stat.st_dev, after_stat.st_ino) == (before_stat.st_dev, before_stat.st_ino)

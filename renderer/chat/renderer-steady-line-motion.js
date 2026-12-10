@@ -106,5 +106,19 @@
     while (win.children.length > list.length) win.lastElementChild.remove();
   }
 
-  return { crossfadeText, writeLabel, holdFor, patchParagraphs };
+  /** Collects plain text from a rendered markdown unit, skipping interactive UI controls (Copy buttons, toolbars). */
+  function plainUnitText(node) {
+    if (!node) return '';
+    if (node.nodeType === 3) return node.nodeValue || '';
+    if (node.nodeType === 1) {
+      const tag = String(node.tagName || '').toUpperCase();
+      if (tag === 'BUTTON' || node.classList?.contains('inv-codeblock-toolbar')) return '';
+    }
+    if (!node.childNodes || !node.childNodes.length) return node.textContent || '';
+    let out = '';
+    for (let i = 0; i < node.childNodes.length; i += 1) out += plainUnitText(node.childNodes[i]);
+    return out;
+  }
+
+  return { crossfadeText, writeLabel, holdFor, patchParagraphs, plainUnitText };
 });

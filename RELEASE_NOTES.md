@@ -1,5 +1,28 @@
 # Release Notes
 
+## 1.11.3 - 2026-12-09
+
+Patch release carrying security updates for shipped and build dependencies
+(clearing every open Dependabot alert on the public repository) alongside
+stability, work-budget and vision fixes landed on `main` right after 1.11.2.
+
+### Changelog
+
+**Fixes**
+
+- Dependency security updates across desktop, sidecar and hosted locks: `dompurify` 3.5.1, `fast-uri` 3.1.9, `anyio` 4.15.1, `certifi` 2026.10.23, `filelock` 4.4.2 (preserving the lock-file pathname on Windows so contended workspace-store locks keep inode identity), and `setuptools` 84.2.1, plus dev/build toolchain updates (`cross-spawn` 7.1.2, `tar` 8.1.6, `undici` 6.29.2/7.30.5, `source-map-js` 1.3.0, `glob` 14.0.9, `minimatch` 11.0.12, `brace-expansion` 2.1.8/5.1.4).
+- Work budgets: shell-config v62 clears stale budget overrides saved below the current defaults once on upgrade, and resumed turns widen their tool budget like fresh turns.
+- Unresponsive-window recovery waits a bounded 45-second grace period and cancels shutdown if the window recovers; large Everything-view turns cap pretext layout measurement, keep settled tool rows intact across timeline morphs, and budget code highlighting to avoid main-thread stalls.
+- Vision: accept phone JPEGs carrying a Multi-Picture (MPO) HDR gain map, budgeting frames and pixels on the primary picture.
+- Steady-line rendering skips elided-note markup when reading plain unit text.
+
+### Migration and qualification
+
+- Shell configuration moves from 61 to 62 (clears stale per-turn, per-session, task and wall-clock work-budget overrides in `[original default, current default)` once on upgrade). Canonical sessions stay at 30, the memory store stays at 10, Team schemas are unchanged, and sidecar `API_VERSION` stays `2026-10-15`; Electron and its sidecar still ship together.
+- Translations remain level with English (`check_i18n_catalogs.py --strict` passes).
+- Security and compatibility checks: `npm ci`, `npm audit` and `npm audit --omit=dev` (0 vulnerabilities), `npm run lint`, fresh venv `--require-hashes` installs, cross-platform wheel hash verification (`manylinux` x86_64 and `macosx_11_0_arm64`), `check_python_runtime_bundle.py`, and `npm run test:dist` pass on the cut tree.
+- Windows remains unsigned. Linux packages and the Apple Silicon build remain experimental.
+
 ## 1.11.2 - 2026-12-09
 
 Everything landed since 1.9.1, through private `main` on 2026-12-09. Three

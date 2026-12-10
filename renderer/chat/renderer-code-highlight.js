@@ -14,6 +14,10 @@
   // A line block (a file preview's rows) tokenizes as one document so state
   // carries across lines; past this size it falls back to line-by-line.
   const MAX_BLOCK_CHARS = 200000;
+  // Cap synchronous tool-section highlighting per turn/render slice so an
+  // Everything-view turn with 100+ expanded files yields instead of hanging.
+  const TOOL_CODE_SYNC_BATCH = 8;
+  const TOOL_CODE_BUDGET_MS = 16;
   const COMMON = Object.freeze({
     js: 'javascript', jsx: 'javascript', javascript: 'javascript', mjs: 'javascript', cjs: 'javascript',
     ts: 'typescript', tsx: 'typescript', typescript: 'typescript',
@@ -48,6 +52,7 @@
   const issuedStreamUnitTokens = new WeakMap();
   const readyGrammars = new Set();
   const grammarLoads = new Set();
+  const pendingDecorationTimers = new Map();
   let decorationRoot = null;
   let monacoApi = null;
   let warmPromise = null;
@@ -319,6 +324,80 @@
     return true;
   }
 
+  function nowMs() {
+    return typeof performance === 'object' && typeof performance.now === 'function'
+      ? performance.now()
+      : Date.now();
+  }
+
+  function cancelPendingDecoration(rootNode) {
+    if (!rootNode) return;
+    const handle = pendingDecorationTimers.get(rootNode);
+    if (handle !== undefined) {
+      clearTimeout(handle);
+      pendingDecorationTimers.delete(rootNode);
+    }
+  }
+
+  function cancelAllPendingDecorations() {
+    for (const handle of pendingDecorationTimers.values()) {
+      clearTimeout(handle);
+    }
+    pendingDecorationTimers.clear();
+  }
+
+  function decorateToolCodeNodesBudgeted(rootNode, nodes) {
+    cancelPendingDecoration(rootNode);
+    const unsettled = [];
+    for (const node of nodes) {
+      if (node && !isSettled(node)) unsettled.push(node);
+    }
+    if (!unsettled.length) return 0;
+    // DocumentFragments (e.g. template.content in decorateStreamModel) are
+    // serialized immediately by the caller, so they must finish synchronously.
+    const canChunk = rootNode.nodeType !== 11
+      && unsettled.length > TOOL_CODE_SYNC_BATCH
+      && typeof setTimeout === 'function';
+    if (!canChunk) {
+      let count = 0;
+      for (const node of unsettled) {
+        if (decorateCodeNode(node, node.dataset?.languageId || '')) count += 1;
+      }
+      return count;
+    }
+    // Highlight from the bottom of the timeline upward so visible tail rows
+    // settle on the first slice while older off-screen tool outputs yield.
+    const queue = unsettled.slice().reverse();
+    const generation = lifecycleGeneration;
+    let cursor = 0;
+
+    function runSlice() {
+      const startedAt = nowMs();
+      let sliceDecorated = 0;
+      while (cursor < queue.length) {
+        const node = queue[cursor];
+        cursor += 1;
+        if (!node || node.isConnected === false || isSettled(node)) continue;
+        if (decorateCodeNode(node, node.dataset?.languageId || '')) sliceDecorated += 1;
+        if (sliceDecorated >= TOOL_CODE_SYNC_BATCH || (nowMs() - startedAt) >= TOOL_CODE_BUDGET_MS) {
+          break;
+        }
+      }
+      if (cursor < queue.length && generation === lifecycleGeneration) {
+        const timer = setTimeout(() => {
+          pendingDecorationTimers.delete(rootNode);
+          if (generation !== lifecycleGeneration) return;
+          runSlice();
+        }, 0);
+        if (timer && typeof timer.unref === 'function') timer.unref();
+        pendingDecorationTimers.set(rootNode, timer);
+      }
+      return sliceDecorated;
+    }
+
+    return runSlice();
+  }
+
   function decorateCodeBlocks(rootNode) {
     if (!rootNode || typeof rootNode.querySelectorAll !== 'function') return 0;
     let decorated = 0;
@@ -334,9 +413,10 @@
         label.setAttribute('data-language-id', languageId);
       }
     });
-    rootNode.querySelectorAll('.tool-call-section code[data-language-id]').forEach((codeNode) => {
-      if (decorateCodeNode(codeNode, codeNode.dataset?.languageId || '')) decorated += 1;
-    });
+    decorated += decorateToolCodeNodesBudgeted(
+      rootNode,
+      rootNode.querySelectorAll('.tool-call-section code[data-language-id]')
+    );
     const blocks = new Set();
     rootNode.querySelectorAll('[data-code-highlight-line]').forEach((lineNode) => {
       const block = lineNode.closest?.('[data-code-highlight-block]');
@@ -468,6 +548,7 @@
   }
 
   function disposeCodeHighlighting() {
+    cancelAllPendingDecorations();
     armedOptions = null;
     disposed = true;
     lifecycleGeneration += 1;
@@ -484,6 +565,7 @@
 
   return {
     MAX_LANGUAGE_ENTRIES, MAX_MEMO_ENTRIES, MAX_LINE_CHARS, MAX_BODY_LINES, MAX_BLOCK_CHARS,
+    TOOL_CODE_SYNC_BATCH, TOOL_CODE_BUDGET_MS,
     warmCodeHighlighting, armCodeHighlighting, getLanguageId, getLanguageDot, mapTokenClass, highlightLine, highlightLines,
     decorateCodeNode, decorateCodeBlocks, decorateStreamModel, disposeCodeHighlighting,
   };

@@ -3,7 +3,7 @@
   "totals": {
     "pending": 111,
     "migrated": 18536,
-    "excluded": 15695,
+    "excluded": 15696,
     "by_kind": {
       "config_copy": {
         "pending": 6,
@@ -23,7 +23,7 @@
       "dom_identity": {
         "pending": 0,
         "migrated": 0,
-        "excluded": 6597
+        "excluded": 6598
       },
       "dom_text": {
         "pending": 2,
@@ -75,7 +75,7 @@
       "renderer/chat": {
         "pending": 20,
         "migrated": 3205,
-        "excluded": 3347
+        "excluded": 3348
       },
       "renderer/features/setup-scenes": {
         "pending": 0,
@@ -47797,6 +47797,14 @@
       "kind": "dom_identity",
       "via": "literal",
       "text": "p",
+      "disposition": "excluded:dom_identity"
+    },
+    {
+      "id": "renderer/chat/renderer-steady-line-motion.js|dom_identity|f85e36be2c1b|1",
+      "file": "renderer/chat/renderer-steady-line-motion.js",
+      "kind": "dom_identity",
+      "via": "literal",
+      "text": "inv-codeblock-toolbar",
       "disposition": "excluded:dom_identity"
     },
     {

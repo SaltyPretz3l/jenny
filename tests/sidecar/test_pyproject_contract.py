@@ -124,7 +124,7 @@ def test_requirements_lock_uses_hash_pinned_install_contract() -> None:
 def test_build_backend_uses_separate_exact_hash_locked_toolchain() -> None:
     pyproject = _load_toml()
     assert pyproject["build-system"]["requires"] == [
-        "setuptools==83.0.0",
+        "setuptools==84.2.1",
         "wheel==0.47.0",
     ]
 
@@ -132,7 +132,7 @@ def test_build_backend_uses_separate_exact_hash_locked_toolchain() -> None:
     for pin in (
         "packaging==25.0",
         "pip==26.2",
-        "setuptools==83.0.0",
+        "setuptools==84.2.1",
         "wheel==0.47.0",
     ):
         assert f"{pin} \\\n" in build_lock
