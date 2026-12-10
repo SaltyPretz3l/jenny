@@ -100,6 +100,29 @@ Jenny's profile and models off the system drive.
 - Not yet covered by a person: the Team collaboration overhaul on two PCs at three widths in light and dark (one-PC, two-Jenny runs passed), the pairing code and QR join between two machines, a folder import and Update between two PCs, and a carried rule on a host upgraded from 1.9.1; the Workspace environment, targets, language servers and debugger in the real app with a real CMake configure, and a dev container with Docker; approvals that wait across a real restart; browser cues on a real model; the Claude API cost controls with a real key; audio on more than one model; the dialogs, Chat room and thinking row at the review widths; packaged one-dir sidecar launches on macOS and Linux; Remote Control on a real phone over Tailscale and home Wi-Fi, Team on the phone with two PCs, Web Push and the Linux tray; a real compaction on a local 32k model and a cached second turn on each cloud route; channel briefs between two PCs. The 1.9.0 list of owed checks still stands.
 - Windows remains unsigned. Linux packages and the Apple Silicon build remain experimental.
 
+### 1.11.2 download checksums
+
+Published 2026-12-10 from public `e65bebf3` (private `d531e92c0`, tag `v1.11.2`): Windows installer,
+experimental Linux AppImage and deb, and an experimental Apple Silicon DMG and zip. All four
+release jobs were green on the build-only run and the tagged run.
+
+<!-- JENNY_RELEASE_SHA256_MANIFEST_START -->
+| File | SHA256 |
+| --- | --- |
+| dist/Jenny-Setup-x64.exe | 80ec131f8ce15f5b72cedbdf35359b0307df42716464f589b336abbc27674855 |
+| dist/Jenny-Setup-x64.exe.blockmap | f63635f7b7efbe974548074ad0b115511f6580261818041d2d744a314ff1002e |
+| dist/Jenny-amd64.deb | f820dac921075bfcb8f1d07f3abcb79981b3ea91f43cc4349dc5c12542b05dbb |
+| dist/Jenny-arm64.dmg | 77d836ce1e031e674b735a59a1187905a42d7b8d691c7a5cb3b8a3910985cfcf |
+| dist/Jenny-arm64.zip | 1175886ba597a3f67e720e2b49b8ba551610c7f05ded5e4bd7460316df6bd282 |
+| dist/Jenny-x86_64.AppImage | 2e1b27d9f9f46756437ce02edae71c89fe24b9d42eef57048d3a8b84ddc17c83 |
+| dist/SHA256SUMS-linux.txt | 4f08eec69f187cb031e9fcc5302b299b3d03831558a4a972d8190a4e5a2ef54a |
+| dist/SHA256SUMS-mac.txt | a89fdcdfa7d6ff1c61e97283d9b00493a615ac1d96bb057da9206e298726e602 |
+| dist/SHA256SUMS-windows.txt | dcbfcaf318ba6161825d70125f676d0cb451275bd76c83fe814af80a196acf7c |
+| dist/latest-linux.yml | f2054b6bf74eb0e18f54c076721bc9042a187c330d0b6511ee6b6f1d1b72f533 |
+| dist/latest-mac.yml | 60becb3b53bf71d10b138201b203a07a3557f619ba8c8b26d3198ac2328ffea9 |
+| dist/latest.yml | f61971d3d1ee2fa1c5d7c3475df057dcd28bb377aa85e2bb4de0fdfe7acc51b8 |
+<!-- JENNY_RELEASE_SHA256_MANIFEST_END -->
+
 ## 1.9.1 - 2026-11-26
 
 Everything landed since 1.9.0, through private `main` on 2026-11-26: a patch
@@ -154,7 +177,6 @@ Published 2026-11-27 from public `4a9e50cc` (private `82c89e7c5`, tag `v1.9.1`):
 experimental Linux AppImage and deb, and an experimental Apple Silicon DMG and zip. All four
 release jobs were green on the build-only run and the tagged run.
 
-<!-- JENNY_RELEASE_SHA256_MANIFEST_START -->
 | File | SHA256 |
 | --- | --- |
 | dist/Jenny-Setup-x64.exe | 5d1a824320d29be3c52a9a1817adf9d0e2d383614f1e744c33486877a101b448 |
@@ -169,7 +191,6 @@ release jobs were green on the build-only run and the tagged run.
 | dist/latest-linux.yml | 9b8bd306afe3d861aed19811f8f1ccab1fcb57c85f2b651d176fa458d6b36786 |
 | dist/latest-mac.yml | f55c644dfe83f1a24aafcc73ebb70cab52554643420be630153cba2fabd2e1d7 |
 | dist/latest.yml | c892f3e90aa350d63d42581d3c4501e364c631b77e3c4d2311f987bac37b2ec8 |
-<!-- JENNY_RELEASE_SHA256_MANIFEST_END -->
 
 ## 1.9.0 - 2026-11-25
 
