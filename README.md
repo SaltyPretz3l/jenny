@@ -2,7 +2,7 @@
 
 **The local-first AI coding workstation that keeps you in the driver's seat.**
 
-[![Release](https://img.shields.io/badge/release-v1.12.0-blue)](https://github.com/SaltyPretz3l/jenny/releases/tag/v1.12.0)
+[![Release](https://img.shields.io/badge/release-v1.12.1-blue)](https://github.com/SaltyPretz3l/jenny/releases/tag/v1.12.1)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20(exp)%20%7C%20macOS%20(exp)-informational)](#install)
 [![Zero Telemetry](https://img.shields.io/badge/telemetry-none-brightgreen)](#privacy-and-local-first-guarantees)
@@ -121,7 +121,7 @@ Choose a local model route—**Use Ollama on this computer** or **Connect an exi
 <details>
 <summary><strong>Linux (experimental x64 <code>.deb</code> &amp; AppImage)</strong></summary>
 
-Jenny `1.12.0` publishes experimental **`Jenny-amd64.deb`** and **`Jenny-x86_64.AppImage`** packages on the [release page](https://github.com/SaltyPretz3l/jenny/releases/tag/v1.12.0), targeting Ubuntu 22.04+, Debian 12+, and glibc 2.35+ distributions. Native CI verifies packaged startup; bare-metal qualification remains ongoing.
+Jenny `1.12.1` publishes experimental **`Jenny-amd64.deb`** and **`Jenny-x86_64.AppImage`** packages on the [release page](https://github.com/SaltyPretz3l/jenny/releases/tag/v1.12.1), targeting Ubuntu 22.04+, Debian 12+, and glibc 2.35+ distributions. Native CI verifies packaged startup; bare-metal qualification remains ongoing.
 
 ```sh
 # Debian / Ubuntu (.deb — recommended on Ubuntu 24.04 to keep Chromium sandbox on)
@@ -140,7 +140,7 @@ Saved secrets require an unlocked Secret Service keyring (`gnome-keyring` or `KW
 <details>
 <summary><strong>macOS Apple Silicon (experimental; untested on real hardware)</strong></summary>
 
-CI builds **`Jenny-arm64.dmg`** and **`Jenny-arm64.zip`** for Apple Silicon on the [releases page](https://github.com/SaltyPretz3l/jenny/releases/tag/v1.12.0). They have not yet been installed or launched on real Mac hardware; [running from source](#run-from-source) remains the recommended path on macOS for now.
+CI builds **`Jenny-arm64.dmg`** and **`Jenny-arm64.zip`** for Apple Silicon on the [releases page](https://github.com/SaltyPretz3l/jenny/releases/tag/v1.12.1). They have not yet been installed or launched on real Mac hardware; [running from source](#run-from-source) remains the recommended path on macOS for now.
 
 - Unsigned builds use macOS **System Settings → Privacy & Security → Open Anyway**.
 - Auto-update stays disabled on unsigned macOS builds; download new DMGs manually from Releases.
@@ -228,8 +228,9 @@ npm run test:dist
 
 ---
 
-## What's new in 1.12.0
+## What's new in 1.12.1
 
+- **Images, scanned PDFs and dictation in the installers (`1.12.1`):** the public installers now carry the media add-on, so a downloaded Jenny takes image attachments, video as stills, scanned-PDF OCR and voice dictation.
 - **Faster start, data and video (`1.12.0`):** chats and Settings ready in about a second and a half while the model loads, a first-run sheet that picks where replies come from, SQL queries over large CSV/Parquet/JSON-lines files, video sent as stills, per-chat Git worktrees, redone question cards, a Changed settings page, and credentials and key files kept out of the model's reach.
 - **Multiplayer Team collaboration (`1.11.2`):** Project Chats with human messaging + `@Jenny`, side-threads, shared Next-up queue, Project Brief & Decisions, Second Eyes peer approval, Changes/Revert history, daily channel briefs, folder import, and QR/pairing-code LAN join.
 - **Real Workspace toolchains (`1.11.2`):** project environments, CMake/Cargo/npm/pyproject build targets, editor + agent Language Servers (LSP), built-in Debugger, and Dev Containers.
@@ -246,7 +247,7 @@ Full history and SHA-256 download manifests live in [RELEASE_NOTES.md](RELEASE_N
 - **How it's built:** Two processes over stdio JSON-RPC ([`sidecar/protocol.py`](sidecar/protocol.py))—an **Electron** desktop shell (`main.js`, `preload.js`, `services/`, `renderer/`) owning UI, persistence, `safeStorage`, and approvals; an in-repo **Python sidecar** (`sidecar/`) owning engine routing, prompt assembly, tool execution, and MCP; plus small native **Rust** helpers under `native/` for confined file access, toolchains, computer use, and team transport bridging.
 - **Project status:** Jenny is an independent, free hobby project maintained by one person. Bug reports and feedback from real daily use are hugely appreciated and directly shape `2.0`. Development happens in a private repository and syncs to this public repo; accepted PRs are credited cleanly. See [CONTRIBUTING.md](CONTRIBUTING.md), [FAQ](docs/support/FAQ.md), [Troubleshooting](docs/support/TROUBLESHOOTING.md), and [SECURITY.md](SECURITY.md).
 
-### Source version 1.12.0
+### Source version 1.12.1
 
 Downloadable installers are published separately on the [releases page](https://github.com/SaltyPretz3l/jenny/releases); a source version alone does not guarantee matching installers have been cut.
 

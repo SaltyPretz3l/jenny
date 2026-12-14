@@ -60,6 +60,18 @@ TOOLCHAIN_BUILD_MARKERS = (
     "npm run release:windows",
 )
 
+# The sidecar media site (vendor/sidecar-media-site: Pillow, numpy, OpenCV, onnxruntime,
+# RapidOCR, onnx-asr) is a generated folder electron-builder.yml packs with only a warning
+# when it is missing; a job that skips it ships an app that refuses image attachments.
+# The pack:/release: scripts verify a locally built site but do not build one.
+MEDIA_SITE_BUILD_MARKERS = ("build_media_site.py",)
+MEDIA_SITE_CHECK_MARKERS = (
+    "check_media_site.py",
+    "npm run check:media-site",
+    "npm run pack:",
+    "npm run release:windows",
+)
+
 # The Remote Control phone page (build/remote/) is a build output that electron-builder.yml
 # packs through a glob; a job that skips its build ships an app with no phone page and no error.
 REMOTE_PWA_BUILD_MARKERS = (
@@ -362,60 +374,60 @@ def _builder_follows(run: str, markers: tuple[str, ...], builder_start: int) -> 
     return any(0 <= run.find(marker) < builder_start for marker in markers)
 
 
+def _build_order_requirements() -> tuple[tuple[tuple[str, ...], str], ...]:
+    """What must run before electron-builder in a packaging job, and how a miss reads."""
+    return (
+        (
+            TEAM_BRIDGE_BUILD_MARKERS,
+            "packages the app without a preceding team bridge build "
+            "('python scripts/packaging/build_team_bridge.py')",
+        ),
+        (
+            TOOLCHAIN_BUILD_MARKERS,
+            "packages the app without a preceding toolchain helper build "
+            "('python scripts/packaging/build_toolchain.py')",
+        ),
+        (
+            MEDIA_SITE_BUILD_MARKERS,
+            "packages the app without a preceding sidecar media site build "
+            "('python scripts/packaging/build_media_site.py')",
+        ),
+        (
+            MEDIA_SITE_CHECK_MARKERS,
+            "packages the app without a preceding sidecar media site check "
+            "('python scripts/checks/check_media_site.py')",
+        ),
+        (
+            REMOTE_PWA_BUILD_MARKERS,
+            "runs electron-builder without a preceding 'npm run build:remote-pwa' command",
+        ),
+        (
+            SKETCH_BUILD_MARKERS,
+            "runs electron-builder without a preceding 'npm run build:sketch' command",
+        ),
+        (
+            PRELOAD_BUILD_MARKERS,
+            "runs electron-builder without a preceding 'npm run build:preload' command",
+        ),
+    )
+
+
 def _validate_job_build_order(
     workflow_path: str, job_name: str, steps: list[dict[str, object]]
 ) -> list[str]:
-    """Each electron-builder call needs the preload and sketch bundles, the phone page, the team bridge and the toolchain helper first."""
+    """Each electron-builder call needs every build in _build_order_requirements first."""
+    requirements = _build_order_requirements()
     violations: list[str] = []
-    preload_built = False
-    sketch_built = False
-    remote_built = False
-    bridge_built = False
-    toolchain_built = False
+    satisfied = [False] * len(requirements)
     for step in steps:
         run = str(step.get("run") or "")
         for builder in re.finditer("electron-builder", run):
-            if not bridge_built and not _builder_follows(
-                run, TEAM_BRIDGE_BUILD_MARKERS, builder.start()
-            ):
-                violations.append(
-                    f"{workflow_path} job {job_name!r} packages the app "
-                    "without a preceding team bridge build "
-                    "('python scripts/packaging/build_team_bridge.py')"
-                )
-            if not toolchain_built and not _builder_follows(
-                run, TOOLCHAIN_BUILD_MARKERS, builder.start()
-            ):
-                violations.append(
-                    f"{workflow_path} job {job_name!r} packages the app "
-                    "without a preceding toolchain helper build "
-                    "('python scripts/packaging/build_toolchain.py')"
-                )
-            if not remote_built and not _builder_follows(
-                run, REMOTE_PWA_BUILD_MARKERS, builder.start()
-            ):
-                violations.append(
-                    f"{workflow_path} job {job_name!r} runs electron-builder "
-                    "without a preceding 'npm run build:remote-pwa' command"
-                )
-            if not sketch_built and not _builder_follows(
-                run, SKETCH_BUILD_MARKERS, builder.start()
-            ):
-                violations.append(
-                    f"{workflow_path} job {job_name!r} runs electron-builder "
-                    "without a preceding 'npm run build:sketch' command"
-                )
-            if preload_built or _builder_follows(run, PRELOAD_BUILD_MARKERS, builder.start()):
-                continue
-            violations.append(
-                f"{workflow_path} job {job_name!r} runs electron-builder "
-                "without a preceding 'npm run build:preload' command"
-            )
-        preload_built = preload_built or any(marker in run for marker in PRELOAD_BUILD_MARKERS)
-        sketch_built = sketch_built or any(marker in run for marker in SKETCH_BUILD_MARKERS)
-        remote_built = remote_built or any(marker in run for marker in REMOTE_PWA_BUILD_MARKERS)
-        bridge_built = bridge_built or any(marker in run for marker in TEAM_BRIDGE_BUILD_MARKERS)
-        toolchain_built = toolchain_built or any(marker in run for marker in TOOLCHAIN_BUILD_MARKERS)
+            for index, (markers, message) in enumerate(requirements):
+                if satisfied[index] or _builder_follows(run, markers, builder.start()):
+                    continue
+                violations.append(f"{workflow_path} job {job_name!r} {message}")
+        for index, (markers, _message) in enumerate(requirements):
+            satisfied[index] = satisfied[index] or any(marker in run for marker in markers)
     return violations
 
 

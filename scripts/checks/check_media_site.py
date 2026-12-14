@@ -14,6 +14,9 @@ DEFAULT_DESTINATION = ROOT / "vendor" / "sidecar-media-site"
 DEFAULT_LOCK = ROOT / "requirements-media-site-lock.txt"
 DEFAULT_PYTHON_VERSION = "3.11"
 MANIFEST_NAME = "manifest.json"
+# Names electron-builder never copies into resources/ (see build_media_site.py). A site
+# built before 2026-12-14 still lists them, so they are skipped on both sides.
+UNPACKAGED_NAMES = frozenset({".gitignore", ".gitkeep", ".DS_Store"})
 COPY_CHUNK_BYTES = 1024 * 1024
 REQUIRED_DIRECTORIES = ("rapidocr", "onnxruntime", "cv2")
 FORBIDDEN_DIRECTORIES = ("pymupdf", "fitz")
@@ -78,6 +81,8 @@ def _validate_manifest_files(destination: Path, raw_files: object) -> tuple[list
             errors.append("manifest contains a non-string file entry")
             continue
         listed_files.add(raw_relative)
+        if raw_relative.rsplit("/", 1)[-1] in UNPACKAGED_NAMES:
+            continue
         path = _manifest_file_path(destination, raw_relative)
         if path is None:
             errors.append(f"manifest contains an unsafe file path: {raw_relative}")
@@ -89,7 +94,7 @@ def _validate_manifest_files(destination: Path, raw_files: object) -> tuple[list
     actual_files = {
         path.relative_to(destination).as_posix()
         for path in destination.rglob("*")
-        if path.is_file() and path.name not in {MANIFEST_NAME, ".gitignore"}
+        if path.is_file() and path.name != MANIFEST_NAME and path.name not in UNPACKAGED_NAMES
     }
     for relative in sorted(actual_files - listed_files):
         errors.append(f"unlisted file: {relative}")

@@ -132,6 +132,16 @@ jobs:
       - name: Build sidecar artifact (this OS)
         run: python scripts/packaging/build_sidecar_artifact.py
 
+      # The media site carries Pillow, numpy, OpenCV, onnxruntime, RapidOCR and onnx-asr, which the
+      # frozen sidecar leaves out: without it a packaged app refuses image attachments and loses
+      # RapidOCR and dictation. electron-builder only warns when the folder is missing, so the
+      # site is built and verified here, and the packaged copy is verified after the build.
+      - name: Build sidecar media site (this OS)
+        run: python scripts/packaging/build_media_site.py
+
+      - name: Verify sidecar media site (this OS)
+        run: python scripts/checks/check_media_site.py
+
       # One pinned Rust toolchain on every OS (crate minimum 1.91; the lockfile was resolved
       # and tested on this version). Bump it here, in the other leg and in the Linux mirror together.
       - name: Install pinned Rust toolchain
@@ -225,6 +235,16 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: python scripts/packaging/windows_signing.py verify --config "$RUNNER_TEMP/signed-build-config.json" --dist dist
+
+      - name: Verify packaged sidecar media site
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            site=dist/win-unpacked/resources/sidecar-media-site
+          else
+            site=dist/mac-arm64/Jenny.app/Contents/Resources/sidecar-media-site
+          fi
+          python scripts/checks/check_media_site.py --destination "$site"
 
       - name: Verify Apple Silicon release artifacts
         if: runner.os == 'macOS'
@@ -358,6 +378,16 @@ jobs:
       - name: Build sidecar artifact (Linux)
         run: python scripts/packaging/build_sidecar_artifact.py
 
+      # The media site carries Pillow, numpy, OpenCV, onnxruntime, RapidOCR and onnx-asr, which the
+      # frozen sidecar leaves out: without it a packaged app refuses image attachments and loses
+      # RapidOCR and dictation. electron-builder only warns when the folder is missing, so the
+      # site is built and verified here, and the packaged copy is verified after the build.
+      - name: Build sidecar media site (Linux)
+        run: python scripts/packaging/build_media_site.py
+
+      - name: Verify sidecar media site (Linux)
+        run: python scripts/checks/check_media_site.py
+
       # One pinned Rust toolchain on every OS (crate minimum 1.91; the lockfile was resolved
       # and tested on this version). Bump it here, in the other leg and in the Linux mirror together.
       - name: Install pinned Rust toolchain (Linux)
@@ -386,6 +416,9 @@ jobs:
       # Create the unpacked app first so it can be verified before any package is published.
       - name: Build unpacked Linux app
         run: npm exec -- electron-builder --linux --dir --config electron-builder.yml --publish never
+
+      - name: Verify packaged sidecar media site (Linux)
+        run: python scripts/checks/check_media_site.py --destination dist/linux-unpacked/resources/sidecar-media-site
 
       # Reject binaries that require a glibc version newer than the Ubuntu 22.04 floor.
       - name: Verify glibc 2.35 compatibility floor

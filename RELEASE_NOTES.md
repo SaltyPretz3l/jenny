@@ -1,5 +1,29 @@
 # Release Notes
 
+## 1.12.1 - 2026-12-14
+
+Patch release: the public installers now include the add-on behind images,
+scanned PDFs and dictation. Earlier public installers were built without
+it, so a downloaded Jenny turned image attachments away. Builds made from
+source with the add-on built were not affected.
+
+### Changelog
+
+**Fixes**
+
+- The installers carry the media add-on (`resources/sidecar-media-site`: Pillow, numpy, OpenCV, onnxruntime, RapidOCR and onnx-asr). Without it a downloaded Jenny refused image attachments ("dependency_missing"), could not send video as stills, read image files for the model or pass page screenshots to a vision model, had no RapidOCR for scanned PDFs and no voice dictation, and searched memory without the numpy fast path.
+- The release workflow builds the add-on for Windows, Apple Silicon and Linux, checks it, and checks the copy inside the packaged app; the release policy check refuses a packaging job without those steps. electron-builder had only warned that the folder was missing.
+- The add-on builder accepts each platform's compatible wheel tags (Linux also `manylinux_2_17`/`manylinux2014`, macOS also `macosx_14_0_arm64` and `macosx_10_9_universal2`), so the Linux and Apple Silicon builds resolve the whole lock. Its manifest leaves out the placeholder files electron-builder never copies (`.gitignore`, `.gitkeep`, `.DS_Store`).
+
+### Migration and qualification
+
+- No schema moves: shell configuration stays at 63, canonical sessions at 30, the memory store at 10, Team schemas unchanged, and the sidecar `API_VERSION` stays `2026-10-15`; Electron and its sidecar still ship together.
+- Installers are about 100 MB larger (the add-on is about 255 MB on disk on Windows).
+- On a Mac, RapidOCR and dictation need macOS 14 or later (onnxruntime 1.30 publishes its Apple Silicon wheel for macOS 14 only); image attachments do not.
+- Translations remain level with English (`check_i18n_catalogs.py --strict` passes).
+- Gates: the full local gate (`run_ci.py`) on the cut tree passed every stage: policy, Python and JavaScript lint, mypy, the backend contract tests, 20,038 sidecar tests, the coverage ratchet, all 3,828 Node test files and the packaged Windows smoke. The packaged copy of the add-on in a local Windows build passes `check_media_site.py`, and the builder's download step resolves all 23 locked wheels for Linux x86_64 and Apple Silicon; the Linux and Apple Silicon installs themselves run first in release CI.
+- Windows remains unsigned. Linux packages and the Apple Silicon build remain experimental.
+
 ## 1.12.0 - 2026-12-14
 
 Everything landed since 1.11.3, through private `main` on 2026-12-14, and

@@ -47,6 +47,10 @@ def test_manifest_assembly_hashes_relative_files_and_excludes_manifest(
     nested.parent.mkdir(parents=True)
     nested.write_bytes(b"payload")
     (site / "manifest.json").write_text("stale", encoding="utf-8")
+    # Names electron-builder never packages are not part of the site.
+    (site / ".gitignore").write_text("*\n!.gitignore\n", encoding="utf-8")
+    (site / "package" / ".gitkeep").write_bytes(b"")
+    (site / "package" / ".DS_Store").write_bytes(b"x")
     lock.write_text("example==1.0\n", encoding="utf-8")
 
     manifest = builder._assemble_manifest(
@@ -132,6 +136,37 @@ def test_download_command_is_hash_locked_platform_specific_and_allows_sdist_only
         "-d",
         str(wheels),
     ]
+
+
+@pytest.mark.parametrize(
+    ("platform", "expected_tags"),
+    [
+        ("win_amd64", ["win_amd64"]),
+        (
+            "manylinux_2_28_x86_64",
+            ["manylinux_2_28_x86_64", "manylinux_2_17_x86_64", "manylinux2014_x86_64"],
+        ),
+        (
+            "macosx_11_0_arm64",
+            ["macosx_14_0_arm64", "macosx_11_0_arm64", "macosx_10_9_universal2"],
+        ),
+    ],
+)
+def test_download_command_offers_every_compatible_platform_tag(
+    tmp_path: Path, platform: str, expected_tags: list[str]
+) -> None:
+    # pyclipper publishes Linux x86_64 wheels only as manylinux_2_17/2014 and
+    # onnxruntime 1.30 macOS arm64 wheels only as macosx_14_0: one exact tag
+    # left the Linux and macOS release legs unable to build the site.
+    builder = _load_builder()
+    download = builder._download_command(
+        python_executable="python",
+        lock_path=tmp_path / "lock.txt",
+        wheels_directory=tmp_path / "wheels",
+        target=builder.MediaSiteTarget(platform=platform, python_version="3.11"),
+    )
+    tags = [download[index + 1] for index, arg in enumerate(download) if arg == "--platform"]
+    assert tags == expected_tags
 
 
 def test_sdists_are_built_into_wheels_and_installed_from_the_wheelhouse(tmp_path: Path) -> None:

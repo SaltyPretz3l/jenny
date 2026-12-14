@@ -249,6 +249,20 @@ the target platform with:
 - Linux x64: `python scripts/packaging/build_media_site.py --platform manylinux_2_28_x86_64`
 - macOS arm64: `python scripts/packaging/build_media_site.py --platform macosx_11_0_arm64`
 
+Each platform name stands for the wheel tags it accepts: Linux also takes
+`manylinux_2_17`/`manylinux2014` x86_64 wheels, and macOS also takes
+`macosx_14_0_arm64` and `macosx_10_9_universal2` wheels. onnxruntime 1.30
+publishes its Apple Silicon wheel only for macOS 14, so on an older Mac
+RapidOCR and dictation stay off while Pillow and numpy still load.
+
+Every packaging job in `release.yml` and `ci-linux-package.yml` builds the
+site, runs `check_media_site.py` on it, and runs it again on the packaged
+copy under `resources/sidecar-media-site/` after electron-builder, which
+only warns when the folder is missing. `check_release_version_policy.py`
+refuses a packaging job without the build and the check. Before 1.12.1 the
+public installers shipped without the site, so they refused image
+attachments and had no RapidOCR or dictation.
+
 onnx-asr is a pure-Python wheel over the site's onnxruntime; the dictation
 speech model is not packaged (Settings > Dictation downloads it into the user
 profile against pinned SHA-256 hashes, see `services/dictation-model-manifest.js`).

@@ -22,6 +22,11 @@ DEFAULT_PYTHON_VERSION = "3.11"
 DEFAULT_TIMEOUT_SECONDS = 900
 MANIFEST_NAME = "manifest.json"
 KEEP_FILE = ".gitignore"
+# electron-builder never copies these into resources/: the extraResources filter drops
+# the keep file, and its directory copier skips .gitkeep and .DS_Store at any depth
+# (builder-util fs.js). rapidocr ships an empty models/.gitkeep. Listing them would make
+# the packaged copy fail check_media_site.py, so the manifest leaves them out.
+UNPACKAGED_NAMES = frozenset({KEEP_FILE, ".gitkeep", ".DS_Store"})
 COPY_CHUNK_BYTES = 1024 * 1024
 PYTHON_VERSION_PARTS = 2
 # Pure-Python packages that PyPI publishes only as a source archive. Their
@@ -29,6 +34,24 @@ PYTHON_VERSION_PARTS = 2
 # wheel locally so the install step can stay wheel-only.
 SDIST_ONLY_PACKAGES: tuple[str, ...] = ("antlr4-python3-runtime",)
 SDIST_SUFFIXES: tuple[str, ...] = (".tar.gz", ".zip")
+# pip download matches each wheel against the exact --platform tags it is given, and
+# several locked wheels are published only under an older or newer compatible tag:
+# pyclipper ships manylinux_2_17/manylinux2014 x86_64 wheels, and onnxruntime 1.30
+# ships macOS arm64 wheels only as macosx_14_0 (so OCR and dictation need macOS 14 on
+# a Mac; Pillow and numpy still load on older releases). The manifest keeps the
+# primary tag, which is what check_media_site.py compares.
+COMPATIBLE_PLATFORM_TAGS: dict[str, tuple[str, ...]] = {
+    "manylinux_2_28_x86_64": (
+        "manylinux_2_28_x86_64",
+        "manylinux_2_17_x86_64",
+        "manylinux2014_x86_64",
+    ),
+    "macosx_11_0_arm64": (
+        "macosx_14_0_arm64",
+        "macosx_11_0_arm64",
+        "macosx_10_9_universal2",
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -45,6 +68,10 @@ def _default_platform(sys_platform: str = sys.platform) -> str:
     if sys_platform == "darwin":
         return "macosx_11_0_arm64"
     raise ValueError(f"unsupported host platform: {sys_platform}")
+
+
+def _platform_tags(platform: str) -> tuple[str, ...]:
+    return COMPATIBLE_PLATFORM_TAGS.get(platform, (platform,))
 
 
 def _sha256_file(path: Path) -> str:
@@ -68,7 +95,7 @@ def _generated_files(directory: Path) -> dict[str, str]:
     return {
         path.relative_to(directory).as_posix(): _sha256_file(path)
         for path in sorted(directory.rglob("*"))
-        if path.is_file() and path.name != MANIFEST_NAME
+        if path.is_file() and path.name != MANIFEST_NAME and path.name not in UNPACKAGED_NAMES
     }
 
 
@@ -131,11 +158,11 @@ def _download_command(
     ]
     for name in SDIST_ONLY_PACKAGES:
         command.extend(("--no-binary", name))
+    command.append("--no-deps")
+    for tag in _platform_tags(target.platform):
+        command.extend(("--platform", tag))
     command.extend(
         (
-            "--no-deps",
-            "--platform",
-            target.platform,
             "--python-version",
             target.python_version,
             "--implementation",

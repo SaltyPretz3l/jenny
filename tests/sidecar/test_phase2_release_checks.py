@@ -29,7 +29,12 @@ def _write(path: Path, text: str) -> None:
 
 
 def _release_workflow_yaml(
-    *, build_preload: bool, build_bridge: bool = True, build_toolchain: bool = True
+    *,
+    build_preload: bool,
+    build_bridge: bool = True,
+    build_toolchain: bool = True,
+    build_media: bool = True,
+    check_media: bool = True,
 ) -> str:
     """A minimal two-step release job, optionally missing the preload build.
 
@@ -50,6 +55,16 @@ def _release_workflow_yaml(
     toolchain_step = (
         "      - name: Build toolchain helper\n        run: python scripts/packaging/build_toolchain.py\n"
         if build_toolchain
+        else ""
+    )
+    media_build_step = (
+        "      - name: Build sidecar media site\n        run: python scripts/packaging/build_media_site.py\n"
+        if build_media
+        else ""
+    )
+    media_check_step = (
+        "      - name: Verify sidecar media site\n        run: python scripts/checks/check_media_site.py\n"
+        if check_media
         else ""
     )
     return (
@@ -75,20 +90,19 @@ def _release_workflow_yaml(
         "      - name: Build Remote Control phone page\n        run: npm run build:remote-pwa\n"
         f"{bridge_step}"
         f"{toolchain_step}"
+        f"{media_build_step}"
+        f"{media_check_step}"
         "      - name: Build & publish installer\n"
         "        run: npm exec -- electron-builder --win --publish never\n"
     )
 
 
-def _write_release_workflows(
-    root: Path, *, build_preload: bool = True, build_bridge: bool = True, build_toolchain: bool = True
-) -> None:
+def _write_release_workflows(root: Path, **missing_steps: bool) -> None:
+    """Both workflows, each step present unless its flag is passed as False."""
     for name in ("release.yml", "ci-linux-package.yml"):
         _write(
             root / ".github" / "workflows" / name,
-            _release_workflow_yaml(
-                build_preload=build_preload, build_bridge=build_bridge, build_toolchain=build_toolchain
-            ),
+            _release_workflow_yaml(**{"build_preload": True, **missing_steps}),
         )
 
 
@@ -434,6 +448,33 @@ def test_release_workflow_missing_toolchain_build_is_rejected(tmp_path) -> None:
     offenders = [v for v in violations if "toolchain helper" in v]
     assert len(offenders) == len(module.RELEASE_WORKFLOWS), violations
     assert all("build_toolchain.py" in violation for violation in offenders)
+
+
+@pytest.mark.parametrize(
+    ("missing", "needle", "command"),
+    [
+        ("build_media", "media site build", "build_media_site.py"),
+        ("check_media", "media site check", "check_media_site.py"),
+    ],
+)
+def test_release_workflow_missing_media_site_step_is_rejected(
+    tmp_path, missing: str, needle: str, command: str
+) -> None:
+    """Every packaging job builds and verifies the sidecar media site first.
+
+    Regression for 1.12.0 and every release since the site existed: release.yml
+    ran electron-builder, which only warned that vendor/sidecar-media-site was
+    missing, so public installers shipped without Pillow and refused images.
+    """
+    module = _load_script_module("scripts/checks/check_release_version_policy.py")
+    _write_release_policy_fixture(tmp_path)
+    _write_release_workflows(tmp_path, **{missing: False})
+
+    violations = module.validate_release_version_policy(tmp_path)
+
+    offenders = [v for v in violations if needle in v]
+    assert len(offenders) == len(module.RELEASE_WORKFLOWS), violations
+    assert all(command in violation for violation in offenders)
 
 
 def test_release_workflow_team_bridge_build_must_precede_packaging(tmp_path) -> None:

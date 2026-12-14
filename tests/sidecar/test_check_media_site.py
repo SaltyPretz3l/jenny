@@ -88,6 +88,22 @@ def test_valid_media_site_passes(tmp_path: Path, capsys) -> None:
     assert capsys.readouterr().out.startswith("PASS: sidecar media site verified (")
 
 
+def test_packaged_copy_without_unpackaged_names_passes(tmp_path: Path, capsys) -> None:
+    # electron-builder drops .gitignore (our filter) and .gitkeep/.DS_Store (its
+    # copier) when it copies the site into resources/; a site built before
+    # 2026-12-14 still lists .gitignore and rapidocr/models/.gitkeep.
+    checker = _load_checker()
+    destination, lock = _valid_site(tmp_path)
+    manifest_path = destination / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["files"][".gitignore"] = "0" * 64
+    manifest["files"]["rapidocr/models/.gitkeep"] = "0" * 64
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    assert _run(checker, destination, lock) == 0
+    assert capsys.readouterr().out.startswith("PASS: sidecar media site verified (")
+
+
 def test_pymupdf_directory_fails_with_specific_reason(tmp_path: Path, capsys) -> None:
     checker = _load_checker()
     destination, lock = _valid_site(tmp_path)
